@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { FolderOpen, Monitor, PanelLeftOpen, PanelRight } from 'lucide-react'
+import { FolderOpen, Maximize, Monitor, PanelLeftOpen, PanelRight } from 'lucide-react'
 import { rpc } from '../lib/rpc'
 import { cx, iconButton, iconButtonActive } from '../lib/recipes'
 
@@ -43,6 +43,7 @@ export function Titlebar({
   leadingWidth,
   machineLabel,
   projectLabel,
+  modeSwitch,
 }: {
   /** The panel beside the session is showing. */
   panelOpen?: boolean
@@ -63,6 +64,8 @@ export function Titlebar({
   machineLabel?: string
   /** The project of the session currently shown. */
   projectLabel?: string
+  /** Ari/Pentest mode switch, pinned after the leading zone. */
+  modeSwitch?: ReactNode
 }) {
   const [platform] = useState<TitlebarPlatform>(detectPlatform)
   const [maximized, setMaximized] = useState(false)
@@ -119,6 +122,12 @@ export function Titlebar({
           ) : null}
         </div>
       )}
+
+      {modeSwitch && !minimal ? (
+        <div className="ml-2 shrink-0" style={NO_DRAG}>
+          {modeSwitch}
+        </div>
+      ) : null}
 
       {projectLabel && !minimal ? (
         <span
@@ -194,6 +203,12 @@ export function Titlebar({
               />
             </svg>
           </WindowButton>
+          <WindowButton
+            label="Toggle full screen"
+            onClick={() => void rpc.invoke('window.toggleFullScreen')}
+          >
+            <Maximize size={14} strokeWidth={1.6} aria-hidden />
+          </WindowButton>
           <WindowButton label="Close" danger onClick={() => void rpc.invoke('window.close')}>
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
               <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.2" />
@@ -226,6 +241,7 @@ function WindowButton({
     <button
       type="button"
       aria-label={label}
+      title={label}
       onClick={onClick}
       className={`flex w-11 items-center justify-center text-fg-muted transition-colors ${
         danger ? 'hover:bg-danger hover:text-fg-on-accent' : 'hover:bg-fg/6 hover:text-fg'

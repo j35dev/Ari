@@ -122,6 +122,7 @@ export interface RemoteServiceDeps {
   terminalFactory?: PtyFactory
   /** Trusted listener factory; tests can hold publication while stop cancels startup. */
   createGateway?: typeof createRemoteGateway
+  roomEndpoint?: Parameters<typeof createRemoteGateway>[0]['roomEndpoint']
   fork?: RemoteHostDeps['fork']
   tasks?: RemoteHostDeps['tasks']
   desktop?: RemoteHostDeps['desktop']
@@ -332,6 +333,7 @@ export class RemoteService {
         // the tailnet reaches it through the tailnet address, and the managed
         // PWA through the Connect origin; both are named here, never a pattern.
         allowedOrigins: () => [...this.#deps.allowedOrigins()],
+        ...(this.#deps.roomEndpoint ? { roomEndpoint: this.#deps.roomEndpoint } : {}),
         port: this.#port,
         pairing: this.#pairing,
         idempotency: {

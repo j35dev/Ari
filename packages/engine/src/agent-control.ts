@@ -183,6 +183,8 @@ function raceApproval(pending: Promise<boolean>, signal?: AbortSignal): Promise<
 }
 
 export interface ControlHost {
+  /** Attach local image files to the calling session's current assistant turn. */
+  showImages?(sessionId: string, paths: string[], signal?: AbortSignal): Promise<unknown>
   /** Data-only theme library. Never exposes source edits or arbitrary renderer code. */
   themes?: {
     schema(): unknown
@@ -222,6 +224,7 @@ export interface ControlHost {
   isRunning?(id: string): boolean
   canDeliverCoordination?(id: string): boolean
   deliverCoordination?(message: CoordinationMessage): Promise<boolean>
+  room?(id: string, command: { op: 'inbox' } | { op: 'message'; requestId: string; text: string; toTaskId?: string | undefined; draftId?: string | undefined }): Promise<unknown>
   isolate(
     parent: Session,
     childId: string,
@@ -930,6 +933,21 @@ export class AgentControlService {
       return this.host.orchestration(caller.id, method, raw, signal)
     }
     switch (method) {
+      case 'room.inbox':
+      case 'room.message': {
+        if (!this.host.room || caller.archived)
+          throw new ControlFailure('scope_denied', 'Room tools are available only to active room chats.')
+        if (method === 'room.inbox') return this.host.room(caller.id, { op: 'inbox' })
+        const { text, toTaskId, draftId, idempotencyKey } = raw as ControlParams<'room.message'>
+        return this.host.room(caller.id, { op: 'message', text, requestId: idempotencyKey, toTaskId, draftId })
+      }
+      case 'image.show': {
+        if (!this.host.showImages)
+          throw new ControlFailure('unsupported', 'Chat images are unavailable in this runtime.')
+        if (caller.archived)
+          throw new ControlFailure('scope_denied', 'Restore this chat before showing images.')
+        return this.host.showImages(caller.id, (raw as ControlParams<'image.show'>).paths, signal)
+      }
       case 'theme.schema':
       case 'theme.list':
       case 'theme.validate':

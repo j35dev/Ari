@@ -81,6 +81,8 @@ function parse(argv) {
     'session',
     'find',
     'text',
+    'to',
+    'draft',
     'input',
     'params',
     'params-file',
@@ -129,7 +131,15 @@ function parse(argv) {
     throw new Error('--params-file is supported for orchestration commands')
   let method
   let params
-  if (group === 'theme') {
+  if (group === 'image') {
+    if (flags.help || verb !== 'show' || !target || rest.length > 3 || rest.includes(''))
+      throw new Error('Use ari image show <path> [<path> ...] [--key <k>] [--json] (up to 4 files)')
+    for (const name of Object.keys(flags))
+      if (!['key', 'timeout', 'json'].includes(name))
+        throw new Error(`Unsupported image show option --${name}`)
+    method = 'image.show'
+    params = { paths: [target, ...rest].map((file) => path.resolve(file)), idempotencyKey: key }
+  } else if (group === 'theme') {
     if (flags.help || !verb) throw new Error(THEME_USAGE)
     const verbs = [
       'schema',
@@ -212,6 +222,17 @@ function parse(argv) {
   } else if (group === 'agents' || group === 'providers') {
     method = 'providers.list'
     params = {}
+  } else if (group === 'room') {
+    if (!['inbox', 'message'].includes(verb) || target)
+      throw new Error('Use ari room inbox or ari room message --text MESSAGE [--to TASK_ID] [--draft DRAFT_ID].')
+    method = `room.${verb}`
+    if (verb === 'message' && !flags.text?.trim()) throw new Error('room message needs --text')
+    params = verb === 'inbox' ? {} : {
+      text: flags.text,
+      idempotencyKey: key,
+      ...(flags.to ? { toTaskId: flags.to } : {}),
+      ...(flags.draft ? { draftId: flags.draft } : {}),
+    }
   } else if (group === 'projects') {
     method = 'projects.list'
     params = {}
@@ -468,7 +489,7 @@ function parse(argv) {
     } else throw new Error('Unknown routine command')
   } else
     throw new Error(
-      'Use ari env, ari agents, ari projects, ari project <command>, ari sessions, ari session <command>, ari routine <command>, or ari --skill',
+      'Use ari env, ari agents, ari image show <path>, ari projects, ari project <command>, ari sessions, ari session <command>, ari routine <command>, or ari --skill',
     )
   return { method, params, flags, timeoutMs }
 }

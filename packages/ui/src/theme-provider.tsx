@@ -8,7 +8,7 @@ import {
   type ThemeLibraryEvent,
 } from '@ari/contracts/themes'
 import { customThemeAssetUrl, paintCustomTheme, resolveCustomTheme } from './custom-themes'
-import { Shielded } from './shielded'
+import { PREVIEW_SECONDS, ThemeRecoveryNotice } from './theme-recovery'
 import { defaultThemeId, isThemeId, systemTheme, themes } from './themes'
 import type { Theme } from './themes'
 import { canBakeWallpaper, installWallpaperBake } from './wallpaper-bake'
@@ -290,19 +290,13 @@ function useMediaQuery(query: string): boolean {
   return matched
 }
 
-const RECOVERY_CSS = `aside{all:initial;position:fixed;inset:48px 16px auto auto;margin:0;z-index:2147483647;display:flex;align-items:center;gap:10px;box-sizing:border-box;max-width:calc(100vw - 32px);padding:10px 12px;border:1px solid #526174;border-radius:10px;background:#101826;color:#f4f8ff;font:13px/1.5 system-ui,sans-serif;box-shadow:0 8px 24px #00000066}
-button{all:initial;padding:5px 10px;border:1px solid #526174;border-radius:6px;background:#233044;color:#f4f8ff;font:inherit;cursor:pointer}
-button:focus-visible{outline:2px solid #f4f8ff;outline-offset:2px}`
-
-/** The top layer paints above everything the page draws, including a theme's overlays. */
-function showOnTop(element: HTMLElement | null): void {
-  if (!element || typeof element.showPopover !== 'function') return
-  try {
-    if (!element.matches(':popover-open')) element.showPopover()
-  } catch {
-    // Without popover support the bar stays fixed at the top of the page.
-  }
-}
+/**
+ * Whether the last theme save failed, and whether the user has already been told. A
+ * dismissed failure stays quiet through further failures (a store that cannot be
+ * written keeps failing, and the notice must not come back on every change) until a
+ * save succeeds again.
+ */
+type SaveState = 'saved' | 'failed' | 'dismissed'
 
 export function ThemeProvider({
   children,
@@ -313,8 +307,12 @@ export function ThemeProvider({
 }) {
   const [prefs, setPrefs] = useState<ThemePreferences>(readCache)
   const [preview, setPreview] = useState<CustomTheme | null>(null)
-  const [seconds, setSeconds] = useState(30)
-  const [saveError, setSaveError] = useState(false)
+  // Keyed on the preview it counts down, so a new preview never shows the last one's time.
+  const [countdown, setCountdown] = useState<{ of: CustomTheme | null; seconds: number }>({
+    of: null,
+    seconds: PREVIEW_SECONDS,
+  })
+  const [saveState, setSaveState] = useState<SaveState>('saved')
   const saveGeneration = useRef(0)
   const prefersDark = useMediaQuery('(prefers-color-scheme: dark)')
   // Gates the save effect: writing the localStorage cache back before the
@@ -402,13 +400,16 @@ export function ThemeProvider({
   useEffect(() => persistence?.subscribe?.(adoptLibrary), [persistence, adoptLibrary])
   useEffect(() => {
     if (!preview) return
-    setSeconds(30)
-    const deadline = Date.now() + 30_000
+    const deadline = Date.now() + PREVIEW_SECONDS * 1000
     const clock = window.setInterval(
-      () => setSeconds(Math.max(0, Math.ceil((deadline - Date.now()) / 1000))),
+      () =>
+        setCountdown({
+          of: preview,
+          seconds: Math.max(0, Math.ceil((deadline - Date.now()) / 1000)),
+        }),
       1000,
     )
-    const revert = window.setTimeout(() => setPreview(null), 30_000)
+    const revert = window.setTimeout(() => setPreview(null), PREVIEW_SECONDS * 1000)
     return () => {
       window.clearInterval(clock)
       window.clearTimeout(revert)
@@ -471,10 +472,11 @@ export function ThemeProvider({
       })
       .then(
         () => {
-          if (saveGeneration.current === generation) setSaveError(false)
+          if (saveGeneration.current === generation) setSaveState('saved')
         },
         () => {
-          if (saveGeneration.current === generation) setSaveError(true)
+          if (saveGeneration.current === generation)
+            setSaveState((current) => (current === 'dismissed' ? current : 'failed'))
         },
       )
   }, [persistence, prefs, confirmedThemeId, hydrated])
@@ -499,15 +501,20 @@ export function ThemeProvider({
     },
     [prefs.customThemes],
   )
+  /** The user has seen the failure; it stays quiet until a save succeeds again. */
+  const acknowledgeSaveFailure = useCallback(() => {
+    setSaveState((current) => (current === 'failed' ? 'dismissed' : current))
+  }, [])
   const resetTheme = useCallback(() => {
     setPreview(null)
+    acknowledgeSaveFailure()
     setPrefs((current) => ({
       ...current,
       mode: defaultThemeId,
       activeCustomTheme: null,
       wallpaper: 'none',
     }))
-  }, [])
+  }, [acknowledgeSaveFailure])
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (
@@ -562,48 +569,28 @@ export function ThemeProvider({
   return (
     <ThemeContext.Provider value={value}>
       {children}
-      {/* Only while a preview runs or a save failed. A kept theme is undone with
-          the shortcut, Settings → Appearance or `ari theme reset`. Shielded and in
-          the top layer, so theme CSS can neither restyle the bar nor paint over it. */}
-      {(preview || saveError) &&
+      {/* Only while a preview runs or a failed save has not been dismissed. A kept theme
+          is undone with the shortcut, Settings → Appearance or `ari theme reset`. */}
+      {(preview || saveState === 'failed') &&
         createPortal(
-          <Shielded css={RECOVERY_CSS}>
-            <aside
-              ref={showOnTop}
-              popover="manual"
-              data-ari-theme-recovery=""
-              aria-label="Theme recovery"
-            >
-              {preview ? (
-                <>
-                  <span role="status">
-                    Previewing {preview.name} · {seconds}s
-                  </span>
-                  <button
-                    onClick={() => {
-                      setPrefs((current) => ({
-                        ...current,
-                        mode: preview.id,
-                        activeCustomTheme: preview,
-                      }))
-                      setPreview(null)
-                    }}
-                  >
-                    Keep theme
-                  </button>
-                  <button onClick={() => setPreview(null)}>Revert</button>
-                </>
-              ) : null}
-              {saveError && (
-                <span role="status">
-                  Could not save the theme choice. Check available disk space and try again.
-                </span>
-              )}
-              <button title="Ctrl/⌘+Alt+Shift+T" onClick={resetTheme}>
-                Reset theme
-              </button>
-            </aside>
-          </Shielded>,
+          <ThemeRecoveryNotice
+            preview={preview}
+            seconds={countdown.of === preview ? countdown.seconds : PREVIEW_SECONDS}
+            saveFailed={saveState === 'failed'}
+            colors={theme.colors}
+            scheme={theme.scheme}
+            onKeep={() => {
+              if (!preview) return
+              setPrefs((current) => ({ ...current, mode: preview.id, activeCustomTheme: preview }))
+              setPreview(null)
+            }}
+            onRevert={() => setPreview(null)}
+            onReset={resetTheme}
+            onDismiss={() => {
+              setPreview(null)
+              acknowledgeSaveFailure()
+            }}
+          />,
           document.body,
         )}
     </ThemeContext.Provider>

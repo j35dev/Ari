@@ -8,6 +8,7 @@ import {
 import { delegationSettingsPatchSchema, delegationSettingsSchema } from './agent-control'
 import { DEFAULT_PERMISSION_MODE, driverKindSchema, permissionModeSchema } from './common'
 import { remoteOriginSchema } from './remote'
+import { pentestModeSchema } from './pentest'
 
 export function defaultSpeechShortcut(platform: string): string {
   return platform === 'darwin' ? 'shift+meta+space' : 'ctrl+alt+space'
@@ -384,6 +385,9 @@ export const settingsSchema = z.object({
   speech: speechSettingsSchema.default(() => speechSettingsSchema.parse({})),
   onboarding: onboardingSchema.optional(),
   delegation: delegationSettingsSchema.default(() => delegationSettingsSchema.parse({})),
+  pentest: z
+    .object({ mode: pentestModeSchema.default('normal') })
+    .default({ mode: 'normal' }),
   version: z.literal(1),
   appearance: z
     .object({
@@ -560,6 +564,7 @@ export const settingsUpdateSchema = z.object({
     .optional(),
   onboarding: onboardingSchema.optional(),
   delegation: delegationSettingsPatchSchema.optional(),
+  pentest: z.object({ mode: pentestModeSchema }).partial().optional(),
   appearance: z
     .object({
       themeId: themeIdSchema,
@@ -648,6 +653,7 @@ export const defaultSettings: Settings = {
   experimental: { ariaEnabled: false },
   speech: speechSettingsSchema.parse({}),
   delegation: delegationSettingsSchema.parse({}),
+  pentest: { mode: 'normal' },
   version: 1,
   appearance: { ...defaultAppearance },
   sessions: { defaultDriverKind: null, defaultPermissionMode: DEFAULT_PERMISSION_MODE },

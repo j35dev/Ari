@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bots icon candidates</title>
+<script src="https://unpkg.com/lucide@0.525.0/dist/umd/lucide.min.js"></script>
+<style>
+  :root {
+    --bg: #17181d;
+    --row: #1e2026;
+    --fg: #e8e9ee;
+    --muted: #9a9caa;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: #0d0e12;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    padding: 40px;
+    display: flex;
+    gap: 48px;
+    flex-wrap: wrap;
+  }
+  .panel {
+    width: 300px;
+    background: var(--bg);
+    border: 1px solid #2a2c33;
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .panel h2 {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 12px 14px;
+    border-bottom: 1px solid #26282f;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 34px;
+    padding: 0 10px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .row .name {
+    min-width: 0;
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row svg {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    stroke-width: 1.75;
+  }
+  .row.picked {
+    color: var(--fg);
+    background: rgba(255,255,255,0.045);
+  }
+  .row.picked .name { color: var(--fg); font-weight: 500; }
+  .label {
+    font-size: 11px;
+    color: #63666e;
+    text-align: right;
+    padding: 0 14px 6px;
+    font-family: Consolas, monospace;
+  }
+  .divider { height: 6px; }
+  .section-label {
+    padding: 10px 14px 4px;
+    font-size: 11px;
+    color: #55575e;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+</style>
+</head>
+<body>
+  <div class="panel">
+    <h2>Context: as-is today</h2>
+    <div class="row"><i data-lucide="square-pen"></i><span class="name">New session</span></div>
+    <div class="row picked"><i data-lucide="bot"></i><span class="name">Bots</span></div>
+    <div class="divider"></div>
+    <div class="section-label">Candidates — same row, hover to compare</div>
+    <div id="list"></div>
+    <div class="divider"></div>
+    <div class="row"><i data-lucide="square-pen"></i><span class="name">New session</span></div>
+  </div>
+  <div class="panel">
+    <h2>Larger (24px) for judging shapes</h2>
+    <div id="big" style="display:flex;flex-wrap:wrap;gap:18px;padding:18px"></div>
+  </div>
+<script>
+  const icons = [
+    ["bot", "bot"],
+    ["bot-message-square", "bot-message-square"],
+    ["brain", "brain"],
+    ["brain-circuit", "brain-circuit"],
+    ["cpu", "cpu"],
+    ["sparkles", "sparkles"],
+    ["rocket", "rocket"],
+    ["terminal-square", "terminal-square"],
+    ["square-terminal", "square-terminal"],
+    ["command", "command"],
+    ["wrench", "wrench"],
+    ["puzzle", "puzzle"],
+    ["ghost", "ghost"],
+    ["dice-5", "dice-5"],
+    ["users-round", "users-round"],
+    ["circle-user-round", "circle-user-round"],
+    ["user-cog", "user-cog"],
+    ["zap", "zap"],
+    ["settings-2", "settings-2"],
+    ["shield-check", "shield-check"]
+  ];
+  const list = document.getElementById("list");
+  icons.forEach(([name]) => {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<i data-lucide="${name}"></i><span class="name">Bots</span>`;
+    list.appendChild(row);
+    const big = document.getElementById("big");
+    const cell = document.createElement("div");
+    cell.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:6px;color:#c9ccd4";
+    const ic = document.createElement("i");
+    ic.setAttribute("data-lucide", name);
+    ic.style.cssText = "width:24px;height:24px;stroke-width:1.5";
+    const cap = document.createElement("span");
+    cap.style.cssText = "font-size:10px;color:#63666e;font-family:Consolas,monospace";
+    cap.textContent = name;
+    cell.append(ic, cap);
+    big.appendChild(cell);
+  });
+  lucide.createIcons();
+</script>
+</body>
+</html>

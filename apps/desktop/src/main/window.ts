@@ -24,6 +24,12 @@ export function registerWindowControls(contents: WebContents, registry: RpcRegis
     else win.maximize()
     return { maximized: win.isMaximized() }
   })
+  registry.register('window.toggleFullScreen', () => {
+    const win = BrowserWindow.fromWebContents(contents)
+    if (!win) return { done: false }
+    win.setFullScreen(!win.isFullScreen())
+    return { done: true }
+  })
   registry.register('window.close', () => {
     BrowserWindow.fromWebContents(contents)?.close()
     return { done: true }
@@ -126,7 +132,8 @@ export function createMainWindow(): BrowserWindow {
 
   nativeTheme.themeSource = theme.scheme
 
-  if (settings?.maximized) win.maximize()
+  // Electron can show a hidden window when maximizing it. Let startup reveal it first.
+  if (settings?.maximized) win.once('show', () => win.maximize())
 
   // Packaged builds enforce a strict CSP via response headers. Dev is exempt
   // so the Vite dev server's inline React-refresh preamble keeps working, and
@@ -143,7 +150,7 @@ export function createMainWindow(): BrowserWindow {
   }
 
   const persistBounds = (): void => {
-    if (win.isDestroyed() || win.isMinimized()) return
+    if (win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return
     const bounds = win.isMaximized() ? null : win.getBounds()
     const store = getSettingsStore()
     void store

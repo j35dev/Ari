@@ -52,6 +52,7 @@ export interface SettingsPatch {
   notifications?: Partial<Settings['notifications']>
   permissions?: Partial<Settings['permissions']>
   remote?: Partial<Settings['remote']>
+  pentest?: Partial<Settings['pentest']>
   window?: Settings['window']
 }
 
@@ -239,6 +240,7 @@ export class SettingsStore {
       notifications: { ...this.#current.notifications, ...patch.notifications },
       permissions: { ...this.#current.permissions, ...patch.permissions },
       remote: { ...this.#current.remote, ...patch.remote },
+      pentest: { ...this.#current.pentest, ...patch.pentest },
       window: patch.window !== undefined ? patch.window : this.#current.window,
     }
     const validated = settingsSchema.parse(next)

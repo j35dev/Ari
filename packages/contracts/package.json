@@ -31,7 +31,9 @@
     "./project": "./src/project.ts",
     "./remote": "./src/remote.ts",
     "./machines": "./src/machines.ts",
+    "./rooms": "./src/rooms.ts",
     "./route-auth": "./src/route-auth.ts",
+    "./pentest": "./src/pentest.ts",
     "./aria-voice": "./src/aria-voice.ts"
   },
   "scripts": {

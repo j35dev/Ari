@@ -67,6 +67,7 @@ const scopedKeys = [
 
 export interface AgentRuntimeOptions {
   themes?: ControlHost['themes']
+  room?: ControlHost['room']
   ariaEnabled?: () => boolean
   userData: string
   cliPath: string
@@ -206,6 +207,7 @@ async function startControlTransport(
     ...(options.deliveryDelayMs === undefined ? {} : { settleDelayMs: options.deliveryDelayMs }),
   })
   const service = new AgentControlService({
+    showImages: (id, paths, signal) => engine.showImages(id, paths, signal),
     ...(options.ariaEnabled === undefined ? {} : { ariaEnabled: options.ariaEnabled }),
     canDeliverCoordination: (id) => engine.liveCapabilities(id).steer,
     deliverCoordination: (message) => engine.deliverCoordination(message),
@@ -216,6 +218,7 @@ async function startControlTransport(
     policy: () => options.policy(),
     providers: options.providers,
     ...(options.themes === undefined ? {} : { themes: options.themes }),
+    ...(options.room === undefined ? {} : { room: options.room }),
     ...(options.effortsForModel === undefined ? {} : { effortsForModel: options.effortsForModel }),
     ...(options.routines === undefined ? {} : { routines: options.routines }),
     ...(options.projects === undefined ? {} : { projects: options.projects }),

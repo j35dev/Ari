@@ -15,6 +15,25 @@ const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 
 const MIME_PATTERN = /^image\/[a-z0-9.+-]+$/
 
+/** Raster formats that can also be read over Ari Connect. */
+export function matchesImage(bytes: Buffer, mimeType: string): boolean {
+  switch (mimeType) {
+    case 'image/png':
+      return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    case 'image/jpeg':
+      return bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+    case 'image/gif':
+      return ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('ascii'))
+    case 'image/webp':
+      return (
+        bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+      )
+    default:
+      return false
+  }
+}
+
 /** Extension allowlist for staged files; unknown image types land as .bin. */
 const EXTENSION_FOR_MIME: Record<string, string> = {
   'image/png': '.png',

@@ -79,6 +79,8 @@ export interface RemoteGatewayOptions {
   /** Persisted public host metadata, never project or credential data. */
   identity?: { machineId: string; name: string; ariVersion: string }
   routeAuthority?: RouteAuthority
+  /** Desktop room credentials enter only this exact endpoint. */
+  roomEndpoint?: { path: string; handle(req: IncomingMessage, res: ServerResponse): Promise<void> }
   /**
    * Where command deduplication records go if they are to outlive the
    * process. Absent, they live as long as the gateway does, which is exactly
@@ -523,6 +525,11 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     const origin = requestOrigin(req.headers)
+
+    if (options.managedAccess === undefined && options.roomEndpoint?.path === url.pathname) {
+      if (!originAllowed(origin) || url.search) return send(res, 403, fail('origin_not_allowed', 'origin is not allowed'))
+      return options.roomEndpoint.handle(req, res)
+    }
 
     // Navigation/probes do not carry Origin. This route exposes only public
     // identity, and a supplied cross-origin request still follows exact policy.

@@ -2188,6 +2188,7 @@ export function SidebarSearch({
 
 export type SidebarNavId =
   | 'session'
+  | 'rooms'
   | 'terminal'
   | 'browser'
   | 'changes'

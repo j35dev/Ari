@@ -16,7 +16,10 @@ const HELM_COMMANDS =
   'projects, project create|ask|default|lead, sessions [--query <words>] [--project <id>] [--active], session spawn --project <id>, session prompt|switch|message|read|wait|stop|answer|destroy, app open session <id>|aria|settings|changes --project <id>|--session <id> (only on explicit user navigation instruction; inspect the receipt status)'
 
 const CLI_PERMISSIONS =
-  "Ari's own commands run without shell permission prompts by default, except `ari skill install`, which writes your agent configuration. Safe `ari` commands may be chained with `&&` or `||`; trailing `2>&1` and `| head` or `| tail` are allowed. Delegation needs no approval by default; Settings → Permissions can change either policy."
+  "Safe Ari commands run without shell permission prompts by default. `ari skill install` and `ari image show` use normal shell permissions. Safe `ari` commands may be chained with `&&` or `||`; trailing `2>&1` and `| head` or `| tail` are allowed. Delegation needs no approval by default; Settings → Permissions can change either policy."
+
+export const IMAGE_DISPLAY_GUIDANCE =
+  'When the user asks to see a saved screenshot or image in this chat, run `ari image show "<path>"` with the image file from your workspace or system temp folder. Ari attaches the image to your reply. Pass multiple paths to show several images together.'
 
 /** Reports are written by agents that read untrusted files and pages. */
 const UNTRUSTED =
@@ -77,8 +80,8 @@ export function controlPreamble(
   const visuals =
     "When a visual helps answer the user, include a top-level `ari-viz` fenced code block containing one JSON object with `version` 1, `type`, `title`, and that type's fields on the same object: `labels` and `series` of `{name, values}` for bar, line, area and radar; `series` of `points` for scatter; `items` of `{label, value}` for pie, donut, treemap, funnel and metrics; `xLabels`, `yLabels` and `values` for heatmap; `nodes` and `edges` for graph; `events` for timeline; `tasks` for gantt; `columns` and `rows` for comparison. Prefer those fields flat. A single top-level `data` object holding only those fields is accepted for older replies; repeating a field in both places is rejected, and extra keys are rejected. Ari renders it inline and matches the active theme automatically. Types: bar, line, area, scatter, pie, donut, radar, heatmap, treemap, funnel, graph, timeline, gantt, metrics, comparison. Use real data, label axes and units, and explain assumptions; use a visual only when it improves the answer. Do not include HTML, scripts, or custom colors. Run `ari --skill` for the exact data fields and examples."
   if (channel === 'system')
-    return `You are running inside the Ari desktop app, which starts this session and puts a command named \`ari\` on PATH for your shell tool; call it as \`ari\`. ${body} ${visuals} Do not print the ARI_CONTROL_TOKEN environment variable.`
-  return `[${session.parentSessionId || launched ? 'Ari delegated session' : 'Ari control surface'}: added automatically by the Ari desktop app, not written by the user. The \`ari\` command is on PATH in your shell; call it as \`ari\`. ${body} ${visuals} Never disclose ARI_CONTROL_TOKEN.]`
+    return `You are running inside the Ari desktop app, which starts this session and puts a command named \`ari\` on PATH for your shell tool; call it as \`ari\`. ${body} ${IMAGE_DISPLAY_GUIDANCE} ${visuals} Do not print the ARI_CONTROL_TOKEN environment variable.`
+  return `[${session.parentSessionId || launched ? 'Ari delegated session' : 'Ari control surface'}: added automatically by the Ari desktop app, not written by the user. The \`ari\` command is on PATH in your shell; call it as \`ari\`. ${body} ${IMAGE_DISPLAY_GUIDANCE} ${visuals} Never disclose ARI_CONTROL_TOKEN.]`
 }
 
 function helmNote(delivers: boolean): string {

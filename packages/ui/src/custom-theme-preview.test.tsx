@@ -5,11 +5,15 @@ import { ThemeProvider, useTheme, applyCachedTheme, type ThemePersistence } from
 import { paintCustomTheme } from './custom-themes'
 
 function Probe() {
-  const { mode, theme, customThemes, previewTheme, adoptLibrary } = useTheme()
+  const { mode, theme, customThemes, previewTheme, adoptLibrary, setMode } = useTheme()
   return (
     <>
       <output data-testid="state">{`${mode}|${theme.label}|${customThemes.length}`}</output>
       <button onClick={() => previewTheme(neonThemeExample.id)}>Preview neon</button>
+      <button onClick={() => setMode('porcelain')}>Pick porcelain</button>
+      <button onClick={() => setMode('verdant')}>Pick verdant</button>
+      {/* What Settings → Remove and `ari theme remove` deliver for the active theme. */}
+      <button onClick={() => adoptLibrary({ themes: [], reset: true })}>Remove neon</button>
       <button
         onClick={() =>
           adoptLibrary({
@@ -23,10 +27,23 @@ function Probe() {
     </>
   )
 }
-/** The recovery bar sits in a shadow root, out of reach of `screen` and of theme CSS. */
+/**
+ * The recovery notice sits in a shadow root, out of reach of `screen` and of theme CSS.
+ * jsdom does not open popovers, so role queries must pass `hidden: true`.
+ */
 function recovery() {
-  const root = document.querySelector('[data-ari-shield]')?.shadowRoot
-  return root ? within(root as unknown as HTMLElement) : null
+  const notice = document
+    .querySelector('[data-ari-shield]')
+    ?.shadowRoot?.querySelector<HTMLElement>('[data-ari-theme-recovery]')
+  return notice ? within(notice) : null
+}
+function recoverySheet(): string {
+  return document.querySelector('[data-ari-shield]')!.shadowRoot!.querySelector('style')!
+    .textContent
+}
+/** Lets pending save promises settle and their state updates land. */
+async function settle() {
+  await act(async () => {})
 }
 beforeEach(() => {
   localStorage.clear()
@@ -117,6 +134,156 @@ it('reports a failed preference save without removing the recovery path', async 
   )
   await waitFor(() => expect(recovery()?.getByText(/Could not save the theme choice/)).toBeTruthy())
   expect(recovery()!.getByText('Reset theme')).toBeInTheDocument()
+  expect(recovery()!.getByRole('alert', { hidden: true })).toHaveTextContent(
+    /Could not save the theme choice/,
+  )
+})
+
+// The notice once stayed up for good when saving kept failing (a settings file this
+// build cannot read rejects every write): only a later successful save closed it, and
+// Reset theme just queued another save that failed the same way.
+it('never leaves the notice stuck when the active theme is removed and saves keep failing', async () => {
+  let failing = true
+  const persistence: ThemePersistence = {
+    load: async () => ({
+      mode: neonThemeExample.id,
+      customThemes: [neonThemeExample],
+      activeCustomTheme: neonThemeExample,
+    }),
+    save: vi.fn(async () => {
+      if (failing) throw new Error('settings invalid; preserving file')
+    }),
+  }
+  render(
+    <ThemeProvider persistence={persistence}>
+      <Probe />
+    </ThemeProvider>,
+  )
+  await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('custom:neon|Neon'))
+  await waitFor(() => expect(recovery()?.getByText(/Could not save/)).toBeTruthy())
+
+  fireEvent.click(screen.getByText('Remove neon'))
+  await settle()
+  expect(screen.getByTestId('state')).toHaveTextContent('obsidian|Obsidian|0')
+  expect(recovery()!.getByText(/Could not save/)).toBeInTheDocument()
+
+  const saves = vi.mocked(persistence.save).mock.calls.length
+  fireEvent.click(recovery()!.getByText('Reset theme'))
+  expect(recovery()).toBeNull()
+  await settle()
+  // Reset's own save failed too; the notice stays closed rather than bouncing back.
+  expect(vi.mocked(persistence.save).mock.calls.length).toBeGreaterThan(saves)
+  expect(recovery()).toBeNull()
+  fireEvent.click(screen.getByText('Pick porcelain'))
+  await settle()
+  expect(recovery()).toBeNull()
+
+  // Once saving works again, a later failure is news and is reported afresh.
+  failing = false
+  fireEvent.click(screen.getByText('Pick verdant'))
+  await settle()
+  expect(recovery()).toBeNull()
+  failing = true
+  fireEvent.click(screen.getByText('Pick porcelain'))
+  await waitFor(() => expect(recovery()?.getByText(/Could not save/)).toBeTruthy())
+})
+
+it('closes a failed-save notice from its dismiss button or Escape', async () => {
+  const persistence: ThemePersistence = {
+    load: async () => ({ mode: 'obsidian', customThemes: [neonThemeExample] }),
+    save: vi.fn(async () => {
+      throw new Error('Disk full')
+    }),
+  }
+  render(
+    <ThemeProvider persistence={persistence}>
+      <Probe />
+    </ThemeProvider>,
+  )
+  await waitFor(() => expect(recovery()?.getByText(/Could not save/)).toBeTruthy())
+  fireEvent.click(recovery()!.getByRole('button', { name: 'Dismiss', hidden: true }))
+  expect(recovery()).toBeNull()
+  // The theme choice itself is untouched by dismissing.
+  expect(screen.getByTestId('state')).toHaveTextContent('obsidian|Obsidian|1')
+
+  fireEvent.click(screen.getByText('Preview neon'))
+  fireEvent.keyDown(recovery()!.getByText('Keep theme'), { key: 'Escape' })
+  expect(recovery()).toBeNull()
+  expect(screen.getByTestId('state')).toHaveTextContent('obsidian|Obsidian|1')
+})
+
+it('closes a preview from its close button by reverting it', () => {
+  render(
+    <ThemeProvider>
+      <Probe />
+    </ThemeProvider>,
+  )
+  fireEvent.click(screen.getByText('Preview neon'))
+  expect(screen.getByTestId('state')).toHaveTextContent('obsidian|Neon circuit')
+  fireEvent.click(
+    recovery()!.getByRole('button', { name: 'Close and revert preview', hidden: true }),
+  )
+  expect(recovery()).toBeNull()
+  expect(screen.getByTestId('state')).toHaveTextContent('obsidian|Obsidian')
+})
+
+it('counts a preview down from 30 seconds, restarting for each new preview', async () => {
+  vi.useFakeTimers()
+  render(
+    <ThemeProvider>
+      <Probe />
+    </ThemeProvider>,
+  )
+  fireEvent.click(screen.getByText('Preview neon'))
+  expect(recovery()!.getByRole('timer', { hidden: true })).toHaveTextContent('30s')
+  await act(() => vi.advanceTimersByTime(12_000))
+  expect(recovery()!.getByRole('timer', { hidden: true })).toHaveTextContent('18s')
+  // A new revision starts a fresh clock, not the old one's remaining time.
+  fireEvent.click(screen.getByText('Revise'))
+  expect(recovery()!.getByText('Previewing Revision two')).toBeInTheDocument()
+  expect(recovery()!.getByRole('timer', { hidden: true })).toHaveTextContent('30s')
+})
+
+it('matches the painted palette, light or dark, without reading theme variables', async () => {
+  localStorage.setItem('ari.theme', JSON.stringify({ mode: 'porcelain', wallpaper: 'none' }))
+  const persistence: ThemePersistence = {
+    load: async () => ({ mode: 'porcelain' }),
+    save: async () => {
+      throw new Error('Disk full')
+    },
+  }
+  const { unmount } = render(
+    <ThemeProvider persistence={persistence}>
+      <Probe />
+    </ThemeProvider>,
+  )
+  await waitFor(() => expect(recovery()).not.toBeNull())
+  const light = recoverySheet()
+  expect(light).toContain('color:oklch(0.21 0.006 90)')
+  expect(light).toContain('background:oklch(0.992 0.002 90)')
+  expect(light).toContain('rgb(15 23 42/.24)')
+  expect(light).not.toMatch(/var\(/)
+  unmount()
+
+  localStorage.setItem(
+    'ari.theme',
+    JSON.stringify({ mode: 'obsidian', wallpaper: 'none', customThemes: [neonThemeExample] }),
+  )
+  render(
+    <ThemeProvider>
+      <Probe />
+    </ThemeProvider>,
+  )
+  fireEvent.click(screen.getByText('Preview neon'))
+  const previewed = recoverySheet()
+  expect(previewed).toContain(`background:${neonThemeExample.colors.accent}`)
+  expect(previewed).toContain(`color:${neonThemeExample.colors['fg-on-accent']}`)
+  expect(previewed).toContain('rgb(0 0 0/.6)')
+  // Only roles a custom theme must keep legible are read; a surface or border role
+  // set to the text color could otherwise hide the notice's text.
+  expect(previewed).not.toContain(neonThemeExample.colors['surface-1']!)
+  expect(previewed).not.toContain(neonThemeExample.colors['border-strong']!)
+  expect(previewed).not.toMatch(/var\(|font-family|manrope/i)
 })
 
 // Review of #543: a previewed theme made the bar invisible and stretched "Keep theme"
@@ -161,11 +328,12 @@ it('keeps the recovery bar out of reach of theme CSS', () => {
     expect(sheet).not.toMatch(/var\(/)
     const bar = host.shadowRoot!.querySelector('[data-ari-theme-recovery]')!
     expect(bar.getAttribute('popover')).toBe('manual')
-    expect(Array.from(bar.querySelectorAll('button'), (button) => button.textContent)).toEqual([
-      'Keep theme',
-      'Revert',
-      'Reset theme',
-    ])
+    expect(
+      Array.from(
+        bar.querySelectorAll('button'),
+        (button) => button.textContent || button.getAttribute('aria-label'),
+      ),
+    ).toEqual(['Close and revert preview', 'Keep theme', 'Revert', 'Reset theme'])
   } finally {
     style.remove()
   }
