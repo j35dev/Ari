@@ -1,11 +1,20 @@
 ---
 name: ari
-description: Coordinate child Ari sessions through the local Ari CLI when running inside Ari (ARI_ENV=1).
+description: Coordinate child sessions and show saved images in chat through the local Ari CLI (ARI_ENV=1).
 metadata:
   protocol-version: '1'
 ---
 
 # Ari session control
+
+## Show images in chat
+
+When the user asks to see a screenshot or other saved image, run
+`ari image show "path/to/screenshot.png"` during your reply. Pass up to four
+paths to show images together. Ari copies PNG, JPEG, GIF, and WebP files of up
+to 8 MiB each from your workspace or system temp folder into the current chat.
+The reply displays images that the user can open at full size. Use `--key`
+to retry the same request without posting another copy.
 
 ## Custom Ari themes
 

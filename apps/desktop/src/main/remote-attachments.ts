@@ -2,28 +2,10 @@ import { MAX_REMOTE_IMAGE_BYTES, type RemoteCommand } from '@ari/contracts/remot
 import type { AttachmentRef } from '@ari/contracts/attachments'
 import type { RemoteCaller } from '@ari/remote-gateway/host'
 import type { SessionReadModel } from '@ari/engine/projection'
-import type { AttachmentStore } from './attachments'
+import { matchesImage, type AttachmentStore } from './attachments'
 
 const TTL_MS = 10 * 60 * 1000
 const MAX_STAGED_PER_DEVICE = 16
-
-function matchesImage(bytes: Buffer, mimeType: string): boolean {
-  switch (mimeType) {
-    case 'image/png':
-      return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-    case 'image/jpeg':
-      return bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
-    case 'image/gif':
-      return ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('ascii'))
-    case 'image/webp':
-      return (
-        bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
-        bytes.subarray(8, 12).toString('ascii') === 'WEBP'
-      )
-    default:
-      return false
-  }
-}
 
 /** Session/device-scoped staging grants; existing image access is derived from the authorized journal. */
 export class RemoteAttachments {

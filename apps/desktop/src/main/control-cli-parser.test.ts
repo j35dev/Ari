@@ -9,6 +9,22 @@ const cli = createRequire(import.meta.url)('../../resources/cli/ari.cjs') as {
   parse(argv: string[]): { method: string; params: Record<string, unknown> }
 }
 
+it('resolves quoted screenshot paths from the shell cwd and only posts to the calling chat', () => {
+  expect(
+    cli.parse(['image', 'show', 'screenshots/desktop view.png', 'mobile.webp', '--key', 'shots']),
+  ).toMatchObject({
+    method: 'image.show',
+    params: {
+      paths: [resolve('screenshots/desktop view.png'), resolve('mobile.webp')],
+      idempotencyKey: 'shots',
+    },
+  })
+  expect(() => cli.parse(['image', 'show'])).toThrow(/up to 4 files/)
+  expect(() => cli.parse(['image', 'show', 'shot.png', '--session', 'other'])).toThrow(
+    /Unsupported/,
+  )
+})
+
 it('parses theme library commands and refuses misplaced options', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ari-theme-cli-'))
   try {

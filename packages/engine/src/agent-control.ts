@@ -183,6 +183,8 @@ function raceApproval(pending: Promise<boolean>, signal?: AbortSignal): Promise<
 }
 
 export interface ControlHost {
+  /** Attach local image files to the calling session's current assistant turn. */
+  showImages?(sessionId: string, paths: string[], signal?: AbortSignal): Promise<unknown>
   /** Data-only theme library. Never exposes source edits or arbitrary renderer code. */
   themes?: {
     schema(): unknown
@@ -930,6 +932,13 @@ export class AgentControlService {
       return this.host.orchestration(caller.id, method, raw, signal)
     }
     switch (method) {
+      case 'image.show': {
+        if (!this.host.showImages)
+          throw new ControlFailure('unsupported', 'Chat images are unavailable in this runtime.')
+        if (caller.archived)
+          throw new ControlFailure('scope_denied', 'Restore this chat before showing images.')
+        return this.host.showImages(caller.id, (raw as ControlParams<'image.show'>).paths, signal)
+      }
       case 'theme.schema':
       case 'theme.list':
       case 'theme.validate':
