@@ -30,7 +30,11 @@ export function CcusageDashboard({
   since: string | null
 }) {
   const days = daysSince(report.daily, since)
-  const buckets = bucketDays(days, granularity)
+  const buckets = bucketDays(days, granularity).map(({ key, label, days }) => ({
+    key,
+    label,
+    cost: days.reduce((total, day) => total + day.totalCost, 0),
+  }))
   const shares = modelShares(days)
 
   const sum = (pick: (day: CcusageReport['daily'][number]) => number): number =>
@@ -42,13 +46,13 @@ export function CcusageDashboard({
   const cacheCreate = sum((day) => day.cacheCreationTokens)
   const processed = inputTokens + outputTokens + cacheRead + cacheCreate
 
-  const maxCost = Math.max(...buckets.map((b) => b.days.reduce((t, d) => t + d.totalCost, 0)), 0.01)
+  const maxCost = buckets.reduce((max, { cost }) => Math.max(max, cost), 0.01)
   const range = formatRange(days)
 
   return (
     <section aria-label="ccusage" className="flex flex-col gap-[26px]">
       <div className={cx(card, 'flex flex-wrap items-end justify-between gap-x-8 gap-y-5 p-5')}>
-        <div>
+        <div className="min-w-0 wrap-anywhere">
           <p className="text-xs text-fg-subtle">{range || 'No recorded usage'}</p>
           <p className="mt-1 text-[32px] font-semibold leading-10 tracking-[-0.02em] tabular-nums text-fg">
             {formatUsd(totalCost)}
@@ -57,30 +61,28 @@ export function CcusageDashboard({
             {days.length === 1 ? '1 day' : `${days.length} days`} · API estimate
           </p>
         </div>
-        <div className="min-w-[220px] flex-1">
+        <div className="min-w-0 flex-[1_1_240px]">
           <p className="mb-2 text-xs capitalize text-fg-subtle">{granularity} cost</p>
           {buckets.length > 0 ? (
             <>
               <div
                 role="img"
                 aria-label={`${granularity} cost chart`}
-                className="flex h-24 items-end gap-1"
+                className="flex h-24 items-end"
+                style={{ gap: `min(4px, ${20 / buckets.length}%)` }}
               >
-                {buckets.map((bucket) => {
-                  const cost = bucket.days.reduce((t, d) => t + d.totalCost, 0)
-                  return (
-                    <div
-                      key={bucket.key}
-                      title={`${bucket.label} · ${formatUsd(cost)}`}
-                      className="min-w-1 flex-1 rounded-t-[2px] bg-fg-muted/60 transition-colors duration-[var(--ari-dur-fast)] hover:bg-fg motion-reduce:transition-none"
-                      style={{ height: `${Math.max((cost / maxCost) * 100, 2)}%` }}
-                    />
-                  )
-                })}
+                {buckets.map(({ key, label, cost }) => (
+                  <div
+                    key={key}
+                    title={`${label} · ${formatUsd(cost)}`}
+                    className="min-w-0 flex-1 rounded-t-[2px] bg-fg-muted/60 transition-colors duration-[var(--ari-dur-fast)] hover:bg-fg motion-reduce:transition-none"
+                    style={{ height: `${Math.max((cost / maxCost) * 100, 2)}%` }}
+                  />
+                ))}
               </div>
-              <div className="mt-1.5 flex justify-between text-xs tabular-nums text-fg-subtle">
-                <span>{buckets[0]?.label}</span>
-                <span>{buckets[buckets.length - 1]?.label}</span>
+              <div className="mt-1.5 flex justify-between gap-3 text-xs tabular-nums text-fg-subtle">
+                <span className="truncate">{buckets[0]?.label}</span>
+                <span className="truncate">{buckets[buckets.length - 1]?.label}</span>
               </div>
             </>
           ) : (
@@ -93,7 +95,12 @@ export function CcusageDashboard({
 
       <div>
         <h3 className={caption}>Totals</h3>
-        <dl className={cx(card, 'grid grid-cols-2 gap-y-4 px-5 py-4 sm:grid-cols-5')}>
+        <dl
+          className={cx(
+            card,
+            'grid grid-cols-2 gap-x-3 gap-y-4 px-5 py-4 sm:grid-cols-3 md:grid-cols-5',
+          )}
+        >
           <Stat label="Processed tokens" value={formatTokens(processed)} />
           <Stat label="Cached input" value={formatTokens(cacheRead)} />
           <Stat label="Uncached input" value={formatTokens(inputTokens)} />
@@ -105,11 +112,19 @@ export function CcusageDashboard({
       {shares.length > 0 ? (
         <div>
           <h3 className={caption}>Breakdown</h3>
-          <div className={cx(card, 'overflow-hidden')}>
-            <table className="w-full text-left text-[13px]">
+          <div
+            role="region"
+            aria-label="Model breakdown"
+            tabIndex={0}
+            className={cx(
+              card,
+              'ari-scroll overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring',
+            )}
+          >
+            <table className="w-full min-w-[26rem] text-left text-[13px]">
               <thead>
                 <tr className="text-xs text-fg-subtle">
-                  <th className="py-2.5 pl-4 pr-3 font-normal">Model</th>
+                  <th className="w-full py-2.5 pl-4 pr-3 font-normal">Model</th>
                   <th className="px-3 py-2.5 text-right font-normal">Cost</th>
                   <th className="px-3 py-2.5 text-right font-normal">Share</th>
                   <th className="py-2.5 pl-3 pr-4 text-right font-normal">Tokens</th>
@@ -118,8 +133,10 @@ export function CcusageDashboard({
               <tbody>
                 {shares.map((row) => (
                   <tr key={row.modelName} className="border-t border-border">
-                    <td className="max-w-[14rem] truncate py-3 pl-4 pr-3 font-mono text-[12.5px] text-fg">
-                      {row.modelName}
+                    <td className="max-w-0 py-3 pl-4 pr-3 font-mono text-[12.5px] text-fg">
+                      <span className="block truncate" title={row.modelName}>
+                        {row.modelName}
+                      </span>
                     </td>
                     <td className="px-3 py-3 text-right tabular-nums text-fg">
                       {formatUsd(row.cost)}

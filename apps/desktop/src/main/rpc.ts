@@ -2858,42 +2858,45 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('providers.allowance', async ({ kind }) => readAllowance(kind))
   r.register('providers.consumeResetCredit', ({ kind, creditId }) => redeemReset(kind, creditId))
 
-  // Full ccusage report (the community Claude Code analyzer) run out-of-process.
-  // argv only; npx resolves/downloads the package so nothing is preinstalled.
-  // Cached: npx cold-starts take tens of seconds and usage data is minutes-stale
-  // by nature, so repeated page visits reuse the last report.
+  // Run ccusage on demand. Reuse the daily report and share work if the dialog
+  // is closed and reopened before a scan finishes.
   let ccusageCache: { at: number; result: RpcResults['usage.ccusage'] } | null = null
+  let dailyUsageRequest: Promise<RpcResults['usage.ccusage']> | null = null
   const CCUSAGE_CACHE_TTL_MS = 10 * 60 * 1000
-  r.register('usage.ccusage', (params) => {
-    const sub = params.subcommand ?? 'daily'
-    if (
-      sub === 'daily' &&
-      ccusageCache !== null &&
-      Date.now() - ccusageCache.at < CCUSAGE_CACHE_TTL_MS
-    ) {
+  const runCcusage = (sub: 'daily' | 'monthly' | 'blocks'): Promise<RpcResults['usage.ccusage']> => {
+    const stdout: string[] = []
+    let error: string | null = null
+    const handle = runInstall(
+      ['npx', '--prefer-offline', '-y', 'ccusage@latest', sub, '--json'],
+      (event) => {
+        if (event.type === 'progress' && event.line.stream === 'stdout') {
+          stdout.push(event.line.text)
+        } else if (event.type === 'failed') {
+          log.warn('could not start ccusage', event.reason)
+          error = 'Could not start the usage analyzer.'
+        } else if (event.type === 'exit' && event.code !== 0) {
+          log.warn('ccusage exited unsuccessfully', { code: event.code, timedOut: event.timedOut })
+          error = event.timedOut ? 'Loading usage timed out.' : 'Could not read local usage.'
+        }
+      },
+      { timeoutMs: 90_000, outputTailBytes: 64 * 1024 },
+    )
+    return handle.done.then(() => ({ ok: error === null, output: stdout.join('\n'), error }))
+  }
+  r.register('usage.ccusage', ({ subcommand = 'daily' }) => {
+    if (subcommand !== 'daily') return runCcusage(subcommand)
+    if (ccusageCache !== null && Date.now() - ccusageCache.at < CCUSAGE_CACHE_TTL_MS) {
       return Promise.resolve(ccusageCache.result)
     }
-    return new Promise<RpcResults['usage.ccusage']>((resolvePromise) => {
-      const chunks: string[] = []
-      let failure: string | null = null
-      const handle = runInstall(
-        ['npx', '-y', 'ccusage@latest', sub, '--json'],
-        (event) => {
-          if (event.type === 'progress') chunks.push(event.line.text)
-          if (event.type === 'failed') failure = event.reason
-        },
-        { timeoutMs: 90_000, outputTailBytes: 64 * 1024 },
-      )
-      void handle.done.then(() => {
-        const result: RpcResults['usage.ccusage'] = {
-          ok: failure === null,
-          output: chunks.join('\n'),
-          error: failure,
-        }
-        if (sub === 'daily' && result.ok) ccusageCache = { at: Date.now(), result }
-        resolvePromise(result)
+    dailyUsageRequest ??= runCcusage('daily')
+      .then((result) => {
+        if (result.ok) ccusageCache = { at: Date.now(), result }
+        return result
       })
-    })
+      .finally(() => {
+        dailyUsageRequest = null
+      })
+    return dailyUsageRequest
   })
 
   // Focus music engine: resolver helper plus saved playlists. Every failure
