@@ -187,6 +187,8 @@ it.each(['idle', 'responding'] as const)(
             return { paths: [] }
           case 'git.turnDiff':
             return { diffText: '' }
+          case 'speech.transcribe':
+            return { text: 'Recovered project dictation' }
           case 'speech.status':
             return { ready: true, engine: 'ready', model: null }
           default:
@@ -230,8 +232,8 @@ it.each(['idle', 'responding'] as const)(
         }
       },
     )
-    const cancel = vi.fn()
-    mocks.record.mockResolvedValue({ cancel, stop: async () => new Float32Array(), level: () => 0 })
+    const stop = vi.fn(async () => new Float32Array([0.25]))
+    mocks.record.mockResolvedValue({ cancel: vi.fn(), stop, level: () => 0 })
     try {
       if (state === 'responding') {
         await engine.dispatch({
@@ -265,7 +267,8 @@ it.each(['idle', 'responding'] as const)(
         false,
       )
       if (state === 'idle') {
-        await waitFor(() => expect(cancel).toHaveBeenCalledOnce())
+        await screen.findByText('Dictation kept for review')
+        expect(stop).toHaveBeenCalledOnce()
         await user.click(await screen.findByRole('button', { name: 'Retry session details' }))
         await user.click(await screen.findByRole('button', { name: 'Retry history' }))
         await waitFor(() =>
