@@ -1,1 +1,1 @@
-export { UsagePage } from './UsagePage'
+export { UsageDialog } from './UsageDialog'

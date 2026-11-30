@@ -83,7 +83,7 @@ import { ChangesView } from './features/changes'
 import { openCheckedOutWorktree } from './features/changes/open-request-worktree'
 import { rememberReviewRange } from './features/changes/review-drafts'
 import { openProjectViaPicker } from './features/projects/open-project'
-import { UsagePage } from './features/usage/UsagePage'
+import { UsageDialog } from './features/usage'
 import { ProviderUsagePill } from './features/usage/ProviderUsagePill'
 import { FileExplorer } from './features/files/FileExplorer'
 import { CommandPalette } from './features/palette/CommandPalette'
@@ -158,7 +158,7 @@ import { OnboardingGate, type OnboardingWorkspaceProps } from './features/onboar
 import './features/transcript/transcript.css'
 
 type InspectorId =
-  Exclude<SidebarNavId, 'session' | 'settings' | 'github' | 'source-control'> | 'overview'
+  Exclude<SidebarNavId, 'session' | 'settings' | 'usage' | 'github' | 'source-control'> | 'overview'
 
 /** Rail headings, and the accessible name of the rail itself. */
 const INSPECTOR_TITLES: Record<InspectorId, string> = {
@@ -166,7 +166,6 @@ const INSPECTOR_TITLES: Record<InspectorId, string> = {
   browser: 'Browser',
   changes: 'Changes',
   files: 'Files',
-  usage: 'Usage',
   overview: 'Overview',
 }
 
@@ -220,10 +219,10 @@ function Shell({
   const ariaEnabledRef = useRef(ariaEnabled)
   ariaEnabledRef.current = ariaEnabled
   const [inspector, setInspector] = useState<InspectorId | null>(null)
-  // Usage and Changes get the full page — they're rooms. Files and the terminal
-  // are tools, so they dock to the trailing rail beside the transcript.
-  const [fullPage, setFullPage] = useState<'usage' | 'changes' | 'source-control' | null>(null)
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [fullPage, setFullPage] = useState<'changes' | 'source-control' | null>(null)
+  const [workspaceDialog, setWorkspaceDialog] = useState<'settings' | 'usage' | null>(null)
+  const settingsOpen = workspaceDialog === 'settings'
+  const usageOpen = workspaceDialog === 'usage'
   const [sourceControlTab, setSourceControlTab] = useState<'changes' | 'requests'>('changes')
   const [changesContext, setChangesContext] = useState<Extract<
     AppOpenTarget,
@@ -343,14 +342,10 @@ function Shell({
     preferredHostId?: string
   } | null>(null)
   const [galleryOpen, setGalleryOpen] = useState(false)
-  // Where the pane area is the view on screen: settings, the gallery and the
-  // full-page tools each stand in for it. Pane commands act on what the user is
-  // looking at, so they are offered only while their effect can be seen.
+  // Offer pane commands while the panes are the active surface.
   const panesVisible =
-    !setupCovered && !settingsOpen && !hubOpen && !galleryOpen && fullPage === null
-  // The tab strip rides above the pane area, so it stays visible while Usage or
-  // Changes takes the area over — only the whole-window tools hide it.
-  const tabsVisible = !setupCovered && !settingsOpen && !hubOpen && !galleryOpen
+    !setupCovered && workspaceDialog === null && !hubOpen && !galleryOpen && fullPage === null
+  const tabsVisible = !setupCovered && workspaceDialog === null && !hubOpen && !galleryOpen
   const [composerFocusRequest, setComposerFocusRequest] = useState<{
     sessionId: string
     intent: SessionStartIntent
@@ -512,15 +507,9 @@ function Shell({
     })
   }, [])
 
-  // The terminal is a tool the transcript keeps working next to, so Ctrl+`
-  // docks and undocks the rail instead of navigating anywhere.
-  /**
-   * Settings and the GitHub hub take the whole window, so anything that means
-   * "take me back to my work" has to stand them down first. Without this the
-   * shortcut fires, the state changes, and the user sees nothing at all.
-   */
+  // Workspace navigation dismisses the dialogs and the GitHub hub.
   const leaveWorkspaceTool = useCallback(() => {
-    setSettingsOpen(false)
+    setWorkspaceDialog(null)
     setHubOpen(false)
   }, [])
 
@@ -549,11 +538,13 @@ function Shell({
       // An agent browsing in a session that is not on screen stays out of the
       // way; its page is there when the user opens that session's browser.
       if (next.id !== browserTabFor(revealSessionRef.current)) return
-      leaveWorkspaceTool()
+      // Usage can stay open while the browser docks behind its scrim.
+      setWorkspaceDialog((current) => (current === 'settings' ? null : current))
+      setHubOpen(false)
       setFullPage(null)
       setInspector('browser')
     })
-  }, [leaveWorkspaceTool])
+  }, [])
 
   // The titlebar has one toggle for the docked panel. It reopens on the tab
   // last used, so closing the panel and opening it again loses nothing.
@@ -583,7 +574,6 @@ function Shell({
       if (!splitLayoutActions.reveal(id)) splitLayoutActions.assign(layout.focusedPaneId, id)
       clearTransientInspector()
       leaveWorkspaceTool()
-      // Selecting a chat must land on it, not leave Usage/Changes up.
       setFullPage(null)
       setChangesContext(null)
     },
@@ -603,7 +593,7 @@ function Shell({
           navigationGeneration.current += 1
           setHubOpen(false)
           setSettingsSection('speech')
-          setSettingsOpen(true)
+          setWorkspaceDialog('settings')
         } else if (!('kind' in frame) && 'sessionId' in frame) {
           selectSessionRef.current(frame.sessionId)
         }
@@ -860,7 +850,7 @@ function Shell({
       setChangesContext(context)
       setSourceControlTab(tab)
       setHubOpen(false)
-      setSettingsOpen(false)
+      setWorkspaceDialog(null)
       if (engineSettings.settings?.sourceControl.diffOpenMode === 'sidebar') {
         setFullPage(null)
         setInspector('changes')
@@ -989,6 +979,14 @@ function Shell({
       .finally(() => setProvidersReady(true))
   }, [])
 
+  const openUsage = useCallback((): void => {
+    if (remoteActive) {
+      toast({ tone: 'info', title: 'This tool is unavailable for the selected machine.' })
+      return
+    }
+    setWorkspaceDialog('usage')
+  }, [remoteActive, toast])
+
   const commands = useCommands({
     onOpenTriage: () => requestTriage(),
     onOpenAria: ariaEnabled
@@ -1000,21 +998,23 @@ function Shell({
     onNavigate: (view) => {
       if (view === 'settings') {
         setHubOpen(false)
-        setSettingsOpen(true)
+        setWorkspaceDialog('settings')
+      } else if (view === 'usage') {
+        openUsage()
       } else if (view === 'github') {
-        setSettingsOpen(false)
+        setWorkspaceDialog(null)
         setHubOpen(true)
       } else if (view === 'sessions') {
         setHubOpen(false)
         clearTransientInspector()
       } else if (view === 'terminal') {
         setHubOpen(false)
-        setSettingsOpen(false)
+        setWorkspaceDialog(null)
         setFullPage(null)
         setInspector('terminal')
       } else if (view === 'browser') {
         setHubOpen(false)
-        setSettingsOpen(false)
+        setWorkspaceDialog(null)
         setFullPage(null)
         setBrowserAutoReveal(true)
         setInspector('browser')
@@ -1022,7 +1022,7 @@ function Shell({
         openSourceControl()
       } else {
         setHubOpen(false)
-        setSettingsOpen(false)
+        setWorkspaceDialog(null)
         setInspector(view)
       }
       setPaletteOpen(false)
@@ -1162,7 +1162,7 @@ function Shell({
   )
 
   useEffect(() => {
-    if (setupCovered) return
+    if (setupCovered || usageOpen) return
     const onKey = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -1279,7 +1279,7 @@ function Shell({
           setPaletteOpen(false)
           return
         }
-        if (settingsOpen) setSettingsOpen(false)
+        if (settingsOpen) setWorkspaceDialog(null)
         if (hubOpen) setHubOpen(false)
       }
     }
@@ -1287,6 +1287,7 @@ function Shell({
     return () => window.removeEventListener('keydown', onKey)
   }, [
     setupCovered,
+    usageOpen,
     ariaEnabled,
     paletteOpen,
     settingsOpen,
@@ -1580,12 +1581,16 @@ function Shell({
 
   const selectWorkspaceTool = useCallback(
     (id: SidebarNavId | 'overview'): void => {
-      if (remoteActive && (id === 'browser' || id === 'usage' || id === 'github')) {
+      if (id === 'usage') {
+        openUsage()
+        return
+      }
+      if (remoteActive && (id === 'browser' || id === 'github')) {
         toast({ tone: 'info', title: 'This tool is unavailable for the selected machine.' })
         return
       }
       if (id === 'settings') {
-        setSettingsOpen(true)
+        setWorkspaceDialog('settings')
         setHubOpen(false)
         setFullPage(null)
         setInspector(null)
@@ -1593,12 +1598,12 @@ function Shell({
       }
       if (id === 'github') {
         setHubOpen(true)
-        setSettingsOpen(false)
+        setWorkspaceDialog(null)
         setFullPage(null)
         setInspector(null)
         return
       }
-      setSettingsOpen(false)
+      setWorkspaceDialog(null)
       setHubOpen(false)
       if (id === 'session') {
         setInspector(null)
@@ -1609,16 +1614,11 @@ function Shell({
         openSourceControl()
         return
       }
-      if (id === 'usage') {
-        setInspector(null)
-        setFullPage((prev) => (prev === id ? null : id))
-        return
-      }
       setFullPage(null)
       if (id === 'browser') setBrowserAutoReveal(inspector !== 'browser')
       setInspector((prev) => (prev === id ? null : id))
     },
-    [openSourceControl, remoteActive, toast, inspector, setBrowserAutoReveal],
+    [openSourceControl, openUsage, remoteActive, toast, inspector, setBrowserAutoReveal],
   )
 
   const activeSession = sessions.find((s) => s.id === activeSessionId)
@@ -1699,7 +1699,7 @@ function Shell({
       JSON.stringify([
         layout,
         spaceStore.activeSpaceId,
-        settingsOpen,
+        workspaceDialog,
         hubOpen,
         galleryOpen,
         fullPage,
@@ -1735,20 +1735,20 @@ function Shell({
         selectSessionRef.current(target.sessionId)
       else if (target.view === 'settings') {
         setHubOpen(false)
-        setSettingsOpen(true)
+        setWorkspaceDialog('settings')
       } else openSourceControl('changes', target)
     },
     observe: (target) => {
       if (setupCovered || galleryOpen || hubOpen) return undefined
       if (target.view === 'session' || target.view === 'aria')
-        return !settingsOpen &&
+        return workspaceDialog === null &&
           fullPage === null &&
           activeSessionId === target.sessionId &&
           sessions.some((session) => session.id === target.sessionId && !session.archived)
           ? { target, mode: 'chat' }
           : undefined
       if (target.view === 'settings') return settingsOpen ? { target, mode: 'settings' } : undefined
-      if (settingsOpen || JSON.stringify(changesContext) !== JSON.stringify(target))
+      if (workspaceDialog !== null || JSON.stringify(changesContext) !== JSON.stringify(target))
         return undefined
       return fullPage === 'changes'
         ? { target, mode: 'page' }
@@ -1936,7 +1936,7 @@ function Shell({
     )
   }
 
-  const activeTool = settingsOpen ? 'settings' : hubOpen ? 'github' : (fullPage ?? inspector)
+  const activeTool = workspaceDialog ?? (hubOpen ? 'github' : (fullPage ?? inspector))
   // A draft in the active pane names its project where a session's would be.
   const activeDraftGroup = [...projectDrafts]
     .reverse()
@@ -2010,26 +2010,29 @@ function Shell({
               )?.name ?? activeDraftLabel)
         }
       />
-      {/* Settings opens as a dialog over the workspace, which stays visible
-          and mounted underneath. */}
+      {/* The workspace stays visible and mounted beneath these dialogs. */}
       <SettingsDialog
         // Setup covers the whole window; settings waits underneath until it is done.
         open={settingsOpen && !setupCovered}
-        onOpenChange={setSettingsOpen}
+        onOpenChange={(open) => setWorkspaceDialog(open ? 'settings' : null)}
         section={settingsSection}
         onSectionChange={setSettingsSection}
         onOpenMachine={(machineId) => {
-          setSettingsOpen(false)
+          setWorkspaceDialog(null)
           setHubOpen(false)
           setNewSessionRequest({ anchor: { x: 24, y: 88 }, preferredHostId: machineId })
         }}
         onOpenSetup={onOpenSetup}
         workspacePath={sessionWorkspace?.path ?? null}
         onOpenTerminal={() => {
-          setSettingsOpen(false)
+          setWorkspaceDialog(null)
           setFullPage(null)
           setInspector('terminal')
         }}
+      />
+      <UsageDialog
+        open={usageOpen && !setupCovered}
+        onOpenChange={(open) => setWorkspaceDialog(open ? 'usage' : null)}
       />
       {/* The hub covers the workspace rather than replacing it: the sidebar,
           sessions and terminals stay mounted underneath. */}
@@ -2263,11 +2266,7 @@ function Shell({
               aria-labelledby={`space-tab-${spaceStore.activeSpaceId}`}
               className="ari-stage ari-enter-rise min-h-0 flex-1"
             >
-              {fullPage === 'usage' ? (
-                <ErrorBoundary label="Usage">
-                  <UsagePage />
-                </ErrorBoundary>
-              ) : fullPage === 'changes' || fullPage === 'source-control' ? (
+              {fullPage === 'changes' || fullPage === 'source-control' ? (
                 <ErrorBoundary label="Changes">
                   <SessionClientProvider
                     scope={changesClientScope ?? { kind: 'local', sessionId: '' }}

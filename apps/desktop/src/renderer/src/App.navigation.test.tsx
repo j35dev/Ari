@@ -114,6 +114,7 @@ let sessions: SessionSummary[]
 let settings: ReturnType<typeof settingsSchema.parse>
 let sequence: number
 let validate: (params: unknown) => Promise<unknown>
+let loadUsage: () => Promise<unknown>
 const project = { id: 'p', name: 'P', path: '/project', status: 'ok', open: true, createdAt: 1 }
 beforeEach(() => {
   localStorage.clear()
@@ -137,6 +138,13 @@ beforeEach(() => {
   callbacks = new Map()
   sequence = 0
   validate = async () => ({ allowed: true })
+  loadUsage = async () => ({
+    ok: true,
+    output: JSON.stringify({
+      daily: [{ date: new Date().toISOString().slice(0, 10), totalCost: 12.34 }],
+    }),
+    error: null,
+  })
   subscribe.mockReset()
   invoke.mockReset()
   subscribe.mockImplementation(
@@ -162,6 +170,8 @@ beforeEach(() => {
         return { applied: true }
       case 'settings.get':
         return settings
+      case 'usage.ccusage':
+        return loadUsage()
       case 'session.list':
         return sessions
       case 'project.list':
@@ -436,6 +446,35 @@ it('keeps real composer text, selection, pending attachment identity and chat th
     (screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).selectionStart,
   ).toBe(3)
   expect(invoke.mock.calls.some(([name]) => name === 'command.dispatch')).toBe(false)
+})
+
+it('opens Usage over the current chat and shows the last report on reopen', async () => {
+  await shell()
+  expect(invoke.mock.calls.some(([method]) => method === 'usage.ccusage')).toBe(false)
+  const composer = screen.getByRole('textbox', { name: 'Message' })
+  fireEvent.change(composer, { target: { value: 'unsent draft' } })
+  const usage = screen.getByRole('button', { name: 'Usage' })
+  usage.focus()
+  fireEvent.click(usage)
+
+  const dialog = await screen.findByRole('dialog', { name: 'Your usage' })
+  expect(dialog).toHaveAttribute('aria-modal', 'true')
+  expect(await screen.findByText('$12.34')).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBe(composer)
+  const close = screen.getByRole('button', { name: 'Close usage' })
+  expect(close).toHaveFocus()
+
+  fireEvent.keyDown(close, { key: 'Escape' })
+  await waitFor(() => expect(dialog).not.toBeInTheDocument())
+  expect(usage).toHaveFocus()
+
+  loadUsage = () => new Promise(() => {})
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+  fireEvent.click(await screen.findByRole('option', { name: /Go to Usage/ }))
+  expect(screen.getByRole('dialog', { name: 'Your usage' })).toHaveTextContent('$12.34')
+  expect(composer).toHaveValue('unsent draft')
+  fireEvent.click(screen.getByRole('button', { name: 'Close usage' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Your usage' })).toBeNull())
 })
 
 it('honors Changes sidebar mode and exact project context without changing the chat', async () => {

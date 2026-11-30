@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react'
+import { Dialog } from '@ari/ui/dialog'
+import { X } from 'lucide-react'
+import { iconButton, outlineButton } from '../../lib/recipes'
 import { rpc } from '../../lib/rpc'
 import { CcusageDashboard } from './CcusageDashboard'
 import { isoDate, parseCcusageJson, type CcusageReport, type Granularity } from './parse-ccusage'
@@ -55,27 +58,30 @@ function Segmented<T>({
   )
 }
 
-/**
- * Full-page usage: the parsed ccusage report with granularity (daily /
- * weekly / monthly) and time-window switchers. ccusage `daily --json` runs
- * once and every view is derived from those rows client-side; the Ari session
- * feed is gone — ccusage is the source of truth here.
- */
-export function UsagePage() {
+export function UsageDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  // Keep the last report on hand so reopening can show it while checking for updates.
   const [report, setReport] = useState<CcusageReport | null>(null)
-  const [running, setRunning] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const [granularity, setGranularity] = useState<Granularity>('daily')
   const [rangeDays, setRangeDays] = useState<number | null>(30)
 
   useEffect(() => {
+    if (!open) return
     let cancelled = false
+    setError(null)
     void rpc
       .invoke('usage.ccusage', { subcommand: 'daily' })
       .then((result) => {
         if (cancelled) return
         if (!result.ok) {
-          setError(result.error ?? 'ccusage failed.')
+          setError(result.error ?? 'Could not load usage.')
           return
         }
         const parsed = parseCcusageJson(result.output)
@@ -86,33 +92,35 @@ export function UsagePage() {
         setReport(parsed)
       })
       .catch(() => {
-        if (!cancelled) setError('Could not run ccusage.')
-      })
-      .finally(() => {
-        if (!cancelled) setRunning(false)
+        if (!cancelled) setError('Could not load usage.')
       })
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [open, attempt])
 
   const since =
     rangeDays === null ? null : isoDate(new Date(Date.now() - rangeDays * 24 * 60 * 60 * 1000))
 
   return (
-    <div className="ari-scroll h-full overflow-y-auto">
-      {/* The settings column: 680px of content, 44px from the top of the stage. */}
-      <div className="mx-auto flex w-full max-w-[744px] flex-col px-8 pb-16 pt-11">
-        <header className="mb-[30px] flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <Dialog.Content size="lg" className="w-[min(800px,94vw)]! bg-surface-0!">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-4 sm:px-7">
           <div className="min-w-0">
-            <h1 className="text-[24px] font-semibold leading-8 tracking-[-0.02em] text-fg">
-              Usage
-            </h1>
-            <p className="mt-1 text-sm text-fg-subtle">
-              Tokens and costs parsed from your local agent transcripts (ccusage).
-            </p>
+            <Dialog.Title className="text-[22px]! leading-7 tracking-[-0.02em]">
+              Your usage
+            </Dialog.Title>
+            <Dialog.Description className="mt-1">
+              Token counts and estimated API costs from local agent transcripts.
+            </Dialog.Description>
           </div>
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <Dialog.Close aria-label="Close usage" className={iconButton}>
+            <X size={16} strokeWidth={1.7} aria-hidden />
+          </Dialog.Close>
+        </header>
+
+        <div className="ari-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-bg px-4 pb-7 pt-4 [scrollbar-gutter:stable] sm:px-7">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <Segmented
               label="Granularity"
               options={GRANULARITIES}
@@ -126,24 +134,32 @@ export function UsagePage() {
               onChange={setRangeDays}
             />
           </div>
-        </header>
-
-        <section aria-label="ccusage report" className="flex flex-col gap-3">
-          {running && (
-            <p role="status" className="text-[13px] text-fg-subtle">
-              Loading usage…
-            </p>
-          )}
-          {error !== null && (
-            <p role="alert" className="text-[13px] text-danger">
-              {error}
-            </p>
-          )}
-          {report !== null && !running ? (
-            <CcusageDashboard report={report} granularity={granularity} since={since} />
-          ) : null}
-        </section>
-      </div>
-    </div>
+          <div className="flex min-w-0 flex-col gap-3">
+            {report === null && error === null && (
+              <p role="status" className="text-[13px] text-fg-subtle">
+                Loading usage…
+              </p>
+            )}
+            {error !== null && (
+              <div className="flex flex-wrap items-center gap-3">
+                <p role="alert" className="text-[13px] text-danger">
+                  {error} {report !== null && 'Showing the last report.'}
+                </p>
+                <button
+                  type="button"
+                  className={outlineButton}
+                  onClick={() => setAttempt((n) => n + 1)}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {report !== null && (
+              <CcusageDashboard report={report} granularity={granularity} since={since} />
+            )}
+          </div>
+        </div>
+      </Dialog.Content>
+    </Dialog>
   )
 }

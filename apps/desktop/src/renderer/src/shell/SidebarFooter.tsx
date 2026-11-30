@@ -4,8 +4,8 @@ import { cx, iconButton, iconButtonActive } from '../lib/recipes'
 import type { SidebarNavId } from './Sidebar'
 
 /**
- * The foot of the sidebar: the app's own destinations (settings, the usage
- * page, focus). Panels that dock beside a session, and the provider's live
+ * The foot of the sidebar: the app's own tools (settings, usage, focus).
+ * Panels that dock beside a session, and the provider's live
  * usage, are in the titlebar instead.
  */
 export function SidebarFooter({
@@ -31,6 +31,7 @@ export function SidebarFooter({
       <button
         type="button"
         aria-label="Usage"
+        aria-haspopup="dialog"
         aria-pressed={activeTool === 'usage'}
         title="Usage"
         onClick={() => onSelectTool('usage')}
