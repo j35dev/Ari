@@ -206,6 +206,7 @@ async function startControlTransport(
     ...(options.deliveryDelayMs === undefined ? {} : { settleDelayMs: options.deliveryDelayMs }),
   })
   const service = new AgentControlService({
+    showImages: (id, paths, signal) => engine.showImages(id, paths, signal),
     ...(options.ariaEnabled === undefined ? {} : { ariaEnabled: options.ariaEnabled }),
     canDeliverCoordination: (id) => engine.liveCapabilities(id).steer,
     deliverCoordination: (message) => engine.deliverCoordination(message),

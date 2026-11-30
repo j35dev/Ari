@@ -3,7 +3,16 @@ import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile, utimes } from 'node:fs/promises'
+import {
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+  utimes,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -28,9 +37,142 @@ import {
 import { ResumeSchedule, routineHost } from './resume-schedule'
 import { RpcRegistry } from './rpc-registry'
 import { registerOrchestrationRpc } from './orchestration-runtime'
+import { AttachmentStore } from './attachments'
 
 const execute = promisify(execFile)
 const cliPath = resolve('resources/cli/ari.cjs')
+
+it('posts saved screenshots from the shipped CLI to a resumed assistant reply', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ari-chat-images-'))
+  const cliCwd = await realpath(dir)
+  const screenshotNames = ['desktop view.png', 'narrow view.png']
+  const png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jhGkAAAAASUVORK5CYII='
+  const storage = { storage: 'jsonl' as const, rootDir: join(dir, 'sessions') }
+  const store = new SessionStore(storage)
+  const attachments = new AttachmentStore(join(dir, 'attachments'))
+  const root: Session = {
+    id: 'root',
+    projectId: 'project',
+    title: 'Root',
+    driverKind: 'codex',
+    modelId: null,
+    permissionMode: 'full',
+    status: 'idle',
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  const seen: AdapterSession[] = []
+  const receipts: unknown[] = []
+  let refused: unknown
+  let runtime: Awaited<ReturnType<typeof startAgentRuntime>> | undefined
+  const registry = new DriverRegistry()
+  registry.register({
+    kind: 'codex',
+    create: async (session) => {
+      seen.push(session)
+      return {
+        start: () => ({
+          async *[Symbol.asyncIterator]() {
+            if (session.resumeOf === null) {
+              yield { type: 'session-ref' as const, ref: 'existing-thread' }
+              yield { type: 'text-delta' as const, text: 'I saved both screenshots.' }
+            } else {
+              yield { type: 'text-delta' as const, text: 'Here are both views.' }
+              refused = await runtime?.service.invoke(root.id, 'image.show', {
+                paths: [join(dir, screenshotNames[0]!), join(dir, 'missing.png')],
+                idempotencyKey: 'missing-screenshot',
+              })
+              for (let i = 0; i < 2; i++) {
+                const { stdout } = await execute(
+                  process.execPath,
+                  [
+                    cliPath,
+                    'image',
+                    'show',
+                    ...screenshotNames,
+                    '--key',
+                    'same-screenshots',
+                    '--json',
+                  ],
+                  { cwd: cliCwd, env: session.runtimeEnv, windowsHide: true, timeout: 10_000 },
+                )
+                receipts.push(JSON.parse(stdout))
+              }
+            }
+            yield { type: 'done' as const }
+          },
+        }),
+        interrupt: () => undefined,
+        dispose: async () => undefined,
+      }
+    },
+  })
+  const engine = new Engine({
+    store,
+    registry,
+    publish: () => undefined,
+    resolveWorkspace: async () => dir,
+    runtimeEnvironment: async (session) => runtime?.environment(session) ?? {},
+    git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
+    stageOutputImage: async (file) => (await attachments.stage([file]))[0]!,
+  })
+  try {
+    runtime = await startAgentRuntime({
+      engine,
+      store,
+      userData: dir,
+      cliPath,
+      executable: process.execPath,
+      version: 'test',
+      policy: () => delegationSettingsSchema.parse({ enabled: false }),
+      providers: async () => [],
+    })
+    for (const name of screenshotNames) await writeFile(join(dir, name), Buffer.from(png, 'base64'))
+    await engine.createSession(root)
+    for (const text of ['Save screenshots', 'Show them in chat']) {
+      expect(
+        await engine.dispatch({ type: 'turn.start', sessionId: root.id, text, attachments: [] }),
+      ).toMatchObject({ accepted: true })
+      await engine.quiesce(root.id)
+    }
+    expect(seen[1]).toMatchObject({ resumeOf: 'existing-thread' })
+    expect(seen[1]?.prompt).toContain('ari image show')
+    expect(refused).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+    expect((await store.load(root.id)).lastTurn?.stopReason).toBe('completed')
+    expect(receipts).toHaveLength(2)
+    expect(receipts[1]).toEqual(receipts[0])
+    expect(receipts[0]).toMatchObject({
+      ok: true,
+      result: { images: screenshotNames.map((name) => ({ name })) },
+    })
+    for (const name of screenshotNames) await rm(join(dir, name))
+
+    const reopening = new SessionStore(storage)
+    const loaded = await reopening.load(root.id).finally(() => reopening.close())
+    const reply = loaded.messages.at(-1)
+    expect(reply?.role).toBe('assistant')
+    expect(reply?.parts[0]).toEqual({ type: 'text', text: 'Here are both views.' })
+    const images = reply?.parts.filter((part) => part.type === 'image') ?? []
+    expect(images.map((part) => part.name)).toEqual(screenshotNames)
+    for (const image of images)
+      expect(await attachments.read(image.attachmentId)).toMatchObject({
+        dataBase64: png,
+        mimeType: 'image/png',
+      })
+    expect(
+      await runtime.service.invoke(root.id, 'image.show', {
+        paths: [join(dir, screenshotNames[0]!)],
+        idempotencyKey: 'idle',
+      }),
+    ).toMatchObject({ ok: false, error: { code: 'unavailable' } })
+  } finally {
+    await runtime?.close()
+    await engine.shutdown()
+    await store.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 15_000)
 
 /** `sockaddr_un.sun_path` is char[104] on macOS, NUL terminator included. */
 const MACOS_SUN_PATH_BYTES = 104

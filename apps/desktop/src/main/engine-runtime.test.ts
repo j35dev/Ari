@@ -232,11 +232,13 @@ it('puts the control note in the system channel when the driver has one, else in
     }
     expect(seen[1]?.resumeOf).toBe('thread-claude')
 
-    // Without one it rides the first prompt only.
+    // Without a system channel, only the screenshot guidance accompanies a resumed prompt.
     const fresh = await turn('codex', 'First')
     expect(fresh.instructions).toBeUndefined()
     expect(fresh.prompt).toMatch(/^\[Ari control surface: .*\]\n\nFirst$/s)
-    expect((await turn('codex', 'Second')).prompt).toBe('Second')
+    expect((await turn('codex', 'Second')).prompt).toMatch(
+      /^\[Ari: .*ari image show[^\n]*\]\n\nSecond$/,
+    )
   } finally {
     await store.closeJournal('claude')
     await store.closeJournal('codex')

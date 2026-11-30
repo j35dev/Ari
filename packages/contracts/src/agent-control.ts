@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MAX_ATTACHMENTS } from './attachments'
 import { customThemeSchema, customThemeIdSchema } from './themes'
 import { orchestrationParams } from './orchestration'
 import { driverKindSchema, permissionModeSchema } from './common'
@@ -184,6 +185,12 @@ export interface CreatedProject {
 export const controlParams = {
   ...orchestrationParams,
   'runtime.info': z.object({}).strict(),
+  'image.show': z
+    .object({
+      paths: z.array(z.string().min(1).max(32_767)).min(1).max(MAX_ATTACHMENTS),
+      idempotencyKey: key,
+    })
+    .strict(),
   'theme.schema': z.object({}).strict(),
   'theme.list': z.object({}).strict(),
   'theme.validate': z

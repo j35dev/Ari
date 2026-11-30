@@ -183,9 +183,11 @@ it('describes default orchestration permissions separately from provider tool ap
   for (const session of sessions)
     for (const channel of ['system', 'prompt'] as const) {
       const text = controlPreamble(session, null, channel)
-      expect(text).toContain("Ari's own commands run without shell permission prompts by default")
+      expect(text).toContain('Safe Ari commands run without shell permission prompts by default')
       expect(text).toContain('Delegation needs no approval by default')
-      expect(text).toContain('except `ari skill install`')
+      expect(text).toContain(
+        '`ari skill install` and `ari image show` use normal shell permissions',
+      )
       expect(text).toContain('Safe `ari` commands may be chained with `&&` or `||`')
       expect(text).toContain('trailing `2>&1` and `| head` or `| tail` are allowed')
       expect(text).not.toContain('approvals always go to the user')

@@ -129,7 +129,15 @@ function parse(argv) {
     throw new Error('--params-file is supported for orchestration commands')
   let method
   let params
-  if (group === 'theme') {
+  if (group === 'image') {
+    if (flags.help || verb !== 'show' || !target || rest.length > 3 || rest.includes(''))
+      throw new Error('Use ari image show <path> [<path> ...] [--key <k>] [--json] (up to 4 files)')
+    for (const name of Object.keys(flags))
+      if (!['key', 'timeout', 'json'].includes(name))
+        throw new Error(`Unsupported image show option --${name}`)
+    method = 'image.show'
+    params = { paths: [target, ...rest].map((file) => path.resolve(file)), idempotencyKey: key }
+  } else if (group === 'theme') {
     if (flags.help || !verb) throw new Error(THEME_USAGE)
     const verbs = [
       'schema',
@@ -468,7 +476,7 @@ function parse(argv) {
     } else throw new Error('Unknown routine command')
   } else
     throw new Error(
-      'Use ari env, ari agents, ari projects, ari project <command>, ari sessions, ari session <command>, ari routine <command>, or ari --skill',
+      'Use ari env, ari agents, ari image show <path>, ari projects, ari project <command>, ari sessions, ari session <command>, ari routine <command>, or ari --skill',
     )
   return { method, params, flags, timeoutMs }
 }
