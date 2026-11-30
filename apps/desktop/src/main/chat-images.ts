@@ -31,6 +31,8 @@ export async function loadChatImages(
   const canonicalRoots = (
     await Promise.all(roots.map((root) => realpath(root).catch(() => null)))
   ).filter(isLocalPath)
+  // A CLI working directory can already use the canonical spelling, e.g. /private/var on macOS.
+  const allowedRoots = [...roots, ...canonicalRoots]
   const outsideScope = () =>
     new ControlFailure(
       'scope_denied',
@@ -39,7 +41,8 @@ export async function loadChatImages(
   const images: StagedFileInput[] = []
   for (const input of paths) {
     const path = resolve(input)
-    if (!isLocalPath(input) || !roots.some((root) => isWithinRoot(path, root))) throw outsideScope()
+    if (!isLocalPath(input) || !allowedRoots.some((root) => isWithinRoot(path, root)))
+      throw outsideScope()
     const name = basename(path)
     const mimeType = IMAGE_TYPES.get(extname(name).toLowerCase())
     if (mimeType === undefined)

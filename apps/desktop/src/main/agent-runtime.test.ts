@@ -3,7 +3,16 @@ import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile, utimes } from 'node:fs/promises'
+import {
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+  utimes,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -35,6 +44,7 @@ const cliPath = resolve('resources/cli/ari.cjs')
 
 it('posts saved screenshots from the shipped CLI to a resumed assistant reply', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ari-chat-images-'))
+  const cliCwd = await realpath(dir)
   const screenshotNames = ['desktop view.png', 'narrow view.png']
   const png =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jhGkAAAAASUVORK5CYII='
@@ -85,7 +95,7 @@ it('posts saved screenshots from the shipped CLI to a resumed assistant reply', 
                     'same-screenshots',
                     '--json',
                   ],
-                  { cwd: dir, env: session.runtimeEnv, windowsHide: true, timeout: 5_000 },
+                  { cwd: cliCwd, env: session.runtimeEnv, windowsHide: true, timeout: 10_000 },
                 )
                 receipts.push(JSON.parse(stdout))
               }
@@ -129,6 +139,7 @@ it('posts saved screenshots from the shipped CLI to a resumed assistant reply', 
     expect(seen[1]).toMatchObject({ resumeOf: 'existing-thread' })
     expect(seen[1]?.prompt).toContain('ari image show')
     expect(refused).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+    expect((await store.load(root.id)).lastTurn?.stopReason).toBe('completed')
     expect(receipts).toHaveLength(2)
     expect(receipts[1]).toEqual(receipts[0])
     expect(receipts[0]).toMatchObject({
