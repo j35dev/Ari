@@ -391,4 +391,69 @@ describe('SessionView with Claude subagents', () => {
       await screen.findByRole('region', { name: 'Claude subagent: List files in working folder' }),
     ).toBeInTheDocument()
   })
+
+  it('opens a history with many finished subagent tasks without refolding per task', async () => {
+    const FINISHED = 300
+    const events: Record<string, unknown>[] = [
+      {
+        type: 'background.task.updated',
+        taskId: AGENT_CALL,
+        nativeTaskId: 'native-agent',
+        kind: 'subagent',
+        label: 'Still working',
+        status: 'running',
+      },
+      {
+        type: 'approval.requested',
+        approvalId: 'child-approval',
+        taskId: 'native-agent',
+        toolName: 'Bash',
+        summaryJson: '{}',
+        options: [],
+      },
+    ]
+    for (let index = 0; index < FINISHED; index++) {
+      const taskId = `toolu_done_${index}`
+      for (const status of ['running', 'completed'])
+        events.push({
+          type: 'background.task.updated',
+          taskId,
+          kind: 'subagent',
+          label: taskId,
+          status,
+        })
+    }
+    const controls = events.map((event, index) => ({
+      json: JSON.stringify({ seq: index, at: index, sessionId: 'sess_1', ...event }),
+      anchor: null,
+    }))
+    rpcMocks.subscribe.mockImplementation(
+      (name: string, _params: unknown, onEvent: (payload: unknown) => void) => {
+        if (name === 'session.events') {
+          listener = onEvent
+          act(() => {
+            onEvent({
+              sessionId: 'sess_1',
+              snapshot: { seq: controls.length - 1, messages: [], controls },
+            })
+            onEvent({ sessionId: 'sess_1', replayDone: true, liveTurnId: null })
+          })
+        }
+        return () => undefined
+      },
+    )
+    seq = controls.length - 1
+    const { HistoryJournal } = await import('./history-journal')
+    const refold = vi.spyOn(HistoryJournal.prototype, 'controls')
+
+    renderView('qoder')
+    await screen.findByRole('textbox', { name: 'Message' })
+
+    // Each refold walks the whole journal; one per finished task is quadratic.
+    expect(refold.mock.calls.length).toBeLessThan(5)
+    // The approval of the task still running is restored once, at the end of the replay.
+    const label = 'Approval requested: Bash by Qoder subagent · Still working'
+    expect(await screen.findByRole('group', { name: label })).toBeInTheDocument()
+    refold.mockRestore()
+  })
 })
