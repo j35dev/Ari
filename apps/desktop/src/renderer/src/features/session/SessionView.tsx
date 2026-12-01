@@ -986,7 +986,10 @@ function SessionViewContent({
       }
       case 'background.task.updated':
         refreshTasksRef.current()
-        if (event.status !== 'running')
+        // controls() refolds the whole journal. History folds approvals once
+        // when the replay settles; doing it per event here is quadratic and
+        // froze long sessions with many finished sub-agent tasks on open.
+        if (live && event.status !== 'running')
           setApprovals(historyJournalRef.current?.controls().model.pendingApprovals ?? [])
         setBackground((prev) => ({
           ...prev,
