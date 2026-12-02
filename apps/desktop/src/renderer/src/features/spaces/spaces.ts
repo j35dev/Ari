@@ -106,7 +106,7 @@ export function spaceById(store: SpaceStore, spaceId: string): Space | null {
  * right" or "Split down" just made — has none of its own, so it borrows the
  * session its space treats as active: the focused pane's, or the first
  * on-screen one while the blank pane holds the focus. A space with no session
- * anywhere answers null, and the shell keeps asking for a project first.
+ * answers null so the shell can use a local registered project.
  */
 export function terminalContextSessionOf(store: SpaceStore, paneId: string): string | null {
   for (const space of store.spaces) {
