@@ -12,7 +12,7 @@ import {
   type WebContents,
   type IpcMainEvent,
 } from 'electron'
-import type { IPty, IPtyForkOptions } from '@lydell/node-pty'
+import type { spawn as spawnPty } from '@lydell/node-pty'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { DriverKind } from '@ari/contracts/common'
 import { cliKindSchema } from '@ari/contracts/settings'
@@ -1298,9 +1298,7 @@ function opencodeDriver(binaryPath: string, version: string | null): Driver {
 export const STREAM_CHANNEL = 'ari:stream'
 
 /** Structural type for the lazily-loaded pty module (@lydell/node-pty). */
-type NodePtyModule = {
-  spawn(file: string, args: string[], options: IPtyForkOptions): IPty
-}
+type NodePtyModule = { spawn: typeof spawnPty }
 
 export interface EngineHandle {
   engine: Engine
@@ -1990,6 +1988,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       name: options.name,
       cwd: options.cwd,
       env: options.env,
+      // System ConPTY can drop the mouse modes used by fullscreen apps like Pi.
+      ...(process.platform === 'win32' ? { useConptyDll: true } : {}),
     })
     // Bridge node-pty's event properties onto the service's callback style.
     const dataListeners: ((data: string) => void)[] = []
