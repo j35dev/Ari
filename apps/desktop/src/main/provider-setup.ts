@@ -1,20 +1,17 @@
 import { randomUUID } from 'node:crypto'
+import type { RpcResults } from '@ari/contracts/rpc'
+import { buildShellSpawnArgs } from '@ari/providers/spawn-cli'
 import { createLogger } from '@ari/shared/logger'
 import type { AccountSignIn } from './provider-accounts'
 import type { TerminalService } from './terminal-service'
 
-/** cmd.exe quoting for one argv part. A name with spaces stays one argument. */
-function quoteCmd(part: string): string {
-  if (part.length === 0) return '""'
-  if (/[\s"&|<>^]/.test(part)) return `"${part.replaceAll('"', '""')}"`
-  return part
-}
-
-function spawnEnv(extra: Record<string, string>): Record<string, string> {
+function spawnEnv(extra: Record<string, string>, pathEnv?: string): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [name, value] of Object.entries(process.env)) {
+    if (pathEnv !== undefined && name.toUpperCase() === 'PATH') continue
     if (typeof value === 'string') env[name] = value
   }
+  if (pathEnv !== undefined) env.PATH = pathEnv
   for (const [name, value] of Object.entries(extra)) {
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) env[name] = value
   }
@@ -29,24 +26,23 @@ export async function openProviderSetupTerminal(deps: {
   terminals: Pick<TerminalService, 'spawn' | 'kill'>
   homeDir: string
   platform: string
-}): Promise<{ ok: true; id: string; cwd: string } | { ok: false; error: string }> {
+  pathEnv?: string
+}): Promise<RpcResults['providers.setupTerminal']> {
   let id: string | null = null
   try {
     const login = await deps.signIn()
     if (login === null)
       return { ok: false, error: 'Install and enable this agent before signing in.' }
     id = `setup_${randomUUID()}`
-    const env = spawnEnv(login.env)
-    // The pty is the login program. On Windows a `.cmd` shim cannot be
-    // CreateProcess'd, so cmd.exe /c runs that one command and then exits.
-    // It is not an interactive shell the renderer can type new commands into.
-    if (deps.platform === 'win32') {
-      const line = [login.command, ...login.args].map(quoteCmd).join(' ')
-      deps.terminals.spawn(id, 'cmd.exe', ['/d', '/s', '/c', line], deps.homeDir, env)
-    } else {
-      deps.terminals.spawn(id, login.command, login.args, deps.homeDir, env)
-    }
-    return { ok: true, id, cwd: deps.homeDir }
+    const env = spawnEnv(login.env, deps.pathEnv)
+    // Windows scripts need a wrapper that runs just the login command and exits.
+    const launch =
+      deps.platform === 'win32' && !/\.(com|exe)$/i.test(login.command)
+        ? buildShellSpawnArgs(login.command, login.args)
+        : { file: login.command, args: login.args, windowsVerbatimArguments: false }
+    const args = launch.windowsVerbatimArguments ? launch.args.join(' ') : launch.args
+    deps.terminals.spawn(id, launch.file, args, deps.homeDir, env)
+    return { ok: true, id, cwd: deps.homeDir, title: login.title }
   } catch (error) {
     if (id !== null) await deps.terminals.kill(id)
     log.warn('provider setup terminal failed', { error: String(error) })

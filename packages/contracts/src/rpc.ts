@@ -1424,16 +1424,8 @@ export interface RpcResults extends OrchestrationResults, MachinesRpcResults, Tr
   'providers.accounts.add': ProviderAccountsResult
   /** Makes an account the one new turns run as. */
   'providers.accounts.activate': ProviderAccountsResult
-  /**
-   * The provider's own sign-in command for one account, to run in a terminal
-   * tab with `env` set; null when the CLI is missing or has no sign-in.
-   */
-  'providers.accounts.signIn': {
-    title: string
-    command: string
-    args: string[]
-    env: Record<string, string>
-  } | null
+  /** Starts the provider's own sign-in terminal for the selected account. */
+  'providers.accounts.signIn': RpcResults['providers.setupTerminal']
   'providers.accounts.signOut': ProviderAccountsResult
   /** Forgets an extra account and deletes its home, sign-in included. */
   'providers.accounts.remove': ProviderAccountsResult
@@ -1584,7 +1576,9 @@ export interface RpcResults extends OrchestrationResults, MachinesRpcResults, Tr
   'theme.export': { theme: CustomTheme; assetData: Record<string, string> }
   'theme.remove': ThemeLibraryEvent
   'terminal.create': { created: boolean }
-  'providers.setupTerminal': { ok: true; id: string; cwd: string } | { ok: false; error: string }
+  'providers.setupTerminal':
+    | { ok: true; id: string; cwd: string; title: string }
+    | { ok: false; error: string }
   'terminal.write': { written: boolean }
   'terminal.resize': { resized: boolean }
   'terminal.kill': { killed: boolean }
