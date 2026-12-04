@@ -155,6 +155,24 @@ Ari's builds are **not signed with a paid certificate**, so each system warns yo
 **Updates.** On Windows and Linux, Ari offers each new release and installs it when you restart.
 On macOS it can't update itself: when a new version is out it links you to the release.
 
+### Install from a Linux terminal
+
+On x64 Linux, run this with Bash and `curl` installed:
+
+```bash
+curl -fsSLo install-ari.sh https://raw.githubusercontent.com/j35dev/Ari/main/scripts/install-linux.sh && bash install-ari.sh
+```
+
+The script installs the latest `.deb` on Debian and Ubuntu. On Omarchy, Arch and other
+distributions, it installs the AppImage in `~/.local/share/ari` and adds Ari to the app
+launcher. On Omarchy and Arch, it prompts to install `fuse2` if needed. Rerun it to update
+the installed copy.
+
+On Omarchy, the default Hyprland rules ignore Ari’s **Maximize** button. To fill the screen,
+use **Toggle full screen** in Ari’s title bar or press <kbd>Super</kbd>+<kbd>F</kbd> with Ari
+focused. Older Omarchy configurations use <kbd>Shift</kbd>+<kbd>F11</kbd>. Press the same
+shortcut again to exit.
+
 <details>
 <summary><b>Where your data lives, and uninstalling</b></summary>
 
@@ -172,8 +190,10 @@ Warnings and errors are logged to `triage/logs.jsonl` inside it; that is what
 [Ari Triage](#ari-triage) reads and what `ari triage --export` packages.
 
 To uninstall, use **Settings → Apps → Ari → Uninstall** on Windows, move `Ari.app` to the Trash
-on macOS, or remove the `.deb` package (or delete the AppImage) on Linux. Uninstalling keeps your
-data; to remove it too, delete the profile folder.
+on macOS, or remove the `.deb` package (or delete the AppImage) on Linux. If the script installed
+your AppImage, also remove `~/.local/share/applications/com.ari.desktop.desktop`. Use the same
+paths under `$XDG_DATA_HOME` if you set it. Uninstalling keeps your data. To remove it too,
+delete the profile folder.
 
 </details>
 
