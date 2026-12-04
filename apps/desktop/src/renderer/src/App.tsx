@@ -213,7 +213,7 @@ function Shell({
   onboardingOutcome,
   onLanded,
 }: OnboardingWorkspaceProps) {
-  const { machines, local, inventoryReady, refreshInventory } = useMachines()
+  const { machines, local, localModels, inventoryReady, refreshInventory } = useMachines()
   const reducedMotion = useReducedMotionConfig()
   const engineSettings = useEngineSettings()
   const ariaEnabled = engineSettings.settings?.experimental.ariaEnabled === true
@@ -423,9 +423,8 @@ function Shell({
       cancelled = true
     }
   }, [activeSessionId])
-  // New sessions start on the user's last pick. Without one, Ari Core is the
-  // safe seed: it never depends on an installed CLI, and detection below
-  // upgrades it to the first agent that is installed.
+  // The onboarding pick seeds the shell until a project or session supplies
+  // its own model. Detection can replace the bare Ari Core seed with a CLI.
   const [lastPickAtBoot] = useState(loadLastPick)
   const [providersReady, setProvidersReady] = useState(false)
   const [defaults, setDefaults] = useState<SessionDefaults>(() => ({
@@ -435,7 +434,7 @@ function Shell({
     effort: lastPickAtBoot?.effort ?? null,
   }))
 
-  /** A model or level the user chose in a composer becomes the next session's start. */
+  /** Keep the provider chosen in onboarding as the shell's starting point. */
   const rememberPick = useCallback((change: Partial<LastPick>): void => {
     setDefaults((prev) => {
       const pick = nextLastPick(prev, change)
@@ -1817,7 +1816,6 @@ function Shell({
         projects={projects}
         defaults={defaults}
         createLocal={sessionStart.createDraft}
-        onPick={rememberPick}
         onCreated={(scope, seed) => {
           if (seed) setDraftHandoff({ entry, scope, seed })
           else finishProjectDraft(entry, scope)
@@ -2438,6 +2436,9 @@ function Shell({
                                         This saved session scope is unavailable.
                                       </div>
                                     )
+                                  const summary = navigation.sessions.find(
+                                    (row) => row.id === sessionId,
+                                  )
                                   return (
                                     <SessionView
                                       sessionId={scope.sessionId}
@@ -2455,11 +2456,12 @@ function Shell({
                                       }
                                       defaults={defaultsFor(sessionId)}
                                       onDefaultsChange={(next) => writeDefaults(sessionId, next)}
-                                      onPick={
-                                        parseSessionViewKey(sessionId)?.kind === 'local'
-                                          ? rememberPick
+                                      projectId={
+                                        summary && !isHelmSession(summary)
+                                          ? summary.projectId
                                           : undefined
                                       }
+                                      localModelCatalog={localModels}
                                       // A child session opens in the pane it was opened from,
                                       // rather than yanking the whole shell to it.
                                       onOpenSession={(childId) =>

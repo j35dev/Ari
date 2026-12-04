@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { ToastProvider } from '@ari/ui/toast'
 import type { JournalEvent } from '@ari/contracts/events'
 import { SessionView, type SessionDefaults } from './SessionView'
+import { readProjectModels } from '../composer/project-models'
 
 const rpcMocks = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn() }))
 vi.mock('../../lib/rpc', () => ({ rpc: rpcMocks }))
@@ -14,6 +15,7 @@ vi.mock('../scene/DitherScene', () => ({ DitherScene: () => null }))
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  localStorage.clear()
 })
 
 function setup(
@@ -23,7 +25,6 @@ function setup(
   lead = false,
   ariaStarted = lead,
 ) {
-  const onPick = vi.fn()
   const session = {
     id: 'aria',
     projectId,
@@ -138,14 +139,13 @@ function setup(
           sessionId="aria"
           defaults={defaults}
           onDefaultsChange={setDefaults}
-          onPick={onPick}
+          projectId={projectId === 'helm' ? undefined : projectId}
         />
       </ToastProvider>
     )
   }
   render(<Host />)
   return {
-    onPick,
     emit: (event: JournalEvent) => act(() => listener?.({ sessionId: 'aria', event })),
   }
 }
@@ -182,7 +182,7 @@ describe('Aria model picker', () => {
   )
 
   it('updates ordinary model chips while the dispatch response is still pending', async () => {
-    const { onPick } = setup('project')
+    setup('project')
     const implementation = rpcMocks.invoke.getMockImplementation()!
     let finish!: (value: unknown) => void
     rpcMocks.invoke.mockImplementation((method: string, params?: unknown) =>
@@ -199,9 +199,36 @@ describe('Aria model picker', () => {
       within(screen.getByRole('listbox', { name: 'Models' })).getByText('Other model'),
     )
     expect(screen.getByRole('button', { name: /Model: OpenCode · Other model/ })).toBeVisible()
-    expect(onPick).not.toHaveBeenCalled()
+    expect(readProjectModels('project')).toBeNull()
     await act(async () => finish({ accepted: true }))
-    expect(onPick).toHaveBeenCalledWith({ driverKind: 'opencode', modelId: 'other-model' })
+    expect(readProjectModels('project')).toBeNull()
+  })
+
+  it('remembers the model from an accepted send in an existing project chat', async () => {
+    setup('project')
+    const invoke = rpcMocks.invoke.getMockImplementation()!
+    let finish!: (result: unknown) => void
+    rpcMocks.invoke.mockImplementation((method: string, params?: unknown) => {
+      const command = (params as { command?: { type: string } } | undefined)?.command
+      if (method === 'command.dispatch' && command?.type === 'turn.start')
+        return new Promise((resolve) => {
+          finish = resolve
+        })
+      return invoke(method, params)
+    })
+    const user = userEvent.setup()
+    await screen.findByText('Earlier reply')
+    await user.click(await screen.findByRole('button', { name: /Model: OpenCode/ }))
+    await user.click(screen.getByRole('option', { name: 'Other model' }))
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Use my new model')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(finish).toBeTypeOf('function'))
+    expect(readProjectModels('project')).toBeNull()
+    await act(async () => finish({ accepted: true }))
+    expect(readProjectModels('project')).toMatchObject({
+      driverKind: 'opencode',
+      models: { opencode: { modelId: 'other-model' } },
+    })
   })
 
   it.each([
@@ -210,7 +237,7 @@ describe('Aria model picker', () => {
     ['provider', 'rejected'],
     ['provider', 'failed'],
   ] as const)('rolls back an optimistic %s pick when dispatch is %s', async (pick, failure) => {
-    const { onPick } = setup('project', true, pick === 'provider' ? 'empty' : 'history')
+    setup('project', true, pick === 'provider' ? 'empty' : 'history')
     const implementation = rpcMocks.invoke.getMockImplementation()!
     let finish!: (value: unknown) => void
     let fail!: (reason: Error) => void
@@ -238,16 +265,15 @@ describe('Aria model picker', () => {
         name: pick === 'model' ? /Model: OpenCode · Other model/ : /Model: Claude · Opus/,
       }),
     ).toBeVisible()
-    expect(onPick).not.toHaveBeenCalled()
     await act(async () => {
       if (failure === 'failed') fail(new Error('Pick failed'))
       else finish({ accepted: false, reason: 'Pick rejected' })
     })
     expect(screen.getByRole('button', { name: /Model: OpenCode · Current model/ })).toBeVisible()
-    expect(onPick).not.toHaveBeenCalled()
+    expect(readProjectModels('project')).toBeNull()
   })
   it('rolls back an overlapping failed pick to the last accepted model', async () => {
-    const { onPick } = setup('project')
+    setup('project')
     const implementation = rpcMocks.invoke.getMockImplementation()!
     const pending: ((result: unknown) => void)[] = []
     rpcMocks.invoke.mockImplementation((method: string, params?: unknown) =>
@@ -269,14 +295,11 @@ describe('Aria model picker', () => {
     expect(screen.getByRole('button', { name: /Model: OpenCode · Current model/ })).toBeVisible()
     await act(async () => pending[1]!({ accepted: false, reason: 'Pick rejected' }))
     expect(screen.getByRole('button', { name: /Model: OpenCode · Other model/ })).toBeVisible()
-    expect(onPick).toHaveBeenCalledExactlyOnceWith({
-      driverKind: 'opencode',
-      modelId: 'other-model',
-    })
+    expect(readProjectModels('project')).toBeNull()
   })
 
   it('restores confirmed defaults when an overlapping model pick and provider switch are rejected', async () => {
-    const { onPick } = setup('helm')
+    setup('helm')
     const implementation = rpcMocks.invoke.getMockImplementation()!
     const pending: ((result: unknown) => void)[] = []
     rpcMocks.invoke.mockImplementation((method: string, params?: unknown) =>
@@ -299,7 +322,6 @@ describe('Aria model picker', () => {
     expect(screen.getByRole('button', { name: /Model: OpenCode · Other model/ })).toBeVisible()
     await act(async () => pending[1]!({ accepted: false, reason: 'Switch rejected' }))
     expect(screen.getByRole('button', { name: /Model: OpenCode · Current model/ })).toBeVisible()
-    expect(onPick).not.toHaveBeenCalled()
     expect(screen.queryByRole('separator')).toBeNull()
   })
 
@@ -311,11 +333,7 @@ describe('Aria model picker', () => {
   ] as const)(
     'preserves a later $effort effort update after $pick (accepted: $accepted)',
     async ({ pick, accepted, effort }) => {
-      const { onPick } = setup(
-        pick === 'model' ? 'project' : 'helm',
-        true,
-        pick === 'initial' ? 'empty' : 'history',
-      )
+      setup(pick === 'model' ? 'project' : 'helm', true, pick === 'initial' ? 'empty' : 'history')
       const implementation = rpcMocks.invoke.getMockImplementation()!
       let finish!: (value: unknown) => void
       rpcMocks.invoke.mockImplementation((method: string, params?: unknown) => {
@@ -356,12 +374,10 @@ describe('Aria model picker', () => {
       ).toBeVisible()
       if (accepted) {
         expect(screen.getByRole('button', { name: /Model: Claude · Opus/ })).toBeVisible()
-        expect(onPick.mock.lastCall).toEqual([{ driverKind: 'claude', modelId: 'opus' }])
       } else {
         expect(
           screen.getByRole('button', { name: /Model: OpenCode · Current model/ }),
         ).toBeVisible()
-        expect(onPick).toHaveBeenCalledExactlyOnceWith({ effort })
       }
     },
   )
