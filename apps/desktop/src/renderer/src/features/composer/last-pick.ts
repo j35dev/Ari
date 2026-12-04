@@ -2,10 +2,8 @@ import { driverKindSchema } from '@ari/contracts/common'
 import type { DriverKind } from '@ari/contracts/common'
 
 /**
- * The agent, model and reasoning level the user last chose in a composer.
- * New sessions start from it, so a pick is made once rather than in every
- * session. Kept in localStorage: it is a preference for this machine, cheap
- * to lose and never secret.
+ * The shell's onboarding seed. Older versions also wrote the latest composer
+ * choice here. Project chats now keep their own preference.
  */
 export interface LastPick {
   driverKind: DriverKind

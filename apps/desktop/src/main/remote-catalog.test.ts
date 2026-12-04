@@ -32,6 +32,7 @@ function inputs() {
         isLegacy: false,
       },
     ],
+    defaultModel: (kind: DriverKind) => (kind === 'codex' ? 'codex-current' : null),
     source: () => 'live' as const,
     efforts: () => ({ currentId: null, options: [] }),
     modes: () => ({ currentId: null, options: [] }),
@@ -103,7 +104,7 @@ describe('authoritative remote provider catalogs', () => {
         available: true,
         authStatus: 'unknown',
         source: 'live',
-        defaultModelId: null,
+        defaultModelId: provider.driverKind === 'codex' ? 'codex-current' : null,
         models: [
           {
             id: `${provider.driverKind}-current`,

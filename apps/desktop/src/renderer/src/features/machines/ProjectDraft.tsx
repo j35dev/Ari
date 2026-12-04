@@ -7,8 +7,14 @@ import type { RemoteModelCatalog, RemoteProjectWorkspaces } from '@ari/contracts
 import type { SessionScope } from '../session/session-client'
 import { Composer, type ComposerSeed } from '../composer/Composer'
 import { readSessionDraftIntent } from '../composer/draft-recovery-store'
-import type { LastPick } from '../composer/last-pick'
 import { ModelSelector } from '../composer/ModelSelector'
+import {
+  projectModelOffered,
+  projectProviderDefault,
+  readProjectModels,
+  readyProjectProvider,
+  rememberProjectModel,
+} from '../composer/project-models'
 import { ComposerDock } from '../session/ComposerDock'
 import { DitherScene } from '../scene/DitherScene'
 import { MachinePicker, type DraftMachineSelection } from './MachinePicker'
@@ -64,6 +70,9 @@ const attemptSchema = z
     hostId: z.string(),
     projectId: z.string(),
     text: z.string(),
+    pick: projectAgentSchema.optional(),
+    modelSelected: z.boolean().optional(),
+    submittedAt: z.number().optional(),
     phase: z.enum(['create', 'stage', 'prompt']),
     scope: scopeSchema.nullable(),
   })
@@ -82,6 +91,7 @@ const choiceSchema = z.object({
   workspaceToken: z.string().optional(),
   workspaceLocked: z.boolean(),
   pick: projectAgentSchema.nullable(),
+  modelSelected: z.boolean().optional(),
 })
 /** Ari's own modes, offered when the agent names none of its own. */
 const DEFAULT_MODES = (
@@ -91,9 +101,6 @@ const DEFAULT_MODES = (
     ['full', 'Full auto', 'Approve everything automatically'],
   ] as const
 ).map(([value, label, hint]) => ({ value, label, hint, mark: <ModeMark mode={value} /> }))
-const readyProvider = (row: RemoteModelCatalog['providers'][number]) =>
-  row.available !== false && row.installed !== false && row.authStatus !== 'unauthenticated'
-
 export function ProjectDraft({
   draftId,
   group,
@@ -106,7 +113,6 @@ export function ProjectDraft({
   refreshHosts,
   autoReady = true,
   onRememberHost,
-  onPick,
   onCreated,
   onClose,
 }: {
@@ -121,8 +127,6 @@ export function ProjectDraft({
   clientFor: (hostId: string) => ProjectDraftClient
   defaultFor: (hostId: string, projectId: string) => ProjectAgent | null
   onRememberHost: (hostId: string) => void
-  /** A model or reasoning level chosen here becomes the next session's start. */
-  onPick?: (change: Partial<LastPick>) => void
   onCreated: (scope: SessionScope, seed?: ComposerSeed) => void
   onClose: () => void
 }) {
@@ -198,7 +202,10 @@ export function ProjectDraft({
     savedChoice?.workspaceToken,
   )
   const [workspaceLocked, setWorkspaceLocked] = useState(savedChoice?.workspaceLocked ?? false)
-  const [pick, setPick] = useState<ProjectAgent | null>(savedChoice?.pick ?? null)
+  const [chosenPick, setChosenPick] = useState<ProjectAgent | null>(savedChoice?.pick ?? null)
+  const [modelSelected, setModelSelected] = useState(
+    savedChoice?.modelSelected ?? Boolean(savedChoice?.pick),
+  )
   // An agent can name several of its modes for one Ari level (Auto and Bypass
   // are both full). The level is what is saved; this remembers which name was
   // picked, so exactly one row is ticked.
@@ -228,8 +235,53 @@ export function ProjectDraft({
     () => (selection.hostId ? clientFor(selection.hostId) : null),
     [clientFor, selection.hostId],
   )
-  const restoringChoice = useRef(true)
   const locked = workspaceLocked || attempt !== null || restored.error !== null
+  const saved = selection.hostId && projectId ? defaultFor(selection.hostId, projectId) : null
+  const preference = projectId ? readProjectModels(group.id) : null
+  const available = catalog?.providers.filter(readyProjectProvider) ?? []
+  const configured = catalog?.defaults
+  const defaultProvider =
+    available.find((row) => row.driverKind === preference?.driverKind) ??
+    available.find((row) => row.driverKind === saved?.driverKind) ??
+    available.find((row) => row.driverKind === configured?.driverKind) ??
+    available[0]
+  const suggestedModelFor = (kind: ProjectAgent['driverKind']) => {
+    const row = available.find((provider) => provider.driverKind === kind)
+    if (!row) return null
+    const remembered = preference?.models[kind]?.modelId
+    return (remembered && projectModelOffered(row, remembered)) || projectProviderDefault(row)
+  }
+  const defaultModel = defaultProvider ? suggestedModelFor(defaultProvider.driverKind) : null
+  const previous = defaultProvider && preference?.models[defaultProvider.driverKind]
+  const savedEffort =
+    saved &&
+    saved.driverKind === defaultProvider?.driverKind &&
+    (saved.modelId === defaultModel || saved.modelId === null)
+      ? saved.effort
+      : null
+  const rememberedMatches =
+    previous &&
+    defaultProvider &&
+    (previous.modelId === null
+      ? defaultModel === null
+      : projectModelOffered(defaultProvider, previous.modelId) === defaultModel &&
+        defaultModel !== null)
+  const defaultEffort = rememberedMatches ? previous.effort : savedEffort
+  const defaultEfforts =
+    defaultProvider?.models.find((row) => row.id === defaultModel)?.efforts ??
+    defaultProvider?.efforts ??
+    []
+  const pick =
+    chosenPick ??
+    (projectId && defaultProvider
+      ? {
+          driverKind: defaultProvider.driverKind,
+          modelId: defaultModel,
+          permissionMode:
+            saved?.permissionMode ?? configured?.permissionMode ?? DEFAULT_PERMISSION_MODE,
+          effort: defaultEfforts.some((row) => row.id === defaultEffort) ? defaultEffort : null,
+        }
+      : null)
   const provider = catalog?.providers.find((row) => row.driverKind === pick?.driverKind)
   const model = provider?.models.find(
     (row) => row.id === pick?.modelId || row.aliases?.includes(pick?.modelId ?? ''),
@@ -238,7 +290,7 @@ export function ProjectDraft({
   const modes = provider?.modes ?? []
   const pickReason = !pick
     ? 'Choose an agent and model on this machine.'
-    : !provider || !readyProvider(provider)
+    : !provider || !readyProjectProvider(provider)
       ? (provider?.reason ?? 'This agent is unavailable on the selected machine.')
       : pick.modelId !== null && !model
         ? 'The saved model is unavailable. Choose a model from this host.'
@@ -248,16 +300,12 @@ export function ProjectDraft({
             ? 'The saved permission mode is unavailable on this host.'
             : null
 
-  // Only This PC's picks are remembered, as in a session: a remote host's
-  // models are not this machine's preference.
-  const rememberPick = (change: Partial<LastPick>) => {
-    if (selection.hostId === 'local') onPick?.(change)
-  }
-
   const chooseAuto = useCallback(() => {
     const generation = ++autoGeneration.current
     setCheckoutId(null)
-    setPick(null)
+    setChosenPick(null)
+    setModelSelected(false)
+    setNativeModeId(null)
     setWorkspaceToken(undefined)
     setFailure(null)
     setAutoSampling(true)
@@ -315,9 +363,6 @@ export function ProjectDraft({
     let alive = true
     setWorkspaces(null)
     if (!workspaceLocked) setWorkspaceToken(undefined)
-    if (!restoringChoice.current || !savedChoice)
-      setPick(selection.hostId && projectId ? defaultFor(selection.hostId, projectId) : null)
-    restoringChoice.current = false
     if (!client || !projectId || attemptRef.current) return
     void client
       .workspaces(projectId)
@@ -330,17 +375,7 @@ export function ProjectDraft({
     return () => {
       alive = false
     }
-  }, [client, projectId, selection.hostId, defaultFor])
-  useEffect(() => {
-    if (!pick && catalog?.defaults?.driverKind && projectId && !attemptRef.current) {
-      setPick({
-        driverKind: catalog.defaults.driverKind,
-        modelId: catalog.defaults.modelId,
-        permissionMode: catalog.defaults.permissionMode,
-        effort: null,
-      })
-    }
-  }, [catalog, pick, projectId])
+  }, [client, projectId])
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -351,13 +386,23 @@ export function ProjectDraft({
           checkoutId: projectId,
           workspaceToken,
           workspaceLocked,
-          pick,
+          pick: chosenPick,
+          modelSelected,
         }),
       )
     } catch {
       /* The mutation receipt is required separately. */
     }
-  }, [draftId, group.id, selection, projectId, workspaceToken, workspaceLocked, pick])
+  }, [
+    draftId,
+    group.id,
+    selection,
+    projectId,
+    workspaceToken,
+    workspaceLocked,
+    chosenPick,
+    modelSelected,
+  ])
 
   const rememberAttempt = (next: Attempt) => {
     // Persist before the actual effect; a lost renderer never authorizes another create.
@@ -396,6 +441,8 @@ export function ProjectDraft({
       hostId,
       projectId,
       text,
+      pick: frozenPick,
+      modelSelected,
       phase: 'create',
       scope: null,
     }
@@ -439,8 +486,10 @@ export function ProjectDraft({
         const attachmentIds = files.length > 0 ? await client.stage(scope, files) : []
         const dispatchReason = validateSelection(currentHost(), selection.mode === 'auto')
         if (dispatchReason) throw new Error(dispatchReason)
-        rememberAttempt({ ...started, scope, phase: 'prompt' })
+        const submittedAt = Date.now()
+        rememberAttempt({ ...started, scope, phase: 'prompt', submittedAt })
         await client.prompt(scope, { draftId, text, attachmentIds })
+        rememberProjectModel(group.id, frozenPick, provider, modelSelected, submittedAt)
         localStorage.removeItem(attemptKey(draftId))
         handOff(scope)
       } catch (error) {
@@ -492,6 +541,18 @@ export function ProjectDraft({
         })
       } else if (original.phase === 'prompt' && original.scope) {
         if (await client.checkPrompt(draftId, original.scope)) {
+          if (original.pick) {
+            const row = catalog?.providers.find(
+              (entry) => entry.driverKind === original.pick?.driverKind,
+            )
+            rememberProjectModel(
+              group.id,
+              original.pick,
+              row,
+              original.modelSelected === true,
+              original.submittedAt,
+            )
+          }
           localStorage.removeItem(attemptKey(draftId))
           handOff(original.scope)
         } else
@@ -592,6 +653,7 @@ export function ProjectDraft({
                 driverKind={pick?.driverKind ?? 'ari-core'}
                 modelId={pick?.modelId ?? null}
                 hostCatalog={catalog}
+                suggestedModelFor={projectId ? suggestedModelFor : undefined}
                 disabled={attempt !== null || pending}
                 onChange={(next) => {
                   if (attemptRef.current) return
@@ -611,12 +673,12 @@ export function ProjectDraft({
                     )
                       ? pick.effort
                       : null
-                  setPick({
+                  setChosenPick({
                     ...next,
                     effort: kept,
                     permissionMode: catalog?.defaults?.permissionMode ?? DEFAULT_PERMISSION_MODE,
                   })
-                  rememberPick({ ...next, effort: kept })
+                  setModelSelected(true)
                 }}
               />
               {pick && (
@@ -625,8 +687,7 @@ export function ProjectDraft({
                   disabled={attempt !== null || pending}
                   value={pick.effort ?? ''}
                   onChange={(value) => {
-                    setPick({ ...pick, effort: value || null })
-                    rememberPick({ effort: value || null })
+                    setChosenPick({ ...pick, effort: value || null })
                   }}
                   options={[
                     // The spacer keeps this row's label in line with the ones that carry bars.
@@ -677,7 +738,7 @@ export function ProjectDraft({
                   onChange={(value) => {
                     const native = modes.find((mode) => mode.id === value)
                     setNativeModeId(native?.id ?? null)
-                    setPick({
+                    setChosenPick({
                       ...pick,
                       permissionMode: native
                         ? native.ariMode
@@ -709,7 +770,9 @@ export function ProjectDraft({
                   if (locked || pendingRef.current) return
                   defaultAutoHandled.current = true
                   setCheckoutId(null)
-                  setPick(null)
+                  setChosenPick(null)
+                  setModelSelected(false)
+                  setNativeModeId(null)
                   setWorkspaceToken(undefined)
                   setFailure(null)
                   if (id === 'auto') chooseAuto()
@@ -731,7 +794,12 @@ export function ProjectDraft({
                     value={projectId ?? ''}
                     disabled={locked}
                     placeholder="Choose a checkout"
-                    onChange={(value) => setCheckoutId(value || null)}
+                    onChange={(value) => {
+                      setCheckoutId(value || null)
+                      setChosenPick(null)
+                      setModelSelected(false)
+                      setNativeModeId(null)
+                    }}
                     options={choices.map((checkout) => ({
                       value: checkout.projectId,
                       label: checkout.checkoutLabel,

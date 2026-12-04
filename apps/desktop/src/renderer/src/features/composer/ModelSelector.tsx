@@ -104,6 +104,7 @@ export function ModelSelector({
   onChange,
   lockedTo = null,
   hostCatalog,
+  suggestedModelFor,
   disabled = false,
 }: {
   driverKind: DriverKind
@@ -113,6 +114,8 @@ export function ModelSelector({
   lockedTo?: DriverKind | null
   /** Undefined uses this PC. Null waits for host metadata without local probes. */
   hostCatalog?: RemoteModelCatalog | null
+  /** Prefocus a project's model when browsing another provider. */
+  suggestedModelFor?: (kind: DriverKind) => string | null
   disabled?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -291,6 +294,13 @@ export function ModelSelector({
 
   const searching = query.trim().length > 0
   const paneKind = lockedTo ?? activeKind
+  const suggested =
+    paneKind !== null && paneKind !== driverKind ? suggestedModelFor?.(paneKind) : null
+  const focusedModelId = suggested
+    ? paneKind === 'ari-core'
+      ? suggested
+      : `${paneKind}:${suggested}`
+    : currentId
 
   /** Every model the active provider serves, superseded ones included. */
   const allPaneModels = useMemo(
@@ -355,9 +365,11 @@ export function ModelSelector({
     if (candidate >= 0) return candidate
     return Math.max(
       0,
-      flatOptions.findIndex((option) => matchesCurrent(option, currentId)),
+      flatOptions.findIndex((option) =>
+        matchesCurrent(option, searching ? currentId : focusedModelId),
+      ),
     )
-  }, [flatOptions, activeOptionId, currentId])
+  }, [flatOptions, activeOptionId, currentId, focusedModelId, searching])
   const activeId = `${listboxId}-opt-${activeIndex}`
   const focusOption = (index: number): void => {
     setActiveOptionId(flatOptions[index]?.id ?? null)
@@ -381,7 +393,7 @@ export function ModelSelector({
     // would open the picker with nothing checked.
     setShowLegacy(
       paneKind !== null &&
-        optionsFor(paneKind).some((o) => o.isLegacy === true && matchesCurrent(o, currentId)),
+        optionsFor(paneKind).some((o) => o.isLegacy === true && matchesCurrent(o, focusedModelId)),
     )
     // Deliberately not re-run when catalogs refresh: a late probe must not
     // fold a list the user just opened.

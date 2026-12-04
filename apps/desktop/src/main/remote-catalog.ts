@@ -12,6 +12,7 @@ interface CatalogInputs {
   detections: readonly { kind: string; installed: boolean; authStatus: string }[]
   registered(kind: DriverKind): boolean
   models(kind: DriverKind): readonly CatalogModel[]
+  defaultModel(kind: DriverKind): string | null
   source(kind: DriverKind): CatalogSource
   efforts(kind: DriverKind): EffortCatalog
   modes(kind: DriverKind): AgentModeCatalog
@@ -81,7 +82,11 @@ export function remoteCatalogProviders(inputs: CatalogInputs): RemoteModelCatalo
       authStatus,
       reason,
       source: core ? 'live' : inputs.source(driverKind),
-      defaultModelId: core && first !== undefined ? `ep:${first.id}:${first.model}` : null,
+      defaultModelId: core
+        ? first
+          ? `ep:${first.id}:${first.model}`
+          : null
+        : inputs.defaultModel(driverKind),
       efforts: catalogEfforts(inputs.efforts(driverKind)),
       modes: catalogModes(inputs.modes(driverKind)),
       models: core
