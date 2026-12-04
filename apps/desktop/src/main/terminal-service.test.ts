@@ -124,8 +124,10 @@ describe('TerminalService', () => {
   it('forwards pty exit so the host can name it instead of hanging blank', () => {
     const { service, ptys, exits } = makeService()
     service.create('t4', '.')
+    expect(service.hasExited('t4')).toBe(false)
     ptys[0]?.emitExit()
     expect(exits).toEqual(['t4'])
+    expect(service.hasExited('t4')).toBe(true)
   })
 
   it('closes only terminals opened inside the released workspace', async () => {

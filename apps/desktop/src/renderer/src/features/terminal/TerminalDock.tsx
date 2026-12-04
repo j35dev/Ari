@@ -150,7 +150,7 @@ export function TerminalDock({
       remote
         ? undefined
         : subscribeTerminalRequests((request: TerminalTabRequest) => {
-            openTerminalTab({ title: request.title, cwd: request.cwd, command: request.command })
+            openTerminalTab(request)
           }),
     [remote],
   )
@@ -160,14 +160,21 @@ export function TerminalDock({
   // closing the last tab from instantly respawning it.
   const autoOpened = useRef(new Set<string>())
   useEffect(() => {
-    if (autoOpened.current.has(ownerKey) || !canOpen || tabs.length > 0) return
+    if (autoOpened.current.has(ownerKey) || !canOpen) return
     autoOpened.current.add(ownerKey)
+    // A queued sign-in or run script can open a tab during subscription above.
+    if (
+      terminalDockState().tabs.some(
+        (tab) => terminalOwnerKey(terminalOwnerOf(tab)) === ownerKey && !paneTerminalIds?.has(tab.id),
+      )
+    )
+      return
     openTerminalTab({
       title: SHELL_PRESET.label,
       cwd: remote ? '.' : cwd!,
       ...(remote ? { owner } : {}),
     })
-  }, [cwd, tabs.length, canOpen, remote, ownerKey])
+  }, [cwd, canOpen, remote, ownerKey, paneTerminalIds])
 
   const closeTab = useCallback(
     (id: string) => {
@@ -347,6 +354,7 @@ export function TerminalDock({
                   terminalId={tab.id}
                   cwd={tab.cwd}
                   initialCommand={tab.command}
+                  attachOnly={tab.attachOnly}
                   active={active}
                   onError={handlePaneError(tab.id)}
                 />

@@ -220,6 +220,7 @@ function Shell({
   const ariaEnabledRef = useRef(ariaEnabled)
   ariaEnabledRef.current = ariaEnabled
   const [inspector, setInspector] = useState<InspectorId | null>(null)
+  const [localTerminalForSession, setLocalTerminalForSession] = useState<string | null>(null)
   const [fullPage, setFullPage] = useState<'changes' | 'source-control' | null>(null)
   const [workspaceDialog, setWorkspaceDialog] = useState<'settings' | 'usage' | null>(null)
   const settingsOpen = workspaceDialog === 'settings'
@@ -299,6 +300,14 @@ function Shell({
   const activeSessionId = activeSessionOf(layout)
   const activeSessionScope = activeSessionId ? parseSessionViewKey(activeSessionId) : null
   const remoteActive = activeSessionScope?.kind === 'remote'
+  const remoteTerminalDock = remoteActive && localTerminalForSession !== activeSessionId
+  useEffect(() => {
+    if (
+      localTerminalForSession !== null &&
+      (inspector !== 'terminal' || localTerminalForSession !== activeSessionId)
+    )
+      setLocalTerminalForSession(null)
+  }, [inspector, activeSessionId, localTerminalForSession])
   // The session whose browser page the panel shows; read when an agent navigates.
   const revealSessionRef = useRef<string | undefined>(undefined)
   revealSessionRef.current = remoteActive ? undefined : (activeSessionId ?? undefined)
@@ -2026,6 +2035,7 @@ function Shell({
         onOpenSetup={onOpenSetup}
         workspacePath={sessionWorkspace?.path ?? null}
         onOpenTerminal={() => {
+          if (remoteActive) setLocalTerminalForSession(activeSessionId)
           setWorkspaceDialog(null)
           setFullPage(null)
           setInspector('terminal')
@@ -2578,10 +2588,14 @@ function Shell({
                     <div className="min-h-0 flex-1">
                       <ErrorBoundary label="Terminal">
                         <SessionClientProvider
-                          scope={activeSessionScope ?? { kind: 'local', sessionId: '' }}
+                          scope={
+                            activeSessionScope && (!remoteActive || remoteTerminalDock)
+                              ? activeSessionScope
+                              : { kind: 'local', sessionId: '' }
+                          }
                         >
                           <TerminalDock
-                            cwd={remoteActive ? '.' : shellRoot}
+                            cwd={remoteTerminalDock ? '.' : shellRoot}
                             paneTerminalIds={paneTerminalIds}
                             onAddProject={() => openProjectViaDialog()}
                             onClose={() => setInspector(null)}
