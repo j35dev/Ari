@@ -56,7 +56,7 @@ export interface ProviderAccountsDeps {
   signInPollMs?: number
 }
 
-/** What the renderer needs to run a provider's own sign-in for one account in a terminal. */
+/** Launch details for the provider's own sign-in for one account. */
 export interface AccountSignIn {
   title: string
   command: string
@@ -279,8 +279,8 @@ export class ProviderAccounts {
   }
 
   /**
-   * The CLI's own sign-in for one account, for the renderer to run in a
-   * terminal tab. The sign-in happens out of Ari's sight, so the account is
+   * The CLI's own sign-in for one account, launched in a dedicated terminal.
+   * The CLI completes the sign-in, so the account is
    * asked who it is every few seconds until it answers signed in, or the
    * watch runs out; the answer is announced like any other change.
    */

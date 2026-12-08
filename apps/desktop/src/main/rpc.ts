@@ -12,7 +12,7 @@ import {
   type WebContents,
   type IpcMainEvent,
 } from 'electron'
-import type { spawn as spawnPty } from '@lydell/node-pty'
+import type * as NodePty from '@lydell/node-pty'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { DriverKind } from '@ari/contracts/common'
 import { cliKindSchema } from '@ari/contracts/settings'
@@ -1298,7 +1298,7 @@ function opencodeDriver(binaryPath: string, version: string | null): Driver {
 export const STREAM_CHANNEL = 'ari:stream'
 
 /** Structural type for the lazily-loaded pty module (@lydell/node-pty). */
-type NodePtyModule = { spawn: typeof spawnPty }
+type NodePtyModule = Pick<typeof NodePty, 'spawn'>
 
 export interface EngineHandle {
   engine: Engine
@@ -2009,6 +2009,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     }
     return pty
   }
+  const signInExitMessage = '\r\n[Sign-in command exited]\r\n'
   const terminals = new TerminalService(
     {
       onData: (id, data) => rpcRegistry.publish('terminal.data', { id, data }),
@@ -2017,13 +2018,31 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       onExit: (id) =>
         rpcRegistry.publish('terminal.data', {
           id,
-          data: '\r\n[Shell exited — open a new terminal with +]\r\n',
+          data: id.startsWith('setup_')
+            ? signInExitMessage
+            : '\r\n[Shell exited — open a new terminal with +]\r\n',
         }),
     },
     ptyFactory,
   )
   shutdownTasks.push(() => terminals.close())
   contents.once('destroyed', () => void terminals.close())
+  const openSignInTerminal = async (
+    signIn: Parameters<typeof openProviderSetupTerminal>[0]['signIn'],
+  ): Promise<RpcResults['providers.setupTerminal']> => {
+    ptyModule = await loadPtyModule()
+    if (!ptyModule) return { ok: false, error: 'The terminal backend is unavailable.' }
+    const { pathEnv } = await resolveDetectionEnvironment()
+    // The host chooses the login program and its cwd. The renderer attaches
+    // to this PTY by id, while terminal.create stays scoped to project folders.
+    return openProviderSetupTerminal({
+      signIn,
+      terminals,
+      homeDir: homedir(),
+      platform: process.platform,
+      pathEnv,
+    })
+  }
   const browsers = new BrowserService(hostedBrowserGuestFactory(contents), (state) =>
     rpcRegistry.publish('browser.updated', state),
   )
@@ -2934,7 +2953,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   )
   r.register('providers.accounts.add', ({ kind, label }) => accounts.add(kind, label))
   r.register('providers.accounts.activate', ({ kind, id }) => accounts.activate(kind, id))
-  r.register('providers.accounts.signIn', ({ kind, id }) => accounts.signIn(kind, id))
+  r.register('providers.accounts.signIn', ({ kind, id }) =>
+    openSignInTerminal(() => accounts.signIn(kind, id)),
+  )
   r.register('providers.accounts.signOut', ({ kind, id }) => accounts.signOut(kind, id))
   r.register('providers.accounts.remove', ({ kind, id }) => accounts.remove(kind, id))
 
@@ -3128,26 +3149,17 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('theme.export', ({ id }) => themeLibrary.exportTheme(id))
   r.register('theme.remove', ({ id }) => themeLibrary.remove(id))
 
-  r.register('providers.setupTerminal', async ({ kind, methodId }) => {
-    ptyModule = await loadPtyModule()
-    if (!ptyModule) return { ok: false as const, error: 'The terminal backend is unavailable.' }
-    const result = await openProviderSetupTerminal({
-      signIn: async () => {
-        if (methodId === undefined && (kind === 'claude' || kind === 'codex'))
-          return accounts.signIn(kind, accounts.activeId(kind))
-        // Other agents: the login they advertise, exactly as `providers.login` listed it.
-        const { logins } = await resolveProviderLogins(kind, authProbeDeps, providerAuth)
-        const login = logins.find((entry) => methodId === undefined || entry.methodId === methodId)
-        if (login === undefined) return null
-        providerAuth.clear(kind)
-        return { title: login.name, command: login.command, args: login.args, env: login.env ?? {} }
-      },
-      terminals,
-      homeDir: homedir(),
-      platform: process.platform,
-    })
-    return result
-  })
+  r.register('providers.setupTerminal', ({ kind, methodId }) =>
+    openSignInTerminal(async () => {
+      if (methodId === undefined && (kind === 'claude' || kind === 'codex'))
+        return accounts.signIn(kind, accounts.activeId(kind))
+      const { logins } = await resolveProviderLogins(kind, authProbeDeps, providerAuth)
+      const login = logins.find((entry) => methodId === undefined || entry.methodId === methodId)
+      if (login === undefined) return null
+      providerAuth.clear(kind)
+      return { title: login.name, command: login.command, args: login.args, env: login.env ?? {} }
+    }),
+  )
 
   r.register('terminal.create', async (params) => {
     // Await the guarded loader so a slow native import delays creation instead
@@ -3787,8 +3799,13 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const terminalId = params.params['id']
       if (typeof terminalId === 'string') {
         const scrollback = terminals.replay(terminalId)
-        if (scrollback.length > 0) {
-          rpcRegistry.publish('terminal.data', { id: terminalId, data: scrollback })
+        // A login process can finish before Settings hands the tab to the dock.
+        const data =
+          terminalId.startsWith('setup_') && terminals.hasExited(terminalId)
+            ? scrollback + signInExitMessage
+            : scrollback
+        if (data.length > 0) {
+          rpcRegistry.sendTo(params.id, { id: terminalId, data })
         }
       }
     }

@@ -72,13 +72,11 @@ beforeEach(() => {
         return Promise.resolve(state)
       case 'providers.accounts.signIn':
         return Promise.resolve({
+          ok: true,
+          id: 'setup_work',
           title: 'Work sign-in',
-          command: '/bin/claude',
-          args: ['auth', 'login'],
-          env: { CLAUDE_CONFIG_DIR: '/accounts/claude/work' },
+          cwd: '/home/u',
         })
-      case 'app.info':
-        return Promise.resolve({ platform: 'linux', homeDir: '/home/u', cwd: '/w', version: '0.3.5' })
       default:
         return Promise.reject(new Error(`unexpected rpc: ${method}`))
     }
@@ -115,15 +113,30 @@ describe('ProviderAccounts', () => {
 
     expect(invokeFn).toHaveBeenCalledWith('providers.accounts.add', { kind: 'claude', label: 'Work' })
     await waitFor(() => expect(terminalFn).toHaveBeenCalledOnce())
+    expect(invokeFn).toHaveBeenCalledWith('providers.accounts.signIn', { kind: 'claude', id: 'work' })
     expect(terminalFn).toHaveBeenCalledWith({
+      id: 'setup_work',
       title: 'Work sign-in',
       cwd: '/home/u',
-      command: "CLAUDE_CONFIG_DIR='/accounts/claude/work' '/bin/claude' 'auth' 'login'",
     })
     expect(onOpenTerminal).toHaveBeenCalledOnce()
     expect(within(row('Work')).getByText('Finish signing in in the Terminal…')).toBeInTheDocument()
     // Adding an account does not switch to it.
     expect(within(row('Default')).getByText('In use')).toBeInTheDocument()
+  })
+
+  it('shows a sign-in launch failure without opening the dock', async () => {
+    const onOpenTerminal = vi.fn()
+    state = { supported: true, accounts: [DEFAULT, WORK] }
+    render(<ProviderAccounts kind="claude" name="Claude" onOpenTerminal={onOpenTerminal} />)
+    await screen.findByRole('listitem', { name: 'Work account' })
+
+    invokeFn.mockResolvedValueOnce({ ok: false, error: 'The terminal backend is unavailable.' })
+    await userEvent.click(within(row('Work')).getByRole('button', { name: 'Sign in to Work' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The terminal backend is unavailable.')
+    expect(terminalFn).not.toHaveBeenCalled()
+    expect(onOpenTerminal).not.toHaveBeenCalled()
   })
 
   it('shows a sign-in as finished once the main process announces it', async () => {

@@ -648,7 +648,7 @@ describe('ProvidersView', () => {
 
   it('shows the agent-advertised logins when a turn is refused, and opens the terminal', async () => {
     const publish = captureSubscribers()
-    answers['app.info'] = { platform: 'linux', homeDir: '/home/u', cwd: '/w', version: '0.2.0' }
+    answers['providers.setupTerminal'] = { ok: true, id: 'setup_claude', cwd: '/home/u', title: 'Claude Subscription' }
     const onOpenTerminal = vi.fn()
     await renderLoaded({ onOpenTerminal })
 
@@ -674,7 +674,10 @@ describe('ProvidersView', () => {
 
     await userEvent.click(within(prompt).getByRole('button', { name: /Claude Subscription/ }))
     await waitFor(() => expect(onOpenTerminal).toHaveBeenCalledOnce())
-    expect(invokeFn).toHaveBeenCalledWith('app.info')
+    expect(invokeFn).toHaveBeenCalledWith('providers.setupTerminal', {
+      kind: 'claude',
+      methodId: 'claude-ai-login',
+    })
   })
 
   it('explains itself instead of showing a dead button when the agent offers no runnable login', async () => {

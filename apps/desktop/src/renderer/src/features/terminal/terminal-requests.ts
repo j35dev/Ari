@@ -4,14 +4,16 @@
  * request fired before the TerminalView mounts still lands once it does.
  */
 
-export interface TerminalTabRequest {
+export type TerminalTabRequest = {
   /** Tab title, e.g. "my-app: dev". */
   title: string
   /** Working directory for the pty. */
   cwd: string
-  /** Optional first command written into the shell after spawn. */
-  command?: string
-}
+} & (
+  | { command?: string; id?: never }
+  /** Attach to a provider sign-in already running on this machine. */
+  | { id: string; command?: never }
+)
 
 type Listener = (request: TerminalTabRequest) => void
 

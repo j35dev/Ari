@@ -6,6 +6,8 @@
  * again instead of orphaning them and spawning a fresh shell.
  */
 
+import type { TerminalTabRequest } from './terminal-requests'
+
 /** A remote tab is permanently owned by one saved host and wire session. */
 export type TerminalOwner =
   | { readonly kind: 'local' }
@@ -22,6 +24,8 @@ export interface TerminalTab {
   cwd: string
   /** First command written into the shell after spawn (presets, run scripts). */
   command?: string
+  /** Sign-in process already started by the local host. */
+  attachOnly?: true
   /** Absent only for legacy/local shells. Never infer remote ownership from cwd. */
   owner?: TerminalOwner
   /** Set once from the authenticated host's confirmed creation result. */
@@ -110,10 +114,11 @@ let seq = 0
 
 function persist(next: TerminalDockState, required = false): void {
   try {
+    const tabs = next.tabs.filter((tab) => !tab.attachOnly)
     localStorage.setItem(
       TERMINAL_DOCK_STORAGE_KEY,
       JSON.stringify({
-        tabs: next.tabs.map((tab) => ({
+        tabs: tabs.map((tab) => ({
           id: tab.id,
           title: tab.title,
           cwd: tab.cwd,
@@ -123,7 +128,7 @@ function persist(next: TerminalDockState, required = false): void {
             ? { creationAttempted: tab.creationAttempted === true }
             : {}),
         })),
-        activeId: next.activeId,
+        activeId: tabs.some((tab) => tab.id === next.activeId) ? next.activeId : (tabs[0]?.id ?? null),
       }),
     )
   } catch (error) {
@@ -169,16 +174,22 @@ export function uniqueTabTitle(base: string, tabs: readonly TerminalTab[]): stri
  * reload — which restarts the sequence while main-process ptys survive — can
  * never adopt a stranger's shell through the idempotent `terminal.create`.
  */
-export function openTerminalTab(
-  tab: Omit<TerminalTab, 'id' | 'hostTerminalId' | 'creationAttempted'>,
-): string {
+export function openTerminalTab(tab: TerminalTabRequest & { owner?: TerminalOwner }): string {
   const owner = parseOwner(tab.owner)
   if (owner === null) throw new Error('The terminal owner is invalid.')
+  if (tab.id !== undefined) {
+    if (owner.kind !== 'local') throw new Error('This terminal requires the local machine.')
+    if (state.tabs.some((entry) => entry.id === tab.id)) {
+      activateTerminalTab(tab.id)
+      return tab.id
+    }
+  }
   const prefix = owner.kind === 'remote' ? 'rterm' : 'term'
-  const id = `${prefix}_${++seq}_${Math.random().toString(36).slice(2, 8)}`
+  const id = tab.id ?? `${prefix}_${++seq}_${Math.random().toString(36).slice(2, 8)}`
   const titled: TerminalTab = {
     ...tab,
     ...(owner.kind === 'remote' ? { owner, creationAttempted: false } : {}),
+    ...(tab.id !== undefined ? { attachOnly: true } : {}),
     id,
     title: uniqueTabTitle(tab.title, state.tabs),
   }

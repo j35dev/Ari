@@ -21,11 +21,13 @@ vi.mock('./TerminalPane', () => ({
     terminalId,
     cwd,
     initialCommand,
+    attachOnly,
     active,
   }: {
     terminalId: string
     cwd: string | null
     initialCommand?: string
+    attachOnly?: boolean
     active: boolean
   }) => (
     <div
@@ -33,6 +35,7 @@ vi.mock('./TerminalPane', () => ({
       data-id={terminalId}
       data-cwd={cwd ?? ''}
       data-command={initialCommand ?? ''}
+      data-attach-only={String(attachOnly === true)}
       data-active={String(active)}
     />
   ),
@@ -212,6 +215,27 @@ describe('TerminalDock', () => {
     expect(panes()[1]).toHaveAttribute('data-cwd', '/repo/app')
     expect(panes()[1]).toHaveAttribute('data-command', 'pnpm dev')
     expect(screen.getByRole('button', { name: 'my-app: dev' })).toBeInTheDocument()
+  })
+
+  it('attaches to a provider login terminal without a project and closes it by its host id', async () => {
+    installRpc()
+    requestTerminalTab({ id: 'setup_login', title: 'Work sign-in', cwd: '/home/user' })
+    render(<TerminalDock cwd={null} />)
+
+    expect(await screen.findByTestId('pane')).toHaveAttribute('data-id', 'setup_login')
+    expect(panes()[0]).toHaveAttribute('data-attach-only', 'true')
+    expect(panes()[0]).toHaveAttribute('data-command', '')
+    await userEvent.click(screen.getByRole('button', { name: 'Close Work sign-in' }))
+    expect(invokeFn).toHaveBeenCalledWith('terminal.kill', { id: 'setup_login' })
+  })
+
+  it('shows a queued sign-in instead of auto-opening a project shell over it', async () => {
+    installRpc()
+    requestTerminalTab({ id: 'setup_login', title: 'Work sign-in', cwd: '/home/user' })
+    render(<TerminalDock cwd="/repo" />)
+
+    expect(await screen.findByTestId('pane')).toHaveAttribute('data-id', 'setup_login')
+    expect(panes()[0]).toHaveAttribute('data-active', 'true')
   })
 
   it('reopening the rail adopts the parked shells instead of spawning more', async () => {
