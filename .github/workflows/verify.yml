@@ -39,6 +39,8 @@ jobs:
         env:
           # Hosted macOS runs out of Node's default heap on the desktop suite.
           NODE_OPTIONS: --max-old-space-size=6144
+          # Limit worker contention during the parallel workspace tests on Windows.
+          VITEST_MAX_WORKERS: ${{ runner.os == 'Windows' && '2' || '' }}
         run: pnpm verify
 
       # A bad import only the bundler resolves, or a broken PWA build, would
