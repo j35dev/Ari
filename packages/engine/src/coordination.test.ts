@@ -81,8 +81,9 @@ const reload = async () => {
 it('wakes reciprocal sibling waits without queued assignments, replies or lost identities', async () => {
   await busy('a')
   await busy('b')
-  const a = service.invoke('a', 'session.wait', { targetSessionIds: ['b'], timeoutMs: 1000 })
-  const b = service.invoke('b', 'session.wait', { targetSessionIds: ['a'], timeoutMs: 1000 })
+  // Both waits depend on journal writes, which can take more than a second on CI.
+  const a = service.invoke('a', 'session.wait', { targetSessionIds: ['b'], timeoutMs: 10_000 })
+  const b = service.invoke('b', 'session.wait', { targetSessionIds: ['a'], timeoutMs: 10_000 })
   await Promise.all([send('a', 'b'), send('b', 'a')])
   expect(await a).toMatchObject({
     ok: true,

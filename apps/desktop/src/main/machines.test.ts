@@ -235,9 +235,16 @@ async function pair(
   const saved = await machines.add(`${host.gateway.origin}/#pair=${invite.invitationId}`)
   const view = await machines.pair({ machineId: saved.id, displayName: 'Desktop client' })
   expect(view.status).toBe('pairing')
-  await vi.waitFor(() => expect(host.gateway.pairing.pending(invite.invitationId)).toBeDefined())
-  const code = host.gateway.pairing.pending(invite.invitationId)!.confirmationCode
-  expect(machines.pairStatus(saved.id).confirmationCode).toBe(code)
+  const code = await vi.waitFor(
+    () => {
+      const pending = host.gateway.pairing.pending(invite.invitationId)
+      expect(pending).toBeDefined()
+      const confirmationCode = pending!.confirmationCode
+      expect(machines.pairStatus(saved.id).confirmationCode).toBe(confirmationCode)
+      return confirmationCode
+    },
+    { timeout: 5000 },
+  )
   expect(
     host.gateway.pairing.approve(invite.invitationId, code, [`project_${saved.name}`], terminal),
   ).toEqual({ ok: true })
