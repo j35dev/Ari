@@ -173,6 +173,18 @@ describe('project draft with normal Composer', () => {
     expect(await screen.findByRole('button', { name: /Model: Claude.*Sonnet/ })).toBeVisible()
   })
 
+  it('uses the configured project model when there is no remembered choice', async () => {
+    client.catalog = vi.fn(async () => remoteModelCatalogSchema.parse({
+      ...catalogFixture,
+      providers: [{ ...catalogFixture.providers[0], models: [
+        ...catalogFixture.providers[0]!.models, { id: 'project-model', label: 'Configured model' },
+      ] }],
+    }))
+    props.defaultFor = () => ({ ...pick, modelId: 'project-model' })
+    render(<ProjectDraft {...props} initialHostId="host-a" />)
+    expect(await screen.findByRole('button', { name: /Model: Codex.*Configured model/ })).toBeVisible()
+  })
+
   it('uses the host default without losing a model unavailable on that host', async () => {
     rememberProjectModel(group.id, { ...pick, modelId: 'another-host-model' }, undefined, true)
     const view = render(<ProjectDraft {...props} initialHostId="host-a" />)

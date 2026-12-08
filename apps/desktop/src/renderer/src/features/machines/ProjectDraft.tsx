@@ -248,15 +248,18 @@ export function ProjectDraft({
   const suggestedModelFor = (kind: ProjectAgent['driverKind']) => {
     const row = available.find((provider) => provider.driverKind === kind)
     if (!row) return null
-    const remembered = preference?.models[kind]?.modelId
-    return (remembered && projectModelOffered(row, remembered)) || projectProviderDefault(row)
+    const modelId =
+      preference?.models[kind]?.modelId ?? (saved?.driverKind === kind ? saved.modelId : null)
+    return (modelId && projectModelOffered(row, modelId)) || projectProviderDefault(row)
   }
   const defaultModel = defaultProvider ? suggestedModelFor(defaultProvider.driverKind) : null
   const previous = defaultProvider && preference?.models[defaultProvider.driverKind]
   const savedEffort =
     saved &&
-    saved.driverKind === defaultProvider?.driverKind &&
-    (saved.modelId === defaultModel || saved.modelId === null)
+    defaultProvider &&
+    saved.driverKind === defaultProvider.driverKind &&
+    (saved.modelId === null ||
+      (defaultModel !== null && projectModelOffered(defaultProvider, saved.modelId) === defaultModel))
       ? saved.effort
       : null
   const rememberedMatches =

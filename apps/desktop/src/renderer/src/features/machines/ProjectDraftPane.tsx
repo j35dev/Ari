@@ -74,7 +74,7 @@ export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCre
       return latest.current.metadata.inventories.get(hostId)?.projects.find((project) => project.id === projectId)?.defaultAgent ?? null
     const { defaults, projects } = latest.current
     return projects.find((project) => project.id === projectId)?.defaultAgent ??
-      { ...defaults, modelId: null, effort: null }
+      { ...defaults, modelId: defaults.driverKind === 'ari-core' ? defaults.modelId : null, effort: null }
   }, [])
   const hosts = useMemo(() => selectionHosts(entry, projects, metadata), [entry, projects, metadata])
   const refreshHosts = useCallback(async (hostIds: readonly string[]) => {
