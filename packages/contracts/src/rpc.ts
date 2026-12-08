@@ -989,6 +989,7 @@ export const rpcParams = {
   }),
   'window.minimize': z.undefined(),
   'window.toggleMaximize': z.undefined(),
+  'window.toggleFullScreen': z.undefined(),
   'window.close': z.undefined(),
   'window.captionMetrics': z.undefined(),
   'theme.apply': z.object({ themeId: themeIdSchema, customTheme: customThemeSchema.optional() }),
@@ -1566,6 +1567,7 @@ export interface RpcResults extends OrchestrationResults, MachinesRpcResults, Tr
   'ariCore.skills.trust': { trusted: boolean }
   'window.minimize': { done: boolean }
   'window.toggleMaximize': { maximized: boolean }
+  'window.toggleFullScreen': { done: boolean }
   'window.close': { done: boolean }
   /** How far a maximized window's right edge runs past the display edge, in px. */
   'window.captionMetrics': { overflow: number }

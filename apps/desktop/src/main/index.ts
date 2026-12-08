@@ -99,8 +99,11 @@ if (!gotLock) {
 
   void app
     .whenReady()
-    .then(() => {
+    .then(async () => {
       if (mainWindow || quitting) return
+      const settings = getSettingsStore()
+      await settings.load().catch((error: unknown) => log.warn('settings load failed', { error }))
+      if (quitting) return
       handleThemeAssets()
       // One window owns the whole startup: it stays hidden until the renderer has
       // painted its first frame, which is the launch animation itself, so there
@@ -193,16 +196,8 @@ if (!gotLock) {
           if (mainWindow && !mainWindow.isDestroyed()) openSpeechSettings(mainWindow.webContents)
         },
       })
-      void widget.configure(getSettingsStore().current)
-      void getSettingsStore()
-        .load()
-        .catch((error: unknown) => log.warn('settings load failed', { error }))
-        .then(() => {
-          if (!quitting) {
-            presence.setEnabled(getSettingsStore().current.notifications.discordPresence)
-            void widget?.configure(getSettingsStore().current)
-          }
-        })
+      presence.setEnabled(settings.current.notifications.discordPresence)
+      void widget.configure(settings.current)
     })
     .catch(async (error: unknown) => {
       await reportStartupFailure('Ari failed to start', error).catch(() => undefined)
