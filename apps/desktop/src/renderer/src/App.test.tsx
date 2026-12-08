@@ -1010,6 +1010,31 @@ describe('Shell split panes', () => {
     )
   })
 
+  it('opens multiple terminals in an empty split without starting a chat', async () => {
+    const base = invokeMock.getMockImplementation()!
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'session.list') return []
+      if (method === 'terminal.create') return { created: true }
+      if (method === 'terminal.resize') return { resized: true }
+      return base(method, params)
+    })
+    splitLayoutActions.split(splitLayoutSnapshot().focusedPaneId, 'right')
+    render(<App />)
+
+    const buttons = await screen.findAllByRole('button', { name: 'Open terminal' })
+    expect(buttons).toHaveLength(2)
+    await vi.waitFor(() => buttons.forEach((button) => expect(button).toBeEnabled()))
+    for (const button of buttons) fireEvent.click(button)
+
+    await vi.waitFor(() => {
+      const creates = invokeMock.mock.calls.filter(([method]) => method === 'terminal.create')
+      expect(creates).toHaveLength(2)
+      for (const [, params] of creates) expect(params).toMatchObject({ cwd: '/projects/ari' })
+      expect(creates[0]?.[1]).not.toEqual(creates[1]?.[1])
+    })
+    expect(invokeMock.mock.calls.some(([method]) => method === 'session.workspace')).toBe(false)
+  })
+
   it('leaves the pane chords alone while another view has the screen', async () => {
     render(<App />)
     await screen.findByText('Alpha', {}, { timeout: 10_000 })

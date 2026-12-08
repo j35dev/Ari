@@ -1988,6 +1988,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       name: options.name,
       cwd: options.cwd,
       env: options.env,
+      // System ConPTY can drop the mouse modes used by fullscreen apps like Pi.
+      ...(process.platform === 'win32' ? { useConptyDll: true } : {}),
     })
     // Bridge node-pty's event properties onto the service's callback style.
     const dataListeners: ((data: string) => void)[] = []

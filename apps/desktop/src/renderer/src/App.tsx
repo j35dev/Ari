@@ -120,6 +120,7 @@ import {
   assignSession,
   assignTerminal,
   activeSessionOf,
+  findLeaf,
   isBlankLeaf,
   leaves,
   paneCount,
@@ -1854,9 +1855,12 @@ function Shell({
     () => new Set(spaceStore.spaces.flatMap((space) => terminalIdsInPanes(space.layout))),
     [spaceStore.spaces],
   )
+  const defaultTerminalRoot =
+    (openProjects.find((project) => project.status === 'ok') ??
+      projects.find((project) => project.status === 'ok'))?.path ?? null
   const canOpenTerminalInPane = (paneId: string): boolean => {
     const key = terminalContextSessionOf(spaceStore, paneId)
-    if (key === null) return false
+    if (key === null) return defaultTerminalRoot !== null
     const scope = parseSessionViewKey(key)
     return (
       scope !== null &&
@@ -1869,13 +1873,14 @@ function Shell({
     (paneId: string) => {
       const store = spaceStoreSnapshot()
       const origin = store.spaces.find((space) =>
-        leaves(space.layout.root).some((pane) => pane.paneId === paneId),
+        leaves(space.layout.root).some((pane) => pane.paneId === paneId && isBlankLeaf(pane)),
       )
-      const key = origin === undefined ? null : terminalContextSessionOf(store, paneId)
+      if (origin === undefined) return
+      const key = terminalContextSessionOf(store, paneId)
       const scope = key === null ? null : parseSessionViewKey(key)
-      if (origin === undefined || key === null || scope === null) return
-      const client = createSessionClient(scope)
-      const reason = client.capabilityReason('terminal.create')
+      if (key !== null && scope === null) return
+      const client = scope === null ? null : createSessionClient(scope)
+      const reason = client?.capabilityReason('terminal.create')
       if (reason) {
         toast({ tone: 'info', title: reason })
         return
@@ -1883,21 +1888,26 @@ function Shell({
       void (async () => {
         try {
           const cwd =
-            scope.kind === 'remote'
+            scope?.kind === 'remote'
               ? '.'
-              : (await client.invoke('session.workspace', { sessionId: scope.sessionId })).path
-          if (!cwd || client.capabilityReason('terminal.create')) return
+              : scope !== null
+                ? (await rpc.invoke('session.workspace', { sessionId: scope.sessionId })).path
+                : defaultTerminalRoot
+          if (!cwd || client?.capabilityReason('terminal.create')) return
           // A late workspace result cannot replace a different pane or follow focus to another host.
           const current = spaceStoreSnapshot()
+          const space = current.spaces.find((space) => space.id === origin.id)
+          const pane = space ? findLeaf(space.layout.root, paneId) : null
           if (
-            current.spaces.find((space) => space.id === origin.id) === undefined ||
+            pane === null ||
+            !isBlankLeaf(pane) ||
             terminalContextSessionOf(current, paneId) !== key
           )
             return
           const id = openTerminalTab({
             title: 'Ari Terminal',
             cwd,
-            ...(scope.kind === 'remote' ? { owner: scope } : {}),
+            ...(scope?.kind === 'remote' ? { owner: scope } : {}),
           })
           spaceActions.update((store) => ({
             ...store,
@@ -1916,7 +1926,7 @@ function Shell({
         }
       })()
     },
-    [toast],
+    [defaultTerminalRoot, toast],
   )
 
   if (galleryOpen) {
