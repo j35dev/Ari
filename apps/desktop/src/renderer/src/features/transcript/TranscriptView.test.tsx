@@ -870,6 +870,7 @@ describe('TranscriptView progressive mount', () => {
       expect(first).toBeDefined()
       io.intersect(first as Element)
       expect(screen.getByText('hello h0')).toBeInTheDocument()
+      expect(first).toContainElement(screen.getByText('hello h0'))
 
       // A row that arrives live mounts at once.
       rerender(
