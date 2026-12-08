@@ -60,7 +60,8 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
     <td width="50%" valign="top">
       <img src="docs/images/feature-models.webp" alt="The model picker in a new session, with a tab for each installed provider">
       <p><b>Every model in one picker.</b> Provider, model, reasoning effort and permissions
-      sit in the composer. A new session can start in its own git worktree.</p>
+      sit in the composer. Ari remembers the last model you used with each provider in the project.
+      A new session can start in its own Git worktree.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/images/feature-browser.webp" alt="The in-app browser showing the page the agent just changed">
@@ -75,7 +76,8 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
 - **Review and ship.** A Changes panel with split or unified diffs, then commit, push and open a
   pull request from the titlebar. Pull requests and issues are listed through the GitHub CLI.
 - **Files and terminals.** A file explorer with an editor, jailed to the project, and terminals
-  in the side panel or in any split pane.
+  in the side panel or in any split pane. With a local project registered, you can open split
+  terminals before starting a chat.
 - **A composer that keeps up.** `@file` mentions, each provider's own `/` commands, a prompt
   stash, dictation, and steering a turn while it runs.
 - **Sub-agents you can follow.** Native sub-agents and delegated child sessions get their own
@@ -106,6 +108,7 @@ that isn't installed is simply not offered, and a provider you turn off is never
 
 Claude Code, Codex, OpenCode and Grok are on by default. Turn on the others in
 **Settings → Providers**, which also has installers and an executable-path override for each.
+Open Claude Code or Codex in those settings to add and sign in to another account.
 
 <details>
 <summary><b>Provider details</b></summary>
