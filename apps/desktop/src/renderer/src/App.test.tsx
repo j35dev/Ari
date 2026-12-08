@@ -20,6 +20,7 @@ import {
   RECOVERY_STORAGE_KEY,
 } from './features/composer/draft-recovery-store'
 import { dropDraftTextMemory, DRAFTS_STORAGE_KEY } from './features/composer/use-drafts'
+import { rememberProjectModel } from './features/composer/project-models'
 import { resetTerminalDock } from './features/terminal/terminal-dock'
 import { localSnapshotFixture } from './features/machines/fixtures.test-support'
 
@@ -1700,11 +1701,14 @@ describe('Shell live sidebar feed', () => {
     })
   })
 
-  it('starts new sessions on the last model and level the user picked', async () => {
+  it('starts a new session on the model and level last used for its project', async () => {
     localStorage.setItem(
       'ari.composer.last-pick',
-      JSON.stringify({ driverKind: 'claude', modelId: 'opus', effort: 'xhigh' }),
+      JSON.stringify({ driverKind: 'codex', modelId: 'gpt-6.1-sol', effort: 'low' }),
     )
+    const projectId = 'checkout:["local","proj-ari"]'
+    rememberProjectModel(projectId, { driverKind: 'claude', modelId: 'opus', effort: 'xhigh' }, undefined, true)
+    rememberProjectModel('another-project', { driverKind: 'claude', modelId: 'kept-model', effort: 'low' }, undefined, true)
     listCalls = 1 // skip the pristine row so the click has to create
     try {
       render(<App />)
@@ -1721,6 +1725,8 @@ describe('Shell live sidebar feed', () => {
       )
     } finally {
       localStorage.removeItem('ari.composer.last-pick')
+      localStorage.removeItem(`ari.composer.project-models:${projectId}`)
+      localStorage.removeItem('ari.composer.project-models:another-project')
     }
   })
 

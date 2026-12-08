@@ -9,6 +9,7 @@ import { catalogFixture } from './fixtures.test-support'
 import { remoteModelCatalogSchema } from '@ari/contracts/remote'
 import { dropDraftIntentMemory } from '../composer/draft-recovery-store'
 import { dropDraftTextMemory } from '../composer/use-drafts'
+import { readProjectModels, rememberProjectModel } from '../composer/project-models'
 
 const rpc = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn(() => () => {}) }))
 vi.mock('../../lib/rpc', () => ({ rpc }))
@@ -97,23 +98,17 @@ describe('project draft with normal Composer', () => {
     expect(rpc.invoke).not.toHaveBeenCalledWith('providers.detect')
     expect(rpc.invoke.mock.calls.some(([method]) => String(method).startsWith('endpoints.'))).toBe(false)
   })
-  it('remembers the reasoning level chosen on This PC, and not one chosen on another machine', async () => {
+  it('keeps an abandoned draft choice out of the project preference', async () => {
     const user = userEvent.setup()
-    const onPick = vi.fn()
-    const view = render(<ProjectDraft {...props} onPick={onPick} />)
+    const view = render(<ProjectDraft {...props} />)
     await screen.findByRole('button', { name: 'Project workspace' })
     await user.click(screen.getByRole('button', { name: /Reasoning effort/ }))
     await user.click(await screen.findByRole('option', { name: /Agent default/ }))
-    expect(onPick).toHaveBeenLastCalledWith({ effort: null })
-    await user.click(screen.getByRole('button', { name: /Reasoning effort/ }))
-    await user.click(await screen.findByRole('option', { name: /High/ }))
-    expect(onPick).toHaveBeenLastCalledWith({ effort: 'high' })
-    view.unmount(); onPick.mockClear(); localStorage.clear()
-    render(<ProjectDraft {...props} initialHostId="host-a" onPick={onPick} />)
+    view.unmount()
+    expect(readProjectModels(group.id)).toBeNull()
+    render(<ProjectDraft {...props} draftId="fresh" />)
     await screen.findByRole('button', { name: 'Project workspace' })
-    await user.click(screen.getByRole('button', { name: /Reasoning effort/ }))
-    await user.click(await screen.findByRole('option', { name: /Agent default/ }))
-    expect(onPick).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /Reasoning effort/ })).toHaveTextContent('High')
   })
   it('keeps the reasoning level when the model changes within one agent', async () => {
     const catalog = remoteModelCatalogSchema.parse({
@@ -125,15 +120,89 @@ describe('project draft with normal Composer', () => {
     })
     client.catalog = vi.fn(async () => catalog)
     const user = userEvent.setup()
-    const onPick = vi.fn()
-    render(<ProjectDraft {...props} onPick={onPick} />)
+    render(<ProjectDraft {...props} />)
     await screen.findByRole('button', { name: 'Project workspace' })
     expect(screen.getByRole('button', { name: /Reasoning effort/ })).toHaveTextContent('High')
     await user.click(screen.getByRole('textbox', { name: 'Message' }))
     await user.click(screen.getByRole('button', { name: /^Model:/ }))
     await user.click(await screen.findByRole('option', { name: /GPT 6.1 Mini/ }))
-    expect(onPick).toHaveBeenLastCalledWith({ driverKind: 'codex', modelId: 'gpt-6.1-mini', effort: 'high' })
     expect(screen.getByRole('button', { name: /Reasoning effort/ })).toHaveTextContent('High')
+  })
+
+  it('prefocuses the last model for each provider and records an explicit choice after the prompt succeeds', async () => {
+    const catalog = remoteModelCatalogSchema.parse({
+      ...catalogFixture,
+      providers: [
+        catalogFixture.providers[0],
+        {
+          driverKind: 'claude', available: true, defaultModelId: 'sonnet',
+          models: [{ id: 'sonnet', label: 'Sonnet' }, { id: 'opus', label: 'Opus' }],
+        },
+      ],
+    })
+    const [codex, claude] = catalog.providers
+    rememberProjectModel(group.id, { driverKind: 'claude', modelId: 'opus', effort: null }, claude, true)
+    rememberProjectModel(group.id, pick, codex, true)
+    client.catalog = vi.fn(async () => catalog)
+    vi.mocked(client.prompt).mockRejectedValueOnce(new Error('Connection lost'))
+    const user = userEvent.setup()
+    const view = render(<ProjectDraft {...props} initialHostId="host-a" />)
+    await user.click(await screen.findByRole('button', { name: /Model: Codex/ }))
+    await user.click(await screen.findByRole('button', { name: 'Claude' }))
+    const menu = screen.getByRole('combobox')
+    expect(document.getElementById(menu.getAttribute('aria-activedescendant')!)).toHaveTextContent('Opus')
+    expect(readProjectModels(group.id)?.driverKind).toBe('codex')
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('button', { name: /Model: Claude.*Opus/ })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /Model: Claude/ }))
+    await user.click(await screen.findByRole('option', { name: 'Sonnet' }))
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Use Sonnet')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    const check = await screen.findByRole('button', { name: 'Check original submission' })
+    expect(readProjectModels(group.id)?.models.claude?.modelId).toBe('opus')
+    vi.mocked(client.checkPrompt).mockResolvedValue(true)
+    await user.click(check)
+    await waitFor(() => expect(readProjectModels(group.id)).toMatchObject({
+      driverKind: 'claude', models: {
+        claude: { modelId: 'sonnet', effort: null },
+        codex: { modelId: pick.modelId, effort: pick.effort },
+      },
+    }))
+    view.unmount()
+    render(<ProjectDraft {...props} draftId="next" initialHostId="host-a" />)
+    expect(await screen.findByRole('button', { name: /Model: Claude.*Sonnet/ })).toBeVisible()
+  })
+
+  it('uses the configured project model when there is no remembered choice', async () => {
+    client.catalog = vi.fn(async () => remoteModelCatalogSchema.parse({
+      ...catalogFixture,
+      providers: [{ ...catalogFixture.providers[0], models: [
+        ...catalogFixture.providers[0]!.models, { id: 'project-model', label: 'Configured model' },
+      ] }],
+    }))
+    props.defaultFor = () => ({ ...pick, modelId: 'project-model' })
+    render(<ProjectDraft {...props} initialHostId="host-a" />)
+    expect(await screen.findByRole('button', { name: /Model: Codex.*Configured model/ })).toBeVisible()
+  })
+
+  it('uses the host default without losing a model unavailable on that host', async () => {
+    rememberProjectModel(group.id, { ...pick, modelId: 'another-host-model' }, undefined, true)
+    const view = render(<ProjectDraft {...props} initialHostId="host-a" />)
+    await screen.findByRole('button', { name: /Model: Codex.*GPT/ })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'Use the fallback' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalledOnce())
+    expect(client.create).toHaveBeenCalledWith(expect.objectContaining({ pick: expect.objectContaining({ modelId: pick.modelId }) }))
+    expect(readProjectModels(group.id)?.models.codex?.modelId).toBe('another-host-model')
+    view.unmount()
+    client.catalog = vi.fn(async () => remoteModelCatalogSchema.parse({
+      ...catalogFixture,
+      providers: [{ ...catalogFixture.providers[0], models: [
+        ...catalogFixture.providers[0]!.models, { id: 'another-host-model', label: 'Available again' },
+      ] }],
+    }))
+    render(<ProjectDraft {...props} draftId="next" initialHostId="host-a" />)
+    expect(await screen.findByRole('button', { name: /Model: Codex.*Available again/ })).toBeVisible()
   })
   it('leaves Auto stable through resource refresh and recomputes only when reselected', async () => {
     const user = userEvent.setup()

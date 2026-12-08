@@ -8,7 +8,6 @@ import { ProjectDraft, type ProjectDraftClient } from './ProjectDraft'
 import { localProjectDraftClient, remoteProjectDraftClient } from './project-draft-adapter'
 import type { ProjectDraftEntry } from './project-draft-registry'
 import type { ComposerSeed } from '../composer/Composer'
-import type { LastPick } from '../composer/last-pick'
 import type { SessionScope } from '../session/session-client'
 import type { SelectionHost } from './machine-policy'
 
@@ -40,12 +39,11 @@ function selectionHosts(entry: ProjectDraftEntry, projects: Project[], metadata:
   ].filter((host) => !entry.lead || host.id === 'local')
 }
 
-export function ProjectDraftPane({ entry, projects, defaults, createLocal, onPick, onCreated, onClose }: {
+export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCreated, onClose }: {
   entry: ProjectDraftEntry
   projects: Project[]
   defaults: SessionDefaults
   createLocal: (projectId: string, defaults: Partial<SessionDefaults>) => Promise<string>
-  onPick?: (change: Partial<LastPick>) => void
   onCreated: (scope: SessionScope, seed?: ComposerSeed) => void
   onClose: () => void
 }) {
@@ -74,14 +72,9 @@ export function ProjectDraftPane({ entry, projects, defaults, createLocal, onPic
   const defaultFor = useCallback((hostId: string, projectId: string) => {
     if (hostId !== 'local')
       return latest.current.metadata.inventories.get(hostId)?.projects.find((project) => project.id === projectId)?.defaultAgent ?? null
-    const { defaults } = latest.current
-    const saved = latest.current.projects.find((project) => project.id === projectId)?.defaultAgent
-    if (!saved) return defaults
-    // A project default saved without a level leaves it unset, not "agent
-    // default" by choice: the user's own level for that same model fills it.
-    return saved.effort === null && saved.driverKind === defaults.driverKind && saved.modelId === defaults.modelId
-      ? { ...saved, effort: defaults.effort }
-      : saved
+    const { defaults, projects } = latest.current
+    return projects.find((project) => project.id === projectId)?.defaultAgent ??
+      { ...defaults, modelId: defaults.driverKind === 'ari-core' ? defaults.modelId : null, effort: null }
   }, [])
   const hosts = useMemo(() => selectionHosts(entry, projects, metadata), [entry, projects, metadata])
   const refreshHosts = useCallback(async (hostIds: readonly string[]) => {
@@ -91,7 +84,7 @@ export function ProjectDraftPane({ entry, projects, defaults, createLocal, onPic
   const autoReady = metadata.inventoryReady
   return <ProjectDraft draftId={entry.id} group={entry.group} hosts={hosts} initialHostId={entry.initialHostId}
     autoEnabled={metadata.preferences.autoEnabled} autoReady={autoReady} lastManualHostId={metadata.preferences.projectHosts[entry.groupId]}
-    clientFor={clientFor} defaultFor={defaultFor} refreshHosts={refreshHosts} onPick={onPick} onCreated={onCreated} onClose={onClose}
+    clientFor={clientFor} defaultFor={defaultFor} refreshHosts={refreshHosts} onCreated={onCreated} onClose={onClose}
     onRememberHost={(hostId) => { void rpc.invoke('machines.rememberProjectHost', { projectKey: entry.groupId, machineId: hostId })
       .then(() => metadata.refreshInventory()).catch(() => undefined) }} />
 }

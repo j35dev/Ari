@@ -2368,6 +2368,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
             endpoints,
             registered: (kind) => driverRegistry.get(kind) !== null,
             models: modelsFor,
+            defaultModel: agentDefaultModel,
             source: catalogSource,
             efforts: effortsFor,
             modes: modesFor,

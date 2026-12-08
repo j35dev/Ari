@@ -76,6 +76,7 @@ import {
   type DraftImage,
 } from '../composer/draft-recovery-store'
 import { ModelSelector } from '../composer/ModelSelector'
+import { rememberProjectModel } from '../composer/project-models'
 import { requestTriage } from '../triage/events'
 import { ApprovalCard, type ApprovalAnswer } from '../approvals/ApprovalCard'
 import { QuestionPanel } from '../approvals/QuestionPanel'
@@ -320,7 +321,8 @@ function SessionViewContent({
   sessionId,
   defaults,
   onDefaultsChange,
-  onPick,
+  projectId,
+  localModelCatalog,
   onOpenSession,
   childSessions = NO_CHILD_SESSIONS,
   activityOf,
@@ -335,8 +337,9 @@ function SessionViewContent({
   sessionId: string
   defaults: SessionDefaults
   onDefaultsChange: (next: SessionDefaults) => void
-  /** A model or reasoning level the user chose here, for new sessions to start from. */
-  onPick?: (pick: Partial<Pick<SessionDefaults, 'driverKind' | 'modelId' | 'effort'>>) => void
+  /** The repository group shown in the project sidebar. */
+  projectId?: string
+  localModelCatalog?: RemoteModelCatalog | null
   onOpenSession?: (id: string) => void
   childSessions?: SessionSummary[]
   activityOf?: (id: string) => SessionActivity | undefined
@@ -518,6 +521,7 @@ function SessionViewContent({
     },
   })
   const effortRevisionRef = useRef(0)
+  const chosenModelRef = useRef<Pick<SessionDefaults, 'driverKind' | 'modelId'> | null>(null)
   const hiddenRef = useRef(hidden)
   hiddenRef.current = hidden
   const onDefaultsChangeRef = useRef(onDefaultsChange)
@@ -604,6 +608,7 @@ function SessionViewContent({
         effort: defaultsRef.current.effort,
       },
     }
+    chosenModelRef.current = null
     setQueued([])
     setApprovals([])
     setPendingQuestion(null)
@@ -1434,6 +1439,14 @@ function SessionViewContent({
                 })
               return false
             }
+            const used = defaultsRef.current
+            const chosenModel = chosenModelRef.current
+            const explicit =
+              chosenModel?.driverKind === used.driverKind && chosenModel.modelId === used.modelId
+            const provider = (remote ? hostCatalog : localModelCatalog)?.providers.find(
+              (row) => row.driverKind === used.driverKind,
+            )
+            const submittedAt = Date.now()
             return dispatch(
               {
                 type: running ? 'message.enqueue' : 'turn.start',
@@ -1444,11 +1457,17 @@ function SessionViewContent({
               running ? 'Couldn’t queue message' : 'Couldn’t send message',
               restoreDraft,
             ).then((accepted) => {
-              if (accepted)
+              if (accepted) {
+                if (fromComposer && projectId) {
+                  rememberProjectModel(projectId, used, provider, explicit, submittedAt)
+                  if (explicit && chosenModelRef.current === chosenModel)
+                    chosenModelRef.current = null
+                }
                 updateSessionDraftIntent(viewKey, (prev) => ({
                   ...prev,
                   recoveries: prev.recoveries.filter((entry) => entry.id !== receiptId),
                 }))
+              }
               if (
                 accepted &&
                 viewMountedRef.current &&
@@ -1483,7 +1502,19 @@ function SessionViewContent({
         })
       return true
     },
-    [sessionId, viewKey, hostBlocked, remote, rpc, running, dispatch, toast],
+    [
+      sessionId,
+      viewKey,
+      hostBlocked,
+      remote,
+      rpc,
+      running,
+      dispatch,
+      toast,
+      projectId,
+      hostCatalog,
+      localModelCatalog,
+    ],
   )
 
   const handleSend = useCallback(
@@ -1731,7 +1762,7 @@ function SessionViewContent({
         if (remote) {
           if (accepted && sequence === picks.sequence && viewMountedRef.current) {
             onDefaultsChange({ ...current, ...next, ...effort })
-            onPick?.({ ...next, ...effort })
+            chosenModelRef.current = next
           }
           return
         }
@@ -1742,7 +1773,7 @@ function SessionViewContent({
             : {}
         if (accepted) {
           picks.confirmed = { ...picks.confirmed, ...next, ...acceptedEffort }
-          onPick?.({ ...next, ...acceptedEffort })
+          chosenModelRef.current = next
         }
         // An older rejection must not overwrite a more recent optimistic pick.
         if (sequence !== picks.sequence) return
@@ -1764,7 +1795,6 @@ function SessionViewContent({
     [
       sessionId,
       onDefaultsChange,
-      onPick,
       defaults,
       providerSwitchable,
       providerContext,
@@ -1787,21 +1817,19 @@ function SessionViewContent({
           effortRevisionRef.current++
           modelPicksRef.current.confirmed.effort = effort
           onDefaultsChange({ ...defaultsRef.current, effort })
-          onPick?.({ effort })
         })
         return
       }
       effortRevisionRef.current++
       modelPicksRef.current.confirmed.effort = effort
       onDefaultsChange({ ...defaults, effort })
-      onPick?.({ effort })
       void rpc
         .invoke('command.dispatch', {
           command: { type: 'session.update', sessionId, effort },
         })
         .catch(() => undefined)
     },
-    [sessionId, onDefaultsChange, onPick, defaults, hostBlocked, remote, dispatch],
+    [sessionId, onDefaultsChange, defaults, hostBlocked, remote, dispatch],
   )
 
   const changePermissionMode = useCallback(
