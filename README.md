@@ -83,8 +83,11 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
 - **Sub-agents you can follow.** Native sub-agents and delegated child sessions get their own
   transcripts instead of a wall of nested output.
 - **Machines.** Pair another computer over Tailscale and run projects, agents and terminals there.
-- **Make it yours.** 15 bundled themes, custom themes, wallpapers, fonts and chat widths. The
-  command palette (<kbd>Ctrl/Cmd</kbd> <kbd>K</kbd>) reaches everything.
+- **Bots and teams.** Give each bot its own chat, instructions, memory, and routines. Bring bots
+  together in teams and add connectors and skills from the marketplace.
+- **Make it yours.** Choose a bundled or custom theme, wallpaper, font, and chat width. Ask an
+  agent to add a live widget to the sidebar or title bar with `/ari widget`. The command palette
+  (<kbd>Ctrl/Cmd</kbd> <kbd>K</kbd>) reaches everything.
 - **Experiments.** Aria, a shared coordinator chat, is off by default; turn it on in
   **Settings → Experimental → Aria**.
 
@@ -214,13 +217,17 @@ while the agents keep running on your computer. Closing the phone changes nothin
 **Settings → Remote → Enable** and **Enable Serve**. No Ari account is needed.
 
 With Tailscale, the desktop publishes its gateway on your tailnet and serves the phone app from
-that same address, so nothing leaves your devices, and the phone can be on cellular while the
-computer is on home Wi-Fi.
+that same address. Remote traffic stays on your tailnet, and the phone can be on cellular while
+the computer is on home Wi-Fi.
 
 **Pairing.** Every device is approved at the computer, by name and a short confirmation code.
 Each approval carries a project grant: a phone reaches only the projects you picked, and
 revoking it is immediate. The phone's key never leaves it, because pairing stores a
 non-extractable browser key, not a password.
+
+A phone approved for all projects can open Aria while she is enabled on the desktop. On a direct
+connection such as Tailscale, you can opt in to encrypted Web Push notifications for session
+completions, failures, and requests that need you.
 
 See [`apps/mobile/README.md`](./apps/mobile/README.md) for installing the app on your phone and
 for what to check when a connection fails.
