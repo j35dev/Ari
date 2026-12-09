@@ -1,5 +1,5 @@
 /* Public app files only. Account data and desktop operations always use the network. */
-const VERSION = 'ari-mobile-v6'
+const VERSION = 'ari-mobile-v7'
 /** How long a navigation waits for the network before opening the cached shell. */
 const SLOW_NETWORK_MS = 2500
 const SHELL = `${VERSION}-shell`
@@ -9,6 +9,8 @@ const SHELL_FILES = [
   '/icon.svg',
   '/icon-192.png',
   '/icon-512.png',
+  '/icon-maskable-192.png',
+  '/icon-maskable.png',
   '/apple-touch-icon.png',
 ]
 const NEVER_CACHE = new Set([
@@ -179,6 +181,82 @@ self.addEventListener('fetch', (event) => {
         network.catch(() => fallback),
         new Promise((resolve) => setTimeout(() => resolve(fallback), SLOW_NETWORK_MS)),
       ])
+    })(),
+  )
+})
+
+/* Notifications the paired computer sends: a session needs you, finished or failed. */
+function badge(set) {
+  try {
+    const change = set ? self.navigator?.setAppBadge : self.navigator?.clearAppBadge
+    return Promise.resolve(change?.call(self.navigator)).catch(() => undefined)
+  } catch {
+    return Promise.resolve()
+  }
+}
+
+function pushed(event) {
+  try {
+    return event.data ? event.data.json() : null
+  } catch {
+    return null
+  }
+}
+
+self.addEventListener('push', (event) => {
+  const data = pushed(event)
+  const text = (value, fallback) =>
+    typeof value === 'string' && value.trim() ? value.slice(0, 200) : fallback
+  const sessionId = text(data?.sessionId, null)
+  // Always shown, even when the payload is unreadable: iOS withdraws the
+  // permission from an app whose pushes show nothing. One notification per
+  // session; a newer one replaces it quietly instead of stacking.
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(text(data?.title, 'Ari'), {
+        body: text(data?.body, ''),
+        tag: sessionId ?? 'ari',
+        renotify: false,
+        data: { sessionId },
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+      }),
+      badge(true),
+    ]),
+  )
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const sessionId =
+    typeof event.notification.data?.sessionId === 'string'
+      ? event.notification.data.sessionId
+      : null
+  event.waitUntil(
+    (async () => {
+      await badge(false)
+      const windows = (
+        await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      ).filter((client) => {
+        try {
+          return new URL(client.url).origin === self.location.origin
+        } catch {
+          return false
+        }
+      })
+      // The copy of Ari the user was last looking at, else any that is open.
+      const open =
+        windows.find((client) => client.focused) ??
+        windows.find((client) => client.visibilityState === 'visible') ??
+        windows[0]
+      if (open === undefined) {
+        await self.clients.openWindow(
+          sessionId === null ? '/' : `/?session=${encodeURIComponent(sessionId)}`,
+        )
+        return
+      }
+      if (sessionId !== null) open.postMessage({ type: 'ari.open-session', sessionId })
+      await open.focus().catch(() => undefined)
     })(),
   )
 })

@@ -7,8 +7,16 @@ const source = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8')
 interface WorkerEvent {
   request?: Request
   data?: unknown
+  notification?: unknown
   waitUntil(promise: Promise<unknown>): void
   respondWith(promise: Promise<Response>): void
+}
+interface WindowClient {
+  url: string
+  focused: boolean
+  visibilityState: string
+  postMessage: (message: unknown) => void
+  focus: () => Promise<unknown>
 }
 function html(body = 'public shell', headers: Record<string, string> = {}): Response {
   return new Response(body, {
@@ -46,6 +54,13 @@ function worker() {
   const skipWaiting = vi.fn(async () => {})
   const claim = vi.fn(async () => {})
   const warn = vi.fn()
+  /** The copies of the app that are open, as `clients.matchAll` reports them. */
+  const windows: WindowClient[] = []
+  const matchAll = vi.fn(async () => windows)
+  const openWindow = vi.fn(async (_url: string) => null)
+  const showNotification = vi.fn(async (_title: string, _options: Record<string, unknown>) => {})
+  const setAppBadge = vi.fn(async () => {})
+  const clearAppBadge = vi.fn(async () => {})
   const write = vi.fn(
     async (entries: Map<string, Response>, input: Request | string, response: Response) => {
       entries.set(key(input), response.clone())
@@ -79,7 +94,9 @@ function worker() {
     self: {
       location: { origin },
       console: { warn },
-      clients: { claim },
+      clients: { claim, matchAll, openWindow },
+      registration: { showNotification },
+      navigator: { setAppBadge, clearAppBadge },
       skipWaiting,
       addEventListener(type: string, listener: (event: WorkerEvent) => void) {
         listeners.set(type, listener)
@@ -93,7 +110,7 @@ function worker() {
   })
   async function dispatch(
     type: string,
-    details: { request?: Request; data?: unknown } = {},
+    details: { request?: Request; data?: unknown; notification?: unknown } = {},
   ): Promise<Response | undefined> {
     const pending: Promise<unknown>[] = []
     let reply: Promise<Response> | undefined
@@ -118,21 +135,38 @@ function worker() {
     if (navigate) Object.defineProperty(request, 'mode', { value: 'navigate' })
     return dispatch('fetch', { request })
   }
-  return { dispatch, fetchEvent, stores, storage, network, skipWaiting, claim, warn, write }
+  return {
+    dispatch,
+    fetchEvent,
+    stores,
+    storage,
+    network,
+    skipWaiting,
+    claim,
+    warn,
+    write,
+    windows,
+    openWindow,
+    showNotification,
+    setAppBadge,
+    clearAppBadge,
+  }
 }
 
 describe('actual service worker cache behavior', () => {
   it('installs only public shell files without activating or claiming existing pages', async () => {
     const sw = worker()
     await sw.dispatch('install')
-    expect(sw.network).toHaveBeenCalledTimes(6)
-    const entries = sw.stores.get('ari-mobile-v6-shell')!
+    expect(sw.network).toHaveBeenCalledTimes(8)
+    const entries = sw.stores.get('ari-mobile-v7-shell')!
     expect([...entries.keys()].map((url) => new URL(url).pathname)).toEqual([
       '/',
       '/manifest.webmanifest',
       '/icon.svg',
       '/icon-192.png',
       '/icon-512.png',
+      '/icon-maskable-192.png',
+      '/icon-maskable.png',
       '/apple-touch-icon.png',
     ])
     expect(sw.network).toHaveBeenCalledWith('/', {
@@ -149,12 +183,12 @@ describe('actual service worker cache behavior', () => {
       'ari-mobile-v1-shell',
       'ari-mobile-v4-shell',
       'ari-mobile-v40-shell',
-      'ari-mobile-v6-shell',
+      'ari-mobile-v7-shell',
       'another-app-cache',
     ])
       await sw.storage.open(name)
     await sw.dispatch('activate')
-    expect([...sw.stores.keys()]).toEqual(['ari-mobile-v6-shell', 'another-app-cache'])
+    expect([...sw.stores.keys()]).toEqual(['ari-mobile-v7-shell', 'another-app-cache'])
     expect(sw.claim).not.toHaveBeenCalled()
     expect(sw.skipWaiting).not.toHaveBeenCalled()
     await sw.dispatch('message', { data: { type: 'unrelated' } })
@@ -212,10 +246,10 @@ describe('actual service worker cache behavior', () => {
       await (await sw.fetchEvent('/?view=projects&session=private-id', {}, true))?.text(),
     ).toBe('second')
     expect(sw.network).toHaveBeenCalledTimes(2)
-    expect([...sw.stores.get('ari-mobile-v6-shell')!.keys()]).toEqual([origin + '/'])
+    expect([...sw.stores.get('ari-mobile-v7-shell')!.keys()]).toEqual([origin + '/'])
     expect(
       await sw.stores
-        .get('ari-mobile-v6-shell')!
+        .get('ari-mobile-v7-shell')!
         .get(origin + '/')!
         .text(),
     ).toBe('second')
@@ -250,18 +284,18 @@ describe('actual service worker cache behavior', () => {
     sw.network.mockRejectedValue(new Error('offline'))
     expect((await sw.fetchEvent('/', {}, true))?.type).toBe('error')
     await (
-      await sw.storage.open('ari-mobile-v6-shell')
+      await sw.storage.open('ari-mobile-v7-shell')
     ).put('/', html('private user', { 'cache-control': 'private' }))
     expect((await sw.fetchEvent('/', {}, true))?.type).toBe('error')
-    await (await sw.storage.open('ari-mobile-v6-shell')).put('/', html('public offline shell'))
+    await (await sw.storage.open('ari-mobile-v7-shell')).put('/', html('public offline shell'))
     expect(await (await sw.fetchEvent('/?view=now', {}, true))?.text()).toBe('public offline shell')
-    expect(sw.stores.get('ari-mobile-v6-shell')!.size).toBe(1)
+    expect(sw.stores.get('ari-mobile-v7-shell')!.size).toBe(1)
   })
   it('opens the cached shell when the network is slow, and still stores the fresh one', async () => {
     vi.useFakeTimers()
     try {
       const sw = worker()
-      await (await sw.storage.open('ari-mobile-v6-shell')).put('/', html('cached shell'))
+      await (await sw.storage.open('ari-mobile-v7-shell')).put('/', html('cached shell'))
       let answer: (response: Response) => void = () => {}
       sw.network.mockReturnValueOnce(
         new Promise<Response>((resolve) => {
@@ -274,7 +308,7 @@ describe('actual service worker cache behavior', () => {
       expect(await (await reply)?.text()).toBe('cached shell')
       expect(
         await sw.stores
-          .get('ari-mobile-v6-shell')!
+          .get('ari-mobile-v7-shell')!
           .get(origin + '/')!
           .text(),
       ).toBe('fresh shell')
@@ -360,5 +394,102 @@ describe('actual service worker cache behavior', () => {
       'Ari could not store the offline app shell',
       expect.any(Error),
     )
+  })
+})
+
+describe('notifications from the paired computer', () => {
+  const pushed = (payload: unknown) => ({ data: { json: () => payload } })
+  const windowClient = (fields: Partial<WindowClient> = {}): WindowClient => ({
+    url: `${origin}/?session=other`,
+    focused: false,
+    visibilityState: 'hidden',
+    postMessage: vi.fn(),
+    focus: vi.fn(async () => undefined),
+    ...fields,
+  })
+
+  it('shows one replaceable notification per session and badges the app icon', async () => {
+    const sw = worker()
+    await sw.dispatch(
+      'push',
+      pushed({
+        kind: 'needs-you',
+        sessionId: 'sess_1',
+        title: 'Fix the build',
+        body: 'Wants to run a command',
+      }),
+    )
+    expect(sw.showNotification).toHaveBeenCalledWith('Fix the build', {
+      body: 'Wants to run a command',
+      tag: 'sess_1',
+      renotify: false,
+      data: { sessionId: 'sess_1' },
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+    })
+    expect(sw.setAppBadge).toHaveBeenCalledTimes(1)
+    expect(sw.network).not.toHaveBeenCalled()
+  })
+
+  it('still shows something for a push it cannot read, even with the app open on that session', async () => {
+    const sw = worker()
+    sw.windows.push(
+      windowClient({ url: `${origin}/?session=sess_1`, focused: true, visibilityState: 'visible' }),
+    )
+    await sw.dispatch('push', {
+      data: {
+        json: () => {
+          throw new Error('not json')
+        },
+      },
+    })
+    await sw.dispatch('push', {})
+    await sw.dispatch('push', pushed({ sessionId: 7, title: '  ', body: null }))
+    await sw.dispatch('push', pushed({ sessionId: 'sess_1', title: 'Fix the build', body: 'Finished' }))
+    expect(sw.showNotification).toHaveBeenCalledTimes(4)
+    for (const call of sw.showNotification.mock.calls.slice(0, 3))
+      expect(call).toEqual(['Ari', expect.objectContaining({ body: '', tag: 'ari', data: { sessionId: null } })])
+  })
+
+  it('opens the session in the copy of Ari already open, rather than a second one', async () => {
+    const sw = worker()
+    const hidden = windowClient()
+    const visible = windowClient({ visibilityState: 'visible' })
+    const elsewhere = windowClient({ url: 'https://other.example/', focused: true })
+    sw.windows.push(elsewhere, hidden, visible)
+    const close = vi.fn()
+    await sw.dispatch('notificationclick', {
+      notification: { close, data: { sessionId: 'sess_1' } },
+    })
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(visible.postMessage).toHaveBeenCalledWith({ type: 'ari.open-session', sessionId: 'sess_1' })
+    expect(visible.focus).toHaveBeenCalledTimes(1)
+    expect(hidden.postMessage).not.toHaveBeenCalled()
+    expect(elsewhere.postMessage).not.toHaveBeenCalled()
+    expect(sw.openWindow).not.toHaveBeenCalled()
+    expect(sw.clearAppBadge).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the app on the session when no copy is open, and survives a refused focus', async () => {
+    const sw = worker()
+    await sw.dispatch('notificationclick', {
+      notification: { close: vi.fn(), data: { sessionId: 'sess a/1' } },
+    })
+    expect(sw.openWindow).toHaveBeenCalledWith('/?session=sess%20a%2F1')
+    await sw.dispatch('notificationclick', { notification: { close: vi.fn(), data: null } })
+    expect(sw.openWindow).toHaveBeenLastCalledWith('/')
+
+    const refusing = windowClient({
+      focus: vi.fn(async () => {
+        throw new Error('focus needs a user gesture')
+      }),
+    })
+    sw.windows.push(refusing)
+    await expect(
+      sw.dispatch('notificationclick', {
+        notification: { close: vi.fn(), data: { sessionId: 'sess_2' } },
+      }),
+    ).resolves.toBeUndefined()
+    expect(refusing.postMessage).toHaveBeenCalledWith({ type: 'ari.open-session', sessionId: 'sess_2' })
   })
 })

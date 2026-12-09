@@ -616,7 +616,9 @@ function Shell({
           setHubOpen(false)
           setFullPage(null)
           setBotsRoute(
-            'teamId' in frame ? { kind: 'team', teamId: frame.teamId } : { kind: 'chat', botId: frame.botId },
+            'teamId' in frame
+              ? { kind: 'team', teamId: frame.teamId }
+              : { kind: 'chat', botId: frame.botId },
           )
           setSidebarView('bots')
         } else if (!('kind' in frame) && 'sessionId' in frame) {

@@ -223,6 +223,8 @@ function validateCommandResult(command: RemoteCommand, result: unknown): void {
   switch (command.op) {
     case 'session.create':
     case 'session.fork':
+    case 'aria.open':
+    case 'aria.newChat':
       z.object({ sessionId: z.string().min(1) }).parse(result)
       return
     case 'terminal.create':

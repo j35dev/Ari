@@ -206,6 +206,99 @@ describe('home', () => {
     expect(within(shelf('Recent')).getByText(/Not responding/)).toBeTruthy()
   })
 
+  it('answers a lone approval from the list with the provider’s own option', async () => {
+    const options = [
+      { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+      { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+      { optionId: 'no', name: 'Deny', kind: 'reject_once' },
+    ]
+    app.session.query.mockResolvedValue({
+      items: [
+        {
+          sessionId: 'Fix pairing',
+          projectId: 'ari',
+          title: 'Fix pairing',
+          status: 'waiting-approval',
+          updatedAt: Date.now(),
+          seq: 1,
+          pendingApprovals: [
+            {
+              approvalId: 'a',
+              toolName: 'Bash',
+              summaryJson: JSON.stringify({ command: 'pnpm test' }),
+              options,
+            },
+          ],
+          pendingInputs: [],
+          error: null,
+        },
+      ],
+      nextCursor: null,
+    })
+    render(<HomeScreen {...handlers} />)
+    const needsYou = await screen.findByRole('region', { name: 'Needs you' })
+    expect(within(needsYou).getByText('pnpm test')).toBeTruthy()
+    // A standing grant is never one tap away: it is read in the session.
+    expect(within(needsYou).queryByRole('button', { name: /Always allow/ })).toBeNull()
+    fireEvent.click(within(needsYou).getByRole('button', { name: 'Deny: Fix pairing' }))
+    await waitFor(() =>
+      expect(app.session.send).toHaveBeenCalledWith({
+        op: 'approval.respond',
+        sessionId: 'Fix pairing',
+        approvalId: 'a',
+        optionId: 'no',
+      }),
+    )
+    expect(handlers.onOpen).not.toHaveBeenCalled()
+  })
+
+  it('leaves two pending approvals to be read in the session', async () => {
+    const option = { optionId: 'once', name: 'Allow once', kind: 'allow_once' }
+    const pending = (approvalId: string): unknown => ({
+      approvalId,
+      toolName: 'Bash',
+      summaryJson: '{}',
+      options: [option],
+    })
+    app.session.query.mockResolvedValue({
+      items: [
+        {
+          sessionId: 'Fix pairing',
+          projectId: 'ari',
+          title: 'Fix pairing',
+          status: 'waiting-approval',
+          updatedAt: Date.now(),
+          seq: 1,
+          pendingApprovals: [pending('a'), pending('b')],
+          pendingInputs: [],
+          error: null,
+        },
+      ],
+      nextCursor: null,
+    })
+    render(<HomeScreen {...handlers} />)
+    const needsYou = await screen.findByRole('region', { name: 'Needs you' })
+    expect(within(needsYou).queryByRole('button', { name: /Allow once/ })).toBeNull()
+  })
+
+  it('offers Aria only when the computer does, and says what she is holding', async () => {
+    const onAria = vi.fn()
+    app.sessions = [
+      summary('Fix pairing', {
+        status: 'waiting-approval',
+        createdBy: { kind: 'session', sessionId: 'aria-chat' },
+      }),
+    ]
+    const { unmount } = render(<HomeScreen {...handlers} onAria={onAria} />)
+    const row = await screen.findByRole('button', { name: 'Open Aria: 1 thing needs you' })
+    fireEvent.click(row)
+    expect(onAria).toHaveBeenCalledOnce()
+    unmount()
+    app.session.supports.mockImplementation((op) => op !== 'aria.open')
+    render(<HomeScreen {...handlers} onAria={onAria} />)
+    expect(screen.queryByRole('button', { name: /Open Aria/ })).toBeNull()
+  })
+
   it('does not claim anything is working while the computer is out of reach', () => {
     app.connection = 'reconnecting'
     render(<HomeScreen {...handlers} />)

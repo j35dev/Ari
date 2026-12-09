@@ -1,4 +1,4 @@
-export type Destination = 'home' | 'settings' | 'new'
+export type Destination = 'home' | 'settings' | 'new' | 'aria'
 export interface MobileRoute {
   destination: Destination
   sessionId: string | null
@@ -9,7 +9,7 @@ export function readRoute(href: string): MobileRoute {
   const params = new URL(href).searchParams
   const view = params.get('view')
   return {
-    destination: view === 'settings' || view === 'new' ? view : 'home',
+    destination: view === 'settings' || view === 'new' || view === 'aria' ? view : 'home',
     sessionId: params.get('session'),
   }
 }

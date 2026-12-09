@@ -13,11 +13,13 @@ import {
   ChevronLeft,
   CornerLeftUp,
   Gauge,
+  MessageSquarePlus,
   MoreHorizontal,
   SlidersHorizontal,
   TerminalSquare,
 } from 'lucide-react'
-import type { RemoteChangeFile, RemoteChanges } from '@ari/contracts/remote'
+import { isHelmSession } from '@ari/contracts/helm'
+import { AriaMark } from '@ari/ui/aria-mark'
 import type { PermissionMode } from '@ari/contracts/common'
 import type { ChildTask } from '@ari/contracts/agent-control'
 import { useApp } from '../../lib/app-state'
@@ -39,21 +41,42 @@ import { ModelPicker, modelChipLabel } from '../../components/ModelPicker'
 import { SessionControls } from '../../components/SessionControls'
 import { EmptyState } from '../../components/EmptyState'
 import { computerName } from '../../lib/computers'
+import { Changes } from './Changes'
+import { AriaDesk } from '../aria/AriaDesk'
 const Terminal = lazy(async () => {
   const module = await import('./Terminal')
   return { default: module.Terminal }
 })
 
 const NO_TASKS: ChildTask[] = []
-type View = 'conversation' | 'changes' | 'files' | 'terminal'
+type View = 'conversation' | 'changes' | 'files' | 'terminal' | 'desk'
+const VIEW_TITLE: Record<Exclude<View, 'conversation'>, string> = {
+  changes: 'Changes',
+  files: 'Files',
+  terminal: 'Terminal',
+  desk: 'Aria’s desk',
+}
 
-/** A phone-sized workspace with resumable activity, explicit approvals, and durable drafts. */
-export function SessionScreen(props: {
+/** Things to ask Aria first; each fills the composer rather than sending itself. */
+const ARIA_STARTERS = [
+  'What needs me right now?',
+  'What is running, and how is it going?',
+  'Summarise what finished today.',
+]
+
+interface SessionScreenProps {
   sessionId: string
   onBack: () => void
   onForked: (sessionId: string) => void
   onOpenSession?: (sessionId: string) => void
-}): ReactNode {
+  /** This is Aria's chat: her name, her desk, and none of a project session's tools. */
+  aria?: boolean
+  /** Aria's chat was replaced by a new one with this id. */
+  onAriaReplaced?: (sessionId: string) => void
+}
+
+/** A phone-sized workspace with resumable activity, explicit approvals, and durable drafts. */
+export function SessionScreen(props: SessionScreenProps): ReactNode {
   const app = useApp()
   return (
     <SessionWorkspace
@@ -67,14 +90,11 @@ function SessionWorkspace({
   sessionId,
   onBack,
   onForked,
+  // Moves to another session: a delegated agent, or the session that delegated to this one.
   onOpenSession = onForked,
-}: {
-  sessionId: string
-  onBack: () => void
-  onForked: (sessionId: string) => void
-  /** Moves to another session: a delegated agent, or the session that delegated to this one. */
-  onOpenSession?: (sessionId: string) => void
-}): ReactNode {
+  aria: openedAsAria = false,
+  onAriaReplaced,
+}: SessionScreenProps): ReactNode {
   const app = useApp()
   const {
     transcript: snapshot,
@@ -89,6 +109,11 @@ function SessionWorkspace({
   const [usage, setUsage] = useState(false)
   const [pickingModel, setPickingModel] = useState(false)
   const [archiveConfirm, setArchiveConfirm] = useState(false)
+  const [newChatConfirm, setNewChatConfirm] = useState(false)
+  const [replacing, setReplacing] = useState(false)
+  const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null)
+  // A notification or a link can land on Aria's chat by its id alone.
+  const aria = openedAsAria || isHelmSession(snapshot?.session)
   const [terminalOpened, setTerminalOpened] = useState(false)
   const [actionFailure, setFailure] = useState<string | null>(null)
   const failure = actionFailure ?? readFailure
@@ -216,31 +241,42 @@ function SessionWorkspace({
   }
   return (
     <div className="mobile-shell relative">
-      <header className="flex shrink-0 items-center gap-1 px-2 pb-1 pt-[max(0.5rem,env(safe-area-inset-top))]">
+      <header className="flex shrink-0 items-center gap-0.5 px-1.5 pt-[max(0.5rem,env(safe-area-inset-top))]">
         <button
           type="button"
           className="icon-button"
           aria-label={view === 'conversation' ? 'Back' : 'Back to chat'}
           onClick={() => (view === 'conversation' ? onBack() : setView('conversation'))}
         >
-          <ChevronLeft size={24} />
+          <ChevronLeft size={22} />
         </button>
-        <div className="min-w-0 flex-1 py-1.5">
-          <h1 className="truncate text-[16px] font-semibold tracking-tight">
-            {view === 'conversation'
-              ? snapshot?.summary.title || 'Session'
-              : view === 'changes'
-                ? 'Changes'
-                : view === 'files'
-                  ? 'Files'
-                  : 'Terminal'}
+        {aria && (
+          <AriaMark
+            size={22}
+            className="mr-1.5 shrink-0"
+            state={
+              waiting
+                ? 'attention'
+                : snapshot?.session.status === 'running' && !stalled
+                  ? 'thinking'
+                  : 'idle'
+            }
+          />
+        )}
+        <div className="min-w-0 flex-1 py-1">
+          <h1 className="truncate text-[15px] font-semibold leading-5 tracking-tight">
+            {view !== 'conversation'
+              ? VIEW_TITLE[view]
+              : aria
+                ? 'Aria'
+                : snapshot?.summary.title || 'Session'}
           </h1>
           <p className="flex items-center gap-1.5 text-[11px] text-fg-muted">
             <span
-              className={`size-1.5 rounded-full ${app.connection !== 'connected' ? 'bg-fg-subtle' : stalled ? 'bg-warning' : snapshot?.session.status === 'running' ? 'status-pulse bg-success' : waiting || delegated?.endsWith('you') === true ? 'bg-warning' : snapshot?.session.status === 'error' ? 'bg-danger' : 'bg-fg-subtle'}`}
+              className={`size-1.5 shrink-0 rounded-full ${app.connection !== 'connected' ? 'bg-fg-subtle' : stalled ? 'bg-warning' : snapshot?.session.status === 'running' ? 'status-pulse bg-success' : waiting || delegated?.endsWith('you') === true ? 'bg-warning' : snapshot?.session.status === 'error' ? 'bg-danger' : 'bg-fg-subtle'}`}
             />
             <span className="truncate">
-              {`${app.activeComputer?.name ?? (app.origin === null ? 'Computer' : computerName(app.origin))} · ${projectName}, ${
+              {`${app.activeComputer?.name ?? (app.origin === null ? 'Computer' : computerName(app.origin))} · ${aria ? 'every project' : projectName}, ${
                 app.connection !== 'connected'
                   ? 'last known state'
                   : stalled
@@ -262,46 +298,54 @@ function SessionWorkspace({
           aria-label="More"
           onClick={() => setToolsOpen(true)}
         >
-          <MoreHorizontal size={20} />
+          <MoreHorizontal size={19} />
         </button>
       </header>
-      <nav
-        aria-label="Session views"
-        className="no-scrollbar flex shrink-0 gap-1 overflow-x-auto border-b border-border px-4 pb-2"
-      >
-        {(
-          [
-            { id: 'conversation', label: 'Chat', available: true },
-            {
-              id: 'changes',
-              label: 'Changes',
-              available: app.session?.supports('changes.files') === true,
-            },
-            {
-              id: 'files',
-              label: 'Files',
-              available: app.session?.supports('files.list') === true,
-            },
-            {
-              id: 'terminal',
-              label: 'Terminal',
-              available: app.session?.supports('terminal.create') === true,
-            },
-          ] as const
-        )
-          .filter((entry) => entry.available)
-          .map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              aria-pressed={view === entry.id}
-              className="workspace-tab"
-              disabled={entry.id !== 'conversation' && app.connection !== 'connected'}
-              onClick={() => open(entry.id)}
-            >
-              {entry.label}
-            </button>
-          ))}
+      <nav aria-label="Session views" className="shrink-0 border-b border-border px-5">
+        <div className="flex gap-6">
+          {(aria
+            ? ([
+                { id: 'conversation', label: 'Chat', available: true },
+                { id: 'desk', label: 'Desk', available: true },
+              ] as const)
+            : ([
+                { id: 'conversation', label: 'Chat', available: true },
+                {
+                  id: 'changes',
+                  label: 'Changes',
+                  available: app.session?.supports('changes.files') === true,
+                },
+                {
+                  id: 'files',
+                  label: 'Files',
+                  available: app.session?.supports('files.list') === true,
+                },
+                {
+                  id: 'terminal',
+                  label: 'Terminal',
+                  available: app.session?.supports('terminal.create') === true,
+                },
+              ] as const)
+          )
+            .filter((entry) => entry.available)
+            .map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                aria-pressed={view === entry.id}
+                className="workspace-tab"
+                // Her desk is drawn from the list already on the phone.
+                disabled={
+                  entry.id !== 'conversation' &&
+                  entry.id !== 'desk' &&
+                  app.connection !== 'connected'
+                }
+                onClick={() => open(entry.id)}
+              >
+                {entry.label}
+              </button>
+            ))}
+        </div>
       </nav>
       <ConnectionStrip detail="Your draft stays on this phone." />
       {stalled && app.connection === 'connected' && (
@@ -331,17 +375,32 @@ function SessionWorkspace({
       )}
       {toolsOpen && (
         <BottomSheet
-          title={snapshot?.summary.title || 'Session'}
+          title={aria ? 'Aria' : snapshot?.summary.title || 'Session'}
           onClose={() => setToolsOpen(false)}
         >
           <ul className="pb-2">
+            {aria && can('aria.newChat') && (
+              <li>
+                <button
+                  type="button"
+                  className="flex min-h-14 w-full items-center gap-3 text-left text-[15px]"
+                  onClick={() => {
+                    setToolsOpen(false)
+                    setNewChatConfirm(true)
+                  }}
+                >
+                  <MessageSquarePlus size={18} className="text-fg-muted" />
+                  New chat
+                </button>
+              </li>
+            )}
             {(
               [
                 {
                   id: 'terminal',
                   label: 'Terminal',
                   icon: TerminalSquare,
-                  enabled: can('terminal.create'),
+                  enabled: !aria && can('terminal.create'),
                 },
               ] as const
             )
@@ -373,20 +432,23 @@ function SessionWorkspace({
                 </button>
               </li>
             )}
-            <li>
-              <button
-                type="button"
-                className="flex min-h-14 w-full items-center gap-3 text-left text-[15px]"
-                disabled={snapshot === null}
-                onClick={() => {
-                  setToolsOpen(false)
-                  setDetails(true)
-                }}
-              >
-                <SlidersHorizontal size={18} className="text-fg-muted" />
-                Details
-              </button>
-            </li>
+            {/* Forking, renaming and archiving do not apply to her one chat. */}
+            {!aria && (
+              <li>
+                <button
+                  type="button"
+                  className="flex min-h-14 w-full items-center gap-3 text-left text-[15px]"
+                  disabled={snapshot === null}
+                  onClick={() => {
+                    setToolsOpen(false)
+                    setDetails(true)
+                  }}
+                >
+                  <SlidersHorizontal size={18} className="text-fg-muted" />
+                  Details
+                </button>
+              </li>
+            )}
           </ul>
         </BottomSheet>
       )}
@@ -428,7 +490,7 @@ function SessionWorkspace({
             if (showJump === follow.current) setShowJump(!follow.current)
           }
         }}
-        className={`min-h-0 flex-1 overscroll-contain px-5 py-5 [overflow-anchor:none] ${view === 'terminal' ? 'overflow-hidden' : 'overflow-y-auto'}`}
+        className={`min-h-0 flex-1 overscroll-contain py-4 [overflow-anchor:none] ${view === 'conversation' || view === 'terminal' ? 'px-5' : 'px-4'} ${view === 'terminal' ? 'overflow-hidden' : 'overflow-y-auto'}`}
       >
         {snapshot === null && app.connection !== 'connected' ? (
           <EmptyState
@@ -460,16 +522,41 @@ function SessionWorkspace({
                   : `Show ${snapshot.earlier} earlier messages`}
               </button>
             )}
-            <Conversation
-              messages={snapshot.messages}
-              sessionId={sessionId}
-              running={snapshot.session.status === 'running' && !stalled}
-              titleOf={titleOf}
-              onOpenSession={onOpenSession}
-              outbox={outbox}
-            />
+            {aria && snapshot.messages.length === 0 && outbox === null ? (
+              <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
+                <AriaMark size={48} />
+                <h2 className="mt-5 text-[22px] font-semibold tracking-tight">Ask Aria</h2>
+                <p className="mt-2 max-w-72 text-sm leading-relaxed text-fg-muted">
+                  She knows every project on this computer, starts sessions in them, and tells you
+                  what needs you.
+                </p>
+                <ul className="mt-6 w-full space-y-2">
+                  {ARIA_STARTERS.map((starter) => (
+                    <li key={starter}>
+                      <button
+                        type="button"
+                        className="min-h-12 w-full rounded-xl bg-surface-1 px-4 py-2.5 text-left text-sm text-fg-muted"
+                        onClick={() => setPrefill({ text: starter, nonce: Date.now() })}
+                      >
+                        {starter}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <Conversation
+                messages={snapshot.messages}
+                sessionId={sessionId}
+                running={snapshot.session.status === 'running' && !stalled}
+                titleOf={titleOf}
+                onOpenSession={onOpenSession}
+                outbox={outbox}
+              />
+            )}
           </div>
         )}
+        {view === 'desk' && <AriaDesk onOpen={onOpenSession} />}
         {view === 'changes' && (
           <>
             {snapshot?.session.parentSessionId != null && (
@@ -537,6 +624,8 @@ function SessionWorkspace({
           // A dead turn is not work in progress; the banner above offers to stop it.
           status={stalled ? 'idle' : (snapshot?.session.status ?? 'idle')}
           disabled={!can('session.prompt') || snapshot === null}
+          placeholder={aria ? 'Ask Aria' : 'Message'}
+          {...(prefill === null ? {} : { prefill })}
           {...(workingSince === undefined ? {} : { workingSince })}
           controls={
             snapshot !== null && (
@@ -598,6 +687,45 @@ function SessionWorkspace({
             : {})}
         />
       )}
+      {newChatConfirm && (
+        <BottomSheet title="Start a new chat with Aria?" onClose={() => setNewChatConfirm(false)}>
+          <p className="py-3 text-sm leading-relaxed text-fg-muted">
+            This deletes the current conversation on your computer too. Sessions she started keep
+            running and stay on her desk.
+          </p>
+          <div className="mt-2 flex gap-3">
+            <button
+              type="button"
+              className="secondary-button flex-1"
+              disabled={replacing}
+              onClick={() => setNewChatConfirm(false)}
+            >
+              Keep it
+            </button>
+            <button
+              type="button"
+              className="primary-button flex-1"
+              disabled={replacing}
+              onClick={() => {
+                setReplacing(true)
+                void app
+                  .newAriaChat()
+                  .then((id) => {
+                    setNewChatConfirm(false)
+                    onAriaReplaced?.(id)
+                  })
+                  .catch((error: unknown) => {
+                    setNewChatConfirm(false)
+                    setFailure(messageOf(error))
+                  })
+                  .finally(() => setReplacing(false))
+              }}
+            >
+              {replacing ? 'Starting…' : 'New chat'}
+            </button>
+          </div>
+        </BottomSheet>
+      )}
       {archiveConfirm && (
         <BottomSheet title="Archive session?" onClose={() => setArchiveConfirm(false)}>
           <p className="py-3 text-sm text-fg-muted">
@@ -611,213 +739,6 @@ function SessionWorkspace({
     </div>
   )
 }
-function Changes({ sessionId }: { sessionId: string }): ReactNode {
-  const app = useApp()
-  const supported = app.session?.supports('changes.files') ?? false
-  const [listing, setListing] = useState<RemoteChanges | null>(null)
-  const [failure, setFailure] = useState<string | null>(null)
-  const [openPath, setOpenPath] = useState<string | null>(null)
-  const [openFile, setOpenFile] = useState<RemoteChangeFile | null>(null)
-  const [openFailure, setOpenFailure] = useState<string | null>(null)
-  const [loadingFile, setLoadingFile] = useState(false)
-
-  useEffect(() => {
-    if (!supported || app.session === null) return
-    const session = app.session
-    let cancelled = false
-    setListing(null)
-    setFailure(null)
-    setOpenPath(null)
-    void session
-      .query<RemoteChanges>('changes.files', { sessionId })
-      .then((next) => {
-        if (!cancelled) setListing(next)
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setFailure(messageOf(error))
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [sessionId, app.session, supported])
-
-  if (!supported) {
-    return (
-      <p className="text-sm text-fg-muted">
-        This desktop does not offer a per-file change list for a session. Read the conversation for
-        what the agent did, or review the changes on the computer.
-      </p>
-    )
-  }
-
-  async function open(path: string): Promise<void> {
-    if (app.session === null) return
-    setOpenPath(path)
-    setOpenFile(null)
-    setOpenFailure(null)
-    setLoadingFile(true)
-    try {
-      const next = await app.session.query<{
-        file: RemoteChangeFile | null
-        error: string | null
-      }>('changes.diff', { sessionId, path })
-      if (next.error !== null) setOpenFailure(next.error)
-      else if (next.file === null) setOpenFailure('that file is no longer in the change list')
-      else setOpenFile(next.file)
-    } catch (error) {
-      setOpenFailure(messageOf(error))
-    } finally {
-      setLoadingFile(false)
-    }
-  }
-
-  function close(): void {
-    setOpenPath(null)
-    setOpenFile(null)
-    setOpenFailure(null)
-  }
-
-  if (openPath !== null) {
-    return (
-      <div>
-        <button
-          type="button"
-          onClick={close}
-          aria-label="Back to changed files"
-          className="flex min-h-11 items-center gap-2 text-sm text-fg-muted"
-        >
-          ← Files
-        </button>
-        <h3 className="mt-1 break-words font-mono text-sm font-medium">{openPath}</h3>
-        {loadingFile && <p className="mt-2 text-sm text-fg-muted">Reading that file…</p>}
-        {openFailure !== null && (
-          <p role="alert" className="mt-2 text-sm text-danger">
-            {openFailure}
-          </p>
-        )}
-        {openFile !== null && <FileDiff file={openFile} />}
-      </div>
-    )
-  }
-
-  if (failure !== null) {
-    return (
-      <div>
-        <p role="alert" className="text-sm text-danger">
-          {failure}
-        </p>
-        <button
-          type="button"
-          onClick={() => {
-            setFailure(null)
-            setListing(null)
-            void app.session
-              ?.query<RemoteChanges>('changes.files', { sessionId })
-              .then(setListing)
-              .catch((error: unknown) => setFailure(messageOf(error)))
-          }}
-          className="mt-2 min-h-11 rounded-md border border-border bg-surface-1 px-3 text-sm"
-        >
-          Try again
-        </button>
-      </div>
-    )
-  }
-
-  if (listing === null) {
-    return <p className="text-sm text-fg-muted">Reading changes…</p>
-  }
-
-  if (listing.error !== null) {
-    return <p className="text-sm text-fg-muted">{listing.error}</p>
-  }
-
-  if (listing.files.length === 0) {
-    return <p className="text-sm text-fg-muted">Nothing has changed in this session yet.</p>
-  }
-
-  return (
-    <div>
-      <p className="mb-2 text-2xs text-fg-subtle">
-        {listing.base === 'session-base'
-          ? 'Against where this session started.'
-          : 'Uncommitted changes in the project.'}
-      </p>
-      <ol className="space-y-2">
-        {listing.files.map((file) => (
-          <li key={file.path}>
-            <button
-              type="button"
-              onClick={() => void open(file.path).catch(() => undefined)}
-              aria-label={`Show changes in ${file.path}`}
-              className="min-h-11 w-full rounded-xl border border-border bg-surface-1 px-3 py-2 text-left"
-            >
-              <span className="block break-words font-mono text-sm">{file.path}</span>
-              <span className="mt-0.5 block text-2xs text-fg-subtle">{fileStatus(file)}</span>
-            </button>
-          </li>
-        ))}
-      </ol>
-    </div>
-  )
-}
-
-/** A file's change kind in words, never color alone. */
-function fileStatus(file: {
-  oldPath?: string
-  isNew?: boolean
-  isDeleted?: boolean
-  isBinary?: boolean
-}): string {
-  if (file.isBinary === true) return 'Binary file'
-  if (file.isNew === true) return 'Added'
-  if (file.isDeleted === true) return 'Deleted'
-  if (file.oldPath !== undefined) return `Renamed from ${file.oldPath}`
-  return 'Modified'
-}
-
-/** One file's hunks, with `+`/`-` markers in text rather than color alone. */
-function FileDiff({ file }: { file: RemoteChangeFile }): ReactNode {
-  if (file.isBinary === true) {
-    return <p className="mt-2 text-sm text-fg-muted">A binary file cannot be previewed here.</p>
-  }
-  if (file.hunks.length === 0) {
-    return (
-      <p className="mt-2 text-sm text-fg-muted">
-        {file.isNew === true
-          ? 'An added file with no preview in this build — read it on the computer.'
-          : 'No preview for this file in this build.'}
-      </p>
-    )
-  }
-  return (
-    <div className="mt-2 space-y-3">
-      {file.hunks.map((hunk, index) => (
-        <section key={`${hunk.header}-${index}`} aria-label={`Change ${index + 1}`}>
-          <p className="font-mono text-2xs text-fg-subtle">{hunk.header}</p>
-          <pre className="mt-1 overflow-x-auto rounded-md border border-border bg-surface-1 p-2 font-mono text-2xs leading-relaxed">
-            {hunk.lines.map((line, lineIndex) => (
-              <div
-                key={lineIndex}
-                className={
-                  line.type === 'add'
-                    ? 'bg-accent-subtle'
-                    : line.type === 'del'
-                      ? 'bg-danger-subtle'
-                      : undefined
-                }
-              >
-                {line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}
-                {line.content}
-              </div>
-            ))}
-          </pre>
-        </section>
-      ))}
-    </div>
-  )
-}
-
 function messageOf(failure: unknown): string {
   return failure instanceof Error ? failure.message : 'the desktop refused that'
 }

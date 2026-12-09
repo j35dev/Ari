@@ -60,10 +60,14 @@ export function AttentionDock({
   return (
     <section
       aria-label="The agent is waiting for you"
-      className="mobile-composer dock-rise max-h-[65%] shrink-0 overflow-y-auto px-4 pt-2"
+      className="mobile-composer dock-rise max-h-[65%] shrink-0 overflow-y-auto px-3 pt-1.5"
     >
-      <div className="rounded-3xl border border-warning bg-surface-1 p-4">
-        {total > 1 && <p className="mb-2 text-xs text-fg-subtle">1 of {total}</p>}
+      <div className="rounded-[20px] border border-border bg-surface-1 p-3.5">
+        <p className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-warning">
+          <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+          {approval !== undefined ? 'Needs your approval' : 'Needs your answer'}
+          {total > 1 && <span className="font-normal text-fg-subtle">1 of {total}</span>}
+        </p>
         {approval !== undefined ? (
           <Approval
             key={approval.approvalId}
@@ -103,16 +107,20 @@ function Approval({
   const payload = parseToolArgs(approval.summaryJson)?.payload
   const subject = payload === undefined ? null : stringArg(payload, SUBJECT_KEYS)
   const primary = approval.options.find((option) => option.kind?.startsWith('allow') === true)
+  const reject = approval.options.find((option) => option.kind?.startsWith('reject') === true)
+  // The two answers people give sit side by side; standing grants go beneath them.
+  const rest = approval.options.filter((option) => option !== primary && option !== reject)
+  const pair = [primary, reject].filter((option) => option !== undefined)
   return (
     <>
-      <h2 className="text-[17px] font-semibold tracking-tight">{questionFor(name, payload)}</h2>
+      <h2 className="text-[15px] font-semibold tracking-tight">{questionFor(name, payload)}</h2>
       {subject !== null && (
-        <pre className="step-detail mt-2 max-h-32 bg-surface-2 text-fg">{subject}</pre>
+        <pre className="step-detail mt-1.5 max-h-28 bg-surface-2 px-2.5 py-2 text-fg">{subject}</pre>
       )}
       <button
         type="button"
         aria-expanded={full}
-        className="min-h-9 text-xs text-fg-subtle"
+        className="min-h-8 text-[11px] text-fg-subtle"
         onClick={() => setFull((shown) => !shown)}
       >
         {full ? 'Hide full request' : 'Show full request'}
@@ -122,8 +130,8 @@ function Approval({
           {pretty(approval.summaryJson) || summarizeToolDetail(approval.summaryJson)}
         </pre>
       )}
-      <div className="mt-1 space-y-2">
-        {approval.options.map((option) => (
+      <div className="flex gap-2">
+        {pair.map((option) => (
           <button
             key={option.optionId}
             type="button"
@@ -131,14 +139,25 @@ function Approval({
             onClick={() => onPick(option.optionId)}
             className={
               option === primary
-                ? 'primary-button w-full'
-                : `secondary-button w-full bg-surface-2 ${option.kind?.startsWith('reject') === true ? 'text-danger' : ''}`
+                ? 'primary-button min-h-10 flex-1'
+                : 'secondary-button flex-1 text-danger'
             }
           >
             {option.name}
           </button>
         ))}
       </div>
+      {rest.map((option) => (
+        <button
+          key={option.optionId}
+          type="button"
+          disabled={busy}
+          onClick={() => onPick(option.optionId)}
+          className={`mt-1 min-h-10 w-full rounded-xl px-3 text-[13px] disabled:opacity-40 ${option.kind?.startsWith('reject') === true ? 'text-danger' : 'text-fg-muted'}`}
+        >
+          {option.name}
+        </button>
+      ))}
     </>
   )
 }
@@ -156,8 +175,7 @@ function Question({
   const choices = parseChoices(input.choicesJson)
   return (
     <>
-      <p className="text-xs text-fg-subtle">The agent is asking</p>
-      <h2 className="mt-1 whitespace-pre-wrap text-[16px] font-medium leading-snug">
+      <h2 className="whitespace-pre-wrap text-[15px] font-medium leading-snug">
         {input.prompt}
       </h2>
       {choices.length > 0 ? (
@@ -168,7 +186,7 @@ function Question({
               type="button"
               disabled={busy}
               onClick={() => onAnswer(choice)}
-              className="secondary-button w-full justify-start bg-surface-2 text-left"
+              className="secondary-button w-full justify-start text-left"
             >
               {choice}
             </button>
@@ -187,7 +205,7 @@ function Question({
             onChange={(event) => setValue(event.target.value)}
             aria-label="Your answer"
             disabled={busy}
-            className="min-h-12 min-w-0 flex-1 rounded-xl bg-surface-2 px-3"
+            className="min-h-11 min-w-0 flex-1 rounded-xl bg-surface-2 px-3"
           />
           <button type="submit" className="primary-button" disabled={busy || value.trim() === ''}>
             Send answer

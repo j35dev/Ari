@@ -16,6 +16,8 @@ import { MobileSession, type ConnectionState } from './session'
 import { IS_CONNECT_BUILD } from './connect'
 import { visibleProjects, visibleSessions } from './visibility'
 import { routeUrl } from './routes'
+import { ariaThread } from './aria'
+import { sessionIdOf } from './command-result'
 import {
   computerAddress,
   computerDestination,
@@ -70,6 +72,15 @@ export interface AppValue {
   capabilities: readonly string[]
   projects: RemoteProject[]
   sessions: RemoteSessionSummary[]
+  /**
+   * Aria's chat on this computer, when she is on there and has one. She is
+   * reached from her own row, never listed among the project sessions.
+   */
+  aria: RemoteSessionSummary | null
+  /** Finds Aria's chat, starting one when she has none, and returns its id. */
+  openAria: () => Promise<string>
+  /** Replaces Aria's chat with an empty one and returns its id. */
+  newAriaChat: () => Promise<string>
   catalog: RemoteModelCatalog | null
   /**
    * Bumped each time the app returns to the foreground or the network comes
@@ -138,6 +149,7 @@ export function AppProvider({
   const [capabilities, setCapabilities] = useState<readonly string[]>([])
   const [projects, setProjects] = useState<RemoteProject[]>([])
   const [sessions, setSessions] = useState<RemoteSessionSummary[]>([])
+  const [aria, setAria] = useState<RemoteSessionSummary | null>(null)
   const [wake, setWake] = useState(0)
   const [catalog, setCatalog] = useState<RemoteModelCatalog | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -195,6 +207,7 @@ export function AppProvider({
       if (live.current !== session || !session.usable) return
       setProjects((previous) => same(previous, visibleProjects(nextProjects)))
       setSessions((previous) => same(previous, visibleSessions(nextSessions)))
+      setAria((previous) => same(previous, ariaThread(nextSessions)))
       if (nextCatalog !== undefined) {
         catalogFor.current = session
         setCatalog(nextCatalog)
@@ -224,6 +237,7 @@ export function AppProvider({
     setCapabilities([])
     setProjects([])
     setSessions([])
+    setAria(null)
     setCatalog(null)
     setLastSyncedAt(null)
     setPairingCode(null)
@@ -278,6 +292,7 @@ export function AppProvider({
           setCapabilities([])
           setProjects([])
           setSessions([])
+          setAria(null)
           setCatalog(null)
           setLastSyncedAt(null)
           setError(null)
@@ -478,6 +493,7 @@ export function AppProvider({
       setLinked(null)
       setProjects([])
       setSessions([])
+      setAria(null)
       setCapabilities([])
       setCatalog(null)
       setPairingCode(null)
@@ -503,6 +519,7 @@ export function AppProvider({
     setLinked(null)
     setProjects([])
     setSessions([])
+    setAria(null)
     setCatalog(null)
     setCapabilities([])
     setError(null)
@@ -570,6 +587,18 @@ export function AppProvider({
       ),
     )
   }, [])
+  const ariaCommand = useCallback(
+    async (op: 'aria.open' | 'aria.newChat'): Promise<string> => {
+      if (linked === null) throw new Error('Reconnect to your computer first.')
+      const id = sessionIdOf(await linked.send({ op }))
+      if (id === null) throw new Error('Your computer did not open Aria.')
+      await refreshWith(linked)
+      return id
+    },
+    [linked, refreshWith],
+  )
+  const openAria = useCallback(() => ariaCommand('aria.open'), [ariaCommand])
+  const newAriaChat = useCallback(() => ariaCommand('aria.newChat'), [ariaCommand])
   const activeComputer = computers.find((computer) => computer.origin === origin) ?? null
   return (
     <AppContext.Provider
@@ -586,6 +615,9 @@ export function AppProvider({
         capabilities,
         projects,
         sessions,
+        aria,
+        openAria,
+        newAriaChat,
         catalog,
         wake,
         error,
