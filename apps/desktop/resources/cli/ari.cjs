@@ -21,6 +21,15 @@ const THEME_USAGE = [
   'The file is the theme object itself (version, id, name, base, colors, ...), not wrapped in another key.',
   'Files listed in assets are read from the theme file folder unless --assets is given.',
 ].join('\n')
+const WIDGET_USAGE = [
+  'ari widget schema --json            JSON schema, slots, guide and a working example. Start here.',
+  'ari widget list --json              Widgets in the window.',
+  'ari widget validate --file <widget.json> --json',
+  'ari widget install --file <widget.json> [--key <k>] --json   Adds or replaces the widget; it shows at once.',
+  'ari widget remove <widget:id> --json',
+  'The file is the widget object itself (version, id, name, slot, html, ...), not wrapped in another key.',
+  'Check the result with ari theme screenshot --json.',
+].join('\n')
 const failure = (code, message) => ({ ok: false, error: { code, message } })
 
 function parse(argv) {
@@ -186,6 +195,28 @@ function parse(argv) {
     if (verb === 'install') params.preview = flags.preview === true
     if (['install', 'preview', 'remove', 'reset'].includes(verb)) params.idempotencyKey = key
     method = `theme.${verb}`
+  } else if (group === 'widget') {
+    if (flags.help || !verb) throw new Error(WIDGET_USAGE)
+    const verbs = ['schema', 'list', 'validate', 'install', 'remove']
+    if (!verbs.includes(verb)) throw new Error(`Use ari widget ${verbs.join('|')}`)
+    const fromFile = ['validate', 'install'].includes(verb)
+    for (const name of Object.keys(flags))
+      if (!['json', 'key', 'timeout', ...(fromFile ? ['file'] : [])].includes(name))
+        throw new Error(`Unsupported widget ${verb} option --${name}`)
+    if (rest.length || (verb === 'remove' ? !target : target !== undefined))
+      throw new Error(
+        verb === 'remove'
+          ? 'widget remove needs exactly one widget ID'
+          : `widget ${verb} does not accept extra arguments`,
+      )
+    if (fromFile && !flags.file) throw new Error(`widget ${verb} needs --file <widget.json>`)
+    params = fromFile
+      ? { widget: JSON.parse(readInputFile(flags.file)) }
+      : verb === 'remove'
+        ? { id: target }
+        : {}
+    if (['install', 'remove'].includes(verb)) params.idempotencyKey = key
+    method = `widget.${verb}`
   } else if (group === 'app') {
     if (verb !== 'open' || !['session', 'aria', 'settings', 'changes'].includes(target))
       throw new Error(

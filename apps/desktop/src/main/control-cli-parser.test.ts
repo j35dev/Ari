@@ -65,6 +65,36 @@ it('parses theme library commands and refuses misplaced options', async () => {
   }
 })
 
+it('parses widget commands and refuses misplaced options', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ari-widget-cli-'))
+  try {
+    const file = join(dir, 'widget.json')
+    await writeFile(file, JSON.stringify({ id: 'widget:test' }))
+    expect(cli.parse(['widget', 'install', '--file', file, '--key', 'widget-one'])).toMatchObject({
+      method: 'widget.install',
+      params: { widget: { id: 'widget:test' }, idempotencyKey: 'widget-one' },
+    })
+    expect(cli.parse(['widget', 'validate', '--file', file])).toMatchObject({
+      method: 'widget.validate',
+      params: { widget: { id: 'widget:test' } },
+    })
+    expect(cli.parse(['widget', 'list', '--json'])).toMatchObject({
+      method: 'widget.list',
+      params: {},
+    })
+    expect(cli.parse(['widget', 'remove', 'widget:test', '--key', 'gone'])).toMatchObject({
+      method: 'widget.remove',
+      params: { id: 'widget:test', idempotencyKey: 'gone' },
+    })
+    expect(() => cli.parse(['widget', 'install'])).toThrow(/--file/)
+    expect(() => cli.parse(['widget', 'list', '--file', file])).toThrow(/Unsupported/)
+    expect(() => cli.parse(['widget', 'remove'])).toThrow(/exactly one/)
+    expect(() => cli.parse(['widget', 'preview', 'widget:test'])).toThrow(/Use ari widget/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('passes explicit root worktree selection through project session spawn', () => {
   expect(
     cli.parse([

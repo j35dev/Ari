@@ -130,6 +130,7 @@ import { createAppUpdater } from './updater'
 import type { UpdateController } from './update-controller'
 import { applyThemeToWindow, registerWindowControls } from './window'
 import { ThemeLibrary } from './theme-library'
+import { WidgetLibrary } from './widget-library'
 import { getThemeAssetStore } from './theme-asset-protocol'
 import { resolveCustomTheme } from '@ari/ui/custom-themes'
 import { themeOf } from '@ari/ui/themes'
@@ -1411,6 +1412,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       return { png: image.toPNG(), width, height }
     },
   )
+  const widgetLibrary = new WidgetLibrary(getSettingsStore(), (event) => {
+    rpcRegistry.publish('widgets.changed', event)
+    options.onSettingsChanged?.(getSettingsStore().current)
+  })
   const speech = (speechService ??= new SpeechService(app.getPath('userData'), getSettingsStore()))
   speech.publish = (frame) => {
     rpcRegistryRef?.publish('speech.progress', frame)
@@ -1898,6 +1903,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         routines: routineHost(resumeSchedule),
         projects: helmProjects,
         themes: themeLibrary,
+        widgets: widgetLibrary,
         openApp: (callerId, target, requestId, signal) =>
           appNavigation.open(callerId, target, requestId, signal),
         createProject: async (input, onProgress) => {
@@ -2883,7 +2889,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   let ccusageCache: { at: number; result: RpcResults['usage.ccusage'] } | null = null
   let dailyUsageRequest: Promise<RpcResults['usage.ccusage']> | null = null
   const CCUSAGE_CACHE_TTL_MS = 10 * 60 * 1000
-  const runCcusage = (sub: 'daily' | 'monthly' | 'blocks'): Promise<RpcResults['usage.ccusage']> => {
+  const runCcusage = (
+    sub: 'daily' | 'monthly' | 'blocks',
+  ): Promise<RpcResults['usage.ccusage']> => {
     const stdout: string[] = []
     let error: string | null = null
     const handle = runInstall(
@@ -3148,6 +3156,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   )
   r.register('theme.export', ({ id }) => themeLibrary.exportTheme(id))
   r.register('theme.remove', ({ id }) => themeLibrary.remove(id))
+  r.register('widget.list', () => widgetLibrary.list())
+  r.register('widget.setEnabled', ({ id, enabled }) => widgetLibrary.setEnabled(id, enabled))
+  r.register('widget.remove', ({ id }) => widgetLibrary.remove(id))
 
   r.register('providers.setupTerminal', ({ kind, methodId }) =>
     openSignInTerminal(async () => {

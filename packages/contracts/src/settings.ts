@@ -5,6 +5,7 @@ import {
   themeSelectionSchema,
   type CustomTheme,
 } from './themes'
+import { customWidgetSchema, type CustomWidget } from './widgets'
 import { delegationSettingsPatchSchema, delegationSettingsSchema } from './agent-control'
 import { DEFAULT_PERMISSION_MODE, driverKindSchema, permissionModeSchema } from './common'
 import { remoteOriginSchema } from './remote'
@@ -374,6 +375,19 @@ export const speechSettingsSchema = z.object({
   spokenFormatting: z.boolean().default(false),
 })
 
+/** Saved widgets, read as leniently as saved themes. */
+function readableWidgets(value: unknown): CustomWidget[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const widgets: CustomWidget[] = []
+  for (const entry of value) {
+    const parsed = customWidgetSchema.safeParse(entry)
+    if (parsed.success && widgets.length < 24 && !widgets.some((w) => w.id === parsed.data.id))
+      widgets.push(parsed.data)
+  }
+  while (JSON.stringify(widgets).length > 512_000) widgets.pop()
+  return widgets
+}
+
 /** Persisted application settings. Versioned for forward migration. */
 export const settingsSchema = z.object({
   snapshots: snapshotsSettingsSchema.default(() => snapshotsSettingsSchema.parse({})),
@@ -406,6 +420,8 @@ export const settingsSchema = z.object({
       customThemes: z.preprocess(readableThemes, customThemeLibrarySchema.optional()),
       /** Confirmed revision; editing a library entry does not alter the active skin. */
       activeCustomTheme: customThemeSchema.nullable().optional().catch(undefined),
+      /** Agent-built pages shown in the sidebar and titlebar. */
+      widgets: z.preprocess(readableWidgets, z.array(customWidgetSchema).optional()),
       reducedMotion: z.boolean().default(defaultAppearance.reducedMotion),
       /** Bundled background scene composited under the themed UI, or 'none'. */
       wallpaper: wallpaperSchema.default(defaultAppearance.wallpaper),
