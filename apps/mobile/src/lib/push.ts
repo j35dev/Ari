@@ -9,9 +9,7 @@ import type { RemotePushKey } from '@ari/contracts/remote'
  * something was sent. Nothing here stores more than the subscription's address,
  * which is how a later visit tells whether this computer still has it.
  *
- * A browser keeps one subscription per installed app. Computers reached
- * through one hosted address therefore share it, and turning notifications on
- * for one of them moves it there.
+ * A browser keeps one subscription per installed app.
  */
 
 /** The part of a connection this needs; `MobileSession` is one. */
@@ -101,13 +99,12 @@ export function pushUnavailableReason(
   if (!env.supported) return 'This browser cannot show notifications'
   if (session === null || session.deviceId === null) return 'Connect to your computer first'
   if (!session.supports('push.subscribe') || !session.supports('push.key'))
-    return 'Update Ari on your computer'
+    return 'This connection does not support notifications'
   if (env.permission() === 'denied') return 'Blocked in browser settings'
   return null
 }
 
-const storageKey = (origin: string, deviceId: string): string =>
-  `ari.push.v1:${origin}:${deviceId}`
+const storageKey = (origin: string, deviceId: string): string => `ari.push.v1:${origin}:${deviceId}`
 
 function remembered(env: PushEnvironment, origin: string, deviceId: string): string | null {
   try {
@@ -159,7 +156,11 @@ export async function pushEnabled(
 }
 
 /** Subscribes against the computer's key and hands it the result. Permission is already granted. */
-async function subscribe(origin: string, session: PushSession, env: PushEnvironment): Promise<void> {
+async function subscribe(
+  origin: string,
+  session: PushSession,
+  env: PushEnvironment,
+): Promise<void> {
   const deviceId = session.deviceId
   if (deviceId === null) throw new Error('Connect to your computer first')
   const registration = await env.registration()
@@ -170,10 +171,7 @@ async function subscribe(origin: string, session: PushSession, env: PushEnvironm
   const madeFor = subscription?.options?.applicationServerKey
   // A subscription belongs to the key it was made against. One made for
   // another computer cannot be reused, and a browser holds only one.
-  if (
-    subscription !== null &&
-    (madeFor == null || bytesToBase64Url(madeFor) !== key.publicKey)
-  ) {
+  if (subscription !== null && (madeFor == null || bytesToBase64Url(madeFor) !== key.publicKey)) {
     await subscription.unsubscribe()
     subscription = null
   }

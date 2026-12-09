@@ -132,13 +132,11 @@ that session. A notification carries the session's title and one plain line
 paths or tool arguments. It is sent only to a phone that can open that session,
 and only while Mobile access is on; removing a phone removes its subscription.
 
-The desktop sends straight to the push service the phone's browser chose
-(Apple, Google or Mozilla), with no Ari server between. The payload is
-encrypted to the phone by Web Push, so that service cannot read it, but it
-does see that this computer sent something to that phone, and when. On iPhone
-and iPad notifications work only once Ari is added to the home screen. A
-browser holds one subscription per installed app, so computers reached through
-the same Ari Connect address share it: the last one switched on has it.
+Notifications are available on direct connections such as Tailscale. The desktop
+sends to the browser's push service (Apple, Google, or Mozilla). Web Push
+encrypts the payload to the phone. The push service sees when the computer
+sends something to that phone. On iPhone and iPad, add Ari to the home screen
+to receive notifications.
 
 ## Desktop setup and boundaries
 

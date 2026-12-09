@@ -446,7 +446,7 @@ export class RemoteService {
           ...(this.#deps.redeemReset === undefined ? {} : { redeemReset: this.#deps.redeemReset }),
           ...(this.#deps.accounts === undefined ? {} : { accounts: this.#deps.accounts }),
           ...(this.#deps.aria === undefined ? {} : { aria: this.#deps.aria }),
-          ...(this.#deps.push === undefined ? {} : { push: this.#deps.push }),
+          // A short Connect lease cannot authorize ongoing delivery in the background.
           ...(terminals === undefined
             ? {}
             : {
@@ -643,8 +643,7 @@ export class RemoteService {
 
   /**
    * The devices a push may go to right now, with their current approval. None
-   * while remote access is off, and none reached only through a managed
-   * gateway that has stopped: a notification is remote access too.
+   * while remote access is off. Only direct pairings authorize background delivery.
    */
   pushDevices(): { deviceId: string; allProjects: boolean; projectIds: readonly string[] }[] {
     if (this.#gateway === null) return []
@@ -653,7 +652,7 @@ export class RemoteService {
       .filter(
         (device) =>
           this.#pairing.isDeviceActive(device.deviceId) &&
-          (this.#managedGateway !== null || !this.#managedDeviceIds.has(device.deviceId)),
+          !this.#managedDeviceIds.has(device.deviceId),
       )
       .map((device) => ({
         deviceId: device.deviceId,

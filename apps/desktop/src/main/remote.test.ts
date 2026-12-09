@@ -835,7 +835,7 @@ describe('remote service pairing decisions', () => {
     expect((await call(origin, '/query', { op: 'push.key' })).status).toBe(401)
 
     const subscription = {
-      endpoint: 'https://push.example.net/send/abc',
+      endpoint: 'https://fcm.googleapis.com/fcm/send/abc',
       keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) },
     }
     const envelope = { clientCommandId: 'c-push', idempotencyKey: 'push-key-0001' }
@@ -1033,7 +1033,14 @@ describe('remote service host wiring', () => {
     expect(service.state().origin).toBe(origin)
   })
   it('master disable closes both listeners while managed origins cannot use the Tailscale listener', async () => {
-    const { service } = makeService()
+    const { service } = makeService({
+      push: {
+        publicKey: () => 'B'.repeat(87),
+        subscribe: () => true,
+        unsubscribe: () => undefined,
+        retain: () => undefined,
+      },
+    })
     const local = (await service.start()).origin
     const port = await service.startManaged({
       port: 0,
@@ -1044,9 +1051,10 @@ describe('remote service host wiring', () => {
     })
     if (local === null || port === null) throw new Error('Listeners did not start')
     const managed = `http://127.0.0.1:${port}`
-    expect(
-      (await fetch(`${managed}/info`, { headers: { origin: 'https://connect.example' } })).status,
-    ).toBe(200)
+    const info = await fetch(`${managed}/info`, { headers: { origin: 'https://connect.example' } })
+    expect(info.status).toBe(200)
+    const { result } = (await info.json()) as { result: { capabilities: string[] } }
+    expect(result.capabilities.filter((capability) => capability.startsWith('push.'))).toEqual([])
     expect(
       (await fetch(`${local}/info`, { headers: { origin: 'https://connect.example' } })).status,
     ).toBe(403)

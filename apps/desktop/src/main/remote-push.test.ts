@@ -16,7 +16,7 @@ import {
 const b64 = (text: string): Buffer => Buffer.from(text, 'base64url')
 
 /** A phone's side of a subscription: the keys it publishes and the one it keeps. */
-function phone(endpoint = 'https://push.example.net/send/abc') {
+function phone(endpoint = 'https://fcm.googleapis.com/fcm/send/abc') {
   const ecdh = createECDH('prime256v1')
   ecdh.generateKeys()
   const auth = Buffer.alloc(16, 7)
@@ -123,9 +123,10 @@ describe('VAPID', () => {
 })
 
 describe('push endpoints', () => {
-  it('accepts a public https push service and nothing nearer', () => {
+  it('accepts HTTPS endpoints from supported browser push services', () => {
     expect(isPushEndpoint('https://fcm.googleapis.com/fcm/send/abc')).toBe(true)
     expect(isPushEndpoint('https://web.push.apple.com/QGx')).toBe(true)
+    expect(isPushEndpoint('https://updates.push.services.mozilla.com/wpush/v2/abc')).toBe(true)
     for (const endpoint of [
       'http://fcm.googleapis.com/fcm/send/abc',
       'https://localhost/push',
@@ -134,8 +135,10 @@ describe('push endpoints', () => {
       'https://192.168.1.10/push',
       'https://printer.local/push',
       'https://nas/push',
-      'https://push.example.net:8443/send',
-      'https://user:pass@push.example.net/send',
+      'https://push.example.net/send',
+      'https://fcm.googleapis.com.example.net/send',
+      'https://fcm.googleapis.com:8443/send',
+      'https://user:pass@fcm.googleapis.com/send',
       'not a url',
     ])
       expect(isPushEndpoint(endpoint), endpoint).toBe(false)
@@ -239,7 +242,7 @@ function harness(
     deviceId: string,
     scope: { allProjects: boolean; projectIds: string[] } = { allProjects: true, projectIds: [] },
   ): boolean {
-    const device = phone(`https://push.example.net/send/${deviceId}`)
+    const device = phone(`https://fcm.googleapis.com/fcm/send/${deviceId}`)
     phones.set(deviceId, device)
     return push.subscribe(deviceId, device.subscription, scope)
   }
@@ -264,7 +267,7 @@ describe('what a phone is told', () => {
     await h.push.observe('s1', approval('s1'))
     expect(h.sent).toHaveLength(1)
     const { init, payload, url } = h.sent[0]!
-    expect(url).toBe('https://push.example.net/send/dev_phone')
+    expect(url).toBe('https://fcm.googleapis.com/fcm/send/dev_phone')
     expect(payload).toEqual({
       kind: 'needs-you',
       sessionId: 's1',

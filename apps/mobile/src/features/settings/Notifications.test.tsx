@@ -57,7 +57,7 @@ describe('notifications card', () => {
   it.each([
     'Add Ari to your home screen first',
     'Blocked in browser settings',
-    'Update Ari on your computer',
+    'This connection does not support notifications',
   ])('says "%s" and keeps the switch locked', async (reason) => {
     push.pushUnavailableReason.mockReturnValue(reason)
     render(<NotificationsCard />)
@@ -69,7 +69,7 @@ describe('notifications card', () => {
   })
 
   it('can still be turned off after it became unavailable', async () => {
-    push.pushUnavailableReason.mockReturnValue('Update Ari on your computer')
+    push.pushUnavailableReason.mockReturnValue('This connection does not support notifications')
     push.pushEnabled.mockResolvedValue(true)
     render(<NotificationsCard />)
     await waitFor(() => expect(toggle().getAttribute('aria-checked')).toBe('true'))

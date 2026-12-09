@@ -102,7 +102,7 @@ describe('why notifications are unavailable', () => {
     )
     expect(pushUnavailableReason(null, base)).toBe('Connect to your computer first')
     expect(pushUnavailableReason(desktop(KEY_A, false).session, base)).toBe(
-      'Update Ari on your computer',
+      'This connection does not support notifications',
     )
     expect(pushUnavailableReason(session, browser({ permission: 'denied' }).env)).toBe(
       'Blocked in browser settings',

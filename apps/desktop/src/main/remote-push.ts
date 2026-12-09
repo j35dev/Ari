@@ -7,7 +7,6 @@ import {
   sign,
 } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { isIP } from 'node:net'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import type { JournalEvent } from '@ari/contracts/events'
@@ -134,11 +133,15 @@ export function encryptPushPayload(
   return Buffer.concat([header, senderPublic, sealed])
 }
 
-/**
- * Whether an address can be a browser's push service. A paired phone supplies
- * it, and the desktop then posts to it, so it must be a public https name:
- * never this machine, an address on its network, or an odd port.
- */
+// These are the push services used by the supported mobile browsers.
+const PUSH_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'push.services.mozilla.com',
+  'web.push.apple.com',
+])
+
+/** A paired device can register an endpoint on a supported browser push service. */
 export function isPushEndpoint(endpoint: string): boolean {
   let url: URL
   try {
@@ -146,16 +149,12 @@ export function isPushEndpoint(endpoint: string): boolean {
   } catch {
     return false
   }
-  const host = url.hostname.toLowerCase()
   return (
     url.protocol === 'https:' &&
     url.port === '' &&
     url.username === '' &&
     url.password === '' &&
-    host.includes('.') &&
-    !host.startsWith('[') &&
-    isIP(host) === 0 &&
-    !/(?:^|\.)(?:localhost|local|internal|lan|home|test|invalid)$/.test(host)
+    PUSH_HOSTS.has(url.hostname)
   )
 }
 
@@ -169,9 +168,7 @@ export interface PushDevice extends PushScope {
   deviceId: string
 }
 
-const scopeSchema = z
-  .object({ allProjects: z.boolean(), projectIds: z.array(z.string()) })
-  .strict()
+const scopeSchema = z.object({ allProjects: z.boolean(), projectIds: z.array(z.string()) }).strict()
 
 const persistedSchema = z
   .object({
@@ -195,11 +192,7 @@ const persistedSchema = z
 
 interface StoredSubscription {
   subscription: RemotePushSubscription
-  /**
-   * What the device could reach when it subscribed. A managed device is
-   * limited to its signed lease, which only the gateway sees; a push may go no
-   * further than the narrower of this and the device's current approval.
-   */
+  /** Send only within both this scope and the device's current pairing approval. */
   scope: PushScope
 }
 
@@ -265,8 +258,7 @@ export function pushPayloadFor(
 ): RemotePushPayload | null {
   const base = {
     sessionId: session.id,
-    title:
-      session.projectId === HELM_PROJECT_ID ? HELM_NAME : oneLine(session.title, TITLE_CHARS),
+    title: session.projectId === HELM_PROJECT_ID ? HELM_NAME : oneLine(session.title, TITLE_CHARS),
   }
   switch (event.type) {
     case 'approval.requested':
@@ -438,7 +430,7 @@ export class RemotePush {
       })
       if (response.status === 404 || response.status === 410) {
         // The browser dropped the subscription; only if it is still the one we posted to.
-        if (this.#subscriptions.get(deviceId)?.subscription.endpoint === subscription.endpoint) {
+        if (this.#subscriptions.get(deviceId)?.subscription === subscription) {
           this.#subscriptions.delete(deviceId)
           this.#save()
         }
