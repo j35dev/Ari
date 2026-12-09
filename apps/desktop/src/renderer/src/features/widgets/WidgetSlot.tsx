@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { usePaintedTheme, useThemeColors } from '@ari/ui/theme-provider'
+import { useToast } from '@ari/ui/toast'
 import {
   WIDGET_AUTO_HEIGHT_MAX,
   WIDGET_TITLEBAR_HEIGHT,
@@ -16,6 +17,9 @@ function WidgetFrame({ widget, src }: { widget: CustomWidget; src: string }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const colors = useThemeColors()
   const { scheme } = usePaintedTheme()
+  const { toast, dismiss } = useToast()
+  const pendingLink = useRef<number | null>(null)
+  const lastLinkAt = useRef(-Infinity)
   const [ready, setReady] = useState(false)
   const [contentHeight, setContentHeight] = useState(0)
   const inTitlebar = widget.slot === 'titlebar'
@@ -40,16 +44,44 @@ function WidgetFrame({ widget, src }: { widget: CustomWidget; src: string }) {
       if (event.source !== frame.current?.contentWindow) return
       const data = event.data as { type?: unknown; height?: unknown; url?: unknown } | null
       if (data?.type === 'ari:ready') setReady(true)
-      else if (data?.type === 'ari:size' && typeof data.height === 'number')
+      else if (
+        data?.type === 'ari:size' &&
+        typeof data.height === 'number' &&
+        Number.isFinite(data.height)
+      ) {
         setContentHeight(Math.max(0, Math.min(WIDGET_AUTO_HEIGHT_MAX, Math.ceil(data.height))))
-      else if (data?.type === 'ari:open' && typeof data.url === 'string') {
-        if (/^https:\/\//i.test(data.url) && data.url.length <= 2048)
-          void rpc.invoke('shell.openUrl', { url: data.url }).catch(() => undefined)
+      } else if (
+        data?.type === 'ari:open' &&
+        typeof data.url === 'string' &&
+        data.url.length <= 2048 &&
+        document.activeElement === frame.current &&
+        navigator.userActivation?.isActive
+      ) {
+        const url = URL.parse(data.url)
+        if (url?.protocol !== 'https:' || url.username || url.password) return
+        // A frame can post its own messages. Only Ari's action can open the URL.
+        const now = performance.now()
+        if (now - lastLinkAt.current < 5_000) return
+        lastLinkAt.current = now
+        if (pendingLink.current !== null) dismiss(pendingLink.current)
+        pendingLink.current = toast({
+          title: `Open ${url.host} in your browser?`,
+          durationMs: 8_000,
+          action: {
+            label: 'Open link',
+            onClick: () => {
+              void rpc.invoke('shell.openUrl', { url: url.href }).catch(() => undefined)
+            },
+          },
+        })
       }
     }
     window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
-  }, [])
+    return () => {
+      window.removeEventListener('message', onMessage)
+      if (pendingLink.current !== null) dismiss(pendingLink.current)
+    }
+  }, [dismiss, toast])
 
   return (
     <iframe

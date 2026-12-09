@@ -229,7 +229,7 @@ export const widgetAuthoringGuide = [
   '',
   'Look: the widget sits directly on the sidebar or titlebar with a transparent background. Use the theme variables so it matches any theme, and follows theme changes live: --ari-fg, --ari-fg-muted, --ari-fg-subtle, --ari-accent, --ari-accent-subtle, --ari-fg-on-accent, --ari-bg, --ari-surface-1, --ari-surface-2, --ari-surface-3, --ari-border, --ari-border-strong, --ari-success, --ari-warning, --ari-danger, --ari-info, --ari-font, --ari-font-mono. Text is 13 px by default; use 12 px for secondary lines.',
   'Keep it quiet: no card, border or background of its own, 14 px side padding to line up with the sidebar rows, one accent at most. It should read as part of Ari, not as an embedded page.',
-  'Links: an <a href="https://..."> opens in the user\'s browser. `ari.open(url)` does the same from script.',
+  "Activating an HTTPS link offers to open it in the user's browser. A widget can also call `ari.open(url)` during a user interaction to offer that link.",
   'Always handle failure: show a short plain message when a request fails or returns nothing, and refresh on a sensible timer (a few minutes), never faster than once a minute.',
   '',
   'To restyle or hide parts Ari already has, use a theme instead: `ari theme schema --json`. A widget that only makes sense with one theme belongs in the `widgets` list of that theme, in this same format; it then shows only while the theme is on.',
