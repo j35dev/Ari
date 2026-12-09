@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { HELM_PROJECT_ID, isHelmSession } from '@ari/contracts/helm'
+import { isCoordinatorSession, isHelmSession } from '@ari/contracts/helm'
+import { isBotSession } from '@ari/contracts/bots'
 import type { OperationReceipt } from '@ari/contracts/orchestration'
 import { createLogger } from '@ari/shared/logger'
 import type { DelegationSettings } from '@ari/contracts/agent-control'
@@ -276,7 +277,7 @@ export class DelegationSupervisor {
       }
       const receivers = [
         ...rows.flatMap((row) => row.parentSessionId ?? []),
-        ...rows.filter((row) => row.projectId === HELM_PROJECT_ID).map((row) => row.id),
+        ...rows.filter((row) => isCoordinatorSession(row)).map((row) => row.id),
       ]
       for (const parentId of new Set(receivers)) {
         const parent = await this.#reads.store.load(parentId)
@@ -497,7 +498,7 @@ export class DelegationSupervisor {
       if (
         asker !== null &&
         asker !== parentId &&
-        rows.some((row) => row.id === asker && isHelmSession(row))
+        rows.some((row) => row.id === asker && isCoordinatorSession(row))
       ) {
         await this.#acknowledge(parentId, entry.childSessionId, entry.turnId, 'disposed')
         continue
@@ -568,7 +569,7 @@ export class DelegationSupervisor {
     )
       return
     // Retain results until a human starts a fresh conversation turn.
-    if (isHelmSession(current.session) && automaticTurns(current) >= MAX_ARIA_AUTOMATIC_TURNS)
+    if (isCoordinatorSession(current.session) && automaticTurns(current) >= MAX_ARIA_AUTOMATIC_TURNS)
       return
     // `turn.start` rather than an enqueue: refused outright if a turn began
     // after that check, instead of parking a notice behind it.
@@ -602,7 +603,7 @@ export class DelegationSupervisor {
           reports,
           working,
           spend === null ? null : budgetLine(spend, this.host.policy()),
-          isHelmSession(parent.session) ? 'helm' : 'parent',
+          isHelmSession(parent.session) ? 'helm' : isBotSession(parent.session) ? 'bot' : 'parent',
         ),
         attachments: [],
       },

@@ -664,6 +664,45 @@ ari routine rm ROUTINE_ID --key rm-1 --json
 A routine belongs to the session that scheduled it. Repeats are at least five
 minutes apart; missed windows are skipped, not replayed in a burst.
 
+## Bots
+
+A bot is a named agent with its own permanent chat, instructions, memory and
+routines. These commands work only inside a bot's own chat and always act on
+that bot; they take no bot id.
+
+```sh
+ari bot list --json                      # every bot: name, role, status; `you` marks yourself
+ari bot memory --json                    # your saved facts, with ids
+ari bot remember "The user ships on Fridays." --json
+ari bot forget FACT_ID --json
+ari bot routine add --name "Morning PRs" --daily 09:00 --days mon,tue,wed,thu,fri --prompt "Summarise open pull requests." --json
+ari bot routine add --name "CI watch" --every 2h --prompt "Check CI on main." --quiet --json
+ari bot routine add --name "Release reminder" --at 2027-01-31T09:00 --prompt "Remind the user about the release." --json
+ari bot routine list --json
+ari bot routine pause|resume|remove ROUTINE_ID --json
+```
+
+Memory holds up to 30 short facts (280 characters each) that are given to you
+at the start of every chat; save what should outlast the conversation, one
+sentence per fact, and forget what stopped being true. The user edits the same
+list from your profile.
+
+A routine sends its prompt to your chat on a schedule while Ari is running:
+`--every` takes a duration of at least five minutes (`30m`, `2h`, `1d`; a bare
+number is minutes), `--daily` a local 24-hour time with optional `--days`, and
+`--at` a single date and time. A window missed while Ari was closed runs once
+when it opens. With `--quiet`, reply with exactly `[quiet]` when a run finds
+nothing worth telling the user and they will not be notified. A routine that
+fails five runs in a row is switched off; `resume` turns it back on.
+
+A bot starts and follows work in the user's projects the way Aria does:
+`ari projects`, `ari sessions --query`, `ari session spawn --project <id>
+--title ... --prompt ...`, then `ari session prompt|read|wait|stop|answer`.
+Finished sessions report back to the bot's chat. A session started in a
+project without a saved agent runs on the bot's own provider and model.
+Creating projects, project leads, switching providers, destroying sessions
+and `ari app open` remain Aria's.
+
 ## Integrating changes
 
 ```sh

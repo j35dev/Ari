@@ -6,6 +6,7 @@ import { EndpointStore } from '@ari/ari-core/endpoints'
 import type { Project } from '@ari/contracts/project'
 import type { WorkspaceWatcher } from '@ari/engine/watcher'
 import { ProjectStore } from '@ari/engine/projects'
+import { botProjectResolver } from '@ari/engine/bots'
 import { SessionStore } from '@ari/engine/session-store'
 import { SettingsStore } from '@ari/engine/settings'
 import { createLogger } from '@ari/shared/logger'
@@ -63,6 +64,11 @@ export function getSettingsStore(): SettingsStore {
   return settingsStore
 }
 
+/** One folder per bot, plus `teams/`, under <userData>/bots/. */
+export function botsRoot(): string {
+  return join(app.getPath('userData'), 'bots')
+}
+
 export function getProjectStore(): ProjectStore {
   if (!projectStore) {
     // Aria's home: a folder of its own, so it never runs inside a repository.
@@ -71,6 +77,9 @@ export function getProjectStore(): ProjectStore {
     projectStore = new ProjectStore({
       dir: app.getPath('userData'),
       builtIn: { id: HELM_PROJECT_ID, path: helm, name: HELM_NAME },
+      // Each bot's home resolves as a project so its chat can run there, but
+      // is never listed: bots have their own entry point, like Aria.
+      hidden: botProjectResolver(botsRoot()),
     })
   }
   return projectStore

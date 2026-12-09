@@ -30,11 +30,16 @@ export const messageOriginSchema = z.discriminatedUnion('kind', [
     messageIds: z.array(z.string().min(1)).min(1).max(32),
   }),
   /**
-   * Legacy, no longer produced: the removed Hive bots wrote `routine`,
-   * `memory-capture`, and `room` origins. They stay so old journals still
-   * replay — journal replay rejects lines that fail to parse.
+   * A bot's routine fired: Ari sent the prompt on its schedule, nobody typed
+   * it. `routineId` is the routine in that bot's `routines.json`. The removed
+   * Hive bots wrote the same shape, so their journals still replay.
    */
   z.object({ kind: z.literal('routine'), routineId: z.string().min(1) }),
+  /**
+   * Legacy, no longer produced: the removed Hive bots wrote `memory-capture`
+   * and `room` origins. They stay so old journals still replay — journal
+   * replay rejects lines that fail to parse.
+   */
   z.object({ kind: z.literal('memory-capture') }),
   z.object({
     kind: z.literal('room'),

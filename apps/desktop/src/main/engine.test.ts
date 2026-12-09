@@ -1,3 +1,4 @@
+import type { MessageOrigin } from '@ari/contracts/message'
 import { UNKNOWN_PROVIDER_CAPABILITIES } from '@ari/providers/driver'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -846,6 +847,88 @@ describe('Aria provider switching', () => {
       expect(created[2]!.resumeOf).toBe('opencode-2')
       expect(created[2]!.prompt).not.toContain('Conversation so far')
       if (!systemInstructions) expect(created[2]!.prompt).not.toContain('You are Aria')
+    },
+  )
+
+  it.each([false, true])(
+    'opens a bot chat with its identity, instructions and memory ahead of the control note (system channel: %s)',
+    async (systemInstructions) => {
+      const created: AdapterSession[] = []
+      const registry = new DriverRegistry()
+      registry.register(recordingDriver('claude', created, systemInstructions))
+      registry.register(recordingDriver('opencode', created, systemInstructions))
+      let note: string | null = null
+      const asked: string[] = []
+      const engine = engineWith(registry, {
+        botPersona: async (session) => {
+          asked.push(session.id)
+          return session.projectId === 'bot_abcdef'
+            ? {
+                name: 'Scout',
+                role: 'Watches releases',
+                instructions: 'Check CI first.',
+                facts: [{ id: 'f001', text: 'Ships on Fridays.' }],
+              }
+            : null
+        },
+        turnContext: async () => note,
+      })
+      await seedSession(store, 'chat', 'bot_abcdef')
+      const send = async (text: string, origin?: MessageOrigin): Promise<void> => {
+        expect(
+          await engine.dispatch({ type: 'message.enqueue', sessionId: 'chat', text, attachments: [] }, origin),
+        ).toMatchObject({ accepted: true })
+        await engine.quiesce('chat')
+      }
+      await send('Hello')
+      const first = created[0]!
+      const told = systemInstructions ? first.instructions! : first.prompt
+      const order = [
+        'You are Scout, a bot in Ari',
+        'Your instructions from the user:\nCheck CI first.',
+        '- [f001] Ships on Fridays.',
+        'ari bot remember',
+      ].map((part) => told.indexOf(part))
+      expect(order.every((index) => index >= 0)).toBe(true)
+      expect([...order].sort((a, b) => a - b)).toEqual(order)
+      expect(told).not.toContain('You are Aria')
+      expect(first.prompt.endsWith('Hello')).toBe(true)
+
+      // A later edit reaches the running chat as context ahead of the next turn only.
+      note = '[Ari: Your memory changed.]'
+      await send('Check CI', { kind: 'routine', routineId: 'r001' })
+      expect(created[1]!.prompt).toContain('[Ari: Your memory changed.]\n\nCheck CI')
+      if (!systemInstructions) expect(created[1]!.prompt).not.toContain('You are Scout')
+      const model = await store.load('chat')
+      expect(JSON.stringify(model.messages)).not.toContain('You are Scout')
+      expect(JSON.stringify(model.messages)).not.toContain('Your memory changed')
+      expect(model.messages.filter((message) => message.role === 'user')[1]).toMatchObject({
+        origin: { kind: 'routine', routineId: 'r001' },
+      })
+
+      // A bot's brain can move to another provider, carrying the conversation.
+      note = null
+      expect(
+        await engine.dispatch({
+          type: 'session.provider.switch',
+          sessionId: 'chat',
+          driverKind: 'opencode',
+          modelId: 'opus',
+          effort: null,
+        }),
+      ).toMatchObject({ accepted: true })
+      await send('Still there?')
+      const switched = created[2]!
+      expect(switched.resumeOf).toBeNull()
+      expect(switched.prompt).toContain('Conversation so far')
+      expect(systemInstructions ? switched.instructions : switched.prompt).toContain('You are Scout')
+
+      // Ordinary sessions never ask for a persona.
+      await seedSession(store, 'plain', 'project')
+      await engine.dispatch({ type: 'turn.start', sessionId: 'plain', text: 'Hi', attachments: [] })
+      await engine.quiesce('plain')
+      expect(asked).not.toContain('plain')
+      expect(created[3]!.prompt).not.toContain('You are Scout')
     },
   )
 

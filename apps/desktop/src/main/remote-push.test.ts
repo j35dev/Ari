@@ -342,6 +342,16 @@ describe('what a phone is told', () => {
 })
 
 describe('who is told', () => {
+  it('keeps bot notifications on the desktop even for all-project phones', async () => {
+    const h = harness({
+      sessions: [session('bot-chat', { projectId: 'bot_helper01' })],
+      devices: [{ deviceId: 'dev_all', allProjects: true, projectIds: [] }],
+    })
+    h.subscribe('dev_all')
+    await h.push.observe('bot-chat', question('bot-chat', 'Which project?'))
+    expect(h.sent).toHaveLength(0)
+  })
+
   it('tells only devices that can reach the session’s project', async () => {
     const h = harness({
       sessions: [session('s1', { projectId: 'proj_2' })],

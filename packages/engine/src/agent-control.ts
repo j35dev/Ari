@@ -11,6 +11,7 @@ import {
   controlParams,
   type ChildTask,
   type CreatedProject,
+  type BotControlMethod,
   type ControlMethod,
   type ControlParams,
   type ControlResult,
@@ -21,11 +22,13 @@ import {
   type SessionReadQueue,
 } from '@ari/contracts/agent-control'
 import {
-  HELM_PROJECT_ID,
   isHelmSession,
+  isCoordinatorSession,
+  isHiddenProjectId,
   isHelmProjectLead,
   isHelmProjectSession,
 } from '@ari/contracts/helm'
+import { isBotSession } from '@ari/contracts/bots'
 import { sessionWorkspaceSchema, type Session, type SessionWorkspace } from '@ari/contracts/session'
 import type { Message } from '@ari/contracts/message'
 import type { Command, CommandReceipt } from '@ari/contracts/commands'
@@ -232,6 +235,8 @@ export interface ControlHost {
   isRunning?(id: string): boolean
   canDeliverCoordination?(id: string): boolean
   deliverCoordination?(message: CoordinationMessage): Promise<boolean>
+  /** A bot's own memory and routines, answered for the bot whose session is calling. */
+  bots?(callerId: string, method: BotControlMethod, params: unknown): Promise<unknown>
   isolate(
     parent: Session,
     childId: string,
@@ -514,16 +519,16 @@ export class AgentControlService {
    * answering approvals stay with the subtree or the user.
    */
   async #reach(caller: Session, id: string, ancestors = false, steering = false): Promise<Session> {
-    if (!isHelmSession(caller) || id === 'self' || id === caller.id || id === 'parent')
+    if (!isCoordinatorSession(caller) || id === 'self' || id === caller.id || id === 'parent')
       return this.#target(caller, id, ancestors)
     const target = await this.#get(id)
-    if (isHelmSession(target)) return this.#target(caller, id, ancestors)
+    if (isCoordinatorSession(target)) return this.#target(caller, id, ancestors)
     if (steering) this.#checkReachPermission(caller, target)
     return target
   }
 
   #checkReachPermission(caller: Session, target: Session): void {
-    if (!isHelmSession(caller) || isHelmSession(target)) return
+    if (!isCoordinatorSession(caller) || isCoordinatorSession(target)) return
     if (exceedsPermission(target.permissionMode, caller.permissionMode))
       throw new ControlFailure(
         'scope_denied',
@@ -544,14 +549,14 @@ export class AgentControlService {
   }
 
   async #helmProjects(caller: Session, rows?: readonly SessionListEntry[]): Promise<HelmProject[]> {
-    if (this.host.ariaEnabled?.() === false)
+    if (isHelmSession(caller) && this.host.ariaEnabled?.() === false)
       throw new ControlFailure('scope_denied', 'Aria is off. Enable it in Settings → Experimental.')
-    if (!isHelmSession(caller))
-      throw new ControlFailure('scope_denied', 'Only Aria works across projects.')
+    if (!isCoordinatorSession(caller))
+      throw new ControlFailure('scope_denied', 'Only Aria and bots work across projects.')
     if (!this.host.projects)
       throw new ControlFailure('unsupported', 'Projects are unavailable in this runtime.')
     return (await this.host.projects(rows)).filter(
-      (project) => project.projectId !== HELM_PROJECT_ID,
+      (project) => !isHiddenProjectId(project.projectId),
     )
   }
 
@@ -899,7 +904,7 @@ export class AgentControlService {
   async #chain(caller: Session, run: () => Promise<unknown>): Promise<unknown> {
     const root = (await this.#lineage(caller)).at(-1) as Session
     // Aria topics share project sessions and one concurrency cap.
-    const key = isHelmSession(caller) ? HELM_PROJECT_ID : root.id
+    const key = isCoordinatorSession(caller) ? caller.projectId : root.id
     const next = (this.#roots.get(key) ?? Promise.resolve()).catch(() => undefined).then(run)
     this.#roots.set(key, next)
     void next
@@ -940,6 +945,32 @@ export class AgentControlService {
       return this.host.orchestration(caller.id, method, raw, signal)
     }
     switch (method) {
+      case 'bot.list':
+      case 'bot.memory.list':
+      case 'bot.memory.add':
+      case 'bot.memory.remove':
+      case 'bot.routine.list':
+      case 'bot.routine.add':
+      case 'bot.routine.setEnabled':
+      case 'bot.routine.remove': {
+        if (!this.host.bots)
+          throw new ControlFailure('unsupported', 'Bots are unavailable in this runtime.')
+        if (!isBotSession(caller) || caller.archived)
+          throw new ControlFailure(
+            'scope_denied',
+            'Bot commands work only inside a bot’s own chat.',
+          )
+        try {
+          return await this.host.bots(caller.id, method, raw)
+        } catch (error) {
+          if (error instanceof ControlFailure) throw error
+          // Limits and missing ids are worded for the bot to read and act on.
+          throw new ControlFailure(
+            'invalid_request',
+            error instanceof Error ? error.message : 'The bot command failed.',
+          )
+        }
+      }
       case 'image.show': {
         if (!this.host.showImages)
           throw new ControlFailure('unsupported', 'Chat images are unavailable in this runtime.')
@@ -1066,7 +1097,7 @@ export class AgentControlService {
             sharedWorkspace: policy.allowSharedWorkspace,
             integration: true,
             recursiveDelegation: policy.recursiveDelegation,
-            crossProject: isHelmSession(caller),
+            crossProject: isCoordinatorSession(caller),
           },
         }
       }
@@ -1183,7 +1214,7 @@ export class AgentControlService {
         const p = raw as ControlParams<'session.prompt'>
         let target = await this.#reach(caller, p.targetSessionId, false, true)
         const owned =
-          (isHelmSession(caller) && isHelmProjectSession(target)) ||
+          (isCoordinatorSession(caller) && isHelmProjectSession(target)) ||
           target.parentSessionId === caller.id
         if (!owned) {
           if (p.effort !== undefined)
@@ -1276,7 +1307,7 @@ export class AgentControlService {
         const p = raw as ControlParams<'session.answer'>
         const child = await this.#reach(caller, p.targetSessionId, false, true)
         // Aria answers questions on turns it started; the check below holds it to those.
-        if (child.parentSessionId !== caller.id && !isHelmSession(caller))
+        if (child.parentSessionId !== caller.id && !isCoordinatorSession(caller))
           throw new ControlFailure(
             'scope_denied',
             'Only the direct parent can answer a child question.',
@@ -1504,7 +1535,7 @@ export class AgentControlService {
   ): Promise<unknown> {
     const existing = await this.#existingSpawn(caller, p.idempotencyKey)
     if (existing) return existing
-    if (isHelmSession(caller)) return this.#launch(caller, p, signal)
+    if (isCoordinatorSession(caller)) return this.#launch(caller, p, signal)
     if (p.projectId !== undefined && p.projectId !== caller.projectId)
       throw new ControlFailure('scope_denied', 'Only Aria starts sessions in other projects.')
     const chain = await this.#lineage(caller)
@@ -1735,7 +1766,18 @@ export class AgentControlService {
         'scope_denied',
         'Session permissions cannot exceed Aria permissions.',
       )
-    const selected = resolvedAgent ?? (await this.#projectAgent(project, caller, p))
+    const selected =
+      resolvedAgent ??
+      (await this.#projectAgent(project, caller, p)) ??
+      // A bot has a brain the user chose for it; work it starts in a project
+      // without a saved agent runs on that same brain rather than being refused.
+      (isBotSession(caller) && !p.driverKind && caller.modelId
+        ? await this.#projectAgent(project, caller, {
+            driverKind: caller.driverKind,
+            modelId: p.modelId ?? caller.modelId,
+            ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
+          })
+        : null)
     if (!selected) throw new ControlFailure('model_unavailable', PROJECT_MODEL_REQUIRED)
     const effortSelection =
       selected.effortSelection ?? (await this.#effort(selected, p.effort, p.prompt ?? p.title))
@@ -2273,7 +2315,7 @@ export class AgentControlService {
     const rows = await this.host.store.listSessions()
     const now = Date.now()
     for (const row of rows) {
-      if (row.id === excludeId || row.projectId === HELM_PROJECT_ID) continue
+      if (row.id === excludeId || isHiddenProjectId(row.projectId)) continue
       const model = await this.host.store.load(row.id)
       const session = model.session
       if (!session) continue
@@ -2392,10 +2434,10 @@ export class AgentControlService {
           ? (aria ?? asker ?? caller.parentSessionId ?? launcher ?? '')
           : id,
     )
-    if (isHelmSession(caller) && !isHelmSession(target)) return target
+    if (isCoordinatorSession(caller) && !isCoordinatorSession(target)) return target
     if (
       (target.id === launcher || target.id === asker || target.id === aria) &&
-      isHelmSession(target)
+      isCoordinatorSession(target)
     )
       return target
     if (target.projectId !== caller.projectId)
@@ -2523,7 +2565,7 @@ export class AgentControlService {
   }
 
   async #prompt(caller: Session, target: Session, text: string): Promise<SessionPromptReceipt> {
-    if (isHelmSession(caller) && caller.archived)
+    if (isCoordinatorSession(caller) && caller.archived)
       throw new ControlFailure('scope_denied', 'Restore Aria before prompting a session.')
     if (target.archived)
       throw new ControlFailure('scope_denied', 'Restore the target session before prompting it.')
@@ -2610,7 +2652,7 @@ export class AgentControlService {
     // Reading a settled child's whole report is as good as being told about it.
     const reportsHere =
       target.parentSessionId === caller.id ||
-      (isHelmSession(caller) &&
+      (isCoordinatorSession(caller) &&
         (await this.host.store.load(caller.id)).childCompletions?.[target.id] !== undefined)
     if (reportsHere && state.activeTurnId === null && state.lastTurn && !report.truncated)
       await this.#acknowledge(caller.id, target.id, state.lastTurn.turnId, 'read')
@@ -2665,7 +2707,7 @@ export class AgentControlService {
       for (const target of targets) {
         const state = await this.host.store.load(target.id)
         if (
-          (target.parentSessionId === caller.id || isHelmSession(caller)) &&
+          (target.parentSessionId === caller.id || isCoordinatorSession(caller)) &&
           (await questionOwnerSessionId(this.host.store, state)) === caller.id &&
           state.pendingInputs.length
         ) {
@@ -2685,7 +2727,7 @@ export class AgentControlService {
     })
     // Aria hears back from every session whose turns it starts.
     const own = targets.filter(
-      (target) => target.parentSessionId === caller.id || isHelmSession(caller),
+      (target) => target.parentSessionId === caller.id || isCoordinatorSession(caller),
     )
     for (const target of own) this.#trackWait(caller.id, target.id, 1)
     try {
@@ -2781,7 +2823,7 @@ export class AgentControlService {
       ),
     )
     const roots: string[] = []
-    const aria = isHelmSession(parentModel.session)
+    const aria = isCoordinatorSession(parentModel.session)
     for (const row of rows) {
       if (row.archived || row.parentSessionId) continue
       if (!launched.has(row.id) && !(aria && isHelmProjectSession(row))) continue

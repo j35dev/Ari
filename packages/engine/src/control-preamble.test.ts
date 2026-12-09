@@ -366,3 +366,62 @@ it('parses the published skill examples with the strict visualization schema', (
     }
   }
 })
+
+it('tells a bot who it is, then its instructions, its memory, then the control note', async () => {
+  const { botSessionInstructions, botChangeNote, botIdentity } = await import('./control-preamble')
+  const bot: Session = { ...root, id: 'chat', projectId: 'bot_abcdef' }
+  const persona = {
+    name: 'Scout',
+    role: 'Watches the release branch',
+    instructions: 'Always check CI first.',
+    facts: [{ id: 'f001', text: 'The user ships on Fridays.' }],
+  }
+  const control = controlPreamble(bot, null, 'system')
+  expect(control).toContain('ari bot remember')
+  expect(control).toContain('ari session spawn --project <projectId>')
+  // A bot is not Aria: no spoken replies, no app navigation, no leads.
+  expect(control).not.toContain('aria:speak')
+  expect(control).not.toContain('app open')
+  expect(control).not.toContain('You are Aria')
+
+  const text = botSessionInstructions(persona, control, 'system')
+  const order = [
+    'You are Scout, a bot in Ari',
+    'Your role: Watches the release branch.',
+    'Your instructions from the user:\nAlways check CI first.',
+    '- [f001] The user ships on Fridays.',
+    'You are running inside the Ari desktop app',
+  ].map((part) => text.indexOf(part))
+  expect(order.every((index) => index >= 0)).toBe(true)
+  expect([...order].sort((a, b) => a - b)).toEqual(order)
+  expect(text).toContain('be conversational and brief')
+
+  // Without a system channel the setup says Ari put it there; without the CLI it stands alone.
+  const prompt = botSessionInstructions(persona, null, 'prompt')
+  expect(prompt.startsWith('[Ari bot setup: added automatically')).toBe(true)
+  expect(prompt.endsWith(']')).toBe(true)
+  const bare = botSessionInstructions({ ...persona, instructions: ' ', facts: [] }, null)
+  expect(bare).not.toContain('Your instructions from the user')
+  expect(bare).toContain('Your memory is empty')
+  expect(botIdentity({ name: 'Scout', role: '' })).not.toContain('Your role')
+
+  expect(botChangeNote(persona, { instructions: false, memory: false })).toBeNull()
+  const memory = botChangeNote(persona, { instructions: false, memory: true })
+  expect(memory).toContain('Your memory changed.')
+  expect(memory).toContain('[f001] The user ships on Fridays.')
+  expect(memory).not.toContain('Your instructions changed')
+  expect(botChangeNote(persona, { instructions: true, memory: false })).toContain(
+    'Your instructions changed. They now read:\nAlways check CI first.',
+  )
+  expect(
+    botChangeNote({ ...persona, instructions: '' }, { instructions: true, memory: false }),
+  ).toContain('the user cleared them')
+})
+
+it('names the bot in the brief of a session that bot started', () => {
+  const launched: Session = { ...root, id: 'work', createdBy: { kind: 'session', sessionId: 'chat' } }
+  expect(controlPreamble(launched, 'Scout', 'system')).toContain(
+    "You were started by Scout, one of the user's bots in Ari,",
+  )
+  expect(controlPreamble(launched, null, 'system')).toContain('You were started by Aria,')
+})

@@ -93,6 +93,16 @@ describe('Titlebar workspace tools', () => {
     expect(screen.queryByTitle('Active branch')).not.toBeInTheDocument()
   })
 
+  it('names a place that is not a session, such as a bot in the Bots space', () => {
+    const { rerender } = render(<Titlebar place={['Bots', 'Scout']} />)
+    expect(screen.getByLabelText('Place')).toHaveTextContent('Bots/Scout')
+    expect(screen.getByText('Scout')).toHaveClass('text-fg')
+    rerender(<Titlebar place={['Bots']} />)
+    expect(screen.getByLabelText('Place')).toHaveTextContent(/^Bots$/)
+    rerender(<Titlebar minimal place={['Bots']} />)
+    expect(screen.queryByLabelText('Place')).not.toBeInTheDocument()
+  })
+
   it('names the open session’s project after the sidebar zone, but not during setup', () => {
     const { rerender } = render(
       <Titlebar leading={<span>sidebar header</span>} projectLabel="Ari" />,

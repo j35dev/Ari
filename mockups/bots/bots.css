@@ -1,0 +1,924 @@
+/* Bots mockup: additions on top of ../ui-revamp/v2.css. Throwaway reference. */
+
+[data-ari-theme='obsidian'] {
+  --bot-l: 0.82;
+  --bot-c: 0.095;
+}
+[data-ari-theme='porcelain'] {
+  --bot-l: 0.5;
+  --bot-c: 0.12;
+}
+
+/* ───────── bot marks ───────── */
+.bm {
+  --t: oklch(var(--bot-l) var(--bot-c) var(--h, 250));
+  display: block;
+  flex: none;
+}
+.bm .tile {
+  fill: color-mix(in oklab, var(--t) 17%, var(--ari-surface-1));
+}
+.bm .ink {
+  fill: var(--t);
+}
+.bm.solid .ink {
+  fill: var(--t);
+}
+.bm text {
+  fill: var(--t);
+  font-family: var(--font-pixel);
+}
+
+/* ───────── roster in the sidebar ───────── */
+.bot {
+  display: grid;
+  grid-template-columns: 28px 1fr auto;
+  column-gap: 10px;
+  align-items: center;
+  height: 46px;
+  padding: 0 10px;
+  border-radius: 10px;
+}
+.bot.sel {
+  background: var(--ari-surface-1);
+}
+.bot .who {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.bot .nm {
+  font-weight: 500;
+  font-size: 13.5px;
+  line-height: 1.25;
+}
+.bot .ln {
+  font-size: 12.5px;
+  line-height: 1.25;
+  color: var(--ari-fg-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bot .ln.hot {
+  color: var(--ari-accent);
+}
+.bot .when {
+  font-size: 12px;
+  color: var(--ari-fg-subtle);
+}
+.side-h + .bot {
+  margin-top: 0;
+}
+
+/* ───────── bot header on the stage ───────── */
+.desk .name {
+  font-size: 19px;
+}
+.desk .acts {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ───────── conversation pieces ───────── */
+.runmark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ari-fg-subtle);
+  font-size: 12.5px;
+  --s: 13px;
+}
+.runmark::before,
+.runmark::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--ari-border);
+}
+.runmark span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.rowline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+  color: var(--ari-fg-muted);
+  font-size: 14px;
+  --s: 14px;
+}
+.rowline b {
+  font-weight: 500;
+  color: var(--ari-fg);
+}
+.rowline .time {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--ari-fg-subtle);
+}
+.rowline .arrow {
+  color: var(--ari-fg-subtle);
+}
+.said {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.said .by {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--ari-fg-subtle);
+}
+.said .by .pixel {
+  font-size: 15px;
+  color: var(--ari-fg);
+}
+.under .logo {
+  width: 12px;
+  height: 12px;
+}
+
+/* ───────── panel bits ───────── */
+.item.wide {
+  grid-template-columns: 26px 1fr auto;
+}
+.switch.off {
+  background: var(--ari-surface-3);
+}
+.switch.off::after {
+  right: auto;
+  left: 2px;
+  background: var(--ari-fg-subtle);
+}
+.switch.sm {
+  width: 28px;
+  height: 16px;
+}
+.switch.sm::after {
+  width: 12px;
+  height: 12px;
+}
+.fact {
+  padding: 7px 16px;
+  font-size: 13.5px;
+  color: var(--ari-fg-muted);
+  line-height: 1.5;
+}
+
+/* ───────── new bot ───────── */
+.starters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 16px;
+}
+.starter {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  column-gap: 12px;
+  align-items: center;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--ari-border);
+  background: color-mix(in oklab, var(--ari-bg) 78%, transparent);
+}
+.starter .nm {
+  font-weight: 500;
+}
+.starter .ln {
+  font-size: 13px;
+  color: var(--ari-fg-subtle);
+}
+
+/* ───────── profile ───────── */
+.profile {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 34px 44px 0;
+}
+.profile .head {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 26px;
+}
+.profile .head h1 {
+  margin: 0;
+  font-size: 36px;
+  font-weight: 400;
+  line-height: 1;
+}
+.profile .head p {
+  margin: 6px 0 0;
+  color: var(--ari-fg-subtle);
+}
+.profile .head .acts {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}
+.profile .cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 36px;
+}
+.profile h2 {
+  margin: 22px 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ari-fg-subtle);
+  display: flex;
+  align-items: center;
+}
+.profile h2:first-child {
+  margin-top: 0;
+}
+.profile .srow {
+  padding: 12px 16px;
+}
+.profile .srow .v {
+  color: var(--ari-fg-muted);
+  font-size: 13.5px;
+}
+.instr {
+  padding: 14px 16px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ari-fg-muted);
+}
+.instr p {
+  margin: 0 0 8px;
+}
+.instr p:last-child {
+  margin: 0;
+}
+.btn.h30 {
+  height: 30px;
+  padding: 0 13px;
+}
+.runrow {
+  display: grid;
+  grid-template-columns: 14px 1fr auto;
+  column-gap: 12px;
+  align-items: center;
+  padding: 10px 16px;
+  border-top: 1px solid var(--ari-border);
+  font-size: 13.5px;
+}
+.runrow:first-child {
+  border-top: 0;
+}
+.runrow .when {
+  font-size: 12.5px;
+  color: var(--ari-fg-subtle);
+}
+.st.fail::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ari-danger);
+}
+
+/* ───────── marks sheet ───────── */
+.sheet {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 1440px;
+  height: 900px;
+}
+.sheet .half {
+  padding: 40px 48px;
+  background: var(--ari-bg);
+  color: var(--ari-fg);
+}
+.sheet h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.sheet p {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--ari-fg-subtle);
+}
+.sheet .opt {
+  margin-bottom: 30px;
+}
+.sheet .big {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+.sheet .rows {
+  display: flex;
+  gap: 22px;
+}
+.sheet .mini {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13.5px;
+}
+
+.attach .btn {
+  white-space: nowrap;
+}
+
+/* ═════════ round 2: the bot character and the Bots space ═════════ */
+[data-ari-theme='obsidian'] {
+  --bot-l: 0.8;
+  --bot-c: 0.11;
+}
+[data-ari-theme='porcelain'] {
+  --bot-l: 0.72;
+  --bot-c: 0.13;
+}
+.bc {
+  --t: oklch(var(--bot-l) var(--bot-c) var(--h, 250));
+  display: block;
+  flex: none;
+}
+.bc .body {
+  fill: var(--t);
+}
+.bc .eye {
+  fill: oklch(0.2 0.03 var(--h, 250));
+}
+.bc .stroke {
+  stroke: oklch(0.2 0.03 var(--h, 250));
+}
+.bc .s0 {
+  stop-color: oklch(calc(var(--bot-l) + 0.06) var(--bot-c) var(--h));
+}
+.bc .s1 {
+  stop-color: oklch(calc(var(--bot-l) - 0.1) calc(var(--bot-c) + 0.02) var(--h));
+}
+
+/* sidebar: Bots is a third word in the view switch */
+.viewswitch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 6px 6px 10px;
+  font-size: 12.5px;
+  color: var(--ari-fg-subtle);
+}
+.viewswitch .on {
+  color: var(--ari-fg);
+}
+.viewswitch .ib {
+  width: 24px;
+  height: 24px;
+  --s: 14px;
+}
+.cap {
+  padding: 14px 10px 4px;
+  font-size: 12.5px;
+  color: var(--ari-fg-subtle);
+}
+.bot {
+  grid-template-columns: 30px 1fr auto;
+  height: 48px;
+}
+
+/* the Bots stage */
+.wash {
+  position: absolute;
+  inset: 0 0 auto 0;
+  width: 100%;
+  height: 150px;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+.wash[data-tall] {
+  height: 230px;
+}
+.desk.clear {
+  position: relative;
+  border-bottom: 0;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--ari-fg-muted);
+  background: color-mix(in oklab, var(--ari-bg) 70%, transparent);
+  border: 1px solid var(--ari-border);
+}
+.chip .logo {
+  width: 12px;
+  height: 12px;
+}
+.scroll {
+  position: relative;
+}
+.perch {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 0 0 -5px 22px;
+  position: relative;
+  z-index: 1;
+}
+.perch .say {
+  padding-bottom: 14px;
+  font-size: 14px;
+  color: var(--ari-fg-muted);
+}
+.said {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  column-gap: 12px;
+  align-items: start;
+  flex-direction: unset;
+}
+.said .by {
+  margin-bottom: 4px;
+}
+
+/* bots home */
+.home {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 40px 48px 0;
+}
+.hhead {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  margin-bottom: 30px;
+}
+.hhead h1 {
+  margin: 0;
+  font-size: 40px;
+  font-weight: 400;
+  line-height: 0.95;
+}
+.hhead p {
+  margin: 0 0 3px;
+  color: var(--ari-fg-muted);
+}
+.hhead em {
+  font-style: normal;
+  color: var(--ari-accent);
+}
+.hhead .btn + .btn {
+  margin-left: -8px;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.bcard {
+  padding: 18px 18px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--ari-border);
+  background: var(--ari-surface-0);
+}
+.bcard .bn {
+  margin-top: 14px;
+  font-size: 22px;
+  line-height: 1.1;
+}
+.bcard .br {
+  margin-top: 3px;
+  font-size: 13.5px;
+  color: var(--ari-fg-subtle);
+}
+.bcard .bs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  font-size: 13.5px;
+  color: var(--ari-fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.bcard .bs.hot {
+  color: var(--ari-accent);
+}
+.bcard .bf {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ari-border);
+  font-size: 12.5px;
+  color: var(--ari-fg-subtle);
+}
+.bcard .bf .logo {
+  width: 12px;
+  height: 12px;
+}
+.hcols {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 48px;
+  margin-top: 34px;
+}
+.hcols h2 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ari-fg-subtle);
+}
+.tl {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 38px;
+  border-top: 1px solid var(--ari-border);
+  font-size: 14px;
+}
+.tl b {
+  font-weight: 500;
+}
+.tl .t {
+  width: 44px;
+  font-size: 12.5px;
+  color: var(--ari-fg-subtle);
+}
+.tl .r {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--ari-fg-subtle);
+}
+.tl.next b {
+  color: var(--ari-fg-muted);
+}
+
+/* character sheet */
+.sheet .half {
+  padding: 30px 44px;
+}
+.sheet .opt {
+  margin-bottom: 22px;
+}
+.sheet p {
+  margin: 0 0 12px;
+}
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+}
+.states {
+  display: flex;
+  gap: 16px;
+}
+.states span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.states em {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--ari-fg-subtle);
+}
+.smalls {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* ═════════ round 3: shapes, messaging chat, new bot, profile ═════════ */
+.bc .body {
+  stroke: var(--t);
+}
+.nav .aria-mark {
+  margin: 0;
+}
+
+/* bot header */
+.desk.clear {
+  height: 60px;
+  gap: 12px;
+}
+.desk .id {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.desk .id .name {
+  font-size: 18px;
+}
+.desk .id .pres {
+  font-size: 12.5px;
+  color: var(--ari-fg-subtle);
+}
+
+/* messages */
+.msgs {
+  --t: oklch(var(--bot-l) var(--bot-c) var(--h, 250));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px 0 18px;
+}
+.m {
+  --t: oklch(var(--bot-l) var(--bot-c) var(--h, 250));
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  column-gap: 10px;
+  align-items: end;
+}
+.bubs {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.bub {
+  max-width: 86%;
+  padding: 9px 14px;
+  border-radius: 18px;
+  background: var(--ari-surface-1);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.bubs .bub:not(:first-of-type) {
+  border-top-left-radius: 6px;
+}
+.bubs .bub:not(:last-of-type) {
+  border-bottom-left-radius: 6px;
+}
+.bub strong,
+.bub b {
+  font-weight: 600;
+}
+.bub code {
+  font: 13px var(--ari-font-mono);
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  background: var(--press);
+}
+.me {
+  align-self: flex-end;
+  max-width: 74%;
+  padding: 9px 14px;
+  border-radius: 18px;
+  border-bottom-right-radius: 6px;
+  background: color-mix(in oklab, var(--t) 26%, var(--ari-surface-1));
+  font-size: 15px;
+  line-height: 1.5;
+}
+.from {
+  margin: 0 0 1px 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--t);
+}
+.at-name {
+  color: oklch(var(--bot-l) var(--bot-c) var(--h));
+  font-weight: 500;
+}
+.sys {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 0;
+  font-size: 12.5px;
+  color: var(--ari-fg-subtle);
+  --s: 13px;
+}
+.stepsline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 0 4px;
+  font-size: 12.5px;
+  color: var(--ari-fg-subtle);
+  --s: 13px;
+}
+.bub.card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--ari-border);
+  background: var(--ari-surface-0);
+  --s: 16px;
+  color: var(--ari-fg-muted);
+}
+.bub.card span {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+.bub.card b {
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--ari-fg);
+}
+.bub.card em {
+  font-style: normal;
+  font-size: 12.5px;
+  color: var(--ari-fg-subtle);
+}
+.quick {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.qr {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in oklab, var(--t) 45%, transparent);
+  color: var(--t);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.at {
+  margin: -4px 0 0 44px;
+  font-size: 11.5px;
+  color: var(--ari-fg-subtle);
+}
+.typing {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 2px 0 0 4px;
+  font-size: 12.5px;
+  color: var(--ari-fg-subtle);
+}
+.dots {
+  display: inline-flex;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--ari-surface-1);
+}
+.dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ari-fg-subtle);
+}
+.dots i:nth-child(2) {
+  opacity: 0.65;
+}
+.dots i:nth-child(3) {
+  opacity: 0.35;
+}
+
+/* messaging composer: one line */
+.mcomp {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 52px;
+  padding: 0 10px 0 8px;
+  border-radius: 26px;
+  border: 1px solid var(--ari-border-strong);
+  background: var(--ari-surface-1);
+  box-shadow: var(--ari-shadow-2);
+}
+.mcomp .in {
+  flex: 1;
+  padding-left: 4px;
+  font-size: 15px;
+  color: var(--ari-fg-subtle);
+}
+.dock {
+  padding-bottom: 18px;
+}
+
+/* new bot */
+.newbot {
+  position: relative;
+  flex: 1;
+  padding-top: 96px;
+}
+.nbhead {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin-bottom: 26px;
+}
+.nbhead h1 {
+  margin: 0;
+  font-size: 40px;
+  font-weight: 400;
+  line-height: 1;
+}
+.nbhead p {
+  margin: 8px 0 0;
+  color: var(--ari-fg-muted);
+}
+.newbot h2 {
+  margin: 30px 0 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ari-fg-subtle);
+}
+.newbot .composer .input {
+  min-height: 78px;
+  color: var(--ari-fg);
+}
+.starters {
+  margin-top: 10px;
+}
+.starter {
+  grid-template-columns: 34px 1fr;
+  background: var(--ari-surface-0);
+}
+
+/* profile */
+.profile {
+  position: relative;
+  padding-top: 30px;
+}
+.profile .head {
+  margin-bottom: 22px;
+}
+.profile h2 {
+  margin: 18px 0 8px;
+}
+.profile .srow {
+  padding: 10px 16px;
+}
+.pickrow {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.pickrow .opt {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1.5px solid transparent;
+}
+.pickrow .opt.on {
+  border-color: var(--ari-fg);
+}
+.pickrow .dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: oklch(var(--bot-l) var(--bot-c) var(--h));
+}
+.runrow {
+  --s: 14px;
+}
+
+/* shapes sheet */
+.sheet .half {
+  padding: 34px 40px;
+}
+.sheet .half > p {
+  margin: 0 0 20px;
+}
+.krow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.krow em {
+  width: 54px;
+  font-style: normal;
+  font-size: 12.5px;
+  color: var(--ari-fg-subtle);
+}
+.stt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.stt i {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--ari-fg-subtle);
+}
+
+.desk .id {
+  gap: 3px;
+}
+.desk .id .name {
+  line-height: 1;
+}

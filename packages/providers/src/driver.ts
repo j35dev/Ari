@@ -68,6 +68,15 @@ export interface SessionAttachment {
   path: string | null
 }
 
+/**
+ * An MCP server the host wants this session to have, in no provider's own
+ * shape. Values are final: any secret is already in `env` or `headers`, so
+ * this must never be logged or written to disk.
+ */
+export type SessionMcpServer =
+  | { kind: 'stdio'; name: string; command: string; args: string[]; env: Record<string, string> }
+  | { kind: 'http'; name: string; url: string; headers: Record<string, string> }
+
 /** One turn of work handed to a provider adapter. */
 export interface AdapterSession {
   /** Ari-side session id (journal owner). */
@@ -107,6 +116,12 @@ export interface AdapterSession {
    * holds the command as typed. Drivers without such methods never get one.
    */
   command?: { name: string; args: string }
+  /**
+   * Extra MCP servers for this session, on top of the host's own. The host's
+   * per-driver `mcpServers` option reads them here and hands them over in the
+   * shape that transport takes; a transport with no MCP channel ignores them.
+   */
+  mcpServers?: SessionMcpServer[]
 }
 
 /** Where a driver looks for a session's slash commands before a turn has run. */

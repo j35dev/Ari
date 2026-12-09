@@ -1,5 +1,4 @@
 import {
-  HELM_PROJECT_ID,
   HELM_MAX_PROJECTS,
   HELM_DESCRIPTION_CHARS,
   HELM_RECENT_SESSIONS,
@@ -8,6 +7,8 @@ import {
   type HelmProjectContext,
   type HelmSessionRow,
   isHelmSession,
+  isCoordinatorSession,
+  isHiddenProjectId,
   isHelmProjectSession,
 } from '@ari/contracts/helm'
 import type { SessionListEntry, SessionStore } from './session-store'
@@ -20,6 +21,11 @@ import type { ResolvedProjectAgent } from '@ari/contracts/project'
  * A wake-up with children's results continues whatever started the work, so
  * Ari-written turns are walked past to the instruction behind them.
  */
+/** The reads report routing needs. Every store in the engine fits. */
+type RecipientStore = Pick<SessionStore, 'loadExisting' | 'currentHelmSession'> & {
+  isRetiredCoordinator?: SessionStore['isRetiredCoordinator']
+}
+
 export function turnRequester(model: SessionReadModel, turnId: string): string | null {
   const asks = model.messages.filter((message) => message.role === 'user')
   const start = asks.findIndex((message) => message.turnId === turnId)
@@ -33,7 +39,7 @@ export function turnRequester(model: SessionReadModel, turnId: string): string |
 
 /** Follow the work's requesters through leads, never through a human-started turn. */
 export async function helmAttentionRecipient(
-  store: Pick<SessionStore, 'loadExisting' | 'currentHelmSession'>,
+  store: RecipientStore,
   source: SessionReadModel,
 ): Promise<string | null> {
   const seen = new Set<string>()
@@ -57,7 +63,7 @@ export async function helmAttentionRecipient(
 
 /** A new Aria topic inherits reports from project sessions whose requester was deleted. */
 export async function helmReportRecipient(
-  store: Pick<SessionStore, 'loadExisting' | 'currentHelmSession'>,
+  store: RecipientStore,
   model: SessionReadModel,
   turnId: string,
 ): Promise<string | null> {
@@ -66,7 +72,7 @@ export async function helmReportRecipient(
 
 /** The only agent allowed to answer the active question; null means a human decision. */
 export async function questionOwnerSessionId(
-  store: Pick<SessionStore, 'loadExisting' | 'currentHelmSession'>,
+  store: RecipientStore,
   model: SessionReadModel,
 ): Promise<string | null> {
   if (!model.activeTurnId) return null
@@ -76,7 +82,7 @@ export async function questionOwnerSessionId(
 }
 
 export async function helmTaskRecipient(
-  store: Pick<SessionStore, 'loadExisting' | 'currentHelmSession'>,
+  store: RecipientStore,
   model: SessionReadModel,
   rows: readonly SessionListEntry[],
 ): Promise<string | null> {
@@ -98,17 +104,22 @@ export async function helmTaskRecipient(
 }
 
 async function helmRecipient(
-  store: Pick<SessionStore, 'loadExisting' | 'currentHelmSession'>,
+  store: RecipientStore,
   model: SessionReadModel,
   requester: string | null,
   rows?: readonly SessionListEntry[],
 ): Promise<string | null> {
   if (!requester) return null
   const row = rows?.find((row) => row.id === requester)
-  if (row && !row.archived) return isHelmSession(row) ? requester : null
+  // Aria and bots both hear back from the sessions they start.
+  if (row && !row.archived) return isCoordinatorSession(row) ? requester : null
   const asked = (await store.loadExisting(requester))?.session
-  if (asked && !asked.archived) return isHelmSession(asked) ? requester : null
+  if (asked && !asked.archived) return isCoordinatorSession(asked) ? requester : null
+  // Only a missing or archived Aria chat hands its reports to the current one;
+  // a bot's archived chat (after a reset) does not pass them to Aria.
   if (asked && !isHelmSession(asked)) return null
+  // A deleted bot's chat is gone for good: what it asked for reports to nobody.
+  if (!asked && (await store.isRetiredCoordinator?.(requester))) return null
   if (!isHelmProjectSession(model.session)) return null
   if (!rows) return store.currentHelmSession()
   const current = [...rows]
@@ -222,9 +233,9 @@ export async function helmRow(view: HelmView, row: SessionListEntry): Promise<He
   }
 }
 
-/** Sessions outside Aria's own project that are not archived. */
+/** Sessions in the user's projects that are not archived: never Aria's own or a bot's chat. */
 function reachable(view: HelmView): SessionListEntry[] {
-  return view.rows.filter((row) => !row.archived && row.projectId !== HELM_PROJECT_ID)
+  return view.rows.filter((row) => !row.archived && !isHiddenProjectId(row.projectId))
 }
 
 export interface FindSessions {
@@ -388,7 +399,7 @@ export async function helmSnapshot(
     if (entry.state === 'idle' && entry.workState !== 'waiting_for_children') finished.push(entry)
   }
   const others = projects
-    .filter((project) => project.projectId !== HELM_PROJECT_ID)
+    .filter((project) => !isHiddenProjectId(project.projectId))
     .sort(
       (a, b) =>
         Number(Boolean(b.open)) - Number(Boolean(a.open)) ||

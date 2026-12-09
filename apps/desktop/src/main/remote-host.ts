@@ -23,7 +23,7 @@ import type {
   RemoteSessionSummary,
 } from '@ari/contracts/remote'
 import type { Session } from '@ari/contracts/session'
-import { HELM_PROJECT_ID } from '@ari/contracts/helm'
+import { HELM_PROJECT_ID, isHiddenProjectId } from '@ari/contracts/helm'
 import type {
   ProviderAccountsResult,
   ProviderAllowance,
@@ -276,7 +276,7 @@ export function remoteReaches(
   ariaEnabled: boolean,
 ): boolean {
   if (projectId === HELM_PROJECT_ID) return scope.allProjects === true && ariaEnabled
-  return scope.allProjects === true || scope.projectIds.includes(projectId)
+  return !isHiddenProjectId(projectId) && (scope.allProjects === true || scope.projectIds.includes(projectId))
 }
 
 const OPERATIONS: readonly RemoteOperation[] = [
@@ -578,10 +578,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
    * never a project to list, name or start work in.
    */
   function granted(caller: RemoteCaller, projectId: string): boolean {
-    return (
-      projectId !== HELM_PROJECT_ID &&
-      (caller.allProjects === true || caller.projectIds.includes(projectId))
-    )
+    return remoteReaches(caller, projectId, false)
   }
 
   /** Whether the caller may read and drive a session living in this project. */

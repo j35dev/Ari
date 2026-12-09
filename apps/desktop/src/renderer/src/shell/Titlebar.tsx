@@ -44,6 +44,7 @@ export function Titlebar({
   leadingWidth,
   machineLabel,
   projectLabel,
+  place,
 }: {
   /** The panel beside the session is showing. */
   panelOpen?: boolean
@@ -64,6 +65,8 @@ export function Titlebar({
   machineLabel?: string
   /** The project of the session currently shown. */
   projectLabel?: string
+  /** Where the stage is when it is not a session, outermost first: `Bots`, `Scout`. */
+  place?: readonly string[]
 }) {
   const [platform] = useState<TitlebarPlatform>(detectPlatform)
   const [maximized, setMaximized] = useState(false)
@@ -129,6 +132,24 @@ export function Titlebar({
         >
           <FolderOpen size={14} strokeWidth={1.7} aria-hidden className="shrink-0" />
           <span className="truncate">{projectLabel}</span>
+        </span>
+      ) : null}
+
+      {place && place.length > 0 && !minimal ? (
+        <span
+          aria-label="Place"
+          className="flex min-w-0 max-w-80 items-center gap-2 pl-3 text-[13px] text-fg-subtle"
+        >
+          {place.map((name, index) => (
+            <span key={index} className="contents">
+              {index > 0 ? <span aria-hidden>/</span> : null}
+              <span
+                className={index === place.length - 1 ? 'truncate font-medium text-fg' : 'shrink-0'}
+              >
+                {name}
+              </span>
+            </span>
+          ))}
         </span>
       ) : null}
 

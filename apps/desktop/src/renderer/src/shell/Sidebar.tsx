@@ -53,6 +53,8 @@ import { useProjectExpand } from './use-project-expand'
 import { useStableHandlers } from './use-stable-handlers'
 import { useSessionCollapse } from './use-session-collapse'
 import { useSidebarView, type SidebarView } from './use-sidebar-view'
+import { BotRoster } from '../features/bots/BotRoster'
+import { setBotsRoute, useBotsState } from '../features/bots/bots-store'
 import {
   archiveTargetIds,
   descendantIds,
@@ -1987,6 +1989,9 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
       </>
     )
 
+  // The Bots view swaps the list for the roster; a search still finds sessions.
+  const showBots = view === 'bots' && trimmed === ''
+
   return (
     <>
       <div className="shrink-0 px-2.5">
@@ -2010,25 +2015,38 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
       {/* The list's caption row: which view it is, and the one way to grow it.
           The view switch steps aside while a search flattens the list. */}
       <div className="flex shrink-0 items-center pb-1.5 pl-5 pr-4 pt-4">
-        {trimmed === '' ? <SidebarViewSwitch view={view} onChange={setView} /> : null}
+        {trimmed === '' ? (
+          <SidebarViewSwitch
+            view={view}
+            onChange={(next) => {
+              // The word "Bots" is also the way back to Bots home from a chat or a form.
+              if (next === 'bots') setBotsRoute({ kind: 'home' })
+              setView(next)
+            }}
+          />
+        ) : null}
         <span className="flex-1" />
-        <button
-          type="button"
-          aria-label="Add project"
-          title="Add a folder as a project"
-          onClick={() => onOpenProject?.()}
-          className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-fg/6 hover:text-fg ${FOCUS_RING}`}
-        >
-          <Plus size={14} strokeWidth={1.75} aria-hidden />
-        </button>
+        {showBots ? (
+          <NewBotButton />
+        ) : (
+          <button
+            type="button"
+            aria-label="Add project"
+            title="Add a folder as a project"
+            onClick={() => onOpenProject?.()}
+            className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-fg/6 hover:text-fg ${FOCUS_RING}`}
+          >
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
+          </button>
+        )}
       </div>
       <nav
         ref={navRef}
         style={{ overflowAnchor: 'none' }}
         className="ari-scroll min-h-0 flex-1 overflow-y-auto px-2.5 pb-2"
-        aria-label="Sessions"
+        aria-label={showBots ? 'Bots' : 'Sessions'}
       >
-        {body}
+        {showBots ? <BotRoster /> : body}
       </nav>
       {selectingGroupId !== null ? (
         <div
@@ -2106,8 +2124,8 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
 })
 
 /**
- * The list's caption doubling as the Projects / Sessions view switch: two
- * words, the current one in full ink. No pills, no track.
+ * The list's caption doubling as the Projects / Sessions / Bots view switch:
+ * three words, the current one in full ink. No pills, no track.
  */
 function SidebarViewSwitch({
   view,
@@ -2136,7 +2154,28 @@ function SidebarViewSwitch({
     <div role="group" aria-label="Sidebar view" className="flex items-center gap-3">
       {tab('projects', 'Projects')}
       {tab('sessions', 'Sessions')}
+      {tab('bots', 'Bots')}
     </div>
+  )
+}
+
+/** The caption row's plus while the roster is showing: it makes a bot, not a project. */
+function NewBotButton() {
+  const { route } = useBotsState()
+  const active = route.kind === 'new'
+  return (
+    <button
+      type="button"
+      aria-label="New bot"
+      title="New bot"
+      aria-pressed={active}
+      onClick={() => setBotsRoute({ kind: 'new' })}
+      className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-fg/6 hover:text-fg ${FOCUS_RING} ${
+        active ? 'bg-fg/9 text-fg' : 'text-fg-subtle'
+      }`}
+    >
+      <Plus size={14} strokeWidth={1.75} aria-hidden />
+    </button>
   )
 }
 

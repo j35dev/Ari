@@ -28,6 +28,9 @@ const SESSION = new Set([
   'delete',
 ])
 const ROUTINE = new Set(['add', 'list', 'ls', 'rm', 'remove'])
+/** A bot editing its own memory and routines; the service holds it to its own bot. */
+const BOT = new Set(['list', 'memory', 'remember', 'forget'])
+const BOT_ROUTINE = new Set(['add', 'list', 'ls', 'pause', 'resume', 'rm', 'remove'])
 const COMMAND_WORDS = new Set(['ari', 'ari.cmd', '$ARI_CLI', '"$ARI_CLI"'])
 const ORCHESTRATION = new Set([
   'view',
@@ -109,6 +112,10 @@ function isSafeInvocation(segment: string): boolean {
   if (first === 'session') return second !== undefined && SESSION.has(second)
   if (first === 'project') return ['ask', 'create', 'default', 'lead'].includes(second ?? '')
   if (first === 'routine') return second !== undefined && ROUTINE.has(second)
+  if (first === 'bot')
+    return second === 'routine'
+      ? args[2] !== undefined && BOT_ROUTINE.has(args[2])
+      : second !== undefined && BOT.has(second)
   if (first === 'task' || first === 'orchestration')
     return second !== undefined && ORCHESTRATION.has(second)
   return first === 'parent' && second === 'message'

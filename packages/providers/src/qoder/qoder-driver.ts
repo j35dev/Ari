@@ -526,14 +526,6 @@ export class QoderDriver implements Driver {
         : session
     if (this.options.fallback?.hasLiveSession?.(session.sessionId))
       return this.options.fallback.create(fallbackSession)
-    const key = JSON.stringify([
-      this.binary,
-      session.workspacePath,
-      session.modelId,
-      session.permissionMode,
-      session.effort,
-      session.runtimeEnv,
-    ])
     let process: ClaudeSessionProcess | null = null
     let daemon: Daemon | null = null
     try {
@@ -542,6 +534,16 @@ export class QoderDriver implements Driver {
         ...(this.options.mcpServers ? { mcpServers: this.options.mcpServers(session) } : {}),
         ...(this.options.onAuthRequired ? { onAuthExpired: this.options.onAuthRequired } : {}),
       }
+      const key = JSON.stringify([
+        this.binary,
+        session.workspacePath,
+        session.modelId,
+        session.permissionMode,
+        session.effort,
+        session.runtimeEnv,
+        session.instructions,
+        opts.mcpServers,
+      ])
       process = this.#pool?.take(session.sessionId, key, session.resumeOf) ?? null
       const continuing = process !== null
       if (!process) {

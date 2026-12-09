@@ -67,6 +67,8 @@ const scopedKeys = [
 
 export interface AgentRuntimeOptions {
   themes?: ControlHost['themes']
+  /** Answers `ari bot …` for the bot whose session calls it. */
+  bots?: ControlHost['bots']
   widgets?: ControlHost['widgets']
   ariaEnabled?: () => boolean
   userData: string
@@ -218,6 +220,7 @@ async function startControlTransport(
     policy: () => options.policy(),
     providers: options.providers,
     ...(options.themes === undefined ? {} : { themes: options.themes }),
+    ...(options.bots === undefined ? {} : { bots: options.bots }),
     ...(options.widgets === undefined ? {} : { widgets: options.widgets }),
     ...(options.effortsForModel === undefined ? {} : { effortsForModel: options.effortsForModel }),
     ...(options.routines === undefined ? {} : { routines: options.routines }),
