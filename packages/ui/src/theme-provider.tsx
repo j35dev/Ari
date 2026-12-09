@@ -61,6 +61,8 @@ export interface ThemeContextValue {
   setWallpaper: (wallpaper: WallpaperSetting) => void
   customThemes: CustomTheme[]
   activeCustomTheme: CustomTheme | null | undefined
+  /** The custom theme on screen right now, a preview included; null for a built-in one. */
+  paintedCustomTheme: CustomTheme | null
   adoptLibrary: (event: ThemeLibraryEvent) => void
   previewTheme: (id: string) => void
   resetTheme: () => void
@@ -540,6 +542,7 @@ export function ThemeProvider({
       setWallpaper,
       customThemes: prefs.customThemes ?? [],
       activeCustomTheme: prefs.activeCustomTheme,
+      paintedCustomTheme: custom ?? null,
       adoptLibrary,
       previewTheme,
       resetTheme,
@@ -553,6 +556,7 @@ export function ThemeProvider({
       setWallpaper,
       prefs.customThemes,
       prefs.activeCustomTheme,
+      custom,
       adoptLibrary,
       previewTheme,
       resetTheme,
@@ -614,6 +618,12 @@ export function useTheme(): ThemeContextValue {
   const ctx = useContext(ThemeContext)
   if (!ctx) throw new Error('useTheme must be used within ThemeProvider')
   return ctx
+}
+
+/** The custom theme on screen and its scheme; a built-in dark theme outside a provider. */
+export function usePaintedTheme(): { custom: CustomTheme | null; scheme: 'light' | 'dark' } {
+  const ctx = useContext(ThemeContext)
+  return { custom: ctx?.paintedCustomTheme ?? null, scheme: ctx?.theme.scheme ?? 'dark' }
 }
 
 /**

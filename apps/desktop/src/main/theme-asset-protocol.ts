@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, protocol } from 'electron'
 import { THEME_ASSET_SCHEME } from '@ari/contracts/themes'
 import { ThemeAssetStore, themeAssetMime } from './theme-assets'
+import { widgetSchemePrivileges } from './widget-protocol'
 
 let store: ThemeAssetStore | null = null
 export function getThemeAssetStore(): ThemeAssetStore {
@@ -16,6 +17,7 @@ export function registerThemeAssetScheme(): void {
       scheme: THEME_ASSET_SCHEME,
       privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
     },
+    widgetSchemePrivileges,
   ])
 }
 

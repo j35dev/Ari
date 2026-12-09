@@ -42,6 +42,11 @@ them from the theme file's folder (or `--assets <dir>`) and stores them with the
 theme. Theme CSS references them as `url("asset:wallpaper.jpg")`. Emoji go in
 ::before/::after `content`. CSS cannot load anything from the network.
 
+A theme can also bring up to four widgets in its `widgets` list (a mission clock,
+the weather, a status line), in the format `ari widget schema --json` describes.
+They show only while the theme is previewed or on and travel with the theme
+file. Use this when the user asks for something live as part of a theme.
+
 Install adds or updates an entry in Settings → Appearance → Your themes.
 `install --preview`, `preview` and `screenshot` ask the user's permission first.
 `--preview` requests a 30-second preview; the user chooses Keep theme or
@@ -51,6 +56,35 @@ it looks. Keep iterating with them. Keep the same ID for a revision (files
 already stored under the same names are kept); use a new `custom:<slug>` ID for
 a new design. The protected Reset theme control and Ctrl/⌘+Alt+Shift+T restore
 Obsidian.
+
+## Custom Ari widgets
+
+When the user wants something added to the Ari window itself (including
+`/ari widget <brief>`): weather, GitHub activity, a clock, a status light. Build
+a version 1 widget with the API below. Do not edit Ari's source code.
+
+```sh
+ari widget schema --json
+ari widget list --json
+ari widget validate --file weather/widget.json --json
+ari widget install --file weather/widget.json --key weather-1 --json
+ari widget remove widget:weather --json
+```
+
+`schema` returns the JSON schema, the slots, an example and a guide; read the
+guide first. A widget is one JSON file: `id` (`widget:<slug>`), `name`, `slot`
+(`sidebar-top`, `sidebar-bottom` or `titlebar`), `html` (body markup with inline
+`<style>` and `<script>`), and `network` (the HTTPS hosts it may fetch from).
+It runs in a sandboxed frame: no access to Ari, sessions, files or storage, and
+no network beyond the listed hosts. It receives the theme as `--ari-*` CSS
+variables, so use those instead of fixed colors.
+
+`install` asks the user's permission, then the widget shows at once; installing
+the same ID replaces it. Check it with `ari theme screenshot --json` and fix
+what looks wrong. The user turns widgets off or removes them in Settings →
+Appearance → Your widgets. To restyle or hide parts Ari already has, use a
+theme. A widget that belongs to one theme goes in that theme's `widgets` list
+instead; a widget installed here stays across every theme.
 
 ## Explicit app navigation (current Aria only)
 

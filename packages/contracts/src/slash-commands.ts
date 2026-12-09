@@ -62,6 +62,13 @@ export const ARI_SLASH_COMMANDS: readonly SlashCommand[] = Object.freeze([
     source: 'ari',
     run: 'app',
   },
+  {
+    name: 'ari widget',
+    description: 'Add a widget to the Ari window, such as weather or GitHub activity',
+    argumentHint: '<what it shows>',
+    source: 'ari',
+    run: 'prompt-text',
+  },
 ])
 
 /**
@@ -137,7 +144,7 @@ export interface SlashInvocation {
 
 // `$name` is how Codex names skills; its ACP adapter lists them that way.
 const SLASH_RE = /^\/(\$?[A-Za-z0-9][\w:.@-]*)(?:[ \t]+([\s\S]*))?$/
-const ARI_RE = /^\/ari[ \t]+(theme|triage)(?:[ \t]+([\s\S]*))?$/i
+const ARI_RE = /^\/ari[ \t]+(theme|widget|triage)(?:[ \t]+([\s\S]*))?$/i
 
 /**
  * Reads a message that is a slash command: `/name` at the very start, then

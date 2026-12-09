@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { customWidgetSchema } from './widgets'
 
 export const bundledThemeIds = [
   'obsidian',
@@ -321,6 +322,8 @@ export const customThemeSchema = z
       })
       .strict()
       .optional(),
+    /** Widgets shown only while this theme is on. Same format as `ari widget`. */
+    widgets: z.array(customWidgetSchema).max(4).optional(),
     /** Extra CSS applied after Ari's styles while the theme is painted. */
     css: z.string().max(THEME_CSS_MAX).optional(),
     /** Bounded spacing presets preserve Ari's structural layout. */
@@ -332,6 +335,9 @@ export const customThemeSchema = z
     const assetNames = new Set((theme.assets ?? []).map((asset) => asset.name))
     if (assetNames.size !== (theme.assets ?? []).length)
       ctx.addIssue({ code: 'custom', path: ['assets'], message: 'Asset names must be unique.' })
+    const widgetIds = (theme.widgets ?? []).map((widget) => widget.id)
+    if (new Set(widgetIds).size !== widgetIds.length)
+      ctx.addIssue({ code: 'custom', path: ['widgets'], message: 'Widget IDs must be unique.' })
     if (theme.wallpaper && !assetNames.has(theme.wallpaper.asset))
       ctx.addIssue({
         code: 'custom',
@@ -540,6 +546,8 @@ export const themeAuthoringGuide = [
   '- Fonts: @font-face { font-family: "Pirate"; src: url("asset:pirate.woff2") format("woff2") } and use it in font-family.',
   '- `--ari-wallpaper-pane` sets the plate color over the wallpaper; `.ari-session-scene` is the sharp art behind an empty session.',
   '',
+  'Widgets (`widgets`, up to 4): small live panels that come with the theme, such as a mission clock for a space theme or the weather for a seaside one. They show while the theme is previewed or on, disappear when the user switches away, and travel with the theme file. Each entry is a full widget in the format `ari widget schema --json` returns (id, name, slot, html, network); read that guide before writing one. Add a widget only when the request asks for one or it clearly belongs to the idea, and make it fit: use the --ari-* variables so it takes the colors of the theme. Widgets the user added themselves stay visible beside them.',
+  '',
   'Parts are optional fine-tuning, not a checklist. Most good themes set fewer than eight. Broad parts (button, list-row, text, assistant-message, tool-call and the like) match many elements at once and refuse borders, shadows and resting fills.',
   '',
   'Design with restraint. A strong theme comes from a good palette, the wallpaper, and personality in a few focal places: the brand mark, the empty state, the accent color, one or two stickers or emoji. Do not add borders, boxes or shadows to every part; most surfaces should stay calm and quiet, with hairline borders at most. Keep text contrast high and controls recognizable.',
@@ -558,6 +566,8 @@ export function themeAuthoringPrompt(text: string): string {
     'it returns the JSON schema, the CSS hooks, a complete example and a design guide. Follow that guide. ' +
     'Make the theme feel like the request, not just a recolor: a fitting wallpaper (generate or download one into the theme folder), ' +
     'a palette drawn from it, and a few tasteful touches in CSS such as emoji, stickers or a themed brand mark. ' +
+    'If the request asks for something live in the window (weather, a clock, GitHub activity, a status line), build it as a widget inside the theme: ' +
+    'run `ari widget schema --json` for the widget format and put it in the `widgets` list of the theme so it arrives and leaves with the theme. ' +
     'Validate with `ari theme validate --file <path> --json`, install with `ari theme install --file <path> --preview --json`, ' +
     'then check the result with `ari theme screenshot --json` and fix what looks wrong. ' +
     'Use a unique custom:<slug> ID, or preserve the ID when the user asks to revise an existing theme. ' +

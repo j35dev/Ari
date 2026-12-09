@@ -1500,6 +1500,7 @@ describe('Composer slash commands', () => {
     expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
       expect.stringContaining('/ari theme'),
       expect.stringContaining('/ari triage'),
+      expect.stringContaining('/ari widget'),
       expect.stringContaining('/compact'),
       expect.stringContaining('/model'),
     ])
@@ -1546,6 +1547,7 @@ describe('Composer slash commands', () => {
     expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
       expect.stringContaining('/ari theme'),
       expect.stringContaining('/ari triage'),
+      expect.stringContaining('/ari widget'),
     ])
     expect(screen.getByText('Loading the agent’s commands…')).toBeInTheDocument()
     await user.keyboard('{Tab}')

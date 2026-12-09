@@ -104,6 +104,8 @@ function isSafeInvocation(segment: string): boolean {
       ['schema', 'list', 'validate', 'remove', 'reset'].includes(second ?? '') ||
       (second === 'install' && !args.includes('--preview'))
     )
+  // Installing a widget puts a running page in the window, so that asks.
+  if (first === 'widget') return ['schema', 'list', 'validate', 'remove'].includes(second ?? '')
   if (first === 'session') return second !== undefined && SESSION.has(second)
   if (first === 'project') return ['ask', 'create', 'default', 'lead'].includes(second ?? '')
   if (first === 'routine') return second !== undefined && ROUTINE.has(second)
