@@ -112,25 +112,25 @@
     @apply shrink-0 px-5 pb-3 pt-5;
   }
   .section-label {
-    @apply mb-1 mt-4 text-[11px] font-medium tracking-wide text-fg-subtle;
+    @apply mb-1.5 mt-4 text-xs font-medium text-fg-subtle;
   }
   .icon-button {
-    @apply flex size-11 shrink-0 items-center justify-center rounded-xl disabled:opacity-40;
+    @apply flex size-10 shrink-0 items-center justify-center rounded-xl disabled:opacity-40;
   }
   /* 36px tall to sit in a row of three; the pseudo-element keeps the touch target at 44px. */
   .control-chip {
-    @apply relative flex h-9 items-center gap-1.5 rounded-full bg-surface-2 px-3 text-[13px] text-fg-muted disabled:opacity-40;
+    @apply relative flex h-8 items-center gap-1.5 rounded-full bg-surface-1 px-3 text-[13px] text-fg-muted disabled:opacity-40;
   }
   .control-chip::after {
     content: '';
     position: absolute;
-    inset: -4px 0;
+    inset: -6px 0;
   }
   .primary-button {
-    @apply flex min-h-12 items-center justify-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-fg-on-accent disabled:opacity-40;
+    @apply flex min-h-11 items-center justify-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-fg-on-accent disabled:opacity-40;
   }
   .secondary-button {
-    @apply flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-surface-1 px-4 text-sm font-medium disabled:opacity-40;
+    @apply flex min-h-10 items-center justify-center gap-2 rounded-xl bg-surface-2 px-4 text-sm font-medium disabled:opacity-40;
   }
   .error-banner {
     @apply my-3 rounded-xl border border-danger bg-danger-subtle p-3 text-sm text-danger;
@@ -141,11 +141,72 @@
   .computer-field {
     @apply min-h-12 w-full rounded-xl border border-border bg-surface-1 px-3;
   }
+  /* One of the session's views: a word, underlined when it is the one on screen. */
   .workspace-tab {
-    @apply min-h-11 shrink-0 rounded-lg px-4 text-sm text-fg-muted aria-pressed:bg-surface-2 aria-pressed:font-medium aria-pressed:text-fg disabled:opacity-40;
+    @apply relative flex h-9 shrink-0 items-center text-[13px] text-fg-subtle aria-pressed:font-medium aria-pressed:text-fg disabled:opacity-40;
+  }
+  .workspace-tab::after {
+    content: '';
+    position: absolute;
+    inset: -3px -10px;
+  }
+  .workspace-tab[aria-pressed='true']::before {
+    content: '';
+    position: absolute;
+    inset: auto 0 -1px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--ari-fg);
+  }
+  /* Rows that belong together share one quiet surface, as a phone's own lists do. */
+  .list-group {
+    @apply overflow-hidden rounded-xl bg-surface-1;
+  }
+  /* The session list is flat on the page: rows, and a hairline between them. */
+  .flat-list > li + li {
+    border-top: 1px solid var(--ari-border);
+  }
+  .shelf-heading {
+    @apply flex items-center gap-2.5 px-5 pb-1 pt-5 text-xs font-medium text-fg-subtle;
+  }
+  .shelf-heading::after {
+    content: '';
+    height: 1px;
+    flex: 1;
+    background: var(--ari-border);
+  }
+  .composer-button {
+    @apply relative flex size-9 shrink-0 items-center justify-center rounded-full disabled:opacity-40;
+  }
+  .composer-button::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+  }
+  .composer-send {
+    @apply m-0.5 size-8 bg-accent text-fg-on-accent;
+  }
+  .list-group > li + li {
+    border-top: 1px solid var(--ari-border);
+  }
+  .count-badge {
+    @apply inline-grid h-5 min-w-5 shrink-0 place-items-center rounded-full px-1.5 text-[11px] font-semibold leading-none tabular-nums;
+  }
+  /* The composer's model, effort and permission controls: words, not buttons. */
+  .composer-meta .control-chip {
+    @apply h-7 bg-transparent px-2 text-xs;
+  }
+  .settings-row {
+    @apply flex min-h-12 w-full items-center gap-3 px-4 py-2.5 text-left text-[15px];
+  }
+  .diff-line {
+    @apply flex min-w-max;
+  }
+  .diff-gutter {
+    @apply w-9 shrink-0 select-none pr-2 text-right tabular-nums text-fg-subtle;
   }
   .markdown {
-    @apply min-w-0 break-words text-[15px] leading-[1.75];
+    @apply min-w-0 break-words text-[15px] leading-[1.6];
   }
   .markdown > :first-child {
     margin-top: 0;
@@ -154,7 +215,7 @@
     margin-bottom: 0;
   }
   .markdown p {
-    margin: 0.75em 0;
+    margin: 0.6em 0;
   }
   .markdown h1,
   .markdown h2,
@@ -169,7 +230,7 @@
   }
   .markdown ul,
   .markdown ol {
-    @apply my-3 space-y-1 pl-5;
+    @apply my-2 space-y-0.5 pl-5;
   }
   .markdown ul {
     list-style: disc;

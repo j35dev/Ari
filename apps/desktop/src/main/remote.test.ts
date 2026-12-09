@@ -13,6 +13,7 @@ import type { Engine } from './engine'
 import type { SessionStore } from '@ari/engine/session-store'
 import type { PtyFactory } from './terminal-service'
 import { RemoteService, type RemoteServiceDeps } from './remote'
+import { RemotePush } from './remote-push'
 import { createRemoteGateway, type RemoteGateway } from '@ari/remote-gateway/gateway'
 import { useTempDirs } from './testing/temp-dirs'
 
@@ -803,6 +804,71 @@ describe('remote service pairing decisions', () => {
       { authorization: `Bearer ${token}` },
     )
     expect(afterRevoke.status).toBe(401)
+  })
+
+  it('files a push subscription under the calling device and drops it with the device', async () => {
+    let saved: string | undefined
+    const push = new RemotePush({
+      storage: { read: () => saved, write: (contents) => void (saved = contents) },
+      store: fakeStore(),
+      devices: () => service.pushDevices(),
+      ariaEnabled: () => false,
+    })
+    const { service } = makeService({ push })
+    expect(service.pushDevices()).toEqual([])
+    await service.start()
+    const token = await pair(service, deviceKey())
+    const origin = service.state().origin
+    if (origin === null) throw new Error('expected a running gateway')
+    const deviceId = service.state().devices[0]?.deviceId
+    if (deviceId === undefined) throw new Error('expected a paired device')
+    const auth = { authorization: `Bearer ${token}` }
+
+    const info = await fetch(`${origin}/info`, { headers: { origin: ALLOWED } })
+    expect(
+      ((await info.json()) as { result: { capabilities: string[] } }).result.capabilities,
+    ).toEqual(
+      expect.arrayContaining(['push.key', 'push.subscribe', 'push.unsubscribe']),
+    )
+    const key = await call(origin, '/query', { op: 'push.key' }, auth)
+    expect(key.body).toMatchObject({ ok: true, result: { publicKey: push.publicKey() } })
+    expect((await call(origin, '/query', { op: 'push.key' })).status).toBe(401)
+
+    const subscription = {
+      endpoint: 'https://push.example.net/send/abc',
+      keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) },
+    }
+    const envelope = { clientCommandId: 'c-push', idempotencyKey: 'push-key-0001' }
+    // An id in the body is not a field this command has; the caller is the device.
+    const forged = await call(
+      origin,
+      '/command',
+      { op: 'push.subscribe', ...subscription, ...envelope, deviceId: 'dev_other' },
+      auth,
+    )
+    expect(forged.status).toBe(400)
+    const insecure = await call(
+      origin,
+      '/command',
+      { op: 'push.subscribe', ...subscription, endpoint: 'http://push.example.net/x', ...envelope },
+      auth,
+    )
+    expect(insecure.status).toBe(400)
+    expect(push.subscribed(deviceId)).toBe(false)
+
+    const accepted = await call(
+      origin,
+      '/command',
+      { op: 'push.subscribe', ...subscription, ...envelope },
+      auth,
+    )
+    expect(accepted.body).toMatchObject({ ok: true, result: { accepted: true } })
+    expect(push.subscribed(deviceId)).toBe(true)
+    expect(service.pushDevices()).toEqual([{ deviceId, allProjects: true, projectIds: ['proj_1'] }])
+
+    service.revokeDevice(deviceId)
+    expect(push.subscribed(deviceId)).toBe(false)
+    expect(service.pushDevices()).toEqual([])
   })
 
   it("edits a paired device's grants, persisted across a restart, and refuses an unknown device", async () => {

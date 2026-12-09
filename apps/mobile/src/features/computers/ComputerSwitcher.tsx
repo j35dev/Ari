@@ -7,10 +7,19 @@ import { IS_CONNECT_BUILD } from '../../lib/connect'
 import { connectionLabel, relativeTime } from '../../lib/format'
 
 /** The active computer is visible where sessions are chosen, not only in settings. */
-export function ComputerButton(): ReactNode {
+export function ComputerButton({ compact = false }: { compact?: boolean }): ReactNode {
   const app = useApp()
   const [open, setOpen] = useState(false)
   const name = app.activeComputer?.name ?? (app.origin === null ? 'Choose computer' : computerName(app.origin))
+  // In a header the computer is one quiet pill: its state, its name, a way to change it.
+  if (compact) return <>
+    <button type="button" className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] text-fg-muted" aria-label={`Switch computer: ${name}`} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${app.connection === 'connected' ? 'bg-success' : 'bg-warning'}`} />
+      <span className="min-w-0 max-w-28 truncate">{name}</span>
+      <ChevronDown size={13} aria-hidden className="shrink-0 text-fg-subtle" />
+    </button>
+    {open && <ComputerSwitcher onClose={() => setOpen(false)} />}
+  </>
   return <>
     <button type="button" className="computer-button" aria-label={`Switch computer: ${name}`} aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <Laptop size={17} aria-hidden className="shrink-0 text-fg-muted" />

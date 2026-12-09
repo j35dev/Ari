@@ -99,6 +99,12 @@ export interface RemoteServiceDeps {
   allowance?: RemoteHostDeps['allowance']
   redeemReset?: RemoteHostDeps['redeemReset']
   accounts?: RemoteHostDeps['accounts']
+  aria?: RemoteHostDeps['aria']
+  /**
+   * Web Push to paired phones. Its subscriptions follow the device records
+   * kept here: a device that is removed loses its subscription with it.
+   */
+  push?: RemoteHostDeps['push'] & { retain: (deviceIds: Iterable<string>) => void }
   mintSessionId: () => string
   /**
    * The address a phone should open, or null when none is configured yet.
@@ -326,6 +332,8 @@ export class RemoteService {
           ...(this.#deps.allowance === undefined ? {} : { allowance: this.#deps.allowance }),
           ...(this.#deps.redeemReset === undefined ? {} : { redeemReset: this.#deps.redeemReset }),
           ...(this.#deps.accounts === undefined ? {} : { accounts: this.#deps.accounts }),
+          ...(this.#deps.aria === undefined ? {} : { aria: this.#deps.aria }),
+          ...(this.#deps.push === undefined ? {} : { push: this.#deps.push }),
           ...(this.#terminals === undefined ? {} : { terminals: this.#terminals }),
         }),
         // Exact origins, plus whatever the gateway is bound to. A phone on
@@ -437,6 +445,8 @@ export class RemoteService {
           ...(this.#deps.allowance === undefined ? {} : { allowance: this.#deps.allowance }),
           ...(this.#deps.redeemReset === undefined ? {} : { redeemReset: this.#deps.redeemReset }),
           ...(this.#deps.accounts === undefined ? {} : { accounts: this.#deps.accounts }),
+          ...(this.#deps.aria === undefined ? {} : { aria: this.#deps.aria }),
+          ...(this.#deps.push === undefined ? {} : { push: this.#deps.push }),
           ...(terminals === undefined
             ? {}
             : {
@@ -631,6 +641,27 @@ export class RemoteService {
     return this.#changed()
   }
 
+  /**
+   * The devices a push may go to right now, with their current approval. None
+   * while remote access is off, and none reached only through a managed
+   * gateway that has stopped: a notification is remote access too.
+   */
+  pushDevices(): { deviceId: string; allProjects: boolean; projectIds: readonly string[] }[] {
+    if (this.#gateway === null) return []
+    return this.#pairing
+      .devices()
+      .filter(
+        (device) =>
+          this.#pairing.isDeviceActive(device.deviceId) &&
+          (this.#managedGateway !== null || !this.#managedDeviceIds.has(device.deviceId)),
+      )
+      .map((device) => ({
+        deviceId: device.deviceId,
+        allProjects: device.allProjects === true,
+        projectIds: [...device.projectIds],
+      }))
+  }
+
   #pendingInvitation(): RemoteState['pending'] {
     const gateway = this.#gateway
     const invitation = this.#invitation
@@ -726,6 +757,8 @@ export class RemoteService {
     }
     this.#write('managed-devices.json', JSON.stringify([...this.#managedDeviceIds]))
     this.#write('devices.json', JSON.stringify(state, null, 2))
+    // After the record is durable: a removed device takes its push subscription with it.
+    this.#deps.push?.retain(state.devices.map((device) => device.deviceId))
   }
 
   #read(name: string): string | undefined {

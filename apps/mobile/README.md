@@ -35,13 +35,25 @@ bundle without deploying it.
 Home is one list of every session on the paired computer, on shelves: the
 ones waiting on you (approvals, questions and failures, read from every
 authorized page), the ones working, pinned, then recent. A project filter and
-search narrow it; press and hold a row to pin, rename or archive. Creation
+search narrow it; press and hold a row to pin, rename or archive. A session
+waiting on a single approval offers the provider's own allow-once and deny
+choices on its row; standing grants, questions and anything with more than one
+request are answered inside the session. Creation
 offers a draft, provider, model, effort and permission mode. Settings holds
 the computer, connection, theme, installation instructions and private-beta
 access controls for the owner.
 
+Aria has the first row of Home when she is turned on at the computer and this
+phone was approved for every project. It opens her chat, exactly the one the
+desktop shows, with a Desk tab listing the sessions she started: what needs
+you, what is working, and what finished. A phone approved for only some
+projects is not offered Aria, because she reaches all of them.
+
 Within a session, Chat keeps the composer reachable above a software
-keyboard. Queue, Steer and Stop retain their different meanings. Tool output
+keyboard. The composer attaches a photo from the camera or the library
+(resized on the phone to fit the one-megabyte limit) and takes dictation where
+the browser offers speech recognition; dictated text lands in the draft and is
+never sent on its own. Queue, Steer and Stop retain their different meanings. Tool output
 and reasoning expand inline; approval details preserve the complete payload
 and exact provider choices. Changes offers per-file diffs and integration
 review, Files provides bounded text previews, and Terminal appears only if
@@ -103,6 +115,31 @@ accept the prompt when it appears. iPhone/Safari: _Share → Add to Home
 Screen_. Browser use is fully supported without installing; the installed app
 adds a standalone window and an icon.
 
+Every icon comes from `scripts/gen-icon.mjs` at the repository root, and the
+manifest and `index.html` address them with a `?v=` number. Raise that number
+whenever the artwork changes: Android then refreshes an installed icon by
+itself, while iOS keeps the old one until the app is removed from the home
+screen and added again.
+
+## Notifications
+
+Off until a phone turns them on in Settings, and separate for each phone and
+each computer. The desktop then sends a Web Push when a session starts waiting
+on you (an approval or a question) and when a top-level session's turn finishes
+or fails; a turn under about twenty seconds finishes quietly. Tapping one opens
+that session. A notification carries the session's title and one plain line
+("Wants to run a command", the question, "Finished") and never code, diffs,
+paths or tool arguments. It is sent only to a phone that can open that session,
+and only while Mobile access is on; removing a phone removes its subscription.
+
+The desktop sends straight to the push service the phone's browser chose
+(Apple, Google or Mozilla), with no Ari server between. The payload is
+encrypted to the phone by Web Push, so that service cannot read it, but it
+does see that this computer sent something to that phone, and when. On iPhone
+and iPad notifications work only once Ari is added to the home screen. A
+browser holds one subscription per installed app, so computers reached through
+the same Ari Connect address share it: the last one switched on has it.
+
 ## Desktop setup and boundaries
 
 On the computer, open Settings → Mobile access. Choose your own Tailscale
@@ -114,8 +151,7 @@ Removing the device or disabling Mobile access closes its remote access.
 
 Provider installation, provider credentials, permission ceilings and new
 filesystem roots stay in desktop settings. Files are previews rather than a
-mobile editor. Push notifications and waking a sleeping computer are outside
-this build. Connect requires a configured HTTPS origin, Cloudflare resources,
+mobile editor. Waking a sleeping computer is outside this build. Connect requires a configured HTTPS origin, Cloudflare resources,
 WorkOS identity/webhook configuration and backend secrets before deployment.
 
 ## Validation

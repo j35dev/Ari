@@ -26,7 +26,9 @@ describe('PWA install assets', () => {
     }
     expect(manifest.icons.length).toBeGreaterThan(0)
     for (const icon of manifest.icons) {
-      const file = icon.src.replace(/^\//, '')
+      // Every address is versioned, or an installed phone keeps its old artwork.
+      expect(icon.src).toMatch(/\?v=\d+$/)
+      const file = icon.src.replace(/^\//, '').replace(/\?.*$/, '')
       expect(existsSync(join(publicDir, file)), icon.src).toBe(true)
       const match = /^(\d+)x(\d+)$/.exec(icon.sizes)
       if (match?.[1] !== undefined && file.endsWith('.png')) {
@@ -36,7 +38,7 @@ describe('PWA install assets', () => {
     // iOS ignores SVG home-screen icons, so at least one raster icon per
     // purpose must exist or installation shows a blank tile.
     const purposes = new Set(
-      manifest.icons.filter((icon) => icon.src.endsWith('.png')).map((icon) => icon.src),
+      manifest.icons.filter((icon) => /\.png(\?|$)/.test(icon.src)).map((icon) => icon.src),
     )
     expect(purposes.size).toBeGreaterThan(0)
   })
@@ -58,6 +60,9 @@ describe('PWA install assets', () => {
     const html = readFileSync(join(mobileRoot, 'index.html'), 'utf8')
     const href = /rel="apple-touch-icon" href="([^"]+)"/.exec(html)?.[1]
     expect(href).toBeDefined()
-    expect(existsSync(join(publicDir, (href as string).replace(/^\//, '')))).toBe(true)
+    const file = (href as string).replace(/^\//, '').replace(/\?.*$/, '')
+    expect(existsSync(join(publicDir, file))).toBe(true)
+    // iOS never crops to a safe zone, so the mark must not be drawn inside one.
+    expect(pngSize(file)).toEqual({ width: 180, height: 180 })
   })
 })

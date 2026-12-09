@@ -24,7 +24,7 @@ export function WorkingIndicator({
       aria-label={sending ? 'Sending' : 'Working'}
       aria-live="polite"
       aria-atomic="true"
-      className="mx-auto mb-2 flex w-fit items-center gap-2 rounded-full bg-surface-1 px-3 py-1.5 text-xs text-fg-muted"
+      className="mx-auto mb-1.5 flex w-fit items-center gap-2 rounded-full bg-surface-1 px-2.5 py-1 text-[11px] text-fg-muted"
     >
       <span aria-hidden="true" className="grid grid-cols-3 gap-0.5">
         {Array.from({ length: 9 }, (_, cell) => (

@@ -103,8 +103,8 @@ function markGroup(size, x, y, flat) {
   ].join('\n')
 }
 
-function iconSvg({ size = 1024, flat = false, markRatio = 0.65, maskable = false }) {
-  const m = size * (maskable ? 0.52 : markRatio)
+function iconSvg({ size = 1024, flat = false, markRatio = 0.65, maskable = false, bleed = 0.52 }) {
+  const m = size * (maskable ? bleed : markRatio)
   const x = (size - m) / 2
   // The optical centre of an "A" sits a hair below the box centre.
   const y = (size - (m * H) / W) / 2 + size * 0.008
@@ -120,6 +120,22 @@ function iconSvg({ size = 1024, flat = false, markRatio = 0.65, maskable = false
     `<defs><linearGradient id="ari-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${TILE_TOP}"/><stop offset="1" stop-color="${TILE_BOTTOM}"/></linearGradient></defs>`,
     tile,
     markGroup(m, x, y, flat),
+    '</svg>',
+  ].join('\n')
+}
+
+/**
+ * Android's themed icons take the alpha channel only and tint it themselves,
+ * so this is the bare mark inside the maskable safe zone on nothing.
+ */
+function monochromeSvg(size = 512) {
+  const m = size * 0.52
+  const k = m / W
+  const x = (size - m) / 2
+  const y = (size - (m * H) / W) / 2 + size * 0.008
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="Ari">`,
+    `<path transform="translate(${f(x)} ${f(y)}) scale(${k.toFixed(5)})" d="${SILHOUETTE}" fill="#FFFFFF"/>`,
     '</svg>',
   ].join('\n')
 }
@@ -212,8 +228,14 @@ const outputs = [
   [join(mobileDir, 'icon-512.png'), render(icon, 512)],
   [join(mobileDir, 'icon-192.png'), render(icon, 192)],
   [join(mobileDir, 'icon-maskable.png'), render(maskable, 512)],
-  // iOS paints black behind transparency and rounds the icon itself.
-  [join(mobileDir, 'apple-touch-icon.png'), render(maskable, 180)],
+  [join(mobileDir, 'icon-maskable-192.png'), render(maskable, 192)],
+  [join(mobileDir, 'icon-monochrome.png'), render(monochromeSvg(), 512)],
+  // iOS paints black behind transparency and rounds the icon itself. It also
+  // crops nothing, so the mark is drawn at the size the desktop icon shows it
+  // rather than inside Android's much smaller mask-safe zone.
+  [join(mobileDir, 'apple-touch-icon.png'), render(iconSvg({ maskable: true, bleed: 0.62 }), 180)],
+  // The tab icon: the flat mark, which stays legible at 16 and 32 pixels.
+  [join(mobileDir, 'favicon-32.png'), render(small, 32)],
 ]
 writeFileSync(join(mobileDir, 'icon.svg'), `${masters['icon.svg']}\n`)
 writeFileSync(join(mobileDir, 'icon-maskable.svg'), `${masters['icon-maskable.svg']}\n`)

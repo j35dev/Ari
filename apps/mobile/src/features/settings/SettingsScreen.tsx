@@ -1,13 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import {
-  ChevronLeft,
-  ChevronRight,
-  Laptop,
-  LogOut,
-  RefreshCw,
-  ShieldCheck,
-  Smartphone,
-} from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, LogOut, RefreshCw } from 'lucide-react'
 import { BottomSheet } from '../../components/ui'
 import { ThemePicker } from '../../components/ThemePicker'
 import { useApp } from '../../lib/app-state'
@@ -15,6 +7,7 @@ import { connectionLabel, relativeTime } from '../../lib/format'
 import { connectRequest, IS_CONNECT_BUILD, type ConnectAccount } from '../../lib/connect'
 import { OwnerAccess } from '../connect/OwnerAccess'
 import { ComputerButton } from '../computers/ComputerSwitcher'
+import { NotificationsCard } from './Notifications'
 
 /** Connection, appearance, and access are presented in everyday language. */
 export function SettingsScreen({ onBack }: { onBack: () => void }): ReactNode {
@@ -48,52 +41,44 @@ export function SettingsScreen({ onBack }: { onBack: () => void }): ReactNode {
   }
   const features = [
     { op: 'session.prompt', label: 'Start and guide tasks' },
-    { op: 'approval.respond', label: 'Review approvals and questions' },
+    { op: 'approval.respond', label: 'Answer approvals and questions' },
+    { op: 'aria.open', label: 'Talk to Aria' },
     { op: 'changes.diff', label: 'Review code changes' },
     { op: 'files.read', label: 'Browse workspace files' },
     { op: 'terminal.create', label: 'Use an approved terminal' },
     { op: 'usage.allowance', label: 'See provider usage' },
   ].filter((item) => app.session?.supports(item.op))
+  const connected = app.connection === 'connected'
   return (
-    <div className="h-full overflow-y-auto px-5 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(0.5rem,env(safe-area-inset-top))]">
-      <header className="-ml-3 flex items-center gap-1">
+    <div className="h-full overflow-y-auto px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(0.5rem,env(safe-area-inset-top))]">
+      <header className="-ml-2 flex items-center gap-1">
         <button type="button" className="icon-button" aria-label="Back" onClick={onBack}>
-          <ChevronLeft size={22} />
+          <ChevronLeft size={24} />
         </button>
         <h1 className="text-[17px] font-semibold tracking-tight">Settings</h1>
       </header>
-      <h2 className="section-label mt-6">Computers</h2>
-      <div className="mb-3"><ComputerButton /></div>
-      <section className="rounded-2xl border border-border bg-surface-1 p-4">
-        <div className="flex items-center gap-3">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-2">
-            <Laptop size={21} className="text-fg-muted" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-medium">
-              {app.activeComputer?.name ?? (app.origin === null
-                ? 'No computer'
-                : ['localhost', '127.0.0.1', '[::1]'].includes(new URL(app.origin).hostname)
-                  ? 'This computer'
-                  : new URL(app.origin).host)}
-            </p>
-            <p className="mt-1 flex items-center gap-1.5 text-xs text-fg-muted">
-              <span
-                className={`size-1.5 rounded-full ${app.connection === 'connected' ? 'bg-success' : 'bg-warning'}`}
-              />
-              {connectionLabel(app.connection)}
-            </p>
-          </div>
-        </div>
-        <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-xs text-fg-subtle">
-          <span>
-            {IS_CONNECT_BUILD
-              ? 'Ari Connect · Approved account'
-              : 'Private network · No Ari account'}
+
+      <h2 className="section-label mt-5 px-1">Computer</h2>
+      <div className="mb-2">
+        <ComputerButton />
+      </div>
+      <ul className="list-group">
+        <li className="settings-row">
+          <span
+            aria-hidden
+            className={`size-2 shrink-0 rounded-full ${connected ? 'bg-success' : 'bg-warning'}`}
+          />
+          <span className="min-w-0 flex-1">
+            <span className="block">{connectionLabel(app.connection)}</span>
+            <span className="mt-0.5 block text-xs text-fg-subtle">
+              {app.lastSyncedAt === null
+                ? 'Waiting for the first sync'
+                : `Last synced ${relativeTime(app.lastSyncedAt)}`}
+            </span>
           </span>
           <button
             type="button"
-            className="flex min-h-11 items-center gap-1.5 text-xs text-fg-muted"
+            className="flex min-h-11 shrink-0 items-center gap-1.5 text-[13px] text-fg-muted disabled:opacity-40"
             disabled={app.refreshing || busy}
             onClick={() => {
               void app
@@ -103,74 +88,102 @@ export function SettingsScreen({ onBack }: { onBack: () => void }): ReactNode {
                 )
             }}
           >
-            <RefreshCw size={13} />
+            <RefreshCw size={14} aria-hidden />
             Reconnect
           </button>
+        </li>
+        <li className="settings-row">
+          <span className="flex-1">Reached over</span>
+          <span className="text-[13px] text-fg-muted">
+            {IS_CONNECT_BUILD ? 'Ari Connect' : 'Your private network'}
+          </span>
+        </li>
+        {app.origin !== null && (
+          <li>
+            <details>
+              <summary className="settings-row cursor-pointer list-none">
+                <span className="flex-1">Rename this computer</span>
+                <ChevronRight size={16} aria-hidden className="text-fg-subtle" />
+              </summary>
+              <form
+                className="flex gap-2 px-4 pb-4"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  try {
+                    app.renameComputer(app.origin!, label)
+                  } catch (error) {
+                    setFailure(
+                      error instanceof Error ? error.message : 'Could not rename this computer.',
+                    )
+                  }
+                }}
+              >
+                <input
+                  value={label}
+                  onChange={(event) => setLabel(event.target.value)}
+                  aria-label="Computer name"
+                  maxLength={80}
+                  className="computer-field min-w-0 flex-1"
+                />
+                <button type="submit" className="secondary-button" disabled={!label.trim()}>
+                  Save
+                </button>
+              </form>
+            </details>
+          </li>
+        )}
+        {IS_CONNECT_BUILD && (
+          <li>
+            <button type="button" className="settings-row" onClick={app.changeComputer}>
+              <span className="flex-1">Switch computer</span>
+              <ChevronRight size={16} aria-hidden className="text-fg-subtle" />
+            </button>
+          </li>
+        )}
+      </ul>
+
+      <div className="mt-6">
+        <NotificationsCard />
+      </div>
+
+      <h2 className="section-label mt-6 px-1">Appearance</h2>
+      <details className="rounded-2xl bg-surface-1">
+        <summary className="settings-row cursor-pointer list-none">
+          <span className="flex-1">Theme</span>
+          <ChevronRight size={16} aria-hidden className="text-fg-subtle" />
+        </summary>
+        <div className="px-4 pb-4">
+          <ThemePicker />
         </div>
-        <p className="text-[11px] text-fg-subtle">
-          {app.lastSyncedAt === null
-            ? 'Waiting for the first sync'
-            : `Last synced ${relativeTime(app.lastSyncedAt)}`}
-        </p>
-        {app.origin !== null && <details className="mt-3 border-t border-border pt-2">
-          <summary className="min-h-11 cursor-pointer py-3 text-xs text-fg-muted">Rename this computer</summary>
-          <form className="flex gap-2 pb-2" onSubmit={(event) => {
-            event.preventDefault()
-            try { app.renameComputer(app.origin!, label) }
-            catch (error) { setFailure(error instanceof Error ? error.message : 'Could not rename this computer.') }
-          }}>
-            <input value={label} onChange={(event) => setLabel(event.target.value)} aria-label="Computer name" maxLength={80} className="computer-field min-w-0 flex-1" />
-            <button type="submit" className="secondary-button" disabled={!label.trim()}>Save</button>
-          </form>
-        </details>}
-      </section>
-      {IS_CONNECT_BUILD && (
-        <button
-          type="button"
-          className="mt-2 flex min-h-12 w-full items-center justify-between text-sm"
-          onClick={app.changeComputer}
-        >
-          Switch computer
-          <ChevronRight size={16} className="text-fg-subtle" />
-        </button>
-      )}
-      <details className="mt-5 rounded-2xl border border-border px-4">
-        <summary className="min-h-12 cursor-pointer py-4 text-sm font-medium">Appearance</summary>
-        <div className="pb-4 pt-2"><ThemePicker /></div>
       </details>
-      <h2 className="section-label mt-6">This phone's access</h2>
-      <section className="rounded-2xl border border-border p-4">
-        <div className="flex items-start gap-2.5">
-          <ShieldCheck size={19} className="shrink-0 text-fg-muted" />
-          <div>
-            <p className="text-sm font-medium">{app.projects.length} available projects</p>
-            <p className="mt-1 text-xs leading-relaxed text-fg-muted">
-              This phone is approved on this computer. Terminal access needs a separate permission.
-              Revoke this phone there at any time.
-            </p>
-          </div>
-        </div>
-        <ul className="mt-3 space-y-2 border-t border-border pt-3 text-xs text-fg-muted">
-          {features.map((item) => (
-            <li key={item.op}>{item.label}</li>
-          ))}
-        </ul>
-      </section>
+
+      <h2 className="section-label mt-6 px-1">What this phone can do</h2>
+      <ul className="list-group">
+        {features.map((item) => (
+          <li key={item.op} className="settings-row min-h-11 py-2.5 text-sm">
+            <Check size={15} aria-hidden className="shrink-0 text-success" />
+            {item.label}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 px-1 text-xs leading-relaxed text-fg-subtle">
+        {app.projects.length} {app.projects.length === 1 ? 'project is' : 'projects are'} shared
+        with this phone. Terminal access needs its own permission, and you can revoke this phone
+        from the computer at any time.
+      </p>
+
       {!installed && (
         <>
-          <h2 className="section-label mt-6">Keep Ari close</h2>
-          <section className="flex items-start gap-3 rounded-2xl border border-border p-4">
-            <Smartphone size={19} className="shrink-0 text-fg-muted" />
-            <div>
-              <p className="text-sm font-medium">Add Ari to your home screen</p>
-              <p className="mt-1 text-xs leading-relaxed text-fg-muted">
-                {/iPhone|iPad/.test(navigator.userAgent)
-                  ? 'In Safari, open Share → Add to Home Screen.'
-                  : 'Open your browser menu and choose Install app or Add to Home Screen.'}{' '}
-                Ari opens as a full-screen app with no app store required.
-              </p>
-            </div>
-          </section>
+          <h2 className="section-label mt-6 px-1">Home screen</h2>
+          <div className="rounded-2xl bg-surface-1 px-4 py-3.5">
+            <p className="text-[15px]">Add Ari to your home screen</p>
+            <p className="mt-1 text-[13px] leading-relaxed text-fg-muted">
+              {/iPhone|iPad/.test(navigator.userAgent)
+                ? 'In Safari, open Share, then Add to Home Screen.'
+                : 'Open your browser menu and choose Install app or Add to Home Screen.'}{' '}
+              Ari then opens full screen and can notify you.
+            </p>
+          </div>
         </>
       )}
       {IS_CONNECT_BUILD && <OwnerAccess />}
@@ -180,10 +193,10 @@ export function SettingsScreen({ onBack }: { onBack: () => void }): ReactNode {
         </p>
       )}
       <details className="mt-6">
-        <summary className="min-h-11 cursor-pointer py-3 text-xs text-fg-subtle">
+        <summary className="min-h-11 cursor-pointer px-1 py-3 text-xs text-fg-subtle">
           Connection diagnostics
         </summary>
-        <dl className="space-y-2 break-all rounded-xl bg-surface-1 p-3 text-[11px] text-fg-muted">
+        <dl className="space-y-2 break-all rounded-2xl bg-surface-1 p-4 text-[11px] text-fg-muted">
           <dt>Gateway</dt>
           <dd>{app.origin}</dd>
           <dt>Device ID</dt>
@@ -192,24 +205,30 @@ export function SettingsScreen({ onBack }: { onBack: () => void }): ReactNode {
           <dd className="font-mono">{app.capabilities.join(', ')}</dd>
         </dl>
       </details>
-      <button
-        type="button"
-        className="mt-4 min-h-12 w-full rounded-xl border border-border text-sm text-danger"
-        onClick={() => setConfirming(true)}
-      >
-        Forget this computer
-      </button>
-      {IS_CONNECT_BUILD && (
-        <button
-          type="button"
-          className="mt-2 flex min-h-12 w-full items-center justify-center gap-2 text-sm text-fg-muted"
-          disabled={busy}
-          onClick={() => void logout()}
-        >
-          <LogOut size={15} />
-          Sign out of Ari Connect
-        </button>
-      )}
+      <ul className="list-group mt-4">
+        <li>
+          <button
+            type="button"
+            className="settings-row justify-center text-danger"
+            onClick={() => setConfirming(true)}
+          >
+            Forget this computer
+          </button>
+        </li>
+        {IS_CONNECT_BUILD && (
+          <li>
+            <button
+              type="button"
+              className="settings-row justify-center gap-2 text-fg-muted"
+              disabled={busy}
+              onClick={() => void logout()}
+            >
+              <LogOut size={15} aria-hidden />
+              Sign out of Ari Connect
+            </button>
+          </li>
+        )}
+      </ul>
       {confirming && (
         <BottomSheet title="Forget this computer?" onClose={() => setConfirming(false)}>
           <p className="py-3 text-sm leading-relaxed text-fg-muted">
