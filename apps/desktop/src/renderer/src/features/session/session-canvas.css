@@ -2,7 +2,14 @@
   container-type: size;
 }
 
-/* The empty session's heading sits on the scene, flush with the composer. */
+/* The scene is a band across the top of the empty stage. The dock sizes it so
+   the dissolve is finished before the heading starts. */
+.ari-scene.ari-session-scene {
+  bottom: auto;
+  height: var(--ari-scene-height, 100%);
+}
+
+/* The empty session's heading sits on clear page, flush with the composer. */
 .ari-session-intro .ari-session-heading {
   font-size: 28px;
   font-weight: 550;

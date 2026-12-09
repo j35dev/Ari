@@ -20,7 +20,9 @@ it('measures the parent after mount and retargets without replacing the focused 
   const { rerender } = render(view(true))
   const editor = screen.getByLabelText('Draft')
   const dock = editor.closest('.ari-composer-dock')
-  await waitFor(() => expect(dock).toHaveStyle({ transform: 'translateY(-238px)' }))
+  await waitFor(() => expect(dock).toHaveStyle({ transform: 'translateY(-190px)' }))
+  // The scene band is sized from the dock, so it ends above the heading.
+  expect(canvasRef.current?.style.getPropertyValue('--ari-scene-height')).toMatch(/px$/)
   fireEvent.click(screen.getByRole('button', { name: 'Write tests for …' }))
   expect(onStart).toHaveBeenCalledWith('Write tests for ')
   editor.focus()

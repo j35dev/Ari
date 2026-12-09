@@ -3,6 +3,13 @@ import type { ComponentProps, ReactNode, RefObject } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { AriaMark } from '@ari/ui/aria-mark'
 import { transitions } from '@ari/ui/motion'
+import { SCENE_GONE_BY } from '../scene/dither'
+
+/** The centred dock sits this far below the middle, as a share of the stage:
+    the scene takes the top of the stage and the dock the calm page under it. */
+const DOCK_DROP = 0.08
+/** Clear page between the last of the scene's art and the heading, in px. */
+const SCENE_CLEARANCE = 20
 
 /** First prompts for a codebase; the last one leaves its subject to the user. */
 const starters = [
@@ -44,6 +51,7 @@ export const ComposerDock = memo(function ComposerDock({
   children: ReactNode
 }) {
   const dockRef = useRef<HTMLDivElement>(null)
+  const introRef = useRef<HTMLDivElement>(null)
   const [lift, setLift] = useState(0)
   const [measured, setMeasured] = useState(false)
   const prefersReducedMotion = useReducedMotion()
@@ -55,14 +63,23 @@ export const ComposerDock = memo(function ComposerDock({
     if (!canvas || !dock) return
     const measure = (): void => {
       // Layout dimensions ignore the animated transform, so retargeting never feeds back.
-      setLift(Math.max(0, (canvas.clientHeight - dock.offsetHeight) / 2 - 12))
+      const height = canvas.clientHeight
+      const next = Math.max(0, (height - dock.offsetHeight) / 2 - 12 - height * DOCK_DROP)
+      setLift(next)
       setMeasured(true)
+      // The scene's art ends above the heading, so no text sits on the dissolve.
+      const intro = introRef.current?.offsetHeight ?? 0
+      const floor = Math.max(0, dock.offsetTop - next - intro - SCENE_CLEARANCE)
+      canvas.style.setProperty('--ari-scene-height', `${Math.round(floor / SCENE_GONE_BY)}px`)
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(canvas)
     observer.observe(dock)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      canvas.style.removeProperty('--ari-scene-height')
+    }
   }, [canvasRef])
 
   return (
@@ -81,6 +98,7 @@ export const ComposerDock = memo(function ComposerDock({
       transition={instant || !measured ? { duration: 0 } : transitions.composerDock}
     >
       <motion.div
+        ref={introRef}
         className={`ari-session-intro pointer-events-none absolute inset-x-0 bottom-full text-left ${aria ? 'pb-3' : 'pb-2.5'}`}
         data-ari-part="empty-state"
         aria-hidden={!centered}
