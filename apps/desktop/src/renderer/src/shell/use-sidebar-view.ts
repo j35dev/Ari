@@ -3,8 +3,11 @@ import { useSyncExternalStore } from 'react'
 /** localStorage key holding the sidebar presentation. */
 export const SIDEBAR_VIEW_STORAGE_KEY = 'ari.sidebar.view'
 
-/** `projects` nests sessions under their project; `sessions` is one flat recency list. */
-export type SidebarView = 'projects' | 'sessions'
+/**
+ * `projects` nests sessions under their project; `sessions` is one flat recency
+ * list; `bots` swaps the list for the bot roster and the stage for the Bots space.
+ */
+export type SidebarView = 'projects' | 'sessions' | 'bots'
 
 const listeners = new Set<() => void>()
 
@@ -15,11 +18,34 @@ const listeners = new Set<() => void>()
  */
 let memoryView: SidebarView | null = null
 
+/** The session list shown before Bots was chosen; leaving Bots returns to it. */
+let lastListView: Exclude<SidebarView, 'bots'> = 'projects'
+
 /** The persisted view; localStorage is the single source so tests reset it with `clear()`. */
 export function sidebarView(): SidebarView {
   if (memoryView !== null) return memoryView
   if (typeof localStorage === 'undefined') return 'projects'
-  return localStorage.getItem(SIDEBAR_VIEW_STORAGE_KEY) === 'sessions' ? 'sessions' : 'projects'
+  const stored = localStorage.getItem(SIDEBAR_VIEW_STORAGE_KEY)
+  return stored === 'sessions' || stored === 'bots' ? stored : 'projects'
+}
+
+export function setSidebarView(next: SidebarView): void {
+  const current = sidebarView()
+  if (current !== 'bots') lastListView = current
+  try {
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, next)
+    memoryView = null
+  } catch {
+    // Quota or private-mode failures must never break sidebar rendering:
+    // hold the choice in memory so reads agree with the notified view.
+    memoryView = next
+  }
+  for (const listener of listeners) listener()
+}
+
+/** Opening a session from anywhere puts the session list back; a no-op outside Bots. */
+export function leaveBotsView(): void {
+  if (sidebarView() === 'bots') setSidebarView(lastListView)
 }
 
 /**
@@ -33,18 +59,5 @@ export function useSidebarView(): { view: SidebarView; setView: (next: SidebarVi
       listeners.delete(listener)
     }
   }, sidebarView)
-  return {
-    view,
-    setView: (next) => {
-      try {
-        localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, next)
-        memoryView = null
-      } catch {
-        // Quota or private-mode failures must never break sidebar rendering:
-        // hold the choice in memory so reads agree with the notified view.
-        memoryView = next
-      }
-      for (const listener of listeners) listener()
-    },
-  }
+  return { view, setView: setSidebarView }
 }

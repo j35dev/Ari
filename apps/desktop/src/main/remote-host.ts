@@ -22,7 +22,7 @@ import type {
   RemoteSessionSummary,
 } from '@ari/contracts/remote'
 import type { Session } from '@ari/contracts/session'
-import { HELM_PROJECT_ID } from '@ari/contracts/helm'
+import { isHiddenProjectId } from '@ari/contracts/helm'
 import type {
   ProviderAccountsResult,
   ProviderAllowance,
@@ -530,7 +530,9 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
   /** Whether the caller was granted this project at pairing. */
   function granted(caller: RemoteCaller, projectId: string): boolean {
     return (
-      projectId !== HELM_PROJECT_ID &&
+      // Aria's home and every bot's home stay on the desktop: a device granted
+      // every project still never lists or opens a bot's chat.
+      !isHiddenProjectId(projectId) &&
       (caller.allProjects === true || caller.projectIds.includes(projectId))
     )
   }

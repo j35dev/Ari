@@ -175,8 +175,15 @@ export function completionNotice(
   stillWorking: readonly { sessionId: string; title: string }[],
   budget?: string | null,
   /** Aria's sessions work in their own project folders; there is nothing to integrate. */
-  audience: 'parent' | 'helm' = 'parent',
+  audience: 'parent' | 'helm' | 'bot' = 'parent',
 ): string {
+  // A bot's sessions also work in their own project folders, but a bot gets no [Ari now] block.
+  if (audience === 'bot')
+    return [
+      '[Ari update for you: added automatically by Ari, not written by the user. The user does not see this message.]',
+      ...reports.map(section),
+      "Their changes are already in their project folders; a finished turn is not proof the work is correct. Tell the user the outcome in your own words, briefly, using each session's title. Do not quote this update or paste session ids into the chat.",
+    ].join('\n\n')
   if (audience === 'helm')
     return [
       '[Ari update for Aria: added automatically by Ari, not written by the user. The user does not see this message.]',

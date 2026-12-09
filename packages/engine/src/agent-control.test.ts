@@ -908,3 +908,57 @@ it('does not wake the parent about a child it stopped itself', async () => {
     acknowledged: true,
   })
 })
+
+it('gives a bot its own commands and Aria-style reach into projects, and keeps both from other sessions', async () => {
+  const chat: Session = { ...root, id: 'chat', projectId: 'bot_abcdef', modelId: 'model', permissionMode: 'full' }
+  await store.append(chat.id, { type: 'session.created', session: chat })
+  const calls: unknown[] = []
+  host.bots = async (callerId, method, params) => {
+    calls.push([callerId, method, params])
+    if (method === 'bot.memory.remove') throw new Error('No fact has that id.')
+    return { ok: method }
+  }
+  host.projects = async () => [
+    { projectId: 'p2', name: 'Shop', path: dir, available: true },
+    { projectId: 'bot_other1', name: 'Another bot', path: dir, available: true },
+    { projectId: 'helm', name: 'Aria', path: dir, available: true },
+  ]
+
+  expect(await service.invoke(chat.id, 'bot.memory.add', { text: 'Ships on Fridays' })).toEqual({
+    ok: true,
+    result: { ok: 'bot.memory.add' },
+  })
+  expect(calls).toEqual([[chat.id, 'bot.memory.add', { text: 'Ships on Fridays' }]])
+  expect(await service.invoke(chat.id, 'bot.memory.remove', { factId: 'nope' })).toMatchObject({
+    ok: false,
+    error: { code: 'invalid_request', message: 'No fact has that id.' },
+  })
+  // An ordinary session, and Aria, have no bot to act on.
+  expect(await service.invoke(root.id, 'bot.list', {})).toMatchObject({
+    ok: false,
+    error: { code: 'scope_denied' },
+  })
+  expect(await service.invoke(chat.id, 'bot.routine.add', { routine: { name: 'x' } })).toMatchObject({
+    ok: false,
+    error: { code: 'invalid_request' },
+  })
+
+  // A bot sees the user's projects, never Aria's home or another bot's.
+  const listed = await service.invoke(chat.id, 'projects.list', {})
+  expect(listed).toMatchObject({ ok: true })
+  expect(
+    (listed as { result: { projects: { projectId: string }[] } }).result.projects.map((p) => p.projectId),
+  ).toEqual(['p2'])
+  expect(await service.invoke(root.id, 'projects.list', {})).toMatchObject({
+    ok: false,
+    error: { code: 'scope_denied' },
+  })
+  expect(await service.invoke(chat.id, 'runtime.info', {})).toMatchObject({
+    ok: true,
+    result: { caller: { aria: false }, capabilities: { crossProject: true } },
+  })
+  // Aria's own powers stay Aria's.
+  expect(
+    await service.invoke(chat.id, 'projects.create', { name: 'New', idempotencyKey: 'create-1' }),
+  ).toMatchObject({ ok: false, error: { code: 'scope_denied' } })
+})

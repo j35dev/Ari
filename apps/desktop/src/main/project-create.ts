@@ -1,7 +1,7 @@
 import { mkdir, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { ControlFailure, type CreatedProject } from '@ari/contracts/agent-control'
-import { HELM_PROJECT_ID } from '@ari/contracts/helm'
+import { isHiddenProjectId } from '@ari/contracts/helm'
 import type { ProjectStore } from '@ari/engine/projects'
 import { GitService } from '@ari/engine/git'
 import type { ProjectCreationFailureDetails, ProjectCreationProgress } from '@ari/contracts/project'
@@ -34,7 +34,7 @@ export function defaultProjectsFolder(
   projects: readonly { id: string; path: string }[],
   home: string,
 ): string {
-  const folders = projects.filter((project) => project.id !== HELM_PROJECT_ID)
+  const folders = projects.filter((project) => !isHiddenProjectId(project.id))
   const counts = new Map<string, { path: string; count: number }>()
   for (const project of folders) {
     const parent = dirname(resolve(project.path))

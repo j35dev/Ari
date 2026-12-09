@@ -164,6 +164,13 @@ export interface ProjectStoreOptions {
    * and open state stand, and only its folder follows `path`.
    */
   builtIn?: { id: string; path: string; name: string }
+  /**
+   * Projects Ari owns that are never listed: each bot's home. `get` resolves
+   * them, so a session can run there, while `list`, `load` and everything
+   * built on them (the sidebar, Aria's projects, remote devices) never see
+   * one. They are not written to projects.json and cannot be edited here.
+   */
+  hidden?: (id: string) => { path: string; name: string } | null
 }
 
 /**
@@ -262,10 +269,12 @@ export class ProjectStore {
   #checking: Promise<void> | null = null
 
   readonly #builtIn: ProjectStoreOptions['builtIn']
+  readonly #hidden: ProjectStoreOptions['hidden']
 
   constructor(options: ProjectStoreOptions) {
     this.#path = join(options.dir, 'projects.json')
     this.#builtIn = options.builtIn
+    this.#hidden = options.hidden
   }
 
   load(): Promise<Project[]> {
@@ -484,7 +493,19 @@ export class ProjectStore {
 
   get(id: string): Project | null {
     const found = this.#projects.find((p) => p.id === id)
-    return found ? this.#withStatus(found) : null
+    if (found) return this.#withStatus(found)
+    const hidden = this.#hidden?.(id)
+    if (!hidden) return null
+    return {
+      id,
+      name: hidden.name,
+      path: hidden.path,
+      colorIndex: 0,
+      createdAt: 0,
+      lastOpenedAt: 0,
+      open: false,
+      status: diskStatus(hidden.path),
+    }
   }
 
   #findByPath(canonicalPath: string): StoredProject | null {

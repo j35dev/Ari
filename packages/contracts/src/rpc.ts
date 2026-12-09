@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { triageRpcParams, type TriageRpcResults } from './triage'
 import { slackConfigureSchema, type SlackSnapshot, type SlackMutationResult } from './slack'
 import { machinesRpcParams, type MachinesRpcResults } from './machines'
+import { botIdSchema, botsRpcParams, type BotsRpcResults } from './bots'
 import { orchestrationParams, type OrchestrationResults } from './orchestration'
 import { commandSchema } from './commands'
 import { MAX_ATTACHMENT_BASE64_CHARS, MAX_ATTACHMENTS } from './attachments'
@@ -432,6 +433,8 @@ export const appOpenReceiptSchema = z
 export type AppOpenReceipt = z.infer<typeof appOpenReceiptSchema>
 export const navigateFrameSchema = z.union([
   z.object({ sessionId: navigationId }).strict(),
+  /** A bot's chat: its session is not in the session list, so the Bots space opens on the bot. */
+  z.object({ botId: botIdSchema }).strict(),
   z.object({ settingsSection: z.literal('speech') }).strict(),
   z
     .object({
@@ -1228,6 +1231,7 @@ export const rpcParams = {
   'plan.get': z.object({ sessionId: z.string().min(1) }),
   'scripts.list': gitScopeSchema,
   ...machinesRpcParams,
+  ...botsRpcParams,
   'remote.status': z.undefined(),
   /**
    * Turning remote access on is the act that starts the gateway and records
@@ -1299,7 +1303,8 @@ export const rpcParams = {
 
 export type RpcMethod = keyof typeof rpcParams
 
-export interface RpcResults extends OrchestrationResults, MachinesRpcResults, TriageRpcResults {
+export interface RpcResults
+  extends OrchestrationResults, MachinesRpcResults, BotsRpcResults, TriageRpcResults {
   'slack.get': SlackSnapshot
   'slack.configure': SlackMutationResult
   'slack.disconnect': SlackMutationResult

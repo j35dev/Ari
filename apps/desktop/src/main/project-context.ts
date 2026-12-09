@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import type { HelmProject } from '@ari/contracts/agent-control'
 import {
   HELM_DESCRIPTION_CHARS,
-  HELM_PROJECT_ID,
+  isHiddenProjectId,
   HELM_RECENT_SESSIONS,
   type HelmProjectContext,
 } from '@ari/contracts/helm'
@@ -126,7 +126,7 @@ export class ProjectContextCache {
     for (const id of this.#projects.keys()) if (!ids.has(id)) this.#projects.delete(id)
     await Promise.all(
       projects
-        .filter((project) => project.projectId !== HELM_PROJECT_ID)
+        .filter((project) => !isHiddenProjectId(project.projectId))
         .map(async (project) => {
           if (this.#pending.has(project.projectId)) return
           const controller = new AbortController()
@@ -234,7 +234,7 @@ export class ProjectSelection {
   #at = 0
 
   record(projectId: string, at: number): void {
-    if (projectId === HELM_PROJECT_ID || at < this.#at) return
+    if (isHiddenProjectId(projectId) || at < this.#at) return
     this.#projectId = projectId
     this.#at = at
   }
@@ -243,14 +243,14 @@ export class ProjectSelection {
     projects: readonly HelmProject[],
     rows: readonly Pick<SessionListEntry, 'projectId' | 'title' | 'updatedAt' | 'archived'>[],
   ): HelmProject[] {
-    const others = projects.filter((project) => project.projectId !== HELM_PROJECT_ID)
+    const others = projects.filter((project) => !isHiddenProjectId(project.projectId))
     const opened = [...others]
       .filter((project) => (project.lastOpenedAt ?? 0) > 0)
       .sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0))[0]
     const selected = others.find((project) => project.projectId === this.#projectId)
     const last = (opened?.lastOpenedAt ?? 0) > this.#at ? opened : (selected ?? opened)
     const recent = [...rows]
-      .filter((row) => !row.archived && row.projectId !== HELM_PROJECT_ID)
+      .filter((row) => !row.archived && !isHiddenProjectId(row.projectId))
       .sort((a, b) => b.updatedAt - a.updatedAt)
     return projects.map((project) => ({
       ...project,

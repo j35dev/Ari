@@ -148,7 +148,9 @@ import {
   type SessionPatch,
 } from './shell/session-patches'
 import { useSessionCollapse } from './shell/use-session-collapse'
-import { useSidebarView } from './shell/use-sidebar-view'
+import { leaveBotsView, setSidebarView, useSidebarView } from './shell/use-sidebar-view'
+import { BotsSpace, botsCrumbs } from './features/bots/BotsSpace'
+import { setBotsRoute, toggleBotsPanel, useBotsState } from './features/bots/bots-store'
 import {
   DOCK_WIDTH_BOUNDS,
   SIDEBAR_WIDTH_BOUNDS,
@@ -582,6 +584,8 @@ function Shell({
       // it; anything else replaces what the focused pane was showing, which is
       // the tmux reading of a click in the session list.
       if (!splitLayoutActions.reveal(id)) splitLayoutActions.assign(layout.focusedPaneId, id)
+      // A session is not in the Bots space: opening one puts the session list back.
+      leaveBotsView()
       clearTransientInspector()
       leaveWorkspaceTool()
       setFullPage(null)
@@ -604,6 +608,14 @@ function Shell({
           setHubOpen(false)
           setSettingsSection('speech')
           setWorkspaceDialog('settings')
+        } else if (!('kind' in frame) && 'botId' in frame) {
+          // A bot's notification: its chat lives in the Bots space, not in a pane.
+          navigationGeneration.current += 1
+          setWorkspaceDialog(null)
+          setHubOpen(false)
+          setFullPage(null)
+          setBotsRoute({ kind: 'chat', botId: frame.botId })
+          setSidebarView('bots')
         } else if (!('kind' in frame) && 'sessionId' in frame) {
           selectSessionRef.current(frame.sessionId)
         }
@@ -1078,6 +1090,9 @@ function Shell({
   const openProjects = useMemo(() => projects.filter((p) => p.open), [projects])
   const { collapsed: collapsedChildren } = useSessionCollapse()
   const { view: sidebarView } = useSidebarView()
+  // The Bots view owns the stage, unless a full page is over it.
+  const botsShown = sidebarView === 'bots' && fullPage === null
+  const botsChrome = useBotsState()
   const navOrder = useMemo(
     () =>
       sidebarView === 'sessions'
@@ -1402,6 +1417,7 @@ function Shell({
       }
       setProjectDrafts(next)
       if (reveal) {
+        leaveBotsView()
         splitLayoutActions.clear(paneId)
         setNewSessionRequest(null)
         leaveWorkspaceTool()
@@ -1975,11 +1991,18 @@ function Shell({
             : activeSessionScope
         }
         gitScope={sourceControlScope}
-        hideGit={workspaceToolOpen}
+        hideGit={workspaceToolOpen || botsShown}
         onReview={() => openSourceControl('changes')}
         onRequests={() => openSourceControl('requests')}
-        panelOpen={inspector !== null}
+        place={botsShown && !workspaceToolOpen ? botsCrumbs(botsChrome) : undefined}
+        panelOpen={botsShown ? botsChrome.panelOpen : inspector !== null}
         onTogglePanel={() => {
+          // In a bot's or a team's chat the toggle is for that chat's own panel.
+          if (botsShown) {
+            if (botsChrome.route.kind === 'chat' || botsChrome.route.kind === 'team')
+              toggleBotsPanel()
+            return
+          }
           if (inspector !== null) {
             // Closing her overview is a choice; it stays closed.
             if (inspector === 'overview') overviewDismissedRef.current = true
@@ -2019,7 +2042,7 @@ function Shell({
         onExpandSidebar={sidebarOpen || workspaceToolOpen ? undefined : toggleSidebar}
         projectLabel={
           // Aria's page names her itself; a workspace tool fills the window.
-          ariaActive || workspaceToolOpen
+          ariaActive || workspaceToolOpen || botsShown
             ? undefined
             : (navigation.sidebarProjects.find(
                 (group) =>
@@ -2321,13 +2344,26 @@ function Shell({
               ) : null}
             </div>
           ) : null}
+          {botsShown ? (
+            <ErrorBoundary label="Bots">
+              <BotsSpace
+                projectNameOf={(projectId) =>
+                  projects.find((project) => project.id === projectId)?.name ?? null
+                }
+                onOpenSession={(id) => {
+                  refreshSessions()
+                  selectSession(id)
+                }}
+              />
+            </ErrorBoundary>
+          ) : null}
           <div
-            className={`${fullPage === null ? 'flex' : 'hidden'} min-h-0 flex-1`}
-            hidden={fullPage !== null}
-            inert={fullPage !== null}
+            className={`${fullPage === null && !botsShown ? 'flex' : 'hidden'} min-h-0 flex-1`}
+            hidden={fullPage !== null || botsShown}
+            inert={fullPage !== null || botsShown}
           >
             <div
-              id={fullPage === null ? 'space-panel' : undefined}
+              id={fullPage === null && !botsShown ? 'space-panel' : undefined}
               role="tabpanel"
               aria-labelledby={`space-tab-${spaceStore.activeSpaceId}`}
               className="ari-stage min-h-0 min-w-0 flex-1"

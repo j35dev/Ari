@@ -40,6 +40,9 @@ it('validates targeted frames and observations instead of arbitrary payload cast
     expect(appOpenReceiptSchema.safeParse(raw).success).toBe(false)
   expect(navigateFrameSchema.safeParse({ sessionId: 's' }).success).toBe(true)
   expect(navigateFrameSchema.safeParse({ settingsSection: 'speech' }).success).toBe(true)
+  expect(navigateFrameSchema.safeParse({ botId: 'bot_abcdef' }).success).toBe(true)
+  expect(navigateFrameSchema.safeParse({ botId: 'sess_1' }).success).toBe(false)
+  expect(navigateFrameSchema.safeParse({ botId: 'bot_abcdef', sessionId: 's' }).success).toBe(false)
   expect(
     navigateFrameSchema.safeParse({
       kind: 'app.open',

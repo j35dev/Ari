@@ -19,7 +19,13 @@ import type { DispatchIds } from '@ari/engine/dispatcher'
 import type { UnstampedEvent } from '@ari/engine/projection'
 import type { SessionStore } from '@ari/engine/session-store'
 import { resolveSessionWorkspace } from '@ari/engine/workspace'
-import { controlPreamble, IMAGE_DISPLAY_GUIDANCE } from '@ari/engine/control-preamble'
+import {
+  botSessionInstructions,
+  controlPreamble,
+  IMAGE_DISPLAY_GUIDANCE,
+  type BotPersona,
+} from '@ari/engine/control-preamble'
+import { isBotSession } from '@ari/contracts/bots'
 import { themeAuthoringPrompt } from '@ari/contracts/themes'
 import { helmReportRecipient } from '@ari/engine/helm'
 import { isHelmSession } from '@ari/contracts/helm'
@@ -38,6 +44,7 @@ import {
   type AdapterApprovalDecision,
   type SessionAttachment,
   type ProviderAdapter,
+  type SessionMcpServer,
 } from '@ari/providers/driver'
 import type { CoordinationMessage } from '@ari/contracts/coordination'
 import type { SessionCommands, SessionEventFrame } from '@ari/contracts/rpc'
@@ -207,6 +214,18 @@ export interface EngineDeps {
    * the transcript. Aria reads the state of every project this way.
    */
   turnContext?: (session: Session) => Promise<string | null>
+  /**
+   * Who a bot is: its name, role, instructions and memory. Asked for when a
+   * session in a bot's home starts a fresh provider context, and put ahead of
+   * Ari's own preamble. Null for any other session.
+   */
+  botPersona?: (session: Session) => Promise<BotPersona | null>
+  /**
+   * MCP servers this session gets besides Ari's own: a bot's connections, with
+   * their secrets already in place. Empty for any other session. The result
+   * goes to the driver only; it is never journaled or logged.
+   */
+  sessionMcpServers?: (session: Session) => Promise<SessionMcpServer[]>
   /** Whether finished children are reported to their parent; told to the agent. */
   deliversResults?: () => boolean
   /**
@@ -1110,6 +1129,11 @@ export class Engine {
   }
 
   async #parentTitle(session: Session): Promise<string | null> {
+    // A session a bot started in a project has no parent; its brief names the bot.
+    if (!session.parentSessionId && session.createdBy?.kind === 'session') {
+      const creator = (await this.#deps.store.loadExisting(session.createdBy.sessionId))?.session
+      return isBotSession(creator) ? (creator?.title ?? null) : null
+    }
     if (!session.parentSessionId) return null
     return (await this.#deps.store.load(session.parentSessionId)).session?.title ?? null
   }
@@ -1278,7 +1302,7 @@ export class Engine {
       // thread still holds the copy from its first turn.
       const viaSystem = driver.systemInstructions === true
       const fresh = viaSystem || resumeOf === null
-      const preamble =
+      const controlNote =
         fresh && hasControl
           ? controlPreamble(
               session,
@@ -1287,6 +1311,20 @@ export class Engine {
               this.#deps.deliversResults?.() ?? true,
             )
           : null
+      // A bot's identity, instructions and memory lead; Ari's own note follows.
+      const persona =
+        fresh && isBotSession(session)
+          ? await (this.#deps.botPersona?.(session) ?? Promise.resolve(null)).catch(
+              (error: unknown) => {
+                log.warn('bot persona could not be read', { error: String(error) })
+                return null
+              },
+            )
+          : null
+      const preamble =
+        persona !== null
+          ? botSessionInstructions(persona, controlNote, viaSystem ? 'system' : 'prompt')
+          : controlNote
       const context = hasControl
         ? await (this.#deps.turnContext?.(session) ?? Promise.resolve(null)).catch(
             (error: unknown) => {
@@ -1310,6 +1348,13 @@ export class Engine {
               .join('\n\n')
       const resolvedAttachments =
         attachments.length > 0 ? await this.#resolveAttachments(attachments) : []
+      // A turn still runs when the servers cannot be read; it only lacks them.
+      const mcpServers = await (
+        this.#deps.sessionMcpServers?.(session) ?? Promise.resolve([])
+      ).catch(() => {
+        log.warn('session MCP servers could not be read', { sessionId: session.id })
+        return [] as SessionMcpServer[]
+      })
       await waitForProviderRelease()
       if (startup.controller.signal.aborted) throw new StartupStopped()
       const creating = driver.create({
@@ -1326,6 +1371,7 @@ export class Engine {
         resumeOf,
         ...(resolvedAttachments.length > 0 ? { attachments: resolvedAttachments } : {}),
         ...(slash.kind === 'rpc' ? { command: slash.invocation } : {}),
+        ...(mcpServers.length > 0 ? { mcpServers } : {}),
       })
       const created = await untilAborted(creating, startup.controller.signal)
       if (created === STARTUP_STOPPED) {

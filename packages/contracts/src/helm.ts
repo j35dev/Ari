@@ -1,4 +1,5 @@
 import type { ChildWorkState } from './agent-control'
+import { isBotProjectId, isBotSession } from './bots'
 
 /**
  * Aria runs sessions in the user's projects, with leads available on request.
@@ -30,7 +31,17 @@ export function isHelmSession(session: { projectId: string } | null | undefined)
   return session?.projectId === HELM_PROJECT_ID
 }
 
-/** Only Aria creates top-level project sessions with a session creator. */
+/**
+ * Aria and every bot work the same way: from a home of their own they start
+ * and follow sessions in the user's projects, and hear back when those finish.
+ */
+export function isCoordinatorSession(
+  session: { projectId: string } | null | undefined,
+): boolean {
+  return isHelmSession(session) || isBotSession(session)
+}
+
+/** Only coordinators (Aria, bots) create top-level project sessions with a session creator. */
 export function isHelmProjectSession(
   session:
     | {
@@ -44,7 +55,7 @@ export function isHelmProjectSession(
 ): boolean {
   return Boolean(
     session &&
-    !isHelmSession(session) &&
+    !isCoordinatorSession(session) &&
     !session.parentSessionId &&
     session.createdBy?.kind === 'session',
   )
@@ -55,18 +66,30 @@ export function isHelmProjectLead(session: Parameters<typeof isHelmProjectSessio
   return isHelmProjectSession(session) && session?.lead === true
 }
 
-/** These coordinators can carry their conversation to a different provider. */
+/**
+ * These coordinators can carry their conversation to a different provider. A
+ * bot's brain can be changed at any time, so its chats qualify too.
+ */
 export function canSwitchProvider(session: Parameters<typeof isHelmProjectSession>[0]): boolean {
-  return isHelmSession(session) || isHelmProjectSession(session)
+  return isCoordinatorSession(session) || isHelmProjectSession(session)
 }
 
-/** Aria has its own entry point, outside the project's navigation surfaces. */
+/** True for the homes Ari owns: Aria's and each bot's. Never a folder the user added. */
+export function isHiddenProjectId(projectId: string | null | undefined): boolean {
+  return projectId === HELM_PROJECT_ID || isBotProjectId(projectId)
+}
+
+/**
+ * Aria and the bots have their own entry points, outside the project's
+ * navigation surfaces. Every list of projects or sessions a person browses
+ * goes through these two filters.
+ */
 export function visibleProjects<T extends { id: string }>(projects: readonly T[]): T[] {
-  return projects.filter((project) => project.id !== HELM_PROJECT_ID)
+  return projects.filter((project) => !isHiddenProjectId(project.id))
 }
 
 export function visibleSessions<T extends { projectId: string }>(sessions: readonly T[]): T[] {
-  return sessions.filter((session) => !isHelmSession(session))
+  return sessions.filter((session) => !isHiddenProjectId(session.projectId))
 }
 
 /** One session as Aria's `sessions find` reports it. */

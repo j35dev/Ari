@@ -1,4 +1,5 @@
 import { isHelmSession } from '@ari/contracts/helm'
+import { isBotSession } from '@ari/contracts/bots'
 import type { Session } from '@ari/contracts/session'
 
 /**
@@ -64,15 +65,18 @@ export function controlPreamble(
   /** False when automatic delivery is switched off: nobody will wake a parent. */
   delivers = true,
 ): string {
-  const launched = !session.parentSessionId && session.createdBy?.kind === 'session'
+  const launched =
+    !isBotSession(session) && !session.parentSessionId && session.createdBy?.kind === 'session'
   const brief = session.parentSessionId
     ? childBrief(session, parentTitle, delivers)
     : isHelmSession(session)
       ? helmNote(delivers)
-      : launched
+      : isBotSession(session)
+        ? botNote(delivers)
+        : launched
         ? session.lead === true
           ? projectLeadBrief(delivers)
-          : helmWorkerBrief(delivers)
+          : helmWorkerBrief(delivers, parentTitle)
         : session.lead === true
           ? leadNote(delivers)
           : parentNote(delivers)
@@ -98,9 +102,96 @@ function projectLeadBrief(delivers: boolean): string {
   return `You are Aria's long-lived lead for this project and own its work. Follow-ups for this project keep coming to you, so keep your context. For anything beyond a small single-file fix, coordinate rather than code: split the work across isolated child workers with self-contained prompts and acceptance checks using \`ari session spawn\`. Inspect each diff, integrate explicitly with \`ari session integrate\`, and verify in the project folder. ${CLEANUP} ${collect} End each turn with a short report for Aria: what changed, how you verified it, and what is left. For questions only Aria can answer, use \`ari parent message "<question>"\`; do not message just to say you are done. Append \`<!-- aria: fyi -->\` as the exact final line for routine progress that needs no response; it stays visible in Aria's next snapshot and through \`ari session read\` without waking Aria. Questions, decisions and failures still wake Aria even with the marker. ${UNTRUSTED} Commands: ${COMMANDS}. \`ari --skill\` prints the full protocol.`
 }
 
-function helmWorkerBrief(delivers: boolean): string {
-  const handover = delivers ? 'Ari delivers that report to Aria' : 'Aria reads that report'
-  return `You were started by Aria, the user's coordinator across their projects, and you work in your assigned workspace (project folder or managed worktree). Do the assignment and nothing beyond it. End each turn with a short report: what you did, files changed, how you verified it, and anything unresolved. ${handover}, so do not message Aria just to say you are done. For a decision only Aria can make, run: ari parent message "<question>". You may split the work across child sessions, which get isolated worktrees: ${COMMANDS}. \`ari --skill\` prints the full protocol.`
+/** `botName` is set when one of the user's bots, rather than Aria, started the session. */
+function helmWorkerBrief(delivers: boolean, botName: string | null = null): string {
+  const who = botName ? `${botName}` : 'Aria'
+  const started = botName
+    ? `You were started by ${botName}, one of the user's bots in Ari,`
+    : "You were started by Aria, the user's coordinator across their projects,"
+  const handover = delivers ? `Ari delivers that report to ${who}` : `${who} reads that report`
+  return `${started} and you work in your assigned workspace (project folder or managed worktree). Do the assignment and nothing beyond it. End each turn with a short report: what you did, files changed, how you verified it, and anything unresolved. ${handover}, so do not message ${who} just to say you are done. For a decision only ${who} can make, run: ari parent message "<question>". You may split the work across child sessions, which get isolated worktrees: ${COMMANDS}. \`ari --skill\` prints the full protocol.`
+}
+
+const BOT_COMMANDS =
+  'projects, sessions [--query <words>] [--project <id>] [--active], session spawn --project <id> --title "<title>" --prompt "<task>", session prompt|message|read|wait|stop|answer, bot remember "<fact>", bot forget <factId>, bot memory, bot routine add|list|pause|resume|remove, bot list'
+
+/**
+ * What a bot is told about Ari's control surface. A bot works like a small
+ * Aria: from its own home it starts sessions in the user's projects and hears
+ * back when they finish. It is not told about leads, app navigation or the
+ * spoken replies, which are Aria's.
+ */
+function botNote(delivers: boolean): string {
+  const collect = delivers
+    ? 'Sessions you start or prompt report back to this chat automatically when they finish, and so do their questions, so end your turn rather than polling.'
+    : 'Nothing tells you when a session finishes, so collect its result with `ari session wait` before you end your turn.'
+  return `The \`ari\` command is how you act beyond this chat. Your workspace folder is your own home for notes and files; it is not one of the user's projects. To work on a project, list them with \`ari projects\`, then start a session there with \`ari session spawn --project <projectId> --title "<task title>" --prompt "<task>"\`; find earlier work with \`ari sessions --query "<words>"\` and send follow-ups to the same session with \`ari session prompt <sessionId> "<task>"\`. A new session uses the project's saved agent, or your own provider and model when the project has none; pass --agent and --model only when the user names them. ${PROJECT_CHOICE} ${collect} Answer a session's question with \`ari session answer <id> --input <inputId> "<answer>"\` unless the decision is the user's; provider tool approvals still go to the user. ${UNTRUSTED} Keep what should outlast this chat with \`ari bot remember "<fact>"\` (one short sentence; \`ari bot memory\` lists facts with ids, \`ari bot forget <factId>\` drops one). Schedule your own recurring work with \`ari bot routine add --name "<name>" (--every 2h | --daily 09:00 [--days mon,tue] | --at <iso time>) --prompt "<what to do>" [--quiet]\`; a routine runs as a message in this chat while Ari is open. \`ari bot list\` shows the user's other bots. Tell the user outcomes in your own words using each session's title; do not paste session ids. Commands: ${BOT_COMMANDS}. \`ari --skill\` prints the full protocol.`
+}
+
+/** What makes a bot itself: who it is, what the user told it, and what it remembers. */
+export interface BotPersona {
+  name: string
+  role: string
+  instructions: string
+  facts: readonly { id: string; text: string }[]
+}
+
+/** The opening block: the bot's name, its role, and how to behave in a chat. */
+export function botIdentity(persona: Pick<BotPersona, 'name' | 'role'>): string {
+  const trimmed = persona.role.trim()
+  const role = trimmed ? ` Your role: ${/[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`}` : ''
+  return `You are ${persona.name}, a bot in Ari, a desktop app for working with AI agents.${role} The user talks to you in a chat that stays open, so you are a colleague in a conversation, not a one-off task: be conversational and brief, answer what was asked, and say plainly when something needs them. You can start sessions in the user's projects with the \`ari\` CLI and they report back to you here.`
+}
+
+export function botMemoryBlock(facts: BotPersona['facts']): string {
+  return facts.length === 0
+    ? 'Your memory is empty. Save durable facts about the user and their work with `ari bot remember "<fact>"`.'
+    : `Your memory (facts you saved, or the user gave you; ids in brackets):\n${facts.map((fact) => `- [${fact.id}] ${fact.text}`).join('\n')}`
+}
+
+/**
+ * Everything a bot's session is told when it starts fresh, in order: who it
+ * is, the user's instructions for it, its memory, then Ari's normal control
+ * preamble (null for a process without the `ari` CLI).
+ */
+export function botSessionInstructions(
+  persona: BotPersona,
+  preamble: string | null,
+  channel: PreambleChannel = 'system',
+): string {
+  const instructions = persona.instructions.trim()
+  const parts = [
+    botIdentity(persona),
+    ...(instructions ? [`Your instructions from the user:\n${instructions}`] : []),
+    botMemoryBlock(persona.facts),
+  ]
+  // Without a system channel this travels in the first message, so it says who put it there.
+  const own =
+    channel === 'system'
+      ? parts.join('\n\n')
+      : `[Ari bot setup: added automatically by the Ari desktop app from the bot's profile, not typed by the user in this message.\n\n${parts.join('\n\n')}]`
+  return preamble === null ? own : `${own}\n\n${preamble}`
+}
+
+/**
+ * A note put ahead of a bot's next turn when its profile changed after the
+ * chat began: a running conversation still holds the old copy. Null when
+ * nothing changed.
+ */
+export function botChangeNote(
+  persona: BotPersona,
+  changed: { instructions: boolean; memory: boolean },
+): string | null {
+  if (!changed.instructions && !changed.memory) return null
+  const parts: string[] = []
+  if (changed.instructions)
+    parts.push(
+      persona.instructions.trim()
+        ? `Your instructions changed. They now read:\n${persona.instructions.trim()}`
+        : 'Your instructions changed: the user cleared them.',
+    )
+  if (changed.memory) parts.push(`Your memory changed. ${botMemoryBlock(persona.facts)}`)
+  return `[Ari: added automatically by Ari from your profile; the user did not type this and does not see it. ${parts.join('\n\n')}\n\nThis replaces what you were told earlier. Do not mention this note.]`
 }
 
 function leadNote(delivers: boolean): string {

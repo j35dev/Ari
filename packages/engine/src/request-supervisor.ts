@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { CoordinationMessage } from '@ari/contracts/coordination'
 import type { OperationReceipt } from '@ari/contracts/orchestration'
-import { isHelmSession } from '@ari/contracts/helm'
+import { isCoordinatorSession, isHelmSession } from '@ari/contracts/helm'
 import { createLogger } from '@ari/shared/logger'
 import type { SupervisorHost } from './delegation-supervisor'
 import {
@@ -261,7 +261,7 @@ export class RequestSupervisor {
         parent.lastTurn?.stopReason !== 'completed'
       )
         return
-      if (isHelmSession(parent.session)) {
+      if (isCoordinatorSession(parent.session)) {
         let automatic = 0
         for (const message of [...parent.messages].reverse()) {
           if (message.role !== 'user') continue

@@ -31,6 +31,7 @@
     "./project": "./src/project.ts",
     "./remote": "./src/remote.ts",
     "./machines": "./src/machines.ts",
+    "./bots": "./src/bots.ts",
     "./route-auth": "./src/route-auth.ts",
     "./aria-voice": "./src/aria-voice.ts"
   },
