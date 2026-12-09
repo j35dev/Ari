@@ -132,6 +132,7 @@ export class TeamService {
   readonly store: TeamStore
   readonly #deps: TeamServiceDeps
   readonly #rounds = new Map<string, Round>()
+  readonly #threadTeams = new Map<string, string>()
 
   constructor(deps: TeamServiceDeps) {
     this.#deps = deps
@@ -183,11 +184,13 @@ export class TeamService {
   async #forget(teamId: string, botIds: readonly string[]): Promise<void> {
     const without = (record: Record<string, string>): Record<string, string> =>
       Object.fromEntries(Object.entries(record).filter(([id]) => !botIds.includes(id)))
-    await this.store.patchState(teamId, (state) => ({
-      ...state,
-      threads: without(state.threads),
-      cursors: without(state.cursors),
-    }))
+    await this.store.patchState(teamId, (state) => {
+      for (const botId of botIds) {
+        const sessionId = state.threads[botId]
+        if (sessionId !== undefined) this.#threadTeams.delete(sessionId)
+      }
+      return { ...state, threads: without(state.threads), cursors: without(state.cursors) }
+    })
   }
 
   #working(teamId: string): string[] {
@@ -220,11 +223,17 @@ export class TeamService {
 
   async thread(teamId: string, limit = THREAD_LIMIT): Promise<TeamThread> {
     const team = await this.#require(teamId)
-    return {
-      team,
-      messages: await this.store.messages(teamId, limit),
-      workingBotIds: this.#working(teamId),
+    const messages = await this.store.messages(teamId, limit)
+    const waitingThreads: TeamThread['waitingThreads'] = []
+    for (const [botId, run] of this.#rounds.get(teamId)?.running ?? []) {
+      if (run.waitingNoted && run.sessionId !== null)
+        waitingThreads.push({ botId, sessionId: run.sessionId })
     }
+    return { team, messages, workingBotIds: this.#working(teamId), waitingThreads }
+  }
+
+  teamIdForSession(sessionId: string): string | undefined {
+    return this.#threadTeams.get(sessionId)
   }
 
   async seen(teamId: string): Promise<{ seen: true }> {
@@ -307,6 +316,7 @@ export class TeamService {
 
   async #destroyThread(sessionId: string | undefined): Promise<void> {
     if (!sessionId) return
+    this.#threadTeams.delete(sessionId)
     await this.#deps.bots.destroyThreadSession(sessionId).catch((error: unknown) =>
       // Already gone with its bot, most often.
       log.debug('team thread could not be removed', { sessionId, error: String(error) }),
@@ -463,6 +473,7 @@ export class TeamService {
     if (unseen.length === 0 || !newest) return
     const sessionId = await this.#threadFor(team, bot)
     run.sessionId = sessionId
+    this.#threadTeams.set(sessionId, teamId)
     // Moved before the turn: whatever is posted while it runs is new to it next time.
     await this.store.patchState(teamId, (state) => ({
       ...state,
@@ -545,11 +556,7 @@ export class TeamService {
           const name = (await this.#deps.bots.getBot(botId))?.name ?? 'A bot'
           const what =
             event.type === 'approval.requested' ? 'needs your approval' : 'has a question'
-          await this.#system(
-            teamId,
-            `${name} ${what} before it can go on. Open ${name} to answer.`,
-            botId,
-          )
+          await this.#system(teamId, `${name} ${what} before it can go on.`, botId)
         }
     } catch (error) {
       log.warn('team event handling failed', { sessionId, error: String(error) })

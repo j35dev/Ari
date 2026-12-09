@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { triageRpcParams, type TriageRpcResults } from './triage'
 import { slackConfigureSchema, type SlackSnapshot, type SlackMutationResult } from './slack'
 import { machinesRpcParams, type MachinesRpcResults } from './machines'
-import { botIdSchema, botsRpcParams, type BotsRpcResults } from './bots'
+import { botIdSchema, botsRpcParams, teamIdSchema, type BotsRpcResults } from './bots'
 import { orchestrationParams, type OrchestrationResults } from './orchestration'
 import { commandSchema } from './commands'
 import { MAX_ATTACHMENT_BASE64_CHARS, MAX_ATTACHMENTS } from './attachments'
@@ -435,6 +435,7 @@ export const navigateFrameSchema = z.union([
   z.object({ sessionId: navigationId }).strict(),
   /** A bot's chat: its session is not in the session list, so the Bots space opens on the bot. */
   z.object({ botId: botIdSchema }).strict(),
+  z.object({ teamId: teamIdSchema }).strict(),
   z.object({ settingsSection: z.literal('speech') }).strict(),
   z
     .object({

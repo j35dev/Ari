@@ -386,7 +386,17 @@ describe('Qoder SDK driver', () => {
       ({ options, prompt }: { options: Options; prompt: AsyncIterable<SDKUserMessage> }) =>
         (runtime = fake(options, prompt)).runtime,
     )
-    const driver = new QoderDriver('/qodercli', { pool, query: create })
+    let connectorEnabled = true
+    const driver = new QoderDriver('/qodercli', {
+      pool,
+      query: create,
+      mcpServers: () => {
+        const servers: NonNullable<Options['mcpServers']> = {}
+        if (connectorEnabled)
+          servers['docs'] = { type: 'http', url: 'https://docs.example.com/mcp' }
+        return servers
+      },
+    })
     const first = await driver.create(session)
     const events = await collect(first.start())
     expect(
@@ -400,6 +410,14 @@ describe('Qoder SDK driver', () => {
     await next.dispose()
     expect(create).toHaveBeenCalledTimes(1)
     expect(runtime.received).toHaveLength(2)
+
+    // A connector removed between turns must leave the next native process.
+    connectorEnabled = false
+    const afterRemoval = await driver.create({ ...session, resumeOf: 'native', prompt: 'Continue' })
+    await collect(afterRemoval.start())
+    await afterRemoval.dispose()
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create.mock.calls[1]![0].options).toMatchObject({ resume: 'native', mcpServers: {} })
   })
   it('only falls back before a prompt is submitted', async () => {
     const fallback: Driver = {

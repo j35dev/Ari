@@ -8,8 +8,9 @@ import { nameList, TeamChat } from './TeamChat'
 import { mentionDraft } from './TeamComposer'
 import { teamItems } from './TeamMessages'
 
-const invoke = vi.hoisted(() => vi.fn())
+const { invoke, useBotSession } = vi.hoisted(() => ({ invoke: vi.fn(), useBotSession: vi.fn() }))
 vi.mock('../../../lib/rpc', () => ({ rpc: { invoke } }))
+vi.mock('../chat/use-bot-session', () => ({ useBotSession }))
 // Dictation and the canvas wash need a real browser; neither is what this covers.
 vi.mock('../../composer/SpeechButton', () => ({ SpeechButton: () => null }))
 vi.mock('../BotWash', () => ({ BotWash: () => null }))
@@ -77,12 +78,38 @@ const calls = (method: string): unknown[] =>
 
 beforeEach(() => {
   invoke.mockReset()
+  useBotSession.mockReset()
   resetBotsStore()
   n = 0
-  thread = { team: launch, messages: history(), workingBotIds: [] }
+  thread = { team: launch, messages: history(), workingBotIds: [], waitingThreads: [] }
 })
 
 describe('TeamChat', () => {
+  it('lets the user answer requests from the waiting team session', async () => {
+    const sessionId = 'sess_team_forge'
+    thread.waitingThreads = [{ botId: forge.bot.id, sessionId }]
+    const respondApproval = vi.fn()
+    const answer = vi.fn()
+    useBotSession.mockReturnValue({
+      approvals: [{ approvalId: 'approval-1', toolName: 'Write', summaryJson: '{}', options: [] }],
+      question: { inputId: 'input-1', prompt: 'Which branch?', choicesJson: null },
+      respondApproval,
+      answer,
+      error: null,
+    })
+    serve()
+    render(<TeamChat teamId={team.id} />)
+
+    const requests = within(await screen.findByRole('region', { name: 'Requests from Forge' }))
+    expect(useBotSession).toHaveBeenCalledWith(sessionId)
+    const root = document.querySelector('[data-approval-id] [data-ari-shield]')?.shadowRoot
+    const approval = within(root as unknown as HTMLElement)
+    await userEvent.click(approval.getByRole('button', { name: /^Allow$/ }))
+    expect(respondApproval).toHaveBeenCalledWith('approval-1', { decision: 'allow' })
+    await userEvent.type(requests.getByRole('textbox', { name: 'Answer' }), 'main{Enter}')
+    expect(answer).toHaveBeenCalledWith('main')
+  })
+
   it('shows the team, its members and the thread grouped per sender', async () => {
     thread.workingBotIds = [forge.bot.id]
     serve()
@@ -132,6 +159,7 @@ describe('TeamChat', () => {
       team: launch,
       messages: [...thread.messages, message({ kind: 'user' }, '@Scout ship it', [scout.bot.id])],
       workingBotIds: [scout.bot.id],
+      waitingThreads: [],
     }
     // The server's thread moves on with each call, as the next poll reads it back.
     serve({

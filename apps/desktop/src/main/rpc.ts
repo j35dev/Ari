@@ -1604,7 +1604,12 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           window.show()
           window.focus()
         }
-        // A bot's chat is not a session the shell lists: the click opens the bot.
+        const teamId = teamsRef?.teamIdForSession(sessionId)
+        if (teamId !== undefined) {
+          rpcRegistry.publish('app.navigate', { teamId } satisfies NavigateFrame)
+          return
+        }
+        // Permanent bot chats have their own entry point in the Bots space.
         void (botsRef?.botIdForSession(sessionId) ?? Promise.resolve(null))
           .catch(() => null)
           .then((botId) =>
@@ -1906,6 +1911,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         if (window.isMinimized()) window.restore()
         window.show()
         window.focus()
+        rpcRegistry.publish('app.navigate', { teamId: team.id } satisfies NavigateFrame)
       })
       notification.on('close', () => {
         if (liveNotifications.get(key) === notification) liveNotifications.delete(key)

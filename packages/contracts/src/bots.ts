@@ -259,6 +259,7 @@ export interface TeamThread {
   team: Team
   messages: TeamMessage[]
   workingBotIds: string[]
+  waitingThreads: { botId: string; sessionId: string }[]
 }
 
 // ───────── extensions: skills, MCP servers, connectors, marketplace ─────────

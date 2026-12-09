@@ -5,6 +5,9 @@ import { Dialog } from '@ari/ui/dialog'
 import { Popover } from '@ari/ui/popover'
 import { rpc } from '../../../lib/rpc'
 import { cx, iconButton, menuItem, outlineButton, quietButton } from '../../../lib/recipes'
+import { ApprovalCard } from '../../approvals/ApprovalCard'
+import { QuestionPanel } from '../../approvals/QuestionPanel'
+import { useBotSession } from '../chat/use-bot-session'
 import { TeamMark } from '../BotAvatar'
 import { errorText, refreshBots, setBotsRoute, useBots } from '../bots-store'
 import { BotWash } from '../BotWash'
@@ -75,6 +78,45 @@ function useTeamThread(teamId: string): {
   }, [reload, working])
 
   return { thread, error, apply, fail, reload }
+}
+
+function TeamAttention({ sessionId, name }: { sessionId: string; name: string }) {
+  const { approvals, question, respondApproval, answer, error } = useBotSession(sessionId)
+  if (approvals.length === 0 && question === null && !error) return null
+  return (
+    <section
+      aria-label={`Requests from ${name}`}
+      className="mb-3 rounded-xl border border-border bg-surface-0 p-2"
+    >
+      <p className="px-2 py-1 text-[12.5px] text-fg-muted">{name} is waiting for you</p>
+      {approvals.map((approval, index) => (
+        <ApprovalCard
+          key={approval.approvalId}
+          approvalId={approval.approvalId}
+          toolName={approval.toolName}
+          summaryJson={approval.summaryJson}
+          options={approval.options}
+          position={index + 1}
+          total={approvals.length}
+          onRespond={(response) => respondApproval(approval.approvalId, response)}
+        />
+      ))}
+      {question === null ? null : (
+        <QuestionPanel
+          key={question.inputId}
+          prompt={question.prompt}
+          choicesJson={question.choicesJson}
+          onRespond={answer}
+          onCancel={() => answer('')}
+        />
+      )}
+      {error ? (
+        <p role="alert" className="px-2 text-[12.5px] text-danger">
+          {error}
+        </p>
+      ) : null}
+    </section>
+  )
 }
 
 /**
@@ -230,6 +272,13 @@ export function TeamChat({
                 colour={colour}
               />
             )}
+            {thread?.waitingThreads.map(({ botId, sessionId }) => (
+              <TeamAttention
+                key={sessionId}
+                sessionId={sessionId}
+                name={byId.get(botId)?.name ?? 'Team member'}
+              />
+            ))}
           </div>
         </div>
 

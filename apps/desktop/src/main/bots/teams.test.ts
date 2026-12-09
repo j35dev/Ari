@@ -370,10 +370,14 @@ it('says who is waiting when a thread turn stops for the user', async () => {
   await teams.observe(sessionId, asked)
   await teams.observe('sess_other', { type: 'input.requested' } as unknown as JournalEvent)
   expect((await lines(teamId)).slice(1)).toEqual([
-    '* Forge needs your approval before it can go on. Open Forge to answer.',
+    '* Forge needs your approval before it can go on.',
   ])
+  expect((await teams.thread(teamId)).waitingThreads).toEqual([{ botId: forge.id, sessionId }])
+  expect(teams.teamIdForSession(sessionId)).toBe(teamId)
   fake.say('Forge', 'Thanks.')
   await teams.whenIdle(teamId)
+  expect((await teams.thread(teamId)).waitingThreads).toEqual([])
+  expect(teams.teamIdForSession(sessionId)).toBe(teamId)
 })
 
 it('notifies once when a round ends with something a bot said', async () => {

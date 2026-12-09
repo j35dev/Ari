@@ -608,13 +608,15 @@ function Shell({
           setHubOpen(false)
           setSettingsSection('speech')
           setWorkspaceDialog('settings')
-        } else if (!('kind' in frame) && 'botId' in frame) {
-          // A bot's notification: its chat lives in the Bots space, not in a pane.
+        } else if (!('kind' in frame) && ('botId' in frame || 'teamId' in frame)) {
+          // Bot and team notifications open their conversations in the Bots space.
           navigationGeneration.current += 1
           setWorkspaceDialog(null)
           setHubOpen(false)
           setFullPage(null)
-          setBotsRoute({ kind: 'chat', botId: frame.botId })
+          setBotsRoute(
+            'teamId' in frame ? { kind: 'team', teamId: frame.teamId } : { kind: 'chat', botId: frame.botId },
+          )
           setSidebarView('bots')
         } else if (!('kind' in frame) && 'sessionId' in frame) {
           selectSessionRef.current(frame.sessionId)
