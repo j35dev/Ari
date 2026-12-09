@@ -82,6 +82,20 @@ export const remoteOperationSchema = z.enum([
   'usage.redeem',
   'accounts.list',
   'accounts.activate',
+  // Aria, the assistant that starts and leads sessions across projects. She
+  // has one chat per computer: `aria.open` finds or starts it, and
+  // `aria.newChat` replaces it. Only a device approved for every project may
+  // use her, because any project is where her sessions can land. Advertised
+  // only while Aria is turned on at the desktop.
+  'aria.open',
+  'aria.newChat',
+  // Web Push. A phone opts in by handing the desktop its browser's push
+  // subscription; the desktop then tells it when a session needs the user or
+  // finishes. `push.key` is the key the browser subscribes against. The
+  // subscription belongs to the calling device, never to an id it supplies.
+  'push.key',
+  'push.subscribe',
+  'push.unsubscribe',
   // Agent actions.
   'session.prompt',
   'session.queue',
@@ -245,6 +259,46 @@ const remoteEffortIdSchema = z.string().min(1).max(64)
 /** `default` or an account's slug, as the desktop names them. */
 const remoteAccountIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
 
+/**
+ * A browser's Web Push subscription, as `PushSubscription.toJSON()` gives it.
+ * The endpoint is the browser vendor's push service and is always https. The
+ * keys are exact sizes: an uncompressed P-256 point and a 16-byte secret.
+ */
+export const remotePushSubscriptionSchema = z
+  .object({
+    endpoint: z
+      .string()
+      .url()
+      .max(2048)
+      .refine((value) => value.startsWith('https://'), { message: 'expected an https endpoint' }),
+    keys: z
+      .object({
+        p256dh: z.string().regex(/^[A-Za-z0-9_-]{87}$/),
+        auth: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
+      })
+      .strict(),
+  })
+  .strict()
+export type RemotePushSubscription = z.infer<typeof remotePushSubscriptionSchema>
+
+/** The desktop's VAPID application server key, base64url, for `pushManager.subscribe`. */
+export const remotePushKeySchema = z.object({ publicKey: z.string().regex(/^[A-Za-z0-9_-]{87}$/) })
+export type RemotePushKey = z.infer<typeof remotePushKeySchema>
+
+/**
+ * What a push carries, and all it carries: which session, its title, and one
+ * plain line. Never code, a diff, a path or a tool's arguments.
+ */
+export const remotePushPayloadSchema = z
+  .object({
+    kind: z.enum(['needs-you', 'finished', 'failed']),
+    sessionId: z.string().min(1).max(200),
+    title: z.string().max(200),
+    body: z.string().max(200),
+  })
+  .strict()
+export type RemotePushPayload = z.infer<typeof remotePushPayloadSchema>
+
 export const remoteCommandEnvelopeSchema = z.discriminatedUnion('op', [
   ...remoteDesktopCommandSchema.options,
   // A paired phone chooses effort and permission mode as the desktop composer
@@ -348,10 +402,20 @@ export const remoteCommandEnvelopeSchema = z.discriminatedUnion('op', [
     driverKind: driverKindSchema,
     accountId: remoteAccountIdSchema,
   }),
+  // Aria's chat belongs to the computer, not to a session the phone can name.
+  envelope({ op: z.literal('aria.open') }),
+  envelope({ op: z.literal('aria.newChat') }),
+  // The calling device's own subscription; there is no device id to supply.
+  envelope({ op: z.literal('push.subscribe'), ...remotePushSubscriptionSchema.shape }),
+  envelope({ op: z.literal('push.unsubscribe') }),
 ])
 
 /** The operations that belong to the user's account with a provider rather than to a session. */
 export const REMOTE_ACCOUNT_COMMANDS = ['usage.redeem', 'accounts.activate'] as const
+/** The operations that act on the computer's one Aria chat rather than on a session. */
+export const REMOTE_ARIA_COMMANDS = ['aria.open', 'aria.newChat'] as const
+/** The operations that act on the calling device's own push subscription. */
+export const REMOTE_PUSH_COMMANDS = ['push.subscribe', 'push.unsubscribe'] as const
 export type RemoteCommand = z.infer<typeof remoteCommandEnvelopeSchema>
 
 /** Only the child identifier from native delegation leaves the fork adapter. */
@@ -423,6 +487,7 @@ export const remoteQuerySchema = z.discriminatedUnion('op', [
     .strict(),
   z.object({ op: z.literal('usage.allowance'), driverKind: driverKindSchema }).strict(),
   z.object({ op: z.literal('accounts.list'), driverKind: driverKindSchema }).strict(),
+  z.object({ op: z.literal('push.key') }).strict(),
   z.object({ op: z.literal('changes.files'), sessionId: sessionIdSchema }),
   z.object({ op: z.literal('changes.preview'), sessionId: sessionIdSchema }).strict(),
   z.object({ op: z.literal('changes.diff'), sessionId: sessionIdSchema, path: z.string().min(1) }),

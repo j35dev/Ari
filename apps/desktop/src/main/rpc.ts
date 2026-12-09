@@ -31,6 +31,7 @@ import { createLogger } from '@ari/shared/logger'
 import { IPC_METHODS, isTrustedIpcSender } from './ipc-methods'
 import { Engine } from './engine'
 import { RemoteService } from './remote'
+import { filePushStorage, RemotePush } from './remote-push'
 import { MachinesService } from './machines'
 import { registerMachinesRpc, subscribeMachineStream } from './machines-rpc'
 import { RemoteConnectService } from './remote-connect'
@@ -942,6 +943,14 @@ let appUpdaterRef: UpdateController | null = null
 /** Set once a runtime has started in this process; see `AgentRuntimeOptions.recover`. */
 let agentRuntimeStarted = false
 let remoteRef: RemoteService | null = null
+/** Web Push to paired phones; outlives a window, as the gateway does. */
+let remotePushRef: RemotePush | null = null
+/** Aria's chat, for the remote gateway, which is built before the thread is. */
+let ariaRef: AriaThread | null = null
+function ariaThread(): AriaThread {
+  if (ariaRef === null) throw new Error('Aria is still starting on this computer.')
+  return ariaRef
+}
 let machinesRef: MachinesService | null = null
 let remoteConnectRef: RemoteConnectService | null = null
 
@@ -1604,6 +1613,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       options.onRunningCount(runningTurns.count)
     }
     void notifier.observe(sessionId, event)
+    // A phone that asked to be told; it decides for itself what is worth sending.
+    void remotePushRef?.observe(sessionId, event)
   }
   // Composer image staging: pasted/dropped bytes land here keyed by id; only
   // refs cross IPC and journals, so history replay never replays megabytes.
@@ -2361,6 +2372,13 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return { ok: true, outcome: redeemed.value, allowance }
   }
 
+  remotePushRef ??= new RemotePush({
+    storage: filePushStorage(join(app.getPath('userData'), 'remote')),
+    store: getSessionStore(),
+    devices: () => remoteRef?.pushDevices() ?? [],
+    ariaEnabled: () => getSettingsStore().current.experimental.ariaEnabled,
+  })
+  const remotePush = remotePushRef
   const remote =
     remoteRef ??
     new RemoteService(
@@ -2407,6 +2425,13 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           list: (kind) => accounts.list(kind),
           activate: (kind, accountId) => accounts.activate(kind, accountId),
         },
+        // The thread is built further down; a phone can only ask once it exists.
+        aria: {
+          enabled: () => getSettingsStore().current.experimental.ariaEnabled,
+          open: () => ariaThread().open(),
+          newChat: () => ariaThread().newChat(),
+        },
+        push: remotePush,
         mintSessionId: () =>
           `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
         desktop: {
@@ -2700,6 +2725,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       }
     },
   })
+  ariaRef = aria
   r.register('aria.open', (params) => aria.open(params))
   r.register('aria.newChat', () => aria.newChat())
 

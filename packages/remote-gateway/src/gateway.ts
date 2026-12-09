@@ -136,6 +136,10 @@ const recordedOutcomeSchema = z
 function scopeOf(command: RemoteCommand): Omit<RecordedOutcome, 'reply'> {
   if (command.op === 'session.create' || command.op === 'session.desktop.create') return { projectId: command.projectId }
   if (command.op === 'usage.redeem' || command.op === 'accounts.activate') return { account: true }
+  // Aria's chat is the computer's, like an account: the host decides who may use it.
+  if (command.op === 'aria.open' || command.op === 'aria.newChat') return { account: true }
+  // A push subscription is the calling device's own, and so is its receipt.
+  if (command.op === 'push.subscribe' || command.op === 'push.unsubscribe') return { account: true }
   return { sessionId: command.sessionId }
 }
 

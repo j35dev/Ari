@@ -1,9 +1,16 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Gauge, LoaderCircle, Search, Settings, SquarePen } from 'lucide-react'
+import { ChevronRight, Gauge, LoaderCircle, Search, Settings, SquarePen } from 'lucide-react'
+import { isHelmSession } from '@ari/contracts/helm'
 import type { SessionSummary } from '@ari/contracts/rpc'
+import type { RemoteApproval } from '@ari/contracts/remote'
+import { AriaMark } from '@ari/ui/aria-mark'
+import { parseToolArgs, stringArg } from '@ari/ui/tool-labels'
+import { AriWordmark } from '../../components/AriMark'
 import { ConnectionStrip } from '../../components/ConnectionStrip'
 import { EmptyState } from '../../components/EmptyState'
 import { useApp } from '../../lib/app-state'
+import { ariaLine, ariaStatus } from '../../lib/aria'
+import { tapFeedback, useAttentionSignals } from '../../lib/attention-signals'
 import { connectionLabel, relativeTime } from '../../lib/format'
 import { usePullToRefresh } from '../../lib/pull-to-refresh'
 import { isRunning, shelve, type ShelfRow } from '../../lib/shelves'
@@ -13,16 +20,20 @@ import { SessionActions } from './SessionActions'
 import { ComputerButton } from '../computers/ComputerSwitcher'
 
 const HOLD_MS = 480
+const SUBJECT_KEYS = ['command', 'cmd', 'script', 'file_path', 'filePath', 'target_file', 'path']
 
 /** Every session on the paired computer, the ones waiting on the user first. */
 export function HomeScreen({
   onOpen,
   onNewSession,
   onSettings,
+  onAria,
 }: {
   onOpen: (sessionId: string) => void
   onNewSession: () => void
   onSettings: () => void
+  /** Opens Aria's chat. Her row is absent when this computer does not offer her. */
+  onAria?: () => void
 }): ReactNode {
   const app = useApp()
   const attention = useAttention()
@@ -31,6 +42,7 @@ export function HomeScreen({
   const [archived, setArchived] = useState(false)
   const [acting, setActing] = useState<SessionSummary | null>(null)
   const [usage, setUsage] = useState(false)
+  const [answerFailure, setAnswerFailure] = useState<string | null>(null)
   const { pull, ready, handlers } = usePullToRefresh(() => void app.refresh())
   // Coming back from a session shows what changed while it was open, not the
   // list as it was up to fifteen seconds ago.
@@ -38,10 +50,15 @@ export function HomeScreen({
   useEffect(() => {
     void refresh()
   }, [refresh])
+  // Aria's own questions belong to her row, not to a shelf of project sessions.
+  const projectAttention = useMemo(
+    () => attention.items?.filter((item) => !isHelmSession(item)) ?? null,
+    [attention.items],
+  )
   const shelves = useMemo(
     () =>
-      shelve(app.sessions, attention.items, { projectId, query, projects: app.projects, archived }),
-    [app.sessions, app.projects, attention.items, projectId, query, archived],
+      shelve(app.sessions, projectAttention, { projectId, query, projects: app.projects, archived }),
+    [app.sessions, app.projects, projectAttention, projectId, query, archived],
   )
   // Most recently active first, so the project in hand is the nearest chip.
   const projects = useMemo(() => {
@@ -59,15 +76,32 @@ export function HomeScreen({
         ? 'This computer'
         : (hostname.split('.')[0] ?? hostname))
   const canCreate = connected && app.session?.supports('session.create') === true
+  const canAnswer = connected && app.session?.supports('approval.respond') === true
   const hasArchived = app.sessions.some((session) => session.archived === true)
   const filtered = projectId !== null || query.trim() !== ''
+  const ariaOffered = onAria !== undefined && app.session?.supports('aria.open') === true
+  const aria = useMemo(
+    () => ariaStatus(app.aria ?? null, app.sessions, attention.items),
+    [app.aria, app.sessions, attention.items],
+  )
+  useAttentionSignals(attention.loading ? null : (attention.items?.length ?? 0))
+  /** One tap on the list answers a lone approval with the provider's own option. */
+  async function answer(sessionId: string, approvalId: string, optionId: string): Promise<void> {
+    setAnswerFailure(null)
+    try {
+      await app.session?.send({ op: 'approval.respond', sessionId, approvalId, optionId })
+      tapFeedback()
+      await app.refresh()
+    } catch (error) {
+      setAnswerFailure(error instanceof Error ? error.message : 'The computer refused that.')
+    }
+  }
   return (
     <div className="relative flex h-full flex-col">
-      <header className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <span className="text-[22px] font-semibold tracking-[-0.06em]">
-          ari<span className="text-accent">.</span>
-        </span>
-        <div className="flex min-w-0 items-center gap-1">
+      <header className="flex shrink-0 items-center gap-2 pl-5 pr-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+        <AriWordmark />
+        <div className="ml-auto flex min-w-0 items-center">
+          <ComputerButton compact />
           {connected && app.session?.supports('usage.allowance') === true && (
             <button
               type="button"
@@ -75,7 +109,7 @@ export function HomeScreen({
               aria-label="Usage"
               onClick={() => setUsage(true)}
             >
-              <Gauge size={19} />
+              <Gauge size={18} />
             </button>
           )}
           <button
@@ -84,27 +118,14 @@ export function HomeScreen({
             aria-label="Settings"
             onClick={onSettings}
           >
-            <Settings size={19} />
+            <Settings size={18} />
           </button>
         </div>
       </header>
-      <div className="shrink-0 px-5 pb-3">
-        <ComputerButton />
-        <div className="mt-4 flex items-baseline justify-between gap-3">
-          <h1 className="text-[24px] font-semibold tracking-tight">Sessions</h1>
-          <span
-            role="status"
-            aria-label={`${host}, ${connectionLabel(app.connection)}`}
-            className="text-xs text-fg-subtle"
-          >
-            {connectionLabel(app.connection)}
-          </span>
-        </div>
-      </div>
       <ConnectionStrip detail="Agents keep working on the computer" />
       <div
         data-testid="home-scroll"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[calc(7rem+env(safe-area-inset-bottom))]"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(6rem+env(safe-area-inset-bottom))]"
         {...handlers}
       >
         <div
@@ -121,22 +142,27 @@ export function HomeScreen({
             }}
           />
         </div>
-        <label className="flex items-center gap-2 rounded-full bg-surface-1 px-4">
-          <Search size={16} className="shrink-0 text-fg-subtle" />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search"
-            aria-label="Search sessions"
-            className="h-11 min-w-0 flex-1 bg-transparent placeholder:text-fg-subtle"
-          />
-        </label>
+        <span role="status" aria-label={`${host}, ${connectionLabel(app.connection)}`} className="sr-only">
+          {summaryLine(shelves) ?? connectionLabel(app.connection)}
+        </span>
+        <div className="flex items-center gap-2 px-4 pt-2">
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-[10px] bg-surface-1 px-3">
+            <Search size={15} className="shrink-0 text-fg-subtle" />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search sessions"
+              aria-label="Search sessions"
+              className="h-9 min-w-0 flex-1 bg-transparent placeholder:text-fg-subtle"
+            />
+          </label>
+        </div>
         {projects.length > 1 && (
           <div
             role="group"
             aria-label="Project"
-            className="no-scrollbar -mx-5 mt-3 flex gap-2 overflow-x-auto px-5"
+            className="no-scrollbar mt-2.5 flex gap-1.5 overflow-x-auto px-4"
           >
             {[{ id: null, name: 'All' }, ...projects].map((project) => (
               <button
@@ -151,9 +177,28 @@ export function HomeScreen({
             ))}
           </div>
         )}
-        {(attention.failure ?? app.error) !== null && (
-          <p role="alert" className="error-banner">
-            {attention.failure ?? app.error}
+        {ariaOffered && (
+          <button
+            type="button"
+            aria-label={`Open Aria: ${ariaLine(aria)}`}
+            onClick={onAria}
+            className="mt-3 flex min-h-14 w-full items-center gap-3 border-y border-border px-5 py-2.5 text-left"
+          >
+            <AriaMark size={24} state={aria.state} className="shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] font-medium leading-5 tracking-tight">Aria</span>
+              <span
+                className={`mt-0.5 block truncate text-[13px] leading-[18px] ${aria.attention > 0 ? 'text-warning' : 'text-fg-muted'}`}
+              >
+                {ariaLine(aria)}
+              </span>
+            </span>
+            <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-subtle" />
+          </button>
+        )}
+        {(attention.failure ?? answerFailure ?? app.error) !== null && (
+          <p role="alert" className="error-banner mx-4">
+            {attention.failure ?? answerFailure ?? app.error}
           </p>
         )}
         {shelves.length === 0 && (
@@ -183,17 +228,14 @@ export function HomeScreen({
           />
         )}
         {shelves.map((shelf) => (
-          <section key={shelf.id} aria-labelledby={`shelf-${shelf.id}`} className="mt-6">
-            <h2
-              id={`shelf-${shelf.id}`}
-              className={`mb-1 text-xs font-medium ${shelf.id === 'needs-you' ? 'text-warning' : 'text-fg-subtle'}`}
-            >
-              {shelf.title}
-              <span aria-hidden className="ml-2 tabular-nums text-fg-subtle">
+          <section key={shelf.id} aria-labelledby={`shelf-${shelf.id}`}>
+            <h2 id={`shelf-${shelf.id}`} className="shelf-heading">
+              <span className={shelf.id === 'needs-you' ? 'text-warning' : ''}>{shelf.title}</span>
+              <span aria-hidden className="-ml-1 tabular-nums">
                 {shelf.rows.length}
               </span>
             </h2>
-            <ul>
+            <ul className="flat-list">
               {shelf.rows.map((row) => (
                 <Row
                   key={row.session.id}
@@ -207,6 +249,7 @@ export function HomeScreen({
                   }
                   onOpen={onOpen}
                   onHold={setActing}
+                  {...(canAnswer ? { onAnswer: answer } : {})}
                 />
               ))}
             </ul>
@@ -215,7 +258,7 @@ export function HomeScreen({
         {hasArchived && (
           <button
             type="button"
-            className="mt-6 min-h-11 text-xs text-fg-subtle"
+            className="mt-4 min-h-11 px-5 text-xs text-fg-subtle"
             onClick={() => setArchived((shown) => !shown)}
           >
             {archived ? 'Hide archived' : 'Show archived'}
@@ -227,15 +270,32 @@ export function HomeScreen({
         aria-label="New chat"
         onClick={onNewSession}
         disabled={!canCreate}
-        className="absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-5 flex min-h-13 items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-medium text-fg-on-accent shadow-[var(--ari-shadow-2)] disabled:opacity-40"
+        className="absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 flex size-13 items-center justify-center rounded-full bg-accent text-fg-on-accent shadow-[var(--ari-shadow-2)] disabled:opacity-40"
       >
-        <SquarePen size={22} />
-        New chat
+        <SquarePen size={20} />
       </button>
       {acting !== null && <SessionActions session={acting} onClose={() => setActing(null)} />}
       {usage && <UsageSheet onClose={() => setUsage(false)} />}
     </div>
   )
+}
+
+/** "2 need you · 3 running", or nothing when the list is quiet. */
+function summaryLine(shelves: ReturnType<typeof shelve>): string | null {
+  const count = (id: string): number => shelves.find((shelf) => shelf.id === id)?.rows.length ?? 0
+  const waiting = count('needs-you')
+  const running = count('working')
+  const parts = [
+    waiting > 0 ? `${waiting} need${waiting === 1 ? 's' : ''} you` : null,
+    running > 0 ? `${running} running` : null,
+  ].filter((part) => part !== null)
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
+/** What a lone approval is about, in the agent's own argument: the command or the file. */
+function subjectOf(approval: RemoteApproval): string | null {
+  const payload = parseToolArgs(approval.summaryJson)?.payload
+  return payload === undefined ? null : stringArg(payload, SUBJECT_KEYS)
 }
 
 const Row = memo(function Row({
@@ -244,6 +304,7 @@ const Row = memo(function Row({
   stale,
   onOpen,
   onHold,
+  onAnswer,
 }: {
   row: ShelfRow
   project: string | null
@@ -251,10 +312,13 @@ const Row = memo(function Row({
   stale: boolean
   onOpen: (sessionId: string) => void
   onHold: (session: ShelfRow['session']) => void
+  /** Answers an approval from the list. Absent when the computer cannot take one now. */
+  onAnswer?: (sessionId: string, approvalId: string, optionId: string) => Promise<void>
 }): ReactNode {
-  const { session, ask, agents, parentTitle, state } = row
+  const { session, ask, agents, parentTitle, state, pending } = row
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const held = useRef(false)
+  const [answering, setAnswering] = useState(false)
   const cancel = (): void => {
     if (timer.current !== null) clearTimeout(timer.current)
     timer.current = null
@@ -263,20 +327,29 @@ const Row = memo(function Row({
   /** The session's own turn is executing, as opposed to only its agents'. */
   const selfRunning = state === 'running' && isRunning(session)
   const plural = (count: number): string => `${count} agent${count === 1 ? '' : 's'}`
+  // The state is a word where the time would be; the line beneath says where and who.
+  const word =
+    state === 'stalled'
+        ? 'Not responding'
+        : state === 'failed'
+          ? 'Failed'
+          : selfRunning
+            ? stale
+              ? 'Was working'
+              : 'Working'
+            : null
+  const wordTone =
+    stale || word === null
+      ? 'text-fg-subtle'
+      : state === 'failed'
+        ? 'text-danger'
+        : state === 'running'
+          ? 'text-success'
+          : 'text-warning'
   const detail = [
     project,
-    parentTitle === undefined ? null : `Agent of ${parentTitle || 'a session'}`,
-    state === 'stalled'
-      ? 'Not responding'
-      : state === 'failed'
-        ? `Failed ${relativeTime(session.updatedAt)}`
-        : selfRunning
-          ? stale
-            ? 'Was working'
-            : 'Working'
-          : delegating
-            ? `${agents.working} of ${plural(agents.total)} working`
-            : relativeTime(session.updatedAt),
+    parentTitle === undefined || ask !== null ? null : `Agent of ${parentTitle || 'a session'}`,
+    delegating && !selfRunning ? `${agents.working} of ${plural(agents.total)} working` : null,
     agents === undefined
       ? null
       : selfRunning && delegating
@@ -284,6 +357,7 @@ const Row = memo(function Row({
         : delegating
           ? null
           : plural(agents.total),
+    word !== null ? relativeTime(session.updatedAt) : null,
   ]
     .filter((part) => part !== null)
     .join(' · ')
@@ -292,13 +366,25 @@ const Row = memo(function Row({
     selfRunning && session.lastMessagePreview
       ? session.lastMessagePreview.replace(/\s+/g, ' ').trim()
       : null
+  // Only a single approval is safe to answer blind; anything more is read in the session.
+  const approval =
+    onAnswer !== undefined &&
+    pending !== undefined &&
+    pending.pendingApprovals.length === 1 &&
+    pending.pendingInputs.length === 0
+      ? pending.pendingApprovals[0]
+      : undefined
+  const subject = approval === undefined ? null : subjectOf(approval)
+  const allow = approval?.options.find((option) => option.kind === 'allow_once')
+  const deny = approval?.options.find((option) => option.kind === 'reject_once')
+  const title = session.title || 'Untitled session'
   return (
-    <li className="[contain-intrinsic-size:auto_64px] [content-visibility:auto]">
+    <li className="[contain-intrinsic-size:auto_60px] [content-visibility:auto]">
       <button
         type="button"
-        aria-label={`Open ${session.title || 'Untitled session'}`}
+        aria-label={`Open ${title}`}
         aria-haspopup="menu"
-        className="flex min-h-16 w-full select-none items-center gap-3 py-2.5 text-left [-webkit-touch-callout:none]"
+        className="block w-full select-none px-5 py-2.5 text-left [-webkit-touch-callout:none]"
         onClick={() => {
           // A hold has already opened the menu; the release must not also open the session.
           if (held.current) held.current = false
@@ -320,42 +406,60 @@ const Row = memo(function Row({
         onTouchEnd={cancel}
         onTouchCancel={cancel}
       >
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[16px] font-medium tracking-tight">
-            {session.title || 'Untitled session'}
+        <span className="flex items-baseline gap-3">
+          <span className="min-w-0 flex-1 truncate text-[15px] font-medium leading-[21px] tracking-tight">
+            {title}
           </span>
-          {ask !== null ? (
-            <span className="mt-0.5 line-clamp-2 block text-[13px] leading-snug text-fg-muted">
+          <span className={`shrink-0 text-xs tabular-nums ${wordTone}`}>
+            {word ?? relativeTime(session.updatedAt)}
+          </span>
+        </span>
+        {ask !== null ? (
+          <>
+            <span className="mt-0.5 line-clamp-2 block text-[13px] leading-[18px] text-fg-muted">
               {parentTitle === undefined ? ask : `Agent of ${parentTitle || 'a session'} · ${ask}`}
             </span>
-          ) : (
-            <>
-              {doing !== null && (
-                <span className="mt-0.5 block truncate text-[13px] text-fg-muted">{doing}</span>
-              )}
-              <span
-                className={`mt-0.5 block truncate text-xs ${state === 'failed' ? 'text-danger' : state === 'stalled' ? 'text-warning' : 'text-fg-subtle'}`}
-              >
-                {detail}
+            {subject !== null && (
+              <span className="mt-1 block truncate font-mono text-xs leading-[18px] text-fg-subtle">
+                {subject}
               </span>
-            </>
-          )}
-        </span>
-        {state !== 'idle' && state !== 'failed' && (
-          <span
-            aria-hidden
-            className={`size-2 shrink-0 rounded-full ${
-              stale
-                ? 'bg-fg-subtle'
-                : state === 'needs-you'
-                  ? 'bg-warning'
-                  : state === 'stalled'
-                    ? 'border border-warning'
-                    : 'status-pulse bg-success'
-            }`}
-          />
+            )}
+          </>
+        ) : (
+          <span className="mt-0.5 block truncate text-[13px] leading-[18px] text-fg-muted">
+            {doing ?? (detail || ' ')}
+          </span>
         )}
       </button>
+      {approval !== undefined && (allow !== undefined || deny !== undefined) && (
+        <div className="flex gap-2 px-5 pb-3">
+          {[allow, deny].map(
+            (option) =>
+              option !== undefined && (
+                <button
+                  key={option.optionId}
+                  type="button"
+                  aria-label={`${option.name}: ${title}`}
+                  disabled={answering || stale}
+                  onClick={() => {
+                    if (onAnswer === undefined) return
+                    setAnswering(true)
+                    void onAnswer(session.id, approval.approvalId, option.optionId).finally(() =>
+                      setAnswering(false),
+                    )
+                  }}
+                  className={
+                    option === allow
+                      ? 'h-8 rounded-lg bg-accent px-3.5 text-[13px] font-medium text-fg-on-accent disabled:opacity-40'
+                      : 'h-8 rounded-lg bg-surface-2 px-3.5 text-[13px] font-medium text-fg-muted disabled:opacity-40'
+                  }
+                >
+                  {option.name}
+                </button>
+              ),
+          )}
+        </div>
+      )}
     </li>
   )
 })
