@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { OnboardingWorkspaceProps } from './features/onboarding/OnboardingGate'
+import { HELM_PROJECT_ID } from '@ari/contracts/helm'
 import type { BrowserTabState, ProviderAccountRow } from '@ari/contracts/rpc'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -251,6 +252,42 @@ describe('Shell session navigation keys', () => {
           throw new Error(`unexpected method: ${String(method)}`)
       }
     })
+  })
+
+  it('opens the Aria chat identified by a desktop notification click', async () => {
+    const base = invokeMock.getMockImplementation()!
+    const ariaChat = {
+      id: 'sess_aria',
+      projectId: HELM_PROJECT_ID,
+      title: 'Anime Battlegrounds',
+      updatedAt: NOW,
+      messageCount: 1,
+    }
+    const settings = settingsSchema.parse({ version: 1, experimental: { ariaEnabled: true } })
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'settings.get') return settings
+      if (method === 'session.list') {
+        const sessions = (await base(method, params)) as object[]
+        return [...sessions, ariaChat]
+      }
+      if (method === 'aria.status') return { state: 'idle' }
+      return base(method, params)
+    })
+
+    render(<App />)
+    const aria = await screen.findByRole('button', { name: 'Open Aria' })
+    await screen.findByRole('button', { name: 'Session actions for Alpha' })
+    act(() => splitLayoutActions.assign(splitLayoutSnapshot().focusedPaneId, 'sess_alpha'))
+    expect(aria).not.toHaveAttribute('aria-current')
+    const subscriptions = rpcMocks.subscribe.mock.calls as unknown as Array<
+      [string, Record<string, unknown>, (payload: unknown) => void]
+    >
+    const navigate = subscriptions.find(
+      ([name, params]) => name === 'app.navigate' && Object.keys(params).length === 0,
+    )
+    expect(navigate).toBeDefined()
+    act(() => navigate![2]({ sessionId: ariaChat.id }))
+    await vi.waitFor(() => expect(aria).toHaveAttribute('aria-current', 'page'))
   })
 
   it('refreshes sidebar projects when main creates a project', async () => {
