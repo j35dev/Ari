@@ -8,6 +8,7 @@ import { resolveCustomTheme } from '@ari/ui/custom-themes'
 import { appDisplayName } from './dev-instance'
 import { captionOverflow } from './caption-overflow'
 import { attachAppShellNavigationGuard } from './app-shell-guard'
+import { guardWidgetFrames } from './widget-protocol'
 import { getSettingsStore } from './store'
 import type { RpcRegistry } from './rpc-registry'
 
@@ -56,7 +57,7 @@ const FALLBACK_SYMBOL = '#eaeaea'
 
 /** Packaged renderer policy; remote audio is restricted to HTTPS media only. */
 export const PACKAGED_CONTENT_SECURITY_POLICY =
-  "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ari-theme-asset:; font-src 'self' ari-theme-asset:; connect-src 'self' http: https: ws: ari-theme-asset:; media-src 'self' https: blob:"
+  "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ari-theme-asset:; font-src 'self' ari-theme-asset:; connect-src 'self' http: https: ws: ari-theme-asset:; media-src 'self' https: blob:; frame-src ari-widget:"
 
 export interface ThemeWindowChrome {
   backgroundColor: string
@@ -140,6 +141,8 @@ export function createMainWindow(): BrowserWindow {
   // so users can probe arbitrary model endpoints from the endpoints manager.
   if (!process.env['ELECTRON_RENDERER_URL']) {
     win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+      // A widget page carries its own, narrower policy.
+      if (details.url.startsWith('ari-widget:')) return callback({})
       callback({
         responseHeaders: {
           ...details.responseHeaders,
@@ -177,6 +180,7 @@ export function createMainWindow(): BrowserWindow {
   win.on('unmaximize', persistBounds)
 
   attachAppShellNavigationGuard(win.webContents)
+  guardWidgetFrames(win.webContents)
 
   if (process.env['ELECTRON_RENDERER_URL']) {
     void win.loadURL(process.env['ELECTRON_RENDERER_URL']).catch(() => undefined)

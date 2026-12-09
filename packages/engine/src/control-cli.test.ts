@@ -53,6 +53,9 @@ describe('isSafeControlCommand', () => {
     'ari theme install --file one-piece/theme.json --key one-piece-1 --json',
     'ari theme remove custom:one-piece --json',
     'ari theme reset --json',
+    'ari widget schema --json',
+    'ari widget validate --file weather/widget.json --json',
+    'ari widget remove widget:weather --json',
     // Real assignments run to several lines; inside quotes that is only text.
     'ari session spawn --title "Parser" --agent codex --key p-1 --json --prompt "Fix the parser.\n\nScope: src/parse.\n- add tests\n- report changed files"',
   ])('allows %s', (command) => {
@@ -76,6 +79,8 @@ describe('isSafeControlCommand', () => {
     'ari theme preview custom:one-piece --json',
     'ari theme screenshot --json',
     'ari theme screenshot --out /tmp/shot.png --json',
+    // A widget is a running page in the window, so adding one asks.
+    'ari widget install --file weather/widget.json --json',
     // Other commands, however they are attached.
     'ari env; rm -rf .',
     'ari env && rm -rf .',

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { FolderOpen, Maximize, Monitor, PanelLeftOpen, PanelRight } from 'lucide-react'
 import { rpc } from '../lib/rpc'
 import { cx, iconButton, iconButtonActive } from '../lib/recipes'
+import { WidgetSlot } from '../features/widgets'
 
 type TitlebarPlatform = 'win32' | 'darwin' | 'linux' | 'other'
 
@@ -169,6 +170,13 @@ export function Titlebar({
           {usage}
         </div>
       ) : null}
+      {minimal ? null : (
+        <WidgetSlot
+          slot="titlebar"
+          className="mr-1 flex shrink-0 items-center gap-1"
+          style={NO_DRAG}
+        />
+      )}
       {git ? (
         <div className="mr-1 shrink-0" style={NO_DRAG}>
           {git}

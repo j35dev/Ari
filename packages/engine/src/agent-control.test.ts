@@ -8,6 +8,34 @@ import { AgentControlService, type ControlHost } from './agent-control'
 import { SessionStore } from './session-store'
 import { decideCommand } from './dispatcher'
 import { neonThemeExample } from '@ari/contracts/themes'
+import { weatherWidgetExample } from '@ari/contracts/widgets'
+
+it('installs a widget once per key and refuses one that breaks the schema', async () => {
+  const install = vi.fn(async () => ({ widgets: [weatherWidgetExample] }))
+  host.widgets = {
+    schema: () => ({}),
+    list: () => ({ widgets: [] }),
+    validate: () => ({ valid: true }),
+    install,
+    remove: async () => ({ widgets: [] }),
+  }
+  const params = { widget: weatherWidgetExample, idempotencyKey: 'widget-one' }
+  expect(await service.invoke(root.id, 'widget.install', params)).toMatchObject({ ok: true })
+  expect(await service.invoke(root.id, 'widget.install', params)).toMatchObject({ ok: true })
+  expect(install).toHaveBeenCalledOnce()
+  const refused = await service.invoke(root.id, 'widget.install', {
+    widget: { ...weatherWidgetExample, network: ['https://evil.example/x'] },
+    idempotencyKey: 'widget-two',
+  })
+  expect(refused).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+  if (!refused.ok) expect(refused.error.message).toContain('bare host name')
+  expect(install).toHaveBeenCalledOnce()
+  delete host.widgets
+  expect(await service.invoke(root.id, 'widget.list', {})).toMatchObject({
+    ok: false,
+    error: { code: 'unsupported' },
+  })
+})
 
 it('allows authenticated theme authoring and deduplicates installs without exposing renderer code', async () => {
   const install = vi.fn(async () => ({ installed: true }))

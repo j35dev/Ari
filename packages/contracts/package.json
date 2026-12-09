@@ -9,6 +9,7 @@
     "./questions": "./src/questions.ts",
     "./slack": "./src/slack.ts",
     "./themes": "./src/themes.ts",
+    "./widgets": "./src/widgets.ts",
     "./visualization": "./src/visualization.ts",
     "./orchestration-presentation": "./src/orchestration-presentation.ts",
     "./coordination": "./src/coordination.ts",

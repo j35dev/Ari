@@ -22,6 +22,7 @@ import {
   type CustomTheme,
   type ThemeLibraryEvent,
 } from './themes'
+import { customWidgetIdSchema, type WidgetLibraryEvent } from './widgets'
 export { sessionSummarySchema } from './session'
 import type { SessionSummary } from './session'
 export type { SessionSummary } from './session'
@@ -321,6 +322,7 @@ export type PickedElement = z.infer<typeof pickedElementSchema>
 /** Stream names the renderer may subscribe to. */
 export const streamNames = [
   'themes.changed',
+  'widgets.changed',
   'projects.changed',
   'speech.progress',
   'orchestration.changed',
@@ -1010,6 +1012,9 @@ export const rpcParams = {
     .strict(),
   'theme.export': z.object({ id: customThemeIdSchema }).strict(),
   'theme.remove': z.object({ id: customThemeIdSchema }).strict(),
+  'widget.list': z.object({}).strict(),
+  'widget.setEnabled': z.object({ id: customWidgetIdSchema, enabled: z.boolean() }).strict(),
+  'widget.remove': z.object({ id: customWidgetIdSchema }).strict(),
   'terminal.create': z.object({ id: z.string().min(1), cwd: z.string().min(1) }),
   'terminal.write': z.object({ id: z.string().min(1), data: z.string() }),
   'terminal.resize': z.object({
@@ -1583,10 +1588,12 @@ export interface RpcResults
   'theme.install': ThemeLibraryEvent
   'theme.export': { theme: CustomTheme; assetData: Record<string, string> }
   'theme.remove': ThemeLibraryEvent
+  'widget.list': WidgetLibraryEvent
+  'widget.setEnabled': WidgetLibraryEvent
+  'widget.remove': WidgetLibraryEvent
   'terminal.create': { created: boolean }
   'providers.setupTerminal':
-    | { ok: true; id: string; cwd: string; title: string }
-    | { ok: false; error: string }
+    { ok: true; id: string; cwd: string; title: string } | { ok: false; error: string }
   'terminal.write': { written: boolean }
   'terminal.resize': { resized: boolean }
   'terminal.kill': { killed: boolean }

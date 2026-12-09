@@ -200,6 +200,14 @@ export interface ControlHost {
     /** PNG of the Ari window, so an agent can see its theme. */
     screenshot(out?: string): Promise<unknown>
   }
+  /** Sandboxed pages shown in the window. They never reach Ari, sessions or files. */
+  widgets?: {
+    schema(): unknown
+    list(): unknown
+    validate(widget: unknown): unknown
+    install(widget: unknown): Promise<unknown>
+    remove(id: string): Promise<unknown>
+  }
   /** Disabled Aria retains its journal but cannot invoke cross-project powers. */
   ariaEnabled?(): boolean
   orchestration?(
@@ -635,7 +643,7 @@ export class AgentControlService {
           ['projects.setDefault', 'projects.lead', 'session.switch'].includes(method) &&
             parsed.error.issues.some((issue) => issue.path[0] === 'modelId')
             ? 'This command requires --model. Ask the user which model to use.'
-            : method.startsWith('theme.')
+            : method.startsWith('theme.') || method.startsWith('widget.')
               ? parsed.error.issues
                   .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
                   .join('; ')
@@ -1023,6 +1031,35 @@ export class AgentControlService {
             return library.preview((raw as ControlParams<'theme.preview'>).id)
           case 'theme.reset':
             return library.reset()
+        }
+        break
+      }
+      case 'widget.schema':
+      case 'widget.list':
+      case 'widget.validate':
+      case 'widget.install':
+      case 'widget.remove': {
+        const library = this.host.widgets
+        if (!library)
+          throw new ControlFailure('unsupported', 'Widgets are unavailable in this runtime.')
+        try {
+          switch (method) {
+            case 'widget.schema':
+              return library.schema()
+            case 'widget.list':
+              return library.list()
+            case 'widget.validate':
+              return library.validate((raw as ControlParams<'widget.validate'>).widget)
+            case 'widget.install':
+              return await library.install((raw as ControlParams<'widget.install'>).widget)
+            case 'widget.remove':
+              return await library.remove((raw as ControlParams<'widget.remove'>).id)
+          }
+        } catch (error) {
+          throw new ControlFailure(
+            'invalid_request',
+            error instanceof Error ? error.message : 'Could not change the widget.',
+          )
         }
         break
       }

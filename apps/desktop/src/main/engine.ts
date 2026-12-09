@@ -27,6 +27,7 @@ import {
 } from '@ari/engine/control-preamble'
 import { isBotSession } from '@ari/contracts/bots'
 import { themeAuthoringPrompt } from '@ari/contracts/themes'
+import { widgetAuthoringPrompt } from '@ari/contracts/widgets'
 import { helmReportRecipient } from '@ari/engine/helm'
 import { isHelmSession } from '@ari/contracts/helm'
 import {
@@ -1343,7 +1344,13 @@ export class Engine {
       const body =
         command !== null
           ? prompt.trim()
-          : [handoff, imageHint, context, inbox?.text ?? null, themeAuthoringPrompt(prompt)]
+          : [
+              handoff,
+              imageHint,
+              context,
+              inbox?.text ?? null,
+              widgetAuthoringPrompt(themeAuthoringPrompt(prompt)),
+            ]
               .filter((part) => part !== null)
               .join('\n\n')
       const resolvedAttachments =

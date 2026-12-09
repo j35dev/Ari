@@ -27,6 +27,7 @@ import { createLogger } from '@ari/shared/logger'
 import { rpc } from './lib/rpc'
 import { themePersistence } from './lib/theme-persistence'
 import { SidebarFooter } from './shell/SidebarFooter'
+import { WidgetSlot } from './features/widgets'
 import { PanelTabs, type PanelTab } from './shell/PanelTabs'
 import { outlineButton } from './lib/recipes'
 import { ScopedTitlebar } from './shell/ScopedTitlebar'
@@ -1872,8 +1873,10 @@ function Shell({
     [spaceStore.spaces],
   )
   const defaultTerminalRoot =
-    (openProjects.find((project) => project.status === 'ok') ??
-      projects.find((project) => project.status === 'ok'))?.path ?? null
+    (
+      openProjects.find((project) => project.status === 'ok') ??
+      projects.find((project) => project.status === 'ok')
+    )?.path ?? null
   const canOpenTerminalInPane = (paneId: string): boolean => {
     const key = terminalContextSessionOf(spaceStore, paneId)
     if (key === null) return defaultTerminalRoot !== null
@@ -2115,6 +2118,7 @@ function Shell({
                   onNewChat={() => openAria(true)}
                 />
               )}
+              <WidgetSlot slot="sidebar-top" className="shrink-0" />
               <SessionsUnderProjects
                 sessions={navigation.sessions}
                 projects={navigation.sidebarProjects}
@@ -2265,6 +2269,7 @@ function Shell({
                   })()
                 }}
               />
+              <WidgetSlot slot="sidebar-bottom" className="max-h-[45%] shrink-0 overflow-y-auto" />
               <SidebarFooter activeTool={activeTool} onSelectTool={selectWorkspaceTool} />
             </motion.aside>
           ) : null}
