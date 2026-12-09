@@ -1,4 +1,5 @@
 import type { JournalEvent } from '@ari/contracts/events'
+import { HELM_NAME, isHelmSession } from '@ari/contracts/helm'
 import type { SessionStore } from '@ari/engine/session-store'
 import { createLogger } from '@ari/shared/logger'
 
@@ -12,6 +13,7 @@ export interface SessionNotice {
 export interface NoticeContext {
   /** The session's current title. */
   title: string
+  isAria: boolean
   /** True for a delegated child: its parent is the one the user is following. */
   isChild: boolean
   /** Children of this session that are still mid-turn. */
@@ -33,20 +35,26 @@ function oneLine(text: string): string {
  * be woken again when they finish.
  */
 export function sessionNotice(event: JournalEvent, context: NoticeContext): SessionNotice | null {
+  const titleFor = (status: string) => (context.isAria ? HELM_NAME : `${context.title} ${status}`)
   switch (event.type) {
     case 'approval.requested':
-      return { title: `${context.title} needs your approval`, body: oneLine(event.toolName) }
+      return {
+        title: titleFor('needs your approval'),
+        body: oneLine(
+          context.isAria ? `Approval requested for ${event.toolName}.` : event.toolName,
+        ),
+      }
     case 'input.requested':
-      return { title: `${context.title} has a question`, body: oneLine(event.prompt) }
+      return { title: titleFor('has a question'), body: oneLine(event.prompt) }
     case 'turn.settled':
       if (event.stopReason === 'error')
         return {
-          title: `${context.title} failed`,
+          title: titleFor('failed'),
           body: oneLine(event.errorMessage ?? 'The turn ended with an error.'),
         }
       if (event.stopReason !== 'completed' || context.isChild || context.liveChildren > 0)
         return null
-      return { title: `${context.title} finished`, body: 'The turn is complete.' }
+      return { title: titleFor('finished'), body: 'The turn is complete.' }
     default:
       return null
   }
@@ -102,6 +110,7 @@ export class SessionNotifier {
           liveChildren++
     const notice = sessionNotice(event, {
       title: session.title,
+      isAria: isHelmSession(session),
       isChild: Boolean(session.parentSessionId),
       liveChildren,
     })

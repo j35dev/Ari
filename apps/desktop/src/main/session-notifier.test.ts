@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { JournalEvent } from '@ari/contracts/events'
+import { HELM_PROJECT_ID } from '@ari/contracts/helm'
 import type { Session } from '@ari/contracts/session'
 import { SessionStore } from '@ari/engine/session-store'
 import { SessionNotifier, sessionNotice, type SessionNotice } from './session-notifier'
@@ -12,7 +13,7 @@ const event = (fields: Record<string, unknown>): JournalEvent =>
   ({ seq: 1, at: 1, sessionId: 'root', ...fields }) as JournalEvent
 const settled = (stopReason: string, errorMessage: string | null = null): JournalEvent =>
   event({ type: 'turn.settled', turnId: 't', stopReason, errorMessage })
-const root = { title: 'Ship settings', isChild: false, liveChildren: 0 }
+const root = { title: 'Ship settings', isAria: false, isChild: false, liveChildren: 0 }
 
 describe('sessionNotice', () => {
   it('announces a finished turn only when the work is finished', () => {
@@ -117,6 +118,48 @@ describe('SessionNotifier', () => {
       },
     })
     await expect(failing.observe('root', settled('completed'))).resolves.toBeUndefined()
+  })
+
+  it('names the Aria chat by its identity and keeps each notice addressed to its session', async () => {
+    await store.append('aria-chat', {
+      type: 'session.created',
+      session: {
+        ...session('aria-chat'),
+        projectId: HELM_PROJECT_ID,
+        title: 'Anime Battlegrounds',
+      },
+    })
+    await store.append('worker', {
+      type: 'session.created',
+      session: {
+        ...session('worker'),
+        title: 'Verify Windows build',
+        createdBy: { kind: 'session', sessionId: 'aria-chat' },
+      },
+    })
+
+    await notifier.observe('aria-chat', settled('completed'))
+    await notifier.observe('aria-chat', settled('error', 'Provider disconnected'))
+    await notifier.observe(
+      'aria-chat',
+      event({ type: 'input.requested', inputId: 'i', prompt: 'Which branch?', choicesJson: null }),
+    )
+    await notifier.observe(
+      'aria-chat',
+      event({ type: 'approval.requested', approvalId: 'a', toolName: 'Bash', summaryJson: '{}' }),
+    )
+    await notifier.observe('worker', settled('completed'))
+
+    expect(shown).toEqual([
+      { sessionId: 'aria-chat', notice: { title: 'Aria', body: 'The turn is complete.' } },
+      { sessionId: 'aria-chat', notice: { title: 'Aria', body: 'Provider disconnected' } },
+      { sessionId: 'aria-chat', notice: { title: 'Aria', body: 'Which branch?' } },
+      { sessionId: 'aria-chat', notice: { title: 'Aria', body: 'Approval requested for Bash.' } },
+      {
+        sessionId: 'worker',
+        notice: { title: 'Verify Windows build finished', body: 'The turn is complete.' },
+      },
+    ])
   })
 
   it('holds the finished notice while a child is still working, then sends it', async () => {

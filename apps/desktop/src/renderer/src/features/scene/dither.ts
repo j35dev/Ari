@@ -14,6 +14,8 @@ const BAYER_8 = [
 /** Where the picture is whole, and where it is gone, as fractions of height. */
 const SOLID_UNTIL = 0.16
 const GONE_BY = 0.72
+/** The fraction of the scene's height below which nothing of the art is left. */
+export const SCENE_GONE_BY = GONE_BY
 /** How far the art sinks into the page colour before it breaks up. */
 const SINK_FROM = 0.1
 const SINK_TO = 0.64
