@@ -1,0 +1,140 @@
+/*
+ * Bots: the one place a bot's colour is defined. A bot wears a hue; lightness
+ * and chroma belong to the theme's scheme, so the same bot reads on Obsidian
+ * and on Porcelain. Every theme declares `color-scheme`, which is what
+ * `light-dark()` follows, custom themes included.
+ */
+:root {
+  --bot-l-dark: 0.8;
+  --bot-c-dark: 0.11;
+  --bot-l-light: 0.72;
+  --bot-c-light: 0.13;
+  --bot-wash-dark: 20%;
+  --bot-wash-light: 30%;
+}
+
+/* Anything tinted by a bot sets `--bot-h` and reads `--bot-tint`. */
+.bot-tint {
+  --bot-tint: light-dark(
+    oklch(var(--bot-l-light) var(--bot-c-light) var(--bot-h, 250)),
+    oklch(var(--bot-l-dark) var(--bot-c-dark) var(--bot-h, 250))
+  );
+}
+
+/* ───────── faces ───────── */
+.bot-face {
+  display: block;
+  flex: none;
+}
+.bot-face .bot-body {
+  fill: var(--bot-tint);
+  stroke: var(--bot-tint);
+}
+.bot-face .bot-eye {
+  fill: oklch(0.2 0.03 var(--bot-h, 250));
+}
+.bot-face .bot-eye-line {
+  fill: none;
+  stroke: oklch(0.2 0.03 var(--bot-h, 250));
+}
+/* Soft is the only style with a shade: lighter at the top, deeper at the foot. */
+.bot-face .bot-stop-top {
+  stop-color: light-dark(
+    oklch(calc(var(--bot-l-light) + 0.06) var(--bot-c-light) var(--bot-h, 250)),
+    oklch(calc(var(--bot-l-dark) + 0.06) var(--bot-c-dark) var(--bot-h, 250))
+  );
+}
+.bot-face .bot-stop-foot {
+  stop-color: light-dark(
+    oklch(calc(var(--bot-l-light) - 0.1) calc(var(--bot-c-light) + 0.02) var(--bot-h, 250)),
+    oklch(calc(var(--bot-l-dark) - 0.1) calc(var(--bot-c-dark) + 0.02) var(--bot-h, 250))
+  );
+}
+.bot-team-mark .bot-team-tile {
+  fill: var(--ari-surface-2);
+}
+.bot-team-mark .bot-team-dot {
+  fill: var(--bot-tint);
+}
+
+/* ───────── the stage wash ───────── */
+.bot-wash {
+  position: absolute;
+  inset: 0 0 auto 0;
+  width: 100%;
+  height: 150px;
+  pointer-events: none;
+  image-rendering: pixelated;
+  /* The painter reads this colour, alpha included. */
+  color: light-dark(
+    color-mix(in oklab, var(--bot-tint) var(--bot-wash-light), transparent),
+    color-mix(in oklab, var(--bot-tint) var(--bot-wash-dark), transparent)
+  );
+}
+.bot-wash[data-tall] {
+  height: 230px;
+}
+
+/* ───────── messaging chat ───────── */
+.bot-me {
+  background: color-mix(in oklab, var(--bot-tint) 26%, var(--ari-surface-1));
+}
+.bot-quick {
+  border: 1px solid color-mix(in oklab, var(--bot-tint) 45%, transparent);
+  color: var(--bot-tint);
+}
+.bot-quick:hover {
+  background: color-mix(in oklab, var(--bot-tint) 12%, transparent);
+}
+.bot-name-ink {
+  color: var(--bot-tint);
+}
+.bot-swatch {
+  background: var(--bot-tint);
+}
+
+/* Bubbles carry prose a size up from the panel, without the transcript's column rules. */
+.bot-bubble {
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.bot-bubble > :first-child {
+  margin-top: 0;
+}
+.bot-bubble > :last-child {
+  margin-bottom: 0;
+}
+
+.bot-typing i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ari-fg-subtle);
+}
+.bot-typing i:nth-child(2) {
+  opacity: 0.65;
+}
+.bot-typing i:nth-child(3) {
+  opacity: 0.35;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bot-typing i {
+    animation: bot-typing 1.2s steps(3) infinite;
+  }
+  .bot-typing i:nth-child(2) {
+    animation-delay: 0.4s;
+  }
+  .bot-typing i:nth-child(3) {
+    animation-delay: 0.8s;
+  }
+}
+@keyframes bot-typing {
+  0% {
+    opacity: 1;
+  }
+  34%,
+  100% {
+    opacity: 0.35;
+  }
+}

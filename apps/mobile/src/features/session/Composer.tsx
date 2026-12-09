@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, ImagePlus, LoaderCircle, Square, X } from 'lucide-react'
+import { ArrowUp, Camera, Images, LoaderCircle, Mic, Plus, Square, X } from 'lucide-react'
 import type { AttachmentRef } from '@ari/contracts/attachments'
 import { useApp } from '../../lib/app-state'
 import {
@@ -12,6 +12,15 @@ import {
 import { RemoteError } from '../../lib/gateway-client'
 import { checkCommandReceipt } from '../../lib/command-receipt'
 import { WorkingIndicator } from './WorkingIndicator'
+import { BottomSheet } from '../../components/ui'
+import { fitImage, toBase64 } from '../../lib/image-fit'
+import {
+  appendDictation,
+  dictationSupported,
+  startDictation,
+  type Dictation,
+} from '../../lib/dictation'
+import { tapFeedback } from '../../lib/attention-signals'
 
 /**
  * A message on its way to the computer, shown in the conversation at once so
@@ -33,6 +42,8 @@ export function Composer({
   controls,
   workingSince,
   disabled,
+  placeholder = 'Message',
+  prefill,
   onSent,
   onError,
   onOutbox,
@@ -44,6 +55,9 @@ export function Composer({
   /** When the running turn began, for the elapsed time beside "Working". */
   workingSince?: number
   disabled: boolean
+  placeholder?: string
+  /** Words to put in the field for the user to send; a new `nonce` applies them again. */
+  prefill?: { text: string; nonce: number }
   onSent: () => Promise<void>
   onError: (error: string) => void
   /** Where the optimistic copy of a submission is shown; absent, it stays in the field. */
@@ -72,8 +86,46 @@ export function Composer({
     restored === null ? null : 'Unconfirmed submission restored. Check its receipt.',
   )
   const [pending, setPending] = useState<PendingSubmission | null>(restored)
+  const [attaching, setAttaching] = useState(false)
+  const [listening, setListening] = useState(false)
+  const dictation = useRef<Dictation | null>(null)
+  const hearing = useRef(false)
+  const canDictate = dictationSupported()
   const area = useRef<HTMLTextAreaElement>(null)
   const input = useRef<HTMLInputElement>(null)
+  const camera = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (prefill === undefined) return
+    setText(prefill.text)
+    area.current?.focus()
+  }, [prefill])
+  useEffect(() => () => dictation.current?.stop(), [])
+  function toggleDictation(): void {
+    if (dictation.current !== null) {
+      dictation.current.stop()
+      return
+    }
+    // What was typed stays; what is heard is appended as it settles.
+    const typed = text
+    hearing.current = true
+    try {
+      dictation.current = startDictation({
+        onText: (settled, tentative) => {
+          // A message already sent must not be refilled by the recogniser's last words.
+          if (hearing.current) setText(appendDictation(appendDictation(typed, settled), tentative))
+        },
+        onEnd: (failure) => {
+          dictation.current = null
+          if (!alive.current) return
+          setListening(false)
+          if (failure !== null) onError(failure)
+        },
+      })
+      setListening(true)
+    } catch (error) {
+      onError(error instanceof Error ? error.message : 'This browser cannot dictate.')
+    }
+  }
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -115,6 +167,8 @@ export function Composer({
     }
     const fresh = pending === null
     const sentAttachments = attachments
+    hearing.current = false
+    dictation.current?.stop()
     setBusy(true)
     setChecking(!fresh)
     setPending(command)
@@ -212,24 +266,17 @@ export function Composer({
   async function upload(file: File): Promise<void> {
     const session = app.session
     if (session === null || disabled) return
-    if (file.size > 1024 * 1024) {
-      onError('Choose an image smaller than 1 MB.')
-      return
-    }
-    if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
-      onError('Choose a PNG, JPEG, GIF, or WebP image.')
-      return
-    }
     setUploading(true)
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer())
+      // A phone photo is several megabytes; it is redrawn to fit what the desktop takes.
+      const image = await fitImage(file)
       if (!alive.current) return
-      let binary = ''
-      for (const byte of bytes) binary += String.fromCharCode(byte)
       const outcome = await session.send({
         op: 'attachments.stage',
         sessionId,
-        files: [{ name: file.name, mimeType: file.type, dataBase64: btoa(binary) }],
+        files: [
+          { name: image.name, mimeType: image.mimeType, dataBase64: toBase64(image.bytes) },
+        ],
       })
       if (!alive.current) return
       const envelope = outcome as {
@@ -245,6 +292,7 @@ export function Composer({
     } finally {
       if (alive.current) setUploading(false)
       if (input.current !== null) input.current.value = ''
+      if (camera.current !== null) camera.current.value = ''
     }
   }
   const canSend =
@@ -269,7 +317,7 @@ export function Composer({
       .finally(() => setBusy(false))
   }
   return (
-    <div className="mobile-composer shrink-0 bg-bg px-4 pt-2">
+    <div className="mobile-composer shrink-0 bg-bg px-3 pt-1.5">
       {!disabled &&
         // An optimistic send shows its own state in the conversation.
         (running || (busy && (!optimistic || checking))) &&
@@ -284,30 +332,19 @@ export function Composer({
           />
         ))}
       <form
-        className="rounded-3xl border border-border bg-surface-1 p-2"
+        className="rounded-[22px] border border-border bg-surface-1 p-1"
         onSubmit={(event) => {
           event.preventDefault()
+          tapFeedback()
           void submit(running ? 'queue' : 'send')
         }}
       >
-        <textarea
-          ref={area}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          rows={1}
-          // While an optimistic send is in flight the next message can be typed;
-          // an unconfirmed one locks the field until its receipt is checked.
-          disabled={optimistic ? pending !== null && !busy : busy || pending !== null}
-          placeholder="Message"
-          aria-label="Message the agent"
-          className="max-h-40 min-h-11 w-full resize-none bg-transparent px-2 py-2.5 text-base leading-relaxed outline-none placeholder:text-fg-subtle"
-        />
         {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-2 px-2 pb-2">
+          <div className="flex flex-wrap gap-1.5 px-1.5 pb-1 pt-1">
             {attachments.map((item) => (
               <span
                 key={item.id}
-                className="flex min-h-11 max-w-full items-center gap-2 rounded-lg border border-border px-2 text-xs"
+                className="flex min-h-8 max-w-full items-center gap-1 rounded-lg bg-surface-2 pl-2.5 text-xs"
               >
                 <span className="truncate">{item.name}</span>
                 <button
@@ -325,13 +362,13 @@ export function Composer({
             ))}
           </div>
         )}
-        <div className="flex items-center gap-2">
+        <div className="flex items-end">
           {app.session?.supports('attachments.stage') && (
             <>
               <input
                 ref={input}
                 type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp"
+                accept="image/*"
                 className="hidden"
                 aria-label="Attach image"
                 onChange={(event) => {
@@ -339,30 +376,60 @@ export function Composer({
                   if (file !== undefined) void upload(file)
                 }}
               />
+              <input
+                ref={camera}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                aria-label="Take a photo"
+                onChange={(event) => {
+                  const file = event.target.files?.[0]
+                  if (file !== undefined) void upload(file)
+                }}
+              />
               <button
                 type="button"
-                className="icon-button text-fg-muted"
-                aria-label="Choose an image"
+                className="composer-button text-fg-muted"
+                aria-label="Attach"
+                aria-haspopup="dialog"
                 disabled={
                   disabled || uploading || busy || pending !== null || attachments.length >= 4
                 }
-                onClick={() => input.current?.click()}
+                onClick={() => setAttaching(true)}
               >
-                {uploading ? (
-                  <LoaderCircle size={17} className="animate-spin" />
-                ) : (
-                  <ImagePlus size={18} />
-                )}
+                {uploading ? <LoaderCircle size={16} className="animate-spin" /> : <Plus size={19} />}
               </button>
             </>
           )}
-          <div className="no-scrollbar flex min-h-11 min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-            {controls}
-          </div>
+          <textarea
+            ref={area}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            rows={1}
+            // While an optimistic send is in flight the next message can be typed;
+            // an unconfirmed one locks the field until its receipt is checked.
+            disabled={optimistic ? pending !== null && !busy : busy || pending !== null}
+            placeholder={listening ? 'Listening…' : placeholder}
+            aria-label="Message the agent"
+            className="max-h-36 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-base leading-6 outline-none placeholder:text-fg-subtle"
+          />
+          {canDictate && (
+            <button
+              type="button"
+              className={`composer-button ${listening ? 'text-accent' : 'text-fg-muted'}`}
+              aria-label={listening ? 'Stop dictating' : 'Dictate'}
+              aria-pressed={listening}
+              disabled={disabled || (busy && !optimistic) || pending !== null}
+              onClick={toggleDictation}
+            >
+              <Mic size={18} className={listening ? 'status-pulse' : ''} />
+            </button>
+          )}
           {running && app.session?.supports('session.steer') && (
             <button
               type="button"
-              className="min-h-11 px-2 text-xs text-fg-muted"
+              className="h-9 shrink-0 px-1.5 text-xs text-fg-muted disabled:opacity-40"
               disabled={!canSend || attachments.length > 0 || pending !== null}
               onClick={() => void submit('steer')}
             >
@@ -373,8 +440,8 @@ export function Composer({
             type={stopInstead ? 'button' : 'submit'}
             className={
               pending !== null && !stopInstead
-                ? 'inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-accent px-3 text-xs font-medium text-fg-on-accent disabled:opacity-50'
-                : 'icon-button rounded-full bg-accent text-fg-on-accent'
+                ? 'ml-1 inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full bg-accent px-3 text-xs font-medium text-fg-on-accent disabled:opacity-50'
+                : 'composer-button composer-send'
             }
             disabled={stopInstead ? disabled || busy || uploading : !canSend}
             onClick={stopInstead ? stop : undefined}
@@ -389,11 +456,11 @@ export function Composer({
             }
           >
             {busy ? (
-              <LoaderCircle size={18} className="animate-spin" />
+              <LoaderCircle size={16} className="animate-spin" />
             ) : stopInstead ? (
-              <Square size={14} fill="currentColor" />
+              <Square size={11} fill="currentColor" />
             ) : pending === null ? (
-              <ArrowUp size={20} />
+              <ArrowUp size={17} strokeWidth={2.4} />
             ) : null}
             {pending !== null &&
               !stopInstead &&
@@ -401,6 +468,46 @@ export function Composer({
           </button>
         </div>
       </form>
+      {controls !== null && controls !== false && controls !== undefined && (
+        <div className="composer-meta no-scrollbar flex min-h-8 items-center overflow-x-auto pt-0.5">
+          {controls}
+        </div>
+      )}
+      {attaching && (
+        <BottomSheet title="Attach" onClose={() => setAttaching(false)}>
+          <ul className="pb-2">
+            <li>
+              <button
+                type="button"
+                className="flex min-h-14 w-full items-center gap-3 text-left text-[15px]"
+                onClick={() => {
+                  setAttaching(false)
+                  camera.current?.click()
+                }}
+              >
+                <Camera size={18} className="text-fg-muted" />
+                Take a photo
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                className="flex min-h-14 w-full items-center gap-3 text-left text-[15px]"
+                onClick={() => {
+                  setAttaching(false)
+                  input.current?.click()
+                }}
+              >
+                <Images size={18} className="text-fg-muted" />
+                Photo library
+              </button>
+            </li>
+          </ul>
+          <p className="pb-2 text-xs leading-relaxed text-fg-subtle">
+            Large photos are resized on this phone before they are sent to your computer.
+          </p>
+        </BottomSheet>
+      )}
       {receipt !== null && (
         <p role="status" className="mt-2 text-center text-[11px] text-fg-muted">
           {receipt}

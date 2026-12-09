@@ -71,9 +71,9 @@ function Outgoing({ entry }: { entry: OutboxEntry }): ReactNode {
       className="flex w-full min-w-0 flex-col items-end"
     >
       <div
-        className={`message-bubble max-w-[85%] rounded-[20px] bg-surface-2 px-3.5 py-2.5 transition-opacity ${entry.state === 'sending' ? 'opacity-70' : ''}`}
+        className={`message-bubble max-w-[85%] rounded-[18px] bg-surface-2 px-3 py-2 transition-opacity ${entry.state === 'sending' ? 'opacity-70' : ''}`}
       >
-        <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.6]">{entry.text}</p>
+        <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.5]">{entry.text}</p>
       </div>
       <p
         role="status"
@@ -148,7 +148,7 @@ const MessageItem = memo(function MessageItem({
       {message.role === 'system' && <p className="mb-1 text-[11px] text-fg-subtle">System</p>}
       <div
         className={
-          user ? 'message-bubble max-w-[85%] rounded-[20px] bg-surface-2 px-3.5 py-2.5' : 'min-w-0'
+          user ? 'message-bubble max-w-[85%] rounded-[18px] bg-surface-2 px-3 py-2' : 'min-w-0'
         }
       >
         {blocks.map((block, position) =>

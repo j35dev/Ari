@@ -30,6 +30,7 @@ const summaries = [
     projectId: 'ari',
     title: 'Review mobile access',
     status: 'waiting-approval',
+    createdBy: { kind: 'session', sessionId: 'review-aria' },
     updatedAt: now - 60_000,
   },
   {
@@ -37,6 +38,7 @@ const summaries = [
     projectId: 'ari',
     title: 'Make the phone workspace easier to use',
     status: 'running',
+    createdBy: { kind: 'session', sessionId: 'review-aria' },
     updatedAt: now - 120_000,
   },
   {
@@ -52,9 +54,89 @@ const summaries = [
     projectId: 'ari',
     title: 'Check reconnect behavior',
     status: 'idle',
+    createdBy: { kind: 'session', sessionId: 'review-aria' },
     updatedAt: now - 7200_000,
   },
+  {
+    id: 'review-release',
+    projectId: 'ari',
+    title: 'Draft the 0.4.2 release notes',
+    status: 'error',
+    updatedAt: now - 5400_000,
+  },
 ]
+const ariaSummary = {
+  id: 'review-aria',
+  projectId: 'helm',
+  title: 'Aria',
+  status: view === 'aria' ? 'running' : 'idle',
+  updatedAt: now - 90_000,
+}
+const ariaMessages = [
+  {
+    id: 'aria-user-1',
+    role: 'user',
+    createdAt: now - 900_000,
+    parts: [
+      {
+        type: 'text',
+        text: 'The phone app drops my place when the connection blips. Can you get that looked at, and check the pairing screen while you are there?',
+      },
+    ],
+  },
+  {
+    id: 'aria-assistant-1',
+    role: 'assistant',
+    createdAt: now - 880_000,
+    parts: [
+      {
+        type: 'text',
+        text: 'On it. I started three sessions in Ari:\n\n- **Check reconnect behavior** traces what happens to an open session when the link drops.\n- **Make the phone workspace easier to use** is reworking the layout.\n- **Review mobile access** is going through pairing.\n\nThe pairing one wants to run a typecheck and is waiting for your approval.',
+      },
+    ],
+  },
+  {
+    id: 'aria-user-2',
+    role: 'user',
+    createdAt: now - 100_000,
+    parts: [{ type: 'text', text: 'Any news on the reconnect one?' }],
+  },
+  {
+    id: 'aria-assistant-2',
+    role: 'assistant',
+    createdAt: now - 95_000,
+    parts: [
+      {
+        type: 'text',
+        text: 'It finished. The session was reloading from scratch after every reconnect, so your scroll position went with it. It now resumes from the last event it saw. Nothing else is blocked on you apart from that one approval.',
+      },
+    ],
+  },
+]
+const diffFile = {
+  path: 'apps/mobile/src/features/session/SessionScreen.tsx',
+  isNew: false,
+  hunks: [
+    {
+      header: '@@ -212,9 +212,12 @@ export function SessionScreen',
+      lines: [
+        { type: 'context', content: '  const stream = useSessionStream(sessionId)', oldLineNo: 212, newLineNo: 212 },
+        { type: 'context', content: '', oldLineNo: 213, newLineNo: 213 },
+        { type: 'del', content: '  useEffect(() => {', oldLineNo: 214 },
+        { type: 'del', content: '    void stream.reload()', oldLineNo: 215 },
+        { type: 'del', content: '  }, [app.connection])', oldLineNo: 216 },
+        { type: 'add', content: '  // Resume from the last event seen, so a', newLineNo: 214 },
+        { type: 'add', content: '  // reconnect keeps the reader in place.', newLineNo: 215 },
+        { type: 'add', content: '  useEffect(() => {', newLineNo: 216 },
+        { type: 'add', content: "    if (app.connection !== 'connected') return", newLineNo: 217 },
+        { type: 'add', content: '    void stream.resume(lastSeq.current)', newLineNo: 218 },
+        { type: 'add', content: '  }, [app.connection, stream])', newLineNo: 219 },
+        { type: 'context', content: '', oldLineNo: 217, newLineNo: 220 },
+        { type: 'context', content: '  return (', oldLineNo: 218, newLineNo: 221 },
+      ],
+    },
+  ],
+}
 const capabilities = [
   'project.list',
   'session.list',
@@ -72,6 +154,11 @@ const capabilities = [
   'changes.diff',
   'files.list',
   'files.read',
+  'attachments.stage',
+  'push.key',
+  'push.subscribe',
+  'push.unsubscribe',
+  ...(view === 'home-plain' ? [] : ['aria.open', 'aria.newChat']),
   ...(view === 'fork-uncertain' ? ['session.fork'] : []),
   ...(view === 'integration-uncertain' ? ['changes.preview', 'changes.integrate'] : []),
 ]
@@ -88,6 +175,9 @@ export const app = {
           { id: 'docs', name: 'Documentation' },
         ],
   sessions: view === 'empty' ? [] : summaries,
+  aria: view === 'aria-empty' ? { ...ariaSummary, status: 'idle' } : ariaSummary,
+  openAria: async () => 'review-aria',
+  newAriaChat: async () => 'review-aria',
   catalog: {
     providers: [
       {
@@ -174,8 +264,10 @@ export const app = {
           files: [
             { path: 'apps/mobile/src/features/session/SessionScreen.tsx', hunks: [], isNew: false },
             { path: 'apps/mobile/src/lib/computers.ts', hunks: [], isNew: true },
+            { path: 'apps/mobile/src/lib/legacy-poll.ts', hunks: [], isNew: false, isDeleted: true },
           ],
         }
+      if (op === 'changes.diff') return { file: diffFile, error: null }
       if (op === 'files.list')
         return {
           path: '',
@@ -186,6 +278,23 @@ export const app = {
           ],
           error: null,
           nextCursor: null,
+        }
+      if (op === 'session.get' && args.sessionId === 'review-aria')
+        return {
+          summary: app.aria,
+          session: {
+            ...app.aria,
+            driverKind: 'codex',
+            modelId: 'gpt-6.1-sol',
+            effort: 'high',
+            permissionMode: 'ask',
+            createdAt: now - 900_000,
+          },
+          seq: 4,
+          messages: view === 'aria-empty' ? [] : ariaMessages,
+          pendingApprovals: [],
+          pendingInputs: [],
+          tasks: [],
         }
       if (op === 'session.get') {
         const summary = summaries.find((s) => s.id === args.sessionId) ?? summaries[1]
@@ -217,6 +326,30 @@ export const app = {
               role: 'assistant',
               createdAt: now - 115_000,
               parts: [
+                {
+                  type: 'tool-call',
+                  callId: 'call-1',
+                  name: 'Read',
+                  argsJson: JSON.stringify({ path: 'apps/mobile/src/shell/AppShell.tsx' }),
+                },
+                {
+                  type: 'tool-result',
+                  callId: 'call-1',
+                  resultJson: JSON.stringify('212 lines'),
+                  isError: false,
+                },
+                {
+                  type: 'tool-call',
+                  callId: 'call-2',
+                  name: 'Bash',
+                  argsJson: JSON.stringify({ command: 'pnpm --filter @ari/mobile test' }),
+                },
+                {
+                  type: 'tool-result',
+                  callId: 'call-2',
+                  resultJson: JSON.stringify('Tests 214 passed'),
+                  isError: false,
+                },
                 {
                   type: 'text',
                   text: 'I’m checking the phone layout and reconnect states. Each computer keeps its own draft and approvals.\n\nYou can review the changed files while the task runs on Studio.',

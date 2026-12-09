@@ -1140,6 +1140,12 @@ export function Composer({
               idea.
             </p>
           )}
+          {/^\/ari\s+widget(?:\s|$)/i.test(text) && !commandMenuOpen && (
+            <p className="px-[18px] pb-2 text-xs text-fg-subtle">
+              Your agent will add a widget to this window. Say what it should show, such as the
+              weather in your city or your GitHub activity.
+            </p>
+          )}
           {/^\/ari[ \t]+triage(?:[ \t]|$)/i.test(text) && !commandMenuOpen && (
             <p className="px-[18px] pb-2 text-xs text-fg-subtle">
               Opens Ari Triage with your agent. Add what went wrong after /ari triage.

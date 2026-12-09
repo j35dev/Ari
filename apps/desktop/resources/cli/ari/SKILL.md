@@ -42,6 +42,11 @@ them from the theme file's folder (or `--assets <dir>`) and stores them with the
 theme. Theme CSS references them as `url("asset:wallpaper.jpg")`. Emoji go in
 ::before/::after `content`. CSS cannot load anything from the network.
 
+A theme can also bring up to four widgets in its `widgets` list (a mission clock,
+the weather, a status line), in the format `ari widget schema --json` describes.
+They show only while the theme is previewed or on and travel with the theme
+file. Use this when the user asks for something live as part of a theme.
+
 Install adds or updates an entry in Settings → Appearance → Your themes.
 `install --preview`, `preview` and `screenshot` ask the user's permission first.
 `--preview` requests a 30-second preview; the user chooses Keep theme or
@@ -51,6 +56,35 @@ it looks. Keep iterating with them. Keep the same ID for a revision (files
 already stored under the same names are kept); use a new `custom:<slug>` ID for
 a new design. The protected Reset theme control and Ctrl/⌘+Alt+Shift+T restore
 Obsidian.
+
+## Custom Ari widgets
+
+When the user wants something added to the Ari window itself (including
+`/ari widget <brief>`): weather, GitHub activity, a clock, a status light. Build
+a version 1 widget with the API below. Do not edit Ari's source code.
+
+```sh
+ari widget schema --json
+ari widget list --json
+ari widget validate --file weather/widget.json --json
+ari widget install --file weather/widget.json --key weather-1 --json
+ari widget remove widget:weather --json
+```
+
+`schema` returns the JSON schema, the slots, an example and a guide; read the
+guide first. A widget is one JSON file: `id` (`widget:<slug>`), `name`, `slot`
+(`sidebar-top`, `sidebar-bottom` or `titlebar`), `html` (body markup with inline
+`<style>` and `<script>`), and `network` (the HTTPS hosts it may fetch from).
+It runs in a sandboxed frame: no access to Ari, sessions, files or storage, and
+no network beyond the listed hosts. It receives the theme as `--ari-*` CSS
+variables, so use those instead of fixed colors.
+
+`install` asks the user's permission, then the widget shows at once; installing
+the same ID replaces it. Check it with `ari theme screenshot --json` and fix
+what looks wrong. The user turns widgets off or removes them in Settings →
+Appearance → Your widgets. To restyle or hide parts Ari already has, use a
+theme. A widget that belongs to one theme goes in that theme's `widgets` list
+instead; a widget installed here stays across every theme.
 
 ## Explicit app navigation (current Aria only)
 
@@ -629,6 +663,45 @@ ari routine rm ROUTINE_ID --key rm-1 --json
 
 A routine belongs to the session that scheduled it. Repeats are at least five
 minutes apart; missed windows are skipped, not replayed in a burst.
+
+## Bots
+
+A bot is a named agent with its own permanent chat, instructions, memory and
+routines. These commands work only inside a bot's own chat and always act on
+that bot; they take no bot id.
+
+```sh
+ari bot list --json                      # every bot: name, role, status; `you` marks yourself
+ari bot memory --json                    # your saved facts, with ids
+ari bot remember "The user ships on Fridays." --json
+ari bot forget FACT_ID --json
+ari bot routine add --name "Morning PRs" --daily 09:00 --days mon,tue,wed,thu,fri --prompt "Summarise open pull requests." --json
+ari bot routine add --name "CI watch" --every 2h --prompt "Check CI on main." --quiet --json
+ari bot routine add --name "Release reminder" --at 2027-01-31T09:00 --prompt "Remind the user about the release." --json
+ari bot routine list --json
+ari bot routine pause|resume|remove ROUTINE_ID --json
+```
+
+Memory holds up to 30 short facts (280 characters each) that are given to you
+at the start of every chat; save what should outlast the conversation, one
+sentence per fact, and forget what stopped being true. The user edits the same
+list from your profile.
+
+A routine sends its prompt to your chat on a schedule while Ari is running:
+`--every` takes a duration of at least five minutes (`30m`, `2h`, `1d`; a bare
+number is minutes), `--daily` a local 24-hour time with optional `--days`, and
+`--at` a single date and time. A window missed while Ari was closed runs once
+when it opens. With `--quiet`, reply with exactly `[quiet]` when a run finds
+nothing worth telling the user and they will not be notified. A routine that
+fails five runs in a row is switched off; `resume` turns it back on.
+
+A bot starts and follows work in the user's projects the way Aria does:
+`ari projects`, `ari sessions --query`, `ari session spawn --project <id>
+--title ... --prompt ...`, then `ari session prompt|read|wait|stop|answer`.
+Finished sessions report back to the bot's chat. A session started in a
+project without a saved agent runs on the bot's own provider and model.
+Creating projects, project leads, switching providers, destroying sessions
+and `ari app open` remain Aria's.
 
 ## Integrating changes
 

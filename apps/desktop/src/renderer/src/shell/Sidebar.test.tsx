@@ -13,6 +13,7 @@ import {
 } from './Sidebar'
 import { PROJECT_EXPAND_STORAGE_KEY } from './use-project-expand'
 import { SIDEBAR_VIEW_STORAGE_KEY } from './use-sidebar-view'
+import { botsState, resetBotsStore } from '../features/bots/bots-store'
 
 const HOUR = 60 * 60 * 1000
 
@@ -393,6 +394,48 @@ describe('SessionsUnderProjects', () => {
     expect(add.parentElement).toContainElement(screen.getByRole('group', { name: 'Sidebar view' }))
     await user.click(add)
     expect(onOpenProject).toHaveBeenCalledOnce()
+  })
+
+  it('swaps the list for the bot roster and the plus for New bot in the Bots view', async () => {
+    resetBotsStore()
+    const scout = {
+      bot: {
+        id: 'bot_scout01',
+        name: 'Scout',
+        role: 'Reviews pull requests',
+        look: { shape: 'pebble', style: 'flat', colour: 0 },
+        sessionId: 'sess_scout',
+      },
+      status: 'idle',
+      line: 'Nothing new',
+      lineAt: null,
+      unread: false,
+      nextRunAt: null,
+      routineCount: 0,
+      working: [],
+    }
+    const invoke = vi.fn((method: string) => Promise.resolve(method === 'bots.list' ? [scout] : []))
+    window.ari = { invoke, subscribe: () => () => {} }
+    renderSidebar([session('alpha', 1, 'proj-1')])
+    const user = userEvent.setup()
+    expect(invoke).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Bots', pressed: false }))
+
+    expect(screen.getByRole('button', { name: 'Bots', pressed: true })).toBeInTheDocument()
+    expect(localStorage.getItem(SIDEBAR_VIEW_STORAGE_KEY)).toBe('bots')
+    expect(await screen.findByRole('button', { name: /Scout/ })).toHaveTextContent('Nothing new')
+    expect(screen.queryByText('Session alpha')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add project' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'New bot' }))
+    expect(botsState().route).toEqual({ kind: 'new' })
+    expect(screen.getByRole('button', { name: 'New bot' })).toHaveAttribute('aria-pressed', 'true')
+
+    // Leaving the Bots view brings the sessions back.
+    await user.click(screen.getByRole('button', { name: 'Projects' }))
+    expect(screen.getByText('Session alpha')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add project' })).toBeInTheDocument()
+    resetBotsStore()
   })
 
   it('keeps Add project reachable while a search hides the view switch', async () => {

@@ -60,6 +60,11 @@ function ThemePreview({ theme }: { theme: CustomTheme }) {
   )
 }
 
+/** Every host the theme's widgets may reach, so the user sees it before previewing. */
+const widgetHosts = (theme: CustomTheme) => [
+  ...new Set((theme.widgets ?? []).flatMap((widget) => widget.network)),
+]
+
 /** The theme plus its images and fonts, base64-encoded under `assetData`. */
 async function exportTheme(theme: CustomTheme) {
   const { assetData } = await rpc.invoke('theme.export', { id: theme.id })
@@ -195,6 +200,15 @@ export function ThemeLibrary() {
                   <p className="mt-1 line-clamp-2 min-h-8 text-xs leading-4 text-fg-subtle">
                     {theme.description || 'A custom Ari theme.'}
                   </p>
+                  {theme.widgets?.length ? (
+                    <p className="mt-1 text-xs leading-4 text-fg-subtle">
+                      Brings {theme.widgets.map((widget) => widget.name).join(', ')}
+                      {widgetHosts(theme).length
+                        ? `, which connect to ${widgetHosts(theme).join(', ')}`
+                        : ''}
+                      .
+                    </p>
+                  ) : null}
                 </div>
               </button>
               <div className="flex items-center justify-between px-3.5 pb-3 pt-2">

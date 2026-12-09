@@ -171,6 +171,98 @@ it('keeps Aria out of mobile lists, deep links and attention even with a legacy 
   expect(await host.query(caller, 'attention.list', { limit: 20 })).toMatchObject({ items: [] })
 })
 
+describe('Aria from a paired device', () => {
+  const everything: RemoteCaller = { deviceId: 'dev_all', allProjects: true, projectIds: [] }
+  const some: RemoteCaller = { deviceId: 'dev_some', allProjects: false, projectIds: ['helm'] }
+  function ariaHost(store: SessionStore, engine: FakeEngine, on: () => boolean) {
+    const calls: string[] = []
+    const host = hostFor(store, engine, {
+      listProjects: async () => [
+        { id: 'helm', name: 'Aria' },
+        { id: 'proj_1', name: 'Project' },
+      ],
+      aria: {
+        enabled: on,
+        open: async () => {
+          calls.push('open')
+          return { sessionId: 'coordinator' }
+        },
+        newChat: async () => {
+          calls.push('newChat')
+          return { sessionId: 'coordinator_2' }
+        },
+      },
+    })
+    return { host, calls }
+  }
+
+  it('opens her chat for a device approved for every project, and never lists her home', async () => {
+    const store = await tempStore()
+    await store.append('coordinator', sessionCreated('coordinator', 'helm'))
+    await store.append('ordinary', sessionCreated('ordinary'))
+    const engine = fakeEngine()
+    const { host, calls } = ariaHost(store, engine, () => true)
+    expect(host.capabilities()).toEqual(expect.arrayContaining(['aria.open', 'aria.newChat']))
+    expect(await host.execute(everything, command('aria.open', {}))).toEqual({
+      ok: true,
+      result: { sessionId: 'coordinator' },
+    })
+    expect(await host.execute(everything, command('aria.newChat', {}))).toEqual({
+      ok: true,
+      result: { sessionId: 'coordinator_2' },
+    })
+    expect(calls).toEqual(['open', 'newChat'])
+    // Her chat is a session the device can read and prompt...
+    expect(await host.getSession(everything, 'coordinator')).toBeDefined()
+    expect((await host.listSessions(everything)).map((session) => session.id).sort()).toEqual([
+      'coordinator',
+      'ordinary',
+    ])
+    expect(
+      await host.execute(
+        everything,
+        command('session.prompt', { sessionId: 'coordinator', text: 'What is running?' }),
+      ),
+    ).toMatchObject({ ok: true })
+    // ...but her home is not a project to pick or start a session in.
+    expect((await host.listProjects(everything)).map((project) => project.id)).toEqual(['proj_1'])
+    expect(
+      await host.execute(everything, command('session.create', { projectId: 'helm' })),
+    ).toMatchObject({ ok: false, code: 'not_found' })
+    expect(engine.created).toHaveLength(0)
+  })
+
+  it('refuses a device limited to some projects, even one granted her home by id', async () => {
+    const store = await tempStore()
+    await store.append('coordinator', sessionCreated('coordinator', 'helm'))
+    const { host, calls } = ariaHost(store, fakeEngine(), () => true)
+    expect(await host.execute(some, command('aria.open', {}))).toMatchObject({
+      ok: false,
+      code: 'unsupported_capability',
+    })
+    expect(calls).toEqual([])
+    expect(await host.getSession(some, 'coordinator')).toBeUndefined()
+    expect(await host.listSessions(some)).toEqual([])
+  })
+
+  it('closes with the desktop setting, without a restart', async () => {
+    const store = await tempStore()
+    await store.append('coordinator', sessionCreated('coordinator', 'helm'))
+    let on = true
+    const { host, calls } = ariaHost(store, fakeEngine(), () => on)
+    expect(await host.getSession(everything, 'coordinator')).toBeDefined()
+    on = false
+    expect(host.capabilities()).not.toContain('aria.open')
+    expect(await host.execute(everything, command('aria.open', {}))).toMatchObject({
+      ok: false,
+      code: 'unsupported_capability',
+    })
+    expect(calls).toEqual([])
+    expect(await host.getSession(everything, 'coordinator')).toBeUndefined()
+    expect(await host.listSessions(everything)).toEqual([])
+  })
+})
+
 describe('remote host capabilities', () => {
   it('exposes future projects locally while a managed caller stays within signed IDs', async () => {
     const store = await tempStore()
@@ -1602,5 +1694,79 @@ describe('a phone reading over a slow link', () => {
     const host = hostFor(store, { ...fakeEngine(), hasLiveTurn: () => false } as FakeEngine)
     const rows = (await host.query(CALLER, 'session.list', {})) as { live?: boolean }[]
     expect(rows[0]?.live).toBe(true)
+  })
+})
+
+describe('push notifications from a phone', () => {
+  const subscription = {
+    endpoint: 'https://push.example.net/send/abc',
+    keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) },
+  }
+  function pushDeps(accepts = true) {
+    return {
+      publicKey: vi.fn(() => 'K'.repeat(87)),
+      subscribe: vi.fn(() => accepts),
+      unsubscribe: vi.fn(),
+    }
+  }
+
+  it('is not offered by a desktop that cannot send them', async () => {
+    const host = hostFor(await tempStore(), fakeEngine())
+    for (const op of ['push.key', 'push.subscribe', 'push.unsubscribe'])
+      expect(host.capabilities()).not.toContain(op)
+    expect(await host.query(CALLER, 'push.key', {})).toBeNull()
+    expect(await host.execute(CALLER, command('push.subscribe', subscription))).toMatchObject({
+      ok: false,
+      code: 'unsupported_capability',
+    })
+  })
+
+  it('hands out the key and files the subscription under the caller, with its reach', async () => {
+    const push = pushDeps()
+    const host = hostFor(await tempStore(), fakeEngine(), { push })
+    expect(host.capabilities()).toEqual(
+      expect.arrayContaining(['push.key', 'push.subscribe', 'push.unsubscribe']),
+    )
+    expect(await host.query(CALLER, 'push.key', {})).toEqual({ publicKey: 'K'.repeat(87) })
+    expect(await host.execute(CALLER, command('push.subscribe', subscription))).toEqual({
+      ok: true,
+      result: { accepted: true },
+    })
+    expect(push.subscribe).toHaveBeenCalledWith('dev_phone', subscription, {
+      allProjects: false,
+      projectIds: ['proj_1', 'proj_2'],
+    })
+    expect(await host.execute(CALLER, command('push.unsubscribe', {}))).toEqual({
+      ok: true,
+      result: { accepted: true },
+    })
+    expect(push.unsubscribe).toHaveBeenCalledWith('dev_phone')
+  })
+
+  it('uses the device the gateway still admits, and refuses one it no longer does', async () => {
+    const push = pushDeps()
+    const host = hostFor(await tempStore(), fakeEngine(), { push })
+    const renewed: RemoteCaller = {
+      ...CALLER,
+      revalidate: () => ({ deviceId: 'dev_phone', allProjects: true, projectIds: [] }),
+    }
+    await host.execute(renewed, command('push.subscribe', subscription))
+    expect(push.subscribe).toHaveBeenCalledWith('dev_phone', subscription, {
+      allProjects: true,
+      projectIds: [],
+    })
+    const gone: RemoteCaller = { ...CALLER, revalidate: () => undefined }
+    expect(await host.execute(gone, command('push.subscribe', subscription))).toMatchObject({
+      ok: false,
+    })
+    expect(push.subscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('says so when the address is not a push service it will post to', async () => {
+    const host = hostFor(await tempStore(), fakeEngine(), { push: pushDeps(false) })
+    expect(await host.execute(CALLER, command('push.subscribe', subscription))).toMatchObject({
+      ok: false,
+      code: 'conflict',
+    })
   })
 })

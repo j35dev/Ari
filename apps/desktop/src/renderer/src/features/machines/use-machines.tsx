@@ -16,6 +16,7 @@ import {
   type RemoteModelCatalog, type RemoteHostResources, type RemoteHostPermissions, type RemoteHostVersion,
 } from '@ari/contracts/remote'
 import { sessionSummarySchema, type SessionSummary } from '@ari/contracts/rpc'
+import { visibleSessions } from '@ari/contracts/helm'
 import { rpc } from '../../lib/rpc'
 import { messageOf, remoteQuery } from './remote-client'
 import { queryMachineMetadata } from './machine-inventory'
@@ -129,7 +130,7 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
             identityMachineId: machine.identity?.machineId,
             projects: desktop ? remoteProjectCatalogSchema.parse(projectRaw).projects :
               remoteProjectSchema.array().parse(projectRaw).map((project) => ({ ...project, status: 'ok', defaultAgent: null, repositoryIdentity: null })),
-            sessions: sessionSummarySchema.array().parse(sessionsRaw),
+            sessions: visibleSessions(sessionSummarySchema.array().parse(sessionsRaw)),
             catalog: remoteModelCatalogSchema.parse(catalogRaw),
             permissions: permissionsRaw ? remoteHostPermissionsSchema.parse(permissionsRaw) : null,
             version: versionRaw ? remoteHostVersionSchema.parse(versionRaw) : null, error: null,

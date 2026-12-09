@@ -738,14 +738,18 @@ export class AcpConnection {
   /**
    * Send HTTP MCP only when the agent advertised `mcpCapabilities.http`.
    * Omitted means unsupported. Otherwise stdio, which every agent can spawn.
-   * Never send both — duplicate tool names confuse the model.
+   * A server offered both ways (Ari's browser) goes once, over HTTP when
+   * allowed — duplicate tool names confuse the model. Servers that exist one
+   * way only (a bot's connections) are kept beside it; a remote-only server
+   * is dropped for an agent without HTTP MCP.
    */
   #sessionMcpServers(): AcpMcpServer[] {
     const allowHttp = this.initialize.agentCapabilities?.mcpCapabilities?.http === true
     const http = this.#mcpServers.filter((server) => 'type' in server && server.type === 'http')
     const stdio = this.#mcpServers.filter((server) => !('type' in server && server.type === 'http'))
-    if (allowHttp && http.length > 0) return http
-    return stdio
+    if (!allowHttp) return stdio
+    const remote = new Set(http.map((server) => server.name))
+    return [...http, ...stdio.filter((server) => !remote.has(server.name))]
   }
 
   /** What every session open carries besides its own ids. */

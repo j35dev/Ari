@@ -21,6 +21,15 @@ const THEME_USAGE = [
   'The file is the theme object itself (version, id, name, base, colors, ...), not wrapped in another key.',
   'Files listed in assets are read from the theme file folder unless --assets is given.',
 ].join('\n')
+const WIDGET_USAGE = [
+  'ari widget schema --json            JSON schema, slots, guide and a working example. Start here.',
+  'ari widget list --json              Widgets in the window.',
+  'ari widget validate --file <widget.json> --json',
+  'ari widget install --file <widget.json> [--key <k>] --json   Adds or replaces the widget; it shows at once.',
+  'ari widget remove <widget:id> --json',
+  'The file is the widget object itself (version, id, name, slot, html, ...), not wrapped in another key.',
+  'Check the result with ari theme screenshot --json.',
+].join('\n')
 const failure = (code, message) => ({ ok: false, error: { code, message } })
 
 function parse(argv) {
@@ -40,6 +49,7 @@ function parse(argv) {
     'active',
     'reset',
     'preview',
+    'quiet',
   ])
   for (let i = 0; i < argv.length; i++) {
     const item = argv[i]
@@ -78,6 +88,8 @@ function parse(argv) {
     'at',
     'in',
     'every',
+    'daily',
+    'days',
     'session',
     'find',
     'text',
@@ -186,6 +198,28 @@ function parse(argv) {
     if (verb === 'install') params.preview = flags.preview === true
     if (['install', 'preview', 'remove', 'reset'].includes(verb)) params.idempotencyKey = key
     method = `theme.${verb}`
+  } else if (group === 'widget') {
+    if (flags.help || !verb) throw new Error(WIDGET_USAGE)
+    const verbs = ['schema', 'list', 'validate', 'install', 'remove']
+    if (!verbs.includes(verb)) throw new Error(`Use ari widget ${verbs.join('|')}`)
+    const fromFile = ['validate', 'install'].includes(verb)
+    for (const name of Object.keys(flags))
+      if (!['json', 'key', 'timeout', ...(fromFile ? ['file'] : [])].includes(name))
+        throw new Error(`Unsupported widget ${verb} option --${name}`)
+    if (rest.length || (verb === 'remove' ? !target : target !== undefined))
+      throw new Error(
+        verb === 'remove'
+          ? 'widget remove needs exactly one widget ID'
+          : `widget ${verb} does not accept extra arguments`,
+      )
+    if (fromFile && !flags.file) throw new Error(`widget ${verb} needs --file <widget.json>`)
+    params = fromFile
+      ? { widget: JSON.parse(readInputFile(flags.file)) }
+      : verb === 'remove'
+        ? { id: target }
+        : {}
+    if (['install', 'remove'].includes(verb)) params.idempotencyKey = key
+    method = `widget.${verb}`
   } else if (group === 'app') {
     if (verb !== 'open' || !['session', 'aria', 'settings', 'changes'].includes(target))
       throw new Error(
@@ -445,6 +479,95 @@ function parse(argv) {
       default:
         throw new Error('Unknown session command')
     }
+  } else if (group === 'bot') {
+    // A bot's own memory and routines. Ari answers for the bot whose chat runs the command.
+    const usage =
+      'Use ari bot list, ari bot memory, ari bot remember "<fact>", ari bot forget <factId>, ari bot routine add --name <name> (--every 2h | --daily 09:00 [--days mon,tue] | --at <iso>) --prompt "<what to do>" [--quiet], or ari bot routine list|pause|resume|remove <id>'
+    for (const name of Object.keys(flags))
+      if (
+        ![
+          'key',
+          'timeout',
+          'json',
+          ...(verb === 'routine' && target === 'add'
+            ? ['name', 'every', 'daily', 'days', 'at', 'prompt', 'quiet']
+            : []),
+        ].includes(name)
+      )
+        throw new Error(`Unsupported bot option --${name}`)
+    if (verb === 'list' && target === undefined) {
+      method = 'bot.list'
+      params = {}
+    } else if (verb === 'memory' && target === undefined) {
+      method = 'bot.memory.list'
+      params = {}
+    } else if (verb === 'remember') {
+      const fact = [target, ...rest].filter(Boolean).join(' ').trim()
+      if (!fact) throw new Error('bot remember needs the fact to keep, in quotes')
+      method = 'bot.memory.add'
+      params = { text: fact }
+    } else if (verb === 'forget') {
+      if (!target || rest.length) throw new Error('bot forget needs one fact id from ari bot memory')
+      method = 'bot.memory.remove'
+      params = { factId: target }
+    } else if (verb === 'routine') {
+      const [id, ...extra] = rest
+      if (target === 'list' || target === 'ls') {
+        if (id) throw new Error('bot routine list takes no arguments')
+        method = 'bot.routine.list'
+        params = {}
+      } else if (['pause', 'resume', 'remove', 'rm'].includes(target)) {
+        if (!id || extra.length) throw new Error(`bot routine ${target} needs one routine id`)
+        method = target === 'pause' || target === 'resume' ? 'bot.routine.setEnabled' : 'bot.routine.remove'
+        params = method === 'bot.routine.remove' ? { routineId: id } : { routineId: id, enabled: target === 'resume' }
+      } else if (target === 'add') {
+        if (id) throw new Error('bot routine add takes options only')
+        if (!flags.name?.trim()) throw new Error('bot routine add needs --name')
+        if (!flags.prompt?.trim()) throw new Error('bot routine add needs --prompt')
+        const chosen = ['every', 'daily', 'at'].filter((name) => flags[name] !== undefined)
+        if (chosen.length !== 1)
+          throw new Error('bot routine add needs exactly one of --every, --daily or --at')
+        if (flags.days !== undefined && flags.daily === undefined)
+          throw new Error('--days goes with --daily')
+        let schedule
+        if (flags.every !== undefined) {
+          // A bare number is minutes, like `ari routine add --every`.
+          const match = /^(\d+(?:\.\d+)?)(m|min|h|d)?$/.exec(String(flags.every).trim().toLowerCase())
+          const unit = { m: 60_000, min: 60_000, h: 3_600_000, d: 86_400_000 }
+          const everyMs = match ? Math.round(Number(match[1]) * unit[match[2] || 'm']) : NaN
+          if (!Number.isFinite(everyMs) || everyMs < 300_000)
+            throw new Error('--every takes a duration of at least 5 minutes, such as 30m, 2h or 1d')
+          schedule = { kind: 'every', everyMs }
+        } else if (flags.daily !== undefined) {
+          const match = /^(\d{1,2}):(\d{2})$/.exec(String(flags.daily).trim())
+          if (!match || Number(match[1]) > 23 || Number(match[2]) > 59)
+            throw new Error('--daily takes a local 24-hour time, such as 09:00')
+          const names = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+          const days = flags.days === undefined
+            ? []
+            : String(flags.days).split(',').map((day) => names.indexOf(day.trim().toLowerCase().slice(0, 3)))
+          if (days.includes(-1)) throw new Error('--days takes weekday names, such as mon,wed,fri')
+          schedule = {
+            kind: 'daily',
+            time: `${match[1].padStart(2, '0')}:${match[2]}`,
+            days: [...new Set(days)].sort(),
+          }
+        } else {
+          const at = Date.parse(flags.at)
+          if (!Number.isFinite(at)) throw new Error('--at takes a date and time, such as 2026-01-31T09:00')
+          schedule = { kind: 'once', at }
+        }
+        method = 'bot.routine.add'
+        params = {
+          routine: {
+            name: flags.name.trim(),
+            prompt: flags.prompt,
+            schedule,
+            ...(flags.quiet ? { quiet: true } : {}),
+          },
+        }
+      } else throw new Error(usage)
+    } else throw new Error(usage)
   } else if (group === 'routine') {
     if (verb === 'add') {
       if (!flags.prompt || flags.prompt.trim().length === 0)

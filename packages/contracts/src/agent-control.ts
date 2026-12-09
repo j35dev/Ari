@@ -1,8 +1,10 @@
 import { z } from 'zod'
 import { MAX_ATTACHMENTS } from './attachments'
 import { customThemeSchema, customThemeIdSchema } from './themes'
+import { customWidgetSchema, customWidgetIdSchema } from './widgets'
 import { orchestrationParams } from './orchestration'
 import { driverKindSchema, permissionModeSchema } from './common'
+import { botFactSchema, botRoutineInputSchema } from './bots'
 import { delegationRoleSchema, type DelegationRole } from './session'
 import type { ProjectAgent, ResolvedProjectAgent } from './project'
 import type { HelmProjectContext } from './helm'
@@ -208,6 +210,11 @@ export const controlParams = {
   'theme.remove': z.object({ id: customThemeIdSchema, idempotencyKey: key }).strict(),
   'theme.preview': z.object({ id: customThemeIdSchema, idempotencyKey: key }).strict(),
   'theme.reset': z.object({ idempotencyKey: key }).strict(),
+  'widget.schema': z.object({}).strict(),
+  'widget.list': z.object({}).strict(),
+  'widget.validate': z.object({ widget: customWidgetSchema }).strict(),
+  'widget.install': z.object({ widget: customWidgetSchema, idempotencyKey: key }).strict(),
+  'widget.remove': z.object({ id: customWidgetIdSchema, idempotencyKey: key }).strict(),
   'providers.list': z.object({}).strict(),
   'app.open': appOpenParamsSchema,
   /** Aria only: the projects it can start and steer work in. */
@@ -375,7 +382,24 @@ export const controlParams = {
     .object({ targetSessionId: target.default('self'), recursive: z.boolean().default(false) })
     .strict(),
   'routine.remove': z.object({ routineId: target, idempotencyKey: key }).strict(),
+  /**
+   * A bot's own commands, usable only from inside that bot's sessions: the
+   * bot is always the caller's, so none of them names one.
+   */
+  'bot.list': z.strictObject({}),
+  'bot.memory.list': z.strictObject({}),
+  'bot.memory.add': z.strictObject({ text: botFactSchema.shape.text }),
+  'bot.memory.remove': z.strictObject({ factId: z.string().min(1).max(64) }),
+  'bot.routine.list': z.strictObject({}),
+  'bot.routine.add': z.strictObject({ routine: botRoutineInputSchema }),
+  'bot.routine.setEnabled': z.strictObject({
+    routineId: z.string().min(1).max(64),
+    enabled: z.boolean(),
+  }),
+  'bot.routine.remove': z.strictObject({ routineId: z.string().min(1).max(64) }),
 } as const
+/** The `ari bot` commands; the desktop's bot service answers them. */
+export type BotControlMethod = Extract<keyof typeof controlParams, `bot.${string}`>
 export type ControlMethod = keyof typeof controlParams
 export type ControlParams<M extends ControlMethod> = z.output<(typeof controlParams)[M]>
 

@@ -9,6 +9,7 @@
     "./questions": "./src/questions.ts",
     "./slack": "./src/slack.ts",
     "./themes": "./src/themes.ts",
+    "./widgets": "./src/widgets.ts",
     "./visualization": "./src/visualization.ts",
     "./orchestration-presentation": "./src/orchestration-presentation.ts",
     "./coordination": "./src/coordination.ts",
@@ -31,6 +32,7 @@
     "./project": "./src/project.ts",
     "./remote": "./src/remote.ts",
     "./machines": "./src/machines.ts",
+    "./bots": "./src/bots.ts",
     "./route-auth": "./src/route-auth.ts",
     "./aria-voice": "./src/aria-voice.ts"
   },

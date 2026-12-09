@@ -31,13 +31,24 @@ import { createLogger } from '@ari/shared/logger'
 import { IPC_METHODS, isTrustedIpcSender } from './ipc-methods'
 import { Engine } from './engine'
 import { RemoteService } from './remote'
+import { filePushStorage, RemotePush } from './remote-push'
 import { MachinesService } from './machines'
 import { registerMachinesRpc, subscribeMachineStream } from './machines-rpc'
+import { BotService, registerBotsRpc, registerTeamsRpc, TeamService } from './bots'
+import {
+  MarketplaceService,
+  registerMarketplaceRpc,
+  toAcpMcpServers,
+  toCoreMcpServers,
+  toPiMcpServers,
+  toSdkMcpServers,
+} from './marketplace'
+import { isBotSession } from '@ari/contracts/bots'
 import { RemoteConnectService } from './remote-connect'
 import { forkRemoteSession } from './remote-fork'
 import { catalogEfforts, catalogModes, remoteCatalogProviders } from './remote-catalog'
 import { cachedEffortLookup } from './remote-efforts'
-import { safeStorageBox } from './secret-box'
+import { resolveSecretBox, safeStorageBox } from './secret-box'
 import { RemoteOrigins } from './remote-origins'
 import { TailscaleServe, type TailscaleState } from './tailscale'
 import { mobileWebRoot } from './mobile-web-root'
@@ -100,6 +111,7 @@ import { createPullRequest } from './gh-pr'
 import { listHubItems, viewHubItem } from './github-hub'
 import {
   getEndpointStore,
+  botsRoot,
   getProjectStore,
   getSessionStore,
   getSettingsStore,
@@ -130,6 +142,7 @@ import { createAppUpdater } from './updater'
 import type { UpdateController } from './update-controller'
 import { applyThemeToWindow, registerWindowControls } from './window'
 import { ThemeLibrary } from './theme-library'
+import { WidgetLibrary } from './widget-library'
 import { getThemeAssetStore } from './theme-asset-protocol'
 import { resolveCustomTheme } from '@ari/ui/custom-themes'
 import { themeOf } from '@ari/ui/themes'
@@ -213,7 +226,7 @@ import {
 } from './provider-config'
 import { importPiSessionCandidate, listImportableSessions } from './session-import'
 import type { SessionImportDeps } from './session-import'
-import type { Driver } from '@ari/providers/driver'
+import type { AdapterSession, Driver } from '@ari/providers/driver'
 import { AriCoreDriver } from '@ari/ari-core/driver'
 import { McpServerStore, mergeCoreMcp, publicMcpServer } from '@ari/ari-core/mcp-servers'
 import { sanitizeMcpSegment } from '@ari/ari-core/mcp-tools'
@@ -940,7 +953,18 @@ let appUpdaterRef: UpdateController | null = null
  */
 /** Set once a runtime has started in this process; see `AgentRuntimeOptions.recover`. */
 let agentRuntimeStarted = false
+/** Set once the bot service exists; event publication starts before it does. */
+let botsRef: BotService | null = null
+let teamsRef: TeamService | null = null
 let remoteRef: RemoteService | null = null
+/** Web Push to paired phones; outlives a window, as the gateway does. */
+let remotePushRef: RemotePush | null = null
+/** Aria's chat, for the remote gateway, which is built before the thread is. */
+let ariaRef: AriaThread | null = null
+function ariaThread(): AriaThread {
+  if (ariaRef === null) throw new Error('Aria is still starting on this computer.')
+  return ariaRef
+}
 let machinesRef: MachinesService | null = null
 let remoteConnectRef: RemoteConnectService | null = null
 
@@ -1054,6 +1078,11 @@ function browserAcpServers(session: { sessionId: string }): AcpMcpServer[] {
   ]
 }
 
+/** Ari's browser plus the session's own servers: a bot's connections. */
+function sessionAcpServers(session: AdapterSession): AcpMcpServer[] {
+  return [...browserAcpServers(session), ...toAcpMcpServers(session.mcpServers)]
+}
+
 /** Ari Core gets the same per-session stdio entry. */
 function browserCoreServers(session: { sessionId: string }): McpServerConfig[] {
   const handle = browserMcpHandle
@@ -1135,9 +1164,12 @@ function hydrateDrivers(registry: DriverRegistry, only?: readonly DriverKind[]):
                   resolveAcpLaunch('claude', { cliBinaryPath: detection.binaryPath }),
                   new ClaudeCliDriver(detection.binaryPath),
                   (wall) => publishAuthWall('claude', wall),
-                  browserAcpServers,
+                  sessionAcpServers,
                 ),
-                mcpServers: browserClaudeServers,
+                mcpServers: (session) => ({
+                  ...toSdkMcpServers(session.mcpServers),
+                  ...browserClaudeServers(session),
+                }),
                 onAuthRequired: (wall) => publishAuthWall('claude', wall),
               }),
             )
@@ -1157,8 +1189,9 @@ function hydrateDrivers(registry: DriverRegistry, only?: readonly DriverKind[]):
               new PiDriver(detection.binaryPath, {
                 mcpServers: (session) => {
                   const handle = browserMcpHandle
-                  if (!handle) return {}
+                  if (!handle) return toPiMcpServers(session.mcpServers)
                   return {
+                    ...toPiMcpServers(session.mcpServers),
                     'ari-browser': {
                       url: handle.url,
                       headers: { Authorization: `Bearer ${handle.tokenFor(session.sessionId)}` },
@@ -1193,14 +1226,15 @@ function hydrateDrivers(registry: DriverRegistry, only?: readonly DriverKind[]):
             launch,
             fallback,
             (wall) => publishAuthWall(candidate.kind, wall),
-            (session) => browserAcpServers(session),
+            sessionAcpServers,
           )
           registry.register(
             useQoderSdk
               ? new QoderDriver(detection.binaryPath, {
                   fallback: acpDriver,
-                  mcpServers: (session) =>
-                    Object.fromEntries(
+                  mcpServers: (session) => ({
+                    ...toSdkMcpServers(session.mcpServers),
+                    ...Object.fromEntries(
                       browserAcpServers(session).flatMap((server) =>
                         'type' in server && server.type === 'http'
                           ? [
@@ -1218,6 +1252,7 @@ function hydrateDrivers(registry: DriverRegistry, only?: readonly DriverKind[]):
                           : [],
                       ),
                     ),
+                  }),
                   onAuthRequired: () =>
                     publishAuthWall('qoder', {
                       label: 'Qoder sign-in expired. Sign in again with the detected CLI.',
@@ -1271,7 +1306,7 @@ function opencodeDriver(binaryPath: string, version: string | null): Driver {
           launch,
           cli,
           (wall) => publishAuthWall('opencode', wall),
-          (session) => browserAcpServers(session),
+          sessionAcpServers,
         )
   const generation = opencodeGeneration(version, binaryPath)
   log.info('driver registered', {
@@ -1411,6 +1446,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       return { png: image.toPNG(), width, height }
     },
   )
+  const widgetLibrary = new WidgetLibrary(getSettingsStore(), (event) => {
+    rpcRegistry.publish('widgets.changed', event)
+    options.onSettingsChanged?.(getSettingsStore().current)
+  })
   const speech = (speechService ??= new SpeechService(app.getPath('userData'), getSettingsStore()))
   speech.publish = (frame) => {
     rpcRegistryRef?.publish('speech.progress', frame)
@@ -1483,7 +1522,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           })
         }
       }
-      return mergeCoreMcp(mcpStore.list(), browserCoreServers(session))
+      return mergeCoreMcp(mcpStore.list(), [
+        ...browserCoreServers(session),
+        ...toCoreMcpServers(session.mcpServers),
+      ])
     },
   })
   driverRegistry.register(ariCoreDriver)
@@ -1576,7 +1618,20 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           window.show()
           window.focus()
         }
-        rpcRegistry.publish('app.navigate', { sessionId } satisfies NavigateFrame)
+        const teamId = teamsRef?.teamIdForSession(sessionId)
+        if (teamId !== undefined) {
+          rpcRegistry.publish('app.navigate', { teamId } satisfies NavigateFrame)
+          return
+        }
+        // Permanent bot chats have their own entry point in the Bots space.
+        void (botsRef?.botIdForSession(sessionId) ?? Promise.resolve(null))
+          .catch(() => null)
+          .then((botId) =>
+            rpcRegistry.publish(
+              'app.navigate',
+              (botId !== null ? { botId } : { sessionId }) satisfies NavigateFrame,
+            ),
+          )
       })
       notification.on('close', () => {
         if (liveNotifications.get(sessionId) === notification) liveNotifications.delete(sessionId)
@@ -1598,7 +1653,18 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     if (options.onRunningCount && runningTurns.push(event)) {
       options.onRunningCount(runningTurns.count)
     }
-    void notifier.observe(sessionId, event)
+    // Bots see the event first: a quiet routine that had nothing to say must
+    // not raise the "finished" notification every other turn gets.
+    const bots = botsRef
+    // A team says so when one of its members' turns stops to wait on the user.
+    void teamsRef?.observe(sessionId, event)
+    if (bots === null) void notifier.observe(sessionId, event)
+    else
+      void bots.observe(sessionId, event).then((skip) => {
+        if (!skip) void notifier.observe(sessionId, event)
+      })
+    // A phone that asked to be told; it decides for itself what is worth sending.
+    void remotePushRef?.observe(sessionId, event)
   }
   // Composer image staging: pasted/dropped bytes land here keyed by id; only
   // refs cross IPC and journals, so history replay never replays megabytes.
@@ -1664,6 +1730,16 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       qoderSessionPool.release(sessionId),
     ])
   }
+  // Built before the engine so a bot's turn can ask it for that bot's servers.
+  let marketplaceBox: ReturnType<typeof resolveSecretBox> | null = null
+  const marketplace = new MarketplaceService({
+    userData: app.getPath('userData'),
+    secretBox: () =>
+      (marketplaceBox ??= resolveSecretBox({
+        storage: safeStorage,
+        keyDir: join(app.getPath('userData'), 'secrets'),
+      })),
+  })
   const engine = new Engine({
     store: getSessionStore(),
     registry: driverRegistry,
@@ -1685,15 +1761,26 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       if (attachment === undefined) throw new Error('provider image was not staged')
       return attachment
     },
-    runtimeEnvironment: async (session) => ({
-      ...(await controlReady).environment(session),
-      ...providerEnvironment(session.driverKind),
-    }),
+    runtimeEnvironment: async (session) => {
+      // A bot can be pinned to one provider account; everything else runs as the active one.
+      const account = isBotSession(session)
+        ? ((await botsRef?.botForSession(session))?.accountId ?? null)
+        : null
+      return {
+        ...(await controlReady).environment(session),
+        ...(account === null
+          ? providerEnvironment(session.driverKind)
+          : providerAccounts(app.getPath('userData')).env(session.driverKind, account)),
+      }
+    },
+    botPersona: async (session) => (await botsRef?.persona(session)) ?? null,
+    sessionMcpServers: (session) => marketplace.sessionServers(session),
     ariaEnabled: () => getSettingsStore().current.experimental.ariaEnabled,
     respondControlApproval: (id, decision) => runtime?.approvals.respond(id, decision) ?? false,
     canRespondControlApproval: (id) => runtime?.approvals.isPending(id) ?? false,
     authorizeTurn: async (session) => (await controlReady).authorizeTurn(session),
     turnContext: async (session) => {
+      if (isBotSession(session)) return (await botsRef?.turnContext(session)) ?? null
       if (!isHelmSession(session) || !getSettingsStore().current.experimental.ariaEnabled)
         return null
       const rows = await getSessionStore().listSessions()
@@ -1808,6 +1895,53 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     prepareRootWorkspace: async (session, mode, baseSnapshotCommit) =>
       (await controlReady).prepareRootWorkspace(session, mode, baseSnapshotCommit),
   }
+  // Bots: records, permanent chats, memory and routines. Each bot's chat is a
+  // session in a hidden project (see `getProjectStore`), so the engine runs it
+  // like any other while every list of projects and sessions leaves it out.
+  const bots = new BotService({
+    dir: botsRoot(),
+    store: getSessionStore(),
+    createSession: async (session) => {
+      await loadProject(session.projectId)
+      await engine.createSession(session)
+    },
+    dispatch: (command, origin) => engine.dispatch(command, origin),
+    destroySession: (sessionId) => destroySession(sessionId),
+  })
+  botsRef = bots
+  // Work a deleted bot started must not report to Aria once its chat is gone.
+  getSessionStore().isRetiredCoordinator = (sessionId) => bots.isRetiredSession(sessionId)
+  // Teams: group chats of bots, each member answering from its own thread
+  // session. A round that ends while nobody is looking raises one notification.
+  const teams = new TeamService({
+    dir: join(botsRoot(), 'teams'),
+    bots,
+    notify: (team, notice) => {
+      if (!notifier.options.enabled() || notifier.options.focused()) return
+      const key = team.id
+      liveNotifications.get(key)?.close()
+      const notification = new Notification({ ...notice, silent: true })
+      notification.on('click', () => {
+        const window = contents.isDestroyed() ? null : BrowserWindow.fromWebContents(contents)
+        if (!window) return
+        if (window.isMinimized()) window.restore()
+        window.show()
+        window.focus()
+        rpcRegistry.publish('app.navigate', { teamId: team.id } satisfies NavigateFrame)
+      })
+      notification.on('close', () => {
+        if (liveNotifications.get(key) === notification) liveNotifications.delete(key)
+      })
+      liveNotifications.set(key, notification)
+      notification.show()
+    },
+  })
+  teamsRef = teams
+  shutdownTasks.push(() => {
+    bots.dispose()
+    if (botsRef === bots) botsRef = null
+    if (teamsRef === teams) teamsRef = null
+  })
   // An archive follows a session's delegated children, and archived runs lose
   // their control grants.
   const cascadeArchive = async (sessionId: string, archived: boolean): Promise<void> => {
@@ -1898,6 +2032,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         routines: routineHost(resumeSchedule),
         projects: helmProjects,
         themes: themeLibrary,
+        bots: (callerId, method, params) => bots.agentControl(callerId, method, params),
+        widgets: widgetLibrary,
         openApp: (callerId, target, requestId, signal) =>
           appNavigation.open(callerId, target, requestId, signal),
         createProject: async (input, onProgress) => {
@@ -2355,6 +2491,13 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return { ok: true, outcome: redeemed.value, allowance }
   }
 
+  remotePushRef ??= new RemotePush({
+    storage: filePushStorage(join(app.getPath('userData'), 'remote')),
+    store: getSessionStore(),
+    devices: () => remoteRef?.pushDevices() ?? [],
+    ariaEnabled: () => getSettingsStore().current.experimental.ariaEnabled,
+  })
+  const remotePush = remotePushRef
   const remote =
     remoteRef ??
     new RemoteService(
@@ -2401,6 +2544,13 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           list: (kind) => accounts.list(kind),
           activate: (kind, accountId) => accounts.activate(kind, accountId),
         },
+        // The thread is built further down; a phone can only ask once it exists.
+        aria: {
+          enabled: () => getSettingsStore().current.experimental.ariaEnabled,
+          open: () => ariaThread().open(),
+          newChat: () => ariaThread().newChat(),
+        },
+        push: remotePush,
         mintSessionId: () =>
           `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
         desktop: {
@@ -2487,6 +2637,13 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       { port: getSettingsStore().current.remote.port },
     )
   remoteRef = remote
+  registerBotsRpc(r, bots)
+  registerTeamsRpc(r, teams)
+  registerMarketplaceRpc(r, marketplace)
+  // Routines fire only once turns can run; the timer stops with the app.
+  void controlReady
+    .then(() => (stopping ? undefined : bots.start()))
+    .catch((error: unknown) => log.warn('bot routines did not start', { error: String(error) }))
   r.register('machines.localSnapshot', (params) => remote.localSnapshot(params))
   const machines =
     machinesRef ??
@@ -2620,7 +2777,12 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     await Promise.all([connect.stop(), remote.stop()])
   })
 
-  r.register('session.list', async () => getSessionStore().listSessions())
+  // A bot's chat and threads never reach the shell's session list: every
+  // surface built on it (sidebar, palette, search, archive) stays free of them.
+  // The Bots space reads a bot's chat by the session id on its record.
+  r.register('session.list', async () =>
+    (await getSessionStore().listSessions()).filter((row) => !isBotSession(row)),
+  )
 
   r.register('session.create', (params) => createSession(sessionDeps, params))
 
@@ -2694,6 +2856,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       }
     },
   })
+  ariaRef = aria
   r.register('aria.open', (params) => aria.open(params))
   r.register('aria.newChat', () => aria.newChat())
 
@@ -2883,7 +3046,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   let ccusageCache: { at: number; result: RpcResults['usage.ccusage'] } | null = null
   let dailyUsageRequest: Promise<RpcResults['usage.ccusage']> | null = null
   const CCUSAGE_CACHE_TTL_MS = 10 * 60 * 1000
-  const runCcusage = (sub: 'daily' | 'monthly' | 'blocks'): Promise<RpcResults['usage.ccusage']> => {
+  const runCcusage = (
+    sub: 'daily' | 'monthly' | 'blocks',
+  ): Promise<RpcResults['usage.ccusage']> => {
     const stdout: string[] = []
     let error: string | null = null
     const handle = runInstall(
@@ -3148,6 +3313,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   )
   r.register('theme.export', ({ id }) => themeLibrary.exportTheme(id))
   r.register('theme.remove', ({ id }) => themeLibrary.remove(id))
+  r.register('widget.list', () => widgetLibrary.list())
+  r.register('widget.setEnabled', ({ id, enabled }) => widgetLibrary.setEnabled(id, enabled))
+  r.register('widget.remove', ({ id }) => widgetLibrary.remove(id))
 
   r.register('providers.setupTerminal', ({ kind, methodId }) =>
     openSignInTerminal(async () => {

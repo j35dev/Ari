@@ -19,6 +19,7 @@ import {
 } from './SettingsSection'
 import { useEngineSettings } from './useEngineSettings'
 import { ThemeLibrary } from './ThemeLibrary'
+import { WidgetLibrary } from './WidgetLibrary'
 
 const log = createLogger('settings:appearance')
 
@@ -330,6 +331,7 @@ export function AppearanceSettings() {
         <ThemeGroup title="Light" themes={light} selectedMode={mode} onSelect={setMode} />
       </SettingsSection>
       <ThemeLibrary />
+      <WidgetLibrary />
 
       <SettingsSection
         title="Wallpaper"

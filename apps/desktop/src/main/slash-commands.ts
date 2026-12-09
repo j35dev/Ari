@@ -89,8 +89,8 @@ export function providerLabel(kind: DriverKind): string {
 }
 
 /**
- * Decides how a prompt that starts with `/` runs. Ari's own `/ari theme` is
- * left to the engine's theme expansion. A name the provider's list knows runs
+ * Decides how a prompt that starts with `/` runs. Ari's own `/ari theme` and
+ * `/ari widget` are left to the engine's expansion. A name the provider's list knows runs
  * as that entry says; a terminal-only name it does not know is blocked rather
  * than handed to the model as text. Anything else is an ordinary prompt.
  */
@@ -107,7 +107,8 @@ export function routeSlashCommand(
       message:
         '/ari triage opens the dedicated Ari Triage workflow from the desktop composer. It was not sent to the provider.',
     }
-  if (invocation === null || invocation.name === 'ari theme') return { kind: 'prompt' }
+  if (invocation === null || invocation.name === 'ari theme' || invocation.name === 'ari widget')
+    return { kind: 'prompt' }
   const label = providerLabel(driverKind)
   const entry = findSlashCommand(
     withClientSideCommands(driverKind, providerCommands ?? []),

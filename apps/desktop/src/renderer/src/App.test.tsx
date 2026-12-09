@@ -24,6 +24,9 @@ import { dropDraftTextMemory, DRAFTS_STORAGE_KEY } from './features/composer/use
 import { rememberProjectModel } from './features/composer/project-models'
 import { resetTerminalDock } from './features/terminal/terminal-dock'
 import { localSnapshotFixture } from './features/machines/fixtures.test-support'
+import { botsState, resetBotsStore } from './features/bots/bots-store'
+import { viewFixture } from './features/bots/test-fixtures'
+import { sidebarView } from './shell/use-sidebar-view'
 
 function ToastProbe() {
   const { toast } = useToast()
@@ -315,6 +318,34 @@ describe('Shell session navigation keys', () => {
     )
     act(() => changed![2]({}))
     expect(await screen.findByText('Garden planner')).toBeInTheDocument()
+  })
+
+  it('opens the Bots space on the bot when a bot’s notification is clicked', async () => {
+    resetBotsStore()
+    const start = rpcMocks.subscribe.mock.calls.length
+    const base = invokeMock.getMockImplementation()!
+    invokeMock.mockImplementation(async (method, params) =>
+      method === 'bots.list'
+        ? [viewFixture()]
+        : method === 'bots.teams.list'
+          ? []
+          : base(method, params),
+    )
+    render(<App />)
+    await screen.findByText('Alpha', {}, { timeout: 10_000 })
+    const subscriptions = rpcMocks.subscribe.mock.calls.slice(start) as unknown as Array<
+      [string, Record<string, unknown>, (payload: unknown) => void]
+    >
+    const navigate = subscriptions.find(
+      ([name, params]) => name === 'app.navigate' && !('navigationConsumerId' in params),
+    )
+    act(() => navigate![2]({ botId: 'bot_scout01' }))
+    expect(await screen.findByRole('region', { name: 'Chat with Scout' })).toBeInTheDocument()
+    expect(sidebarView()).toBe('bots')
+    expect(botsState().route).toEqual({ kind: 'chat', botId: 'bot_scout01' })
+    // The bot's own session never lands in a pane, where a session view would open it.
+    expect(JSON.stringify(splitLayoutSnapshot())).not.toContain('sess_scout')
+    resetBotsStore()
   })
 
   it('cleans durable draft entries only after confirmed session deletion', async () => {

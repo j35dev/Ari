@@ -241,6 +241,13 @@ export class LegacySessionStore {
   readonly #operations = new Map<string, Promise<unknown>>()
   readonly #listeners = new Set<(event: JournalEvent) => void>()
 
+  /**
+   * Set by the host: true for a session that belonged to a coordinator deleted
+   * for good (a deleted bot's chat). Reports for work it asked for are dropped
+   * instead of falling to the current Aria chat, which never asked for them.
+   */
+  isRetiredCoordinator?: (sessionId: string) => boolean | Promise<boolean>
+
   /** Event-driven observation; subscriptions never load or duplicate transcripts. */
   subscribe(listener: (event: JournalEvent) => void): () => void {
     this.#listeners.add(listener)

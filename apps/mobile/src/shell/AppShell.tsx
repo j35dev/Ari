@@ -4,6 +4,7 @@ import { SettingsScreen } from '../features/settings/SettingsScreen'
 import { readRoute, routeUrl, type MobileRoute } from '../lib/routes'
 import { UpdateBanner, applyUpdate, registerServiceWorker } from '../lib/service-worker'
 import { useApp } from '../lib/app-state'
+import { syncPush } from '../lib/push'
 
 const SessionScreen = lazy(async () => {
   const module = await import('../features/session/SessionScreen')
@@ -12,6 +13,10 @@ const SessionScreen = lazy(async () => {
 const NewChatScreen = lazy(async () => {
   const module = await import('../features/new/NewChatScreen')
   return { default: module.NewChatScreen }
+})
+const AriaScreen = lazy(async () => {
+  const module = await import('../features/aria/AriaScreen')
+  return { default: module.AriaScreen }
 })
 
 /**
@@ -34,17 +39,36 @@ export function AppShell(): ReactNode {
     const pop = (): void => setRoute(readRoute(location.href))
     window.addEventListener('popstate', pop)
     registerServiceWorker(() => setUpdateReady(true))
+    // A tapped notification names the session it was about; an app that is
+    // already open goes there instead of starting a second copy of itself.
+    const notified = (event: MessageEvent): void => {
+      const data = event.data as { type?: unknown; sessionId?: unknown } | null
+      if (data?.type !== 'ari.open-session' || typeof data.sessionId !== 'string') return
+      const next: MobileRoute = { destination: 'home', sessionId: data.sessionId }
+      history.pushState({ ariMobile: true }, '', routeUrl(next, location.href))
+      setRoute(next)
+    }
+    navigator.serviceWorker?.addEventListener('message', notified)
     // Fetch the screens a tap will open while the phone is idle, so opening a
     // session never waits on its code crossing the tailnet (the worker keeps it).
     const warm = setTimeout(() => {
       void import('../features/session/SessionScreen')
       void import('../features/new/NewChatScreen')
+      void import('../features/aria/AriaScreen')
     }, 1500)
     return () => {
       clearTimeout(warm)
       window.removeEventListener('popstate', pop)
+      navigator.serviceWorker?.removeEventListener('message', notified)
     }
   }, [])
+  // A phone that turned notifications on keeps its subscription filed with the
+  // computer it is talking to, without a visit to Settings.
+  const { origin, session, connection } = app
+  useEffect(() => {
+    if (origin === null || session === null || connection !== 'connected') return
+    void syncPush(origin, session).catch(() => undefined)
+  }, [origin, session, connection])
   const onOpen = (sessionId: string): void => navigate({ ...route, sessionId })
   /** Back to where this screen was pushed from, or to home when it was opened by a link. */
   const back = (): void => {
@@ -77,6 +101,14 @@ export function AppShell(): ReactNode {
         </div>
       </Suspense>
     )
+  if (route.destination === 'aria')
+    return (
+      <Suspense fallback={null}>
+        <div className="screen-push h-full">
+          <AriaScreen onBack={back} onOpenSession={onOpen} />
+        </div>
+      </Suspense>
+    )
   if (route.destination === 'new')
     return (
       <Suspense fallback={null}>
@@ -106,6 +138,7 @@ export function AppShell(): ReactNode {
           onOpen={onOpen}
           onNewSession={() => navigate({ destination: 'new', sessionId: null })}
           onSettings={() => navigate({ destination: 'settings', sessionId: null })}
+          onAria={() => navigate({ destination: 'aria', sessionId: null })}
         />
       </main>
       {updateReady && !updateDismissed && (

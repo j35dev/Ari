@@ -338,6 +338,42 @@ describe('AcpConnection', () => {
     },
   )
 
+  it('sends a server offered both ways once, and keeps servers that exist one way only', async () => {
+    const browserHttp = {
+      type: 'http' as const,
+      name: 'ari-browser',
+      url: 'http://127.0.0.1:9/mcp',
+      headers: [],
+    }
+    const browserStdio = { name: 'ari-browser', command: 'node', args: ['proxy.js'] }
+    const botRemote = { type: 'http' as const, name: 'linear', url: 'https://x.test/mcp', headers: [] }
+    const botLocal = { name: 'fetch', command: 'uvx', args: ['mcp-server-fetch'] }
+    const sent = async (http: boolean): Promise<unknown[] | undefined> => {
+      const child = fakeChild()
+      script(child, (method) => {
+        if (method === 'initialize') {
+          return { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http } } }
+        }
+        if (method === 'session/new') return { sessionId: 'sess_mix' }
+        return undefined
+      })
+      const connection = await AcpConnection.connect({
+        launch: LAUNCH,
+        cwd: '/w',
+        spawn: () => child,
+        mcpServers: [browserHttp, browserStdio, botRemote, botLocal],
+      })
+      await connection.newSession('/w')
+      const created = child.sent.find((m) => m['method'] === 'session/new') as
+        { params?: { mcpServers?: unknown[] } } | undefined
+      connection.kill()
+      return created?.params?.mcpServers
+    }
+    expect(await sent(true)).toEqual([browserHttp, botRemote, botLocal])
+    // Without HTTP MCP a remote-only server has no way in.
+    expect(await sent(false)).toEqual([browserStdio, botLocal])
+  })
+
   it('hands HTTP MCP servers to session/new unless the agent opted out', async () => {
     const httpServer = {
       type: 'http' as const,

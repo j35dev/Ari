@@ -3,7 +3,7 @@ import { initialReadModel } from './projection'
 
 type Store = Pick<
   SessionStore,
-  'load' | 'loadExisting' | 'exists' | 'listSessions' | 'currentHelmSession'
+  'load' | 'loadExisting' | 'exists' | 'listSessions' | 'currentHelmSession' | 'isRetiredCoordinator'
 >
 
 /** Cancel supervisor reads on teardown, then drain writes already in flight. */
@@ -22,6 +22,8 @@ export class SupervisorStore {
       exists: (id) => this.#read(() => source().exists(id), false),
       listSessions: () => this.#read(() => source().listSessions(), []),
       currentHelmSession: () => this.#read(() => source().currentHelmSession(), null),
+      isRetiredCoordinator: (id) =>
+        this.#read(async () => (await source().isRetiredCoordinator?.(id)) ?? false, false),
     }
   }
   start(): void {

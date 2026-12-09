@@ -18,11 +18,12 @@ import type {
   RemoteModelCatalog,
   RemoteOperation,
   RemoteProject,
+  RemotePushSubscription,
   RemoteRedeem,
   RemoteSessionSummary,
 } from '@ari/contracts/remote'
 import type { Session } from '@ari/contracts/session'
-import { HELM_PROJECT_ID } from '@ari/contracts/helm'
+import { HELM_PROJECT_ID, isHiddenProjectId } from '@ari/contracts/helm'
 import type {
   ProviderAccountsResult,
   ProviderAllowance,
@@ -239,6 +240,43 @@ export interface RemoteHostDeps {
     command: RemoteForkCommand & { driverKind: DriverKind; modelId?: string },
   ) => Promise<RemoteForkResult>
   desktop?: RemoteDesktopDeps
+  /**
+   * Aria's one chat on this computer. `enabled` is read at call time, so turning
+   * her off at the desktop closes the phone's way in without a restart.
+   */
+  aria?: {
+    enabled: () => boolean
+    open: () => Promise<{ sessionId: string }>
+    newChat: () => Promise<{ sessionId: string }>
+  }
+  /**
+   * Web Push to a phone that asked for it. The subscription is filed under the
+   * calling device, with what that device could reach when it subscribed.
+   */
+  push?: {
+    publicKey: () => string
+    /** False for an address that cannot be a browser's push service. */
+    subscribe: (
+      deviceId: string,
+      subscription: RemotePushSubscription,
+      scope: { allProjects: boolean; projectIds: readonly string[] },
+    ) => boolean
+    unsubscribe: (deviceId: string) => void
+  }
+}
+
+/**
+ * Whether a device approved for `scope` may read and be told about a session
+ * living in `projectId`. Aria's home is open only to a device approved for
+ * every project, and only while she is turned on.
+ */
+export function remoteReaches(
+  scope: { allProjects?: boolean; projectIds: readonly string[] },
+  projectId: string,
+  ariaEnabled: boolean,
+): boolean {
+  if (projectId === HELM_PROJECT_ID) return scope.allProjects === true && ariaEnabled
+  return !isHiddenProjectId(projectId) && (scope.allProjects === true || scope.projectIds.includes(projectId))
 }
 
 const OPERATIONS: readonly RemoteOperation[] = [
@@ -527,12 +565,25 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     return (await effortOptions(kind, modelId)).some((option) => option.id === effort)
   }
 
-  /** Whether the caller was granted this project at pairing. */
+  /**
+   * Aria starts sessions in any project, so only a device approved for all of
+   * them may talk to her, and only while she is turned on here.
+   */
+  function ariaOpenTo(caller: RemoteCaller): boolean {
+    return caller.allProjects === true && deps.aria?.enabled() === true
+  }
+
+  /**
+   * Whether the caller was granted this project at pairing. Aria's home is
+   * never a project to list, name or start work in.
+   */
   function granted(caller: RemoteCaller, projectId: string): boolean {
-    return (
-      projectId !== HELM_PROJECT_ID &&
-      (caller.allProjects === true || caller.projectIds.includes(projectId))
-    )
+    return remoteReaches(caller, projectId, false)
+  }
+
+  /** Whether the caller may read and drive a session living in this project. */
+  function reaches(caller: RemoteCaller, projectId: string): boolean {
+    return remoteReaches(caller, projectId, deps.aria?.enabled() === true)
   }
 
   /**
@@ -544,14 +595,14 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const { session } = await store.load(sessionId)
     if (session === null) return undefined
     const live = currentCaller(caller)
-    return live && granted(live, session.projectId) ? session : undefined
+    return live && reaches(live, session.projectId) ? session : undefined
   }
 
   async function listSessions(caller: RemoteCaller): Promise<SessionSummary[]> {
     const all = await store.listSessions()
     // `SessionListEntry` is the shape `SessionSummary` describes, so the two
     // listings are the same objects rather than two mappings that could drift.
-    return all.filter((entry) => granted(caller, entry.projectId))
+    return all.filter((entry) => reaches(caller, entry.projectId))
   }
 
   /** When each running session was first seen without a turn executing. */
@@ -597,7 +648,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       if (typeof params['cursor'] === 'string' && summary.id <= params['cursor']) continue
       const model = await store.load(summary.id)
       const session = model.session
-      if (session === null || !granted(caller, session.projectId)) continue
+      if (session === null || !reaches(caller, session.projectId)) continue
       if (
         model.pendingApprovals.length === 0 &&
         model.pendingInputs.length === 0 &&
@@ -666,7 +717,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
   > {
     const { session, messages, lastSeq, pendingApprovals, pendingInputs } =
       await store.load(sessionId)
-    if (session === null || !granted(caller, session.projectId)) return undefined
+    if (session === null || !reaches(caller, session.projectId)) return undefined
     const sessions = await listSessions(caller)
     const summary = sessions.find((entry) => entry.id === sessionId)
     if (summary === undefined) return undefined
@@ -824,6 +875,10 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       ...(deps.allowance === undefined ? [] : (['usage.allowance'] as const)),
       ...(deps.redeemReset === undefined ? [] : (['usage.redeem'] as const)),
       ...(deps.accounts === undefined ? [] : (['accounts.list', 'accounts.activate'] as const)),
+      ...(deps.aria?.enabled() === true ? (['aria.open', 'aria.newChat'] as const) : []),
+      ...(deps.push === undefined
+        ? []
+        : (['push.key', 'push.subscribe', 'push.unsubscribe'] as const)),
     ],
     listSessions,
     listProjects,
@@ -833,7 +888,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     desktopReplayState: async (caller, sessionId) => {
       const state = await store.readReplayState(sessionId, () => engine.liveTurnId(sessionId))
       const live = currentCaller(caller)
-      return state.session && live && granted(live, state.session.projectId)
+      return state.session && live && reaches(live, state.session.projectId)
         ? {
             projectId: state.session.projectId,
             seq: state.seq,
@@ -879,7 +934,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         case 'attachments.read': {
           const sessionId = String(params['sessionId'])
           const model = await store.load(sessionId)
-          if (model.session === null || !granted(caller, model.session.projectId)) return null
+          if (model.session === null || !reaches(caller, model.session.projectId)) return null
           const attachment =
             (await attachments?.read(caller, sessionId, String(params['attachmentId']), model)) ??
             null
@@ -994,6 +1049,9 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           const listed = await deps.accounts?.list(kind)
           return remoteAccounts(kind, listed)
         }
+        case 'push.key':
+          // A public key, the same for every device; it names this desktop to a push service.
+          return deps.push === undefined ? null : { publicKey: deps.push.publicKey() }
         case 'device.list':
           // A paired device already acts as the user, so seeing and revoking
           // the user's other devices is the management feature the design
@@ -1138,7 +1196,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           }
       }
       const live = currentCaller(caller)
-      if (!live || rows.some((row) => descendants.has(row.id) && !granted(live, row.projectId)))
+      if (!live || rows.some((row) => descendants.has(row.id) && !reaches(live, row.projectId)))
         return refuse('not_found', 'no such session')
       return { ok: true, result: await deps.desktop.stopChildren(session.id) }
     }
@@ -1273,6 +1331,60 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           allowance: remoteAllowance(command.driverKind, redeemed.allowance),
         } satisfies RemoteRedeem,
       }
+    }
+
+    if (command.op === 'aria.open' || command.op === 'aria.newChat') {
+      const live = currentCaller(caller)
+      if (deps.aria === undefined || !deps.aria.enabled())
+        return {
+          ok: false,
+          code: 'unsupported_capability',
+          message: 'Aria is off on this computer. Turn it on in Settings → Experimental.',
+        }
+      if (!live || !ariaOpenTo(live))
+        return {
+          ok: false,
+          code: 'unsupported_capability',
+          message: 'Aria works across every project, so this device needs access to all of them.',
+        }
+      try {
+        return {
+          ok: true,
+          result: await (command.op === 'aria.open' ? deps.aria.open() : deps.aria.newChat()),
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          code: 'conflict',
+          message: error instanceof Error ? error.message : 'Aria could not be opened.',
+        }
+      }
+    }
+
+    // A device's own push subscription. Bound to the caller the gateway
+    // authenticated; the command has nowhere to name another device.
+    if (command.op === 'push.subscribe' || command.op === 'push.unsubscribe') {
+      const live = currentCaller(caller)
+      if (deps.push === undefined || !live)
+        return {
+          ok: false,
+          code: 'unsupported_capability',
+          message: 'Notifications are not available on this desktop.',
+        }
+      if (command.op === 'push.unsubscribe') deps.push.unsubscribe(live.deviceId)
+      else if (
+        !deps.push.subscribe(
+          live.deviceId,
+          { endpoint: command.endpoint, keys: command.keys },
+          { allProjects: live.allProjects === true, projectIds: [...live.projectIds] },
+        )
+      )
+        return {
+          ok: false,
+          code: 'conflict',
+          message: 'This browser’s push service is not one Ari can send to.',
+        }
+      return { ok: true, result: { accepted: true } }
     }
 
     const session = await visible(caller, command.sessionId)
@@ -1437,6 +1549,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     caller: RemoteCaller,
     command: Extract<RemoteCommand, { op: 'session.create' }>,
   ): Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }> {
+    // Aria's home is not a project to start work in; her chat is opened with `aria.open`.
     if (!granted(caller, command.projectId)) {
       return { ok: false, code: 'not_found', message: 'no such project' }
     }
@@ -1504,6 +1617,10 @@ function commandToEngine(
         | 'changes.integrate'
         | 'usage.redeem'
         | 'accounts.activate'
+        | 'aria.open'
+        | 'aria.newChat'
+        | 'push.subscribe'
+        | 'push.unsubscribe'
         | 'attachments.stage'
         | `terminal.${string}`
     }

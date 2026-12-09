@@ -65,6 +65,36 @@ it('parses theme library commands and refuses misplaced options', async () => {
   }
 })
 
+it('parses widget commands and refuses misplaced options', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ari-widget-cli-'))
+  try {
+    const file = join(dir, 'widget.json')
+    await writeFile(file, JSON.stringify({ id: 'widget:test' }))
+    expect(cli.parse(['widget', 'install', '--file', file, '--key', 'widget-one'])).toMatchObject({
+      method: 'widget.install',
+      params: { widget: { id: 'widget:test' }, idempotencyKey: 'widget-one' },
+    })
+    expect(cli.parse(['widget', 'validate', '--file', file])).toMatchObject({
+      method: 'widget.validate',
+      params: { widget: { id: 'widget:test' } },
+    })
+    expect(cli.parse(['widget', 'list', '--json'])).toMatchObject({
+      method: 'widget.list',
+      params: {},
+    })
+    expect(cli.parse(['widget', 'remove', 'widget:test', '--key', 'gone'])).toMatchObject({
+      method: 'widget.remove',
+      params: { id: 'widget:test', idempotencyKey: 'gone' },
+    })
+    expect(() => cli.parse(['widget', 'install'])).toThrow(/--file/)
+    expect(() => cli.parse(['widget', 'list', '--file', file])).toThrow(/Unsupported/)
+    expect(() => cli.parse(['widget', 'remove'])).toThrow(/exactly one/)
+    expect(() => cli.parse(['widget', 'preview', 'widget:test'])).toThrow(/Use ari widget/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('passes explicit root worktree selection through project session spawn', () => {
   expect(
     cli.parse([
@@ -414,4 +444,64 @@ it('parses the Aria commands', () => {
       'k',
     ]).params,
   ).toEqual({ title: 'Fix login', driverKind: 'claude', idempotencyKey: 'k', projectId: 'proj_1' })
+})
+
+it('parses the bot command group', () => {
+  expect(cli.parse(['bot', 'list'])).toMatchObject({ method: 'bot.list', params: {} })
+  expect(cli.parse(['bot', 'memory', '--json'])).toMatchObject({ method: 'bot.memory.list', params: {} })
+  expect(cli.parse(['bot', 'remember', 'The user ships on Fridays.'])).toMatchObject({
+    method: 'bot.memory.add',
+    params: { text: 'The user ships on Fridays.' },
+  })
+  expect(cli.parse(['bot', 'remember', 'ships', 'on', 'Fridays']).params).toEqual({ text: 'ships on Fridays' })
+  expect(cli.parse(['bot', 'forget', 'f001'])).toMatchObject({ method: 'bot.memory.remove', params: { factId: 'f001' } })
+  expect(
+    cli.parse(['bot', 'routine', 'add', '--name', 'Hourly', '--every', '2h', '--prompt', 'Check CI']),
+  ).toMatchObject({
+    method: 'bot.routine.add',
+    params: { routine: { name: 'Hourly', prompt: 'Check CI', schedule: { kind: 'every', everyMs: 7_200_000 } } },
+  })
+  expect(cli.parse(['bot', 'routine', 'add', '--name', 'n', '--every', '30', '--prompt', 'p']).params).toMatchObject({
+    routine: { schedule: { kind: 'every', everyMs: 1_800_000 } },
+  })
+  expect(
+    cli.parse(['bot', 'routine', 'add', '--name', 'Morning', '--daily', '9:05', '--days', 'Mon,fri,mon', '--prompt', 'p', '--quiet']).params,
+  ).toEqual({
+    routine: { name: 'Morning', prompt: 'p', schedule: { kind: 'daily', time: '09:05', days: [1, 5] }, quiet: true },
+  })
+  expect(cli.parse(['bot', 'routine', 'add', '--name', 'n', '--daily', '18:30', '--prompt', 'p']).params).toMatchObject({
+    routine: { schedule: { kind: 'daily', time: '18:30', days: [] } },
+  })
+  expect(
+    cli.parse(['bot', 'routine', 'add', '--name', 'n', '--at', '2027-01-31T09:00:00Z', '--prompt', 'p']).params,
+  ).toMatchObject({ routine: { schedule: { kind: 'once', at: Date.parse('2027-01-31T09:00:00Z') } } })
+  expect(cli.parse(['bot', 'routine', 'list'])).toMatchObject({ method: 'bot.routine.list' })
+  expect(cli.parse(['bot', 'routine', 'pause', 'r001'])).toMatchObject({
+    method: 'bot.routine.setEnabled',
+    params: { routineId: 'r001', enabled: false },
+  })
+  expect(cli.parse(['bot', 'routine', 'resume', 'r001']).params).toEqual({ routineId: 'r001', enabled: true })
+  expect(cli.parse(['bot', 'routine', 'remove', 'r001'])).toMatchObject({
+    method: 'bot.routine.remove',
+    params: { routineId: 'r001' },
+  })
+  for (const bad of [
+    ['bot'],
+    ['bot', 'remember'],
+    ['bot', 'forget'],
+    ['bot', 'routine', 'pause'],
+    ['bot', 'routine', 'add', '--name', 'n', '--prompt', 'p'],
+    ['bot', 'routine', 'add', '--name', 'n', '--every', '2h', '--daily', '09:00', '--prompt', 'p'],
+    ['bot', 'routine', 'add', '--name', 'n', '--every', '2m', '--prompt', 'p'],
+    ['bot', 'routine', 'add', '--name', 'n', '--daily', '25:00', '--prompt', 'p'],
+    ['bot', 'routine', 'add', '--name', 'n', '--daily', '09:00', '--days', 'noday', '--prompt', 'p'],
+    ['bot', 'routine', 'add', '--name', 'n', '--every', '2h', '--days', 'mon', '--prompt', 'p'],
+    ['bot', 'routine', 'add', '--every', '2h', '--prompt', 'p'],
+    ['bot', 'list', '--session', 'other'],
+  ])
+    expect(() => cli.parse(bad)).toThrow()
+  // The older session routines keep their minute-based --every.
+  expect(cli.parse(['routine', 'add', '--in', '10', '--every', '30', '--prompt', 'p']).params).toMatchObject({
+    everyMs: 1_800_000,
+  })
 })

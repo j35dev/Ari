@@ -24,6 +24,8 @@ export interface ShelfRow {
   state: RowState
   /** What the session is waiting on, for a row on the "Needs you" shelf. */
   ask: string | null
+  /** The request itself, so a single approval can be answered from the list. */
+  pending?: AttentionItem
   /** The agents this session delegated to, which it stands in for on the list. */
   agents?: { total: number; working: number }
   /** For a delegated agent shown on its own because it needs the user: whose it is. */
@@ -64,12 +66,14 @@ export function shelve(
 ): Shelf[] {
   const needle = filter.query.trim().toLowerCase()
   const asks = new Map<string, string>()
+  const pendings = new Map<string, AttentionItem>()
   const known = new Set(sessions.map((session) => session.id))
   const all = [...sessions]
   for (const item of attention ?? []) {
     const ask = askOf(item)
     if (ask === null) continue
     asks.set(item.sessionId, ask)
+    pendings.set(item.sessionId, item)
     // The blocked list can be fresher than the session list it is drawn beside.
     if (!known.has(item.sessionId))
       all.push({
@@ -141,6 +145,9 @@ export function shelve(
       // Archived work is finished as far as the list is concerned.
       state: shelf === 'archived' ? 'idle' : state,
       ask: shelf === 'needs-you' ? ask : null,
+      ...(shelf === 'needs-you' && pendings.has(session.id)
+        ? { pending: pendings.get(session.id)! }
+        : {}),
       ...(agents.length > 0 ? { agents: { total: agents.length, working } } : {}),
       ...(parent !== undefined ? { parentTitle: parent.title } : {}),
     })

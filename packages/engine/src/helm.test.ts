@@ -2290,3 +2290,34 @@ it('lets Aria prompt a lead worker and another root in the project folder while 
     }),
   ).toMatchObject({ ok: true })
 })
+
+it('reports a session a bot started back to that bot, and never reroutes a bot’s reports to Aria', async () => {
+  const { helmReportRecipient } = await import('./helm')
+  type Reads = Parameters<typeof helmReportRecipient>[0]
+  type Model = Parameters<typeof helmReportRecipient>[1]
+  const work = {
+    session: { id: 'work', projectId: 'p', createdBy: { kind: 'session', sessionId: 'chat' } },
+    messages: [
+      { role: 'user', turnId: 't1', origin: { kind: 'session', sessionId: 'chat' } },
+    ],
+  } as unknown as Model
+  const reads = (chat: object | null): Reads => ({
+    loadExisting: async (id: string) =>
+      (id === 'chat' && chat ? { session: chat } : null) as Awaited<ReturnType<Reads['loadExisting']>>,
+    currentHelmSession: async () => 'aria-now',
+  })
+  expect(await helmReportRecipient(reads({ id: 'chat', projectId: 'bot_abcdef' }), work, 't1')).toBe('chat')
+  // After a chat reset the old bot session is archived: its late reports go nowhere.
+  expect(
+    await helmReportRecipient(reads({ id: 'chat', projectId: 'bot_abcdef', archived: true }), work, 't1'),
+  ).toBeNull()
+  // An archived Aria chat still hands over to the current one, as before.
+  expect(
+    await helmReportRecipient(reads({ id: 'chat', projectId: 'helm', archived: true }), work, 't1'),
+  ).toBe('aria-now')
+  expect(await helmReportRecipient(reads({ id: 'chat', projectId: 'p' }), work, 't1')).toBeNull()
+  // A missing requester is taken for a deleted Aria chat, unless it was a deleted bot's.
+  expect(await helmReportRecipient(reads(null), work, 't1')).toBe('aria-now')
+  const retired = { ...reads(null), isRetiredCoordinator: (id: string) => id === 'chat' }
+  expect(await helmReportRecipient(retired, work, 't1')).toBeNull()
+})

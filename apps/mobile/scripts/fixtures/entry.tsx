@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import '@ari/ui/fonts'
 import { ThemeProvider } from '@ari/ui/theme-provider'
+import { AriaScreen } from '../../src/features/aria/AriaScreen'
 import { HomeScreen } from '../../src/features/home/HomeScreen'
 import { SessionScreen } from '../../src/features/session/SessionScreen'
 import { SettingsScreen } from '../../src/features/settings/SettingsScreen'
@@ -105,6 +106,8 @@ const content =
     </div>
   ) : view === 'pair' ? (
     <PairScreen invitationId={null} onInvitation={noAction} />
+  ) : view === 'aria' || view === 'aria-empty' ? (
+    <AriaScreen onBack={noAction} onOpenSession={noAction} />
   ) : ['session', 'session-uncertain', 'approval', 'files', 'changes', 'offline'].includes(view) ? (
     <SessionScreen
       sessionId={view === 'approval' ? 'review-approval' : 'review-session'}
@@ -112,7 +115,7 @@ const content =
       onForked={noAction}
     />
   ) : (
-    <HomeScreen onOpen={noAction} onNewSession={noAction} onSettings={noAction} />
+    <HomeScreen onOpen={noAction} onNewSession={noAction} onSettings={noAction} onAria={noAction} />
   )
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>

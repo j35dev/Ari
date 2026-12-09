@@ -2,7 +2,7 @@ import type { DriverKind, PermissionMode, ApprovalOption } from '@ari/contracts/
 import { exceedsPermission, driverKindSchema } from '@ari/contracts/common'
 import type { ExternalSource } from '@ari/contracts/external'
 import type { Project, ResolvedProjectAgent } from '@ari/contracts/project'
-import { HELM_PROJECT_ID } from '@ari/contracts/helm'
+import { isHiddenProjectId } from '@ari/contracts/helm'
 import { resolveProjectAgentSelection, type ProjectAgentProvider } from '@ari/engine/projects'
 import { resolveLaunchEffort, type LaunchEffortOption } from '@ari/engine/launch-effort'
 import { finalAssistantText, pendingCompletions } from '@ari/engine/delegation-state'
@@ -105,7 +105,7 @@ export function createExternalTaskHost(deps: {
   async function requireSession(id: string, projectId: string, ceiling?: PermissionMode) {
     const model = await deps.store.loadExisting(id)
     const session = model?.session
-    if (!model || !session || session.projectId !== projectId || projectId === HELM_PROJECT_ID)
+    if (!model || !session || session.projectId !== projectId || isHiddenProjectId(projectId))
       throw new ExternalTaskError('not_found', 'This Slack task is no longer available in Ari.')
     if (session.archived)
       throw new ExternalTaskError(
@@ -139,7 +139,7 @@ export function createExternalTaskHost(deps: {
     async projects() {
       const [projects, providers] = await Promise.all([deps.projects(), deps.providers()])
       return projects
-        .filter((project) => project.id !== HELM_PROJECT_ID)
+        .filter((project) => !isHiddenProjectId(project.id))
         .map((project) => {
           const selection = resolveProjectAgentSelection({
             project: { projectId: project.id, defaultAgent: project.defaultAgent },
@@ -204,7 +204,7 @@ export function createExternalTaskHost(deps: {
         }
       }
       const project = (await deps.projects()).find(
-        (project) => project.id === input.projectId && project.id !== HELM_PROJECT_ID,
+        (project) => project.id === input.projectId && !isHiddenProjectId(project.id),
       )
       if (!project || project.status !== 'ok')
         throw new ExternalTaskError(
@@ -250,7 +250,7 @@ export function createExternalTaskHost(deps: {
     async view(sessionId, projectId) {
       const model = await deps.store.loadExisting(sessionId)
       const session = model?.session
-      if (!model || !session || session.projectId !== projectId || projectId === HELM_PROJECT_ID)
+      if (!model || !session || session.projectId !== projectId || isHiddenProjectId(projectId))
         return null
       const tasks = (await deps.tasks?.(sessionId)) ?? []
       const agentOwnedInputs = new Set(

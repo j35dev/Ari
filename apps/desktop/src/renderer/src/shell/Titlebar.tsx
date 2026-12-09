@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { FolderOpen, Maximize, Monitor, PanelLeftOpen, PanelRight } from 'lucide-react'
 import { rpc } from '../lib/rpc'
 import { cx, iconButton, iconButtonActive } from '../lib/recipes'
+import { WidgetSlot } from '../features/widgets'
 
 type TitlebarPlatform = 'win32' | 'darwin' | 'linux' | 'other'
 
@@ -43,6 +44,7 @@ export function Titlebar({
   leadingWidth,
   machineLabel,
   projectLabel,
+  place,
 }: {
   /** The panel beside the session is showing. */
   panelOpen?: boolean
@@ -63,6 +65,8 @@ export function Titlebar({
   machineLabel?: string
   /** The project of the session currently shown. */
   projectLabel?: string
+  /** Where the stage is when it is not a session, outermost first: `Bots`, `Scout`. */
+  place?: readonly string[]
 }) {
   const [platform] = useState<TitlebarPlatform>(detectPlatform)
   const [maximized, setMaximized] = useState(false)
@@ -131,6 +135,24 @@ export function Titlebar({
         </span>
       ) : null}
 
+      {place && place.length > 0 && !minimal ? (
+        <span
+          aria-label="Place"
+          className="flex min-w-0 max-w-80 items-center gap-2 pl-3 text-[13px] text-fg-subtle"
+        >
+          {place.map((name, index) => (
+            <span key={index} className="contents">
+              {index > 0 ? <span aria-hidden>/</span> : null}
+              <span
+                className={index === place.length - 1 ? 'truncate font-medium text-fg' : 'shrink-0'}
+              >
+                {name}
+              </span>
+            </span>
+          ))}
+        </span>
+      ) : null}
+
       {machineLabel && !minimal ? (
         <span
           aria-label="Session machine"
@@ -148,6 +170,13 @@ export function Titlebar({
           {usage}
         </div>
       ) : null}
+      {minimal ? null : (
+        <WidgetSlot
+          slot="titlebar"
+          className="mr-1 flex shrink-0 items-center gap-1"
+          style={NO_DRAG}
+        />
+      )}
       {git ? (
         <div className="mr-1 shrink-0" style={NO_DRAG}>
           {git}

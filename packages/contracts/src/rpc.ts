@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { triageRpcParams, type TriageRpcResults } from './triage'
 import { slackConfigureSchema, type SlackSnapshot, type SlackMutationResult } from './slack'
 import { machinesRpcParams, type MachinesRpcResults } from './machines'
+import { botIdSchema, botsRpcParams, teamIdSchema, type BotsRpcResults } from './bots'
 import { orchestrationParams, type OrchestrationResults } from './orchestration'
 import { commandSchema } from './commands'
 import { MAX_ATTACHMENT_BASE64_CHARS, MAX_ATTACHMENTS } from './attachments'
@@ -21,6 +22,7 @@ import {
   type CustomTheme,
   type ThemeLibraryEvent,
 } from './themes'
+import { customWidgetIdSchema, type WidgetLibraryEvent } from './widgets'
 export { sessionSummarySchema } from './session'
 import type { SessionSummary } from './session'
 export type { SessionSummary } from './session'
@@ -320,6 +322,7 @@ export type PickedElement = z.infer<typeof pickedElementSchema>
 /** Stream names the renderer may subscribe to. */
 export const streamNames = [
   'themes.changed',
+  'widgets.changed',
   'projects.changed',
   'speech.progress',
   'orchestration.changed',
@@ -432,6 +435,9 @@ export const appOpenReceiptSchema = z
 export type AppOpenReceipt = z.infer<typeof appOpenReceiptSchema>
 export const navigateFrameSchema = z.union([
   z.object({ sessionId: navigationId }).strict(),
+  /** A bot's chat: its session is not in the session list, so the Bots space opens on the bot. */
+  z.object({ botId: botIdSchema }).strict(),
+  z.object({ teamId: teamIdSchema }).strict(),
   z.object({ settingsSection: z.literal('speech') }).strict(),
   z
     .object({
@@ -1006,6 +1012,9 @@ export const rpcParams = {
     .strict(),
   'theme.export': z.object({ id: customThemeIdSchema }).strict(),
   'theme.remove': z.object({ id: customThemeIdSchema }).strict(),
+  'widget.list': z.object({}).strict(),
+  'widget.setEnabled': z.object({ id: customWidgetIdSchema, enabled: z.boolean() }).strict(),
+  'widget.remove': z.object({ id: customWidgetIdSchema }).strict(),
   'terminal.create': z.object({ id: z.string().min(1), cwd: z.string().min(1) }),
   'terminal.write': z.object({ id: z.string().min(1), data: z.string() }),
   'terminal.resize': z.object({
@@ -1228,6 +1237,7 @@ export const rpcParams = {
   'plan.get': z.object({ sessionId: z.string().min(1) }),
   'scripts.list': gitScopeSchema,
   ...machinesRpcParams,
+  ...botsRpcParams,
   'remote.status': z.undefined(),
   /**
    * Turning remote access on is the act that starts the gateway and records
@@ -1299,7 +1309,8 @@ export const rpcParams = {
 
 export type RpcMethod = keyof typeof rpcParams
 
-export interface RpcResults extends OrchestrationResults, MachinesRpcResults, TriageRpcResults {
+export interface RpcResults
+  extends OrchestrationResults, MachinesRpcResults, BotsRpcResults, TriageRpcResults {
   'slack.get': SlackSnapshot
   'slack.configure': SlackMutationResult
   'slack.disconnect': SlackMutationResult
@@ -1577,10 +1588,12 @@ export interface RpcResults extends OrchestrationResults, MachinesRpcResults, Tr
   'theme.install': ThemeLibraryEvent
   'theme.export': { theme: CustomTheme; assetData: Record<string, string> }
   'theme.remove': ThemeLibraryEvent
+  'widget.list': WidgetLibraryEvent
+  'widget.setEnabled': WidgetLibraryEvent
+  'widget.remove': WidgetLibraryEvent
   'terminal.create': { created: boolean }
   'providers.setupTerminal':
-    | { ok: true; id: string; cwd: string; title: string }
-    | { ok: false; error: string }
+    { ok: true; id: string; cwd: string; title: string } | { ok: false; error: string }
   'terminal.write': { written: boolean }
   'terminal.resize': { resized: boolean }
   'terminal.kill': { killed: boolean }
