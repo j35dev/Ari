@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Visualization } from '@ari/ui/visualization'
 import { splitVisualizations } from '@ari/ui/visualization-markdown'
+import { SharedFiles } from '../shared-files/SharedFileCard'
 import { createCodeStream, type CodeStream } from './code-stream'
 import { highlightCode, highlightCodeSync, shikiInner } from './highlight'
 import { createMarkdownStream, type MarkdownStream } from './markdown-stream'
@@ -247,6 +248,8 @@ export const MarkdownBlock = memo(function MarkdownBlock({
       {parts.map((part, i) =>
         part.kind === 'markdown' ? (
           <MarkdownText key={i} text={part.text} streaming={live} />
+        ) : part.kind === 'file' ? (
+          <SharedFiles key={i} source={part.source} pending={live && !part.complete} />
         ) : (
           <Visualization key={i} source={part.source} pending={live && !part.complete} />
         ),

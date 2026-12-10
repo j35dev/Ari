@@ -1,6 +1,6 @@
 import { open, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   app,
   BrowserWindow,
@@ -170,7 +170,8 @@ import { probePiCatalog } from '@ari/providers/pi/catalog'
 import { QoderDriver, qoderSessionPool } from '@ari/providers/qoder'
 import { HermesDriver } from '@ari/providers/hermes'
 import type { DetectEnvironment, Detection } from '@ari/providers/types'
-import { openLocalFileLink } from './local-file-link'
+import { openLocalFileLink, resolveLocalFileTarget } from './local-file-link'
+import { sharedFileUrl } from './shared-file-protocol'
 import { processEnvWithPath, resolveDetectionEnvironment } from '@ari/providers/shell-env'
 import { CatalogService } from '@ari/providers/catalog-service'
 import {
@@ -3495,22 +3496,40 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return { opened: true }
   })
 
+  const chatWorkspace = (sessionId: string | undefined) => async () => {
+    if (!sessionId) return null
+    const loaded = await getSessionStore()
+      .load(sessionId)
+      .catch(() => null)
+    return loaded?.session ? engine.workspace(loaded.session) : null
+  }
+
   r.register('shell.openLocalFile', (params) =>
     openLocalFileLink(
       params.path,
-      async () => {
-        if (!params.sessionId) return null
-        const loaded = await getSessionStore()
-          .load(params.sessionId)
-          .catch(() => null)
-        return loaded?.session ? engine.workspace(loaded.session) : null
-      },
+      chatWorkspace(params.sessionId),
       {
         openPath: (path) => shell.openPath(path),
         showItemInFolder: (path) => shell.showItemInFolder(path),
       },
+      { reveal: params.reveal },
     ),
   )
+
+  r.register('sharedFile.resolve', async (params) => {
+    const found = await resolveLocalFileTarget(params.path, chatWorkspace(params.sessionId))
+    if ('reason' in found) return { found: false as const, reason: found.reason }
+    if (!found.info.isFile())
+      return { found: false as const, reason: 'This path is a folder, not a file.' }
+    return {
+      found: true as const,
+      url: sharedFileUrl(found.path),
+      name: basename(found.path),
+      path: found.path,
+      size: found.info.size,
+      modifiedAt: found.info.mtimeMs,
+    }
+  })
 
   const walkCache = new WalkCache()
   r.register('files.index', async (params) => {
@@ -4020,7 +4039,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       if (stopping) throw new Error('Ari is shutting down')
       if (
         !isTrustedIpcSender(event.sender, contents) ||
-        (method === 'shell.openLocalFile' && event.senderFrame !== contents.mainFrame)
+        ((method === 'shell.openLocalFile' || method === 'sharedFile.resolve') &&
+          event.senderFrame !== contents.mainFrame)
       ) {
         throw new Error(`rejected IPC sender for ${method}`)
       }

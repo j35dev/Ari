@@ -7,6 +7,7 @@ import {
   type CustomWidget,
 } from '@ari/contracts/widgets'
 import type { Settings } from '@ari/contracts/settings'
+import { SHARED_FILE_SCHEME } from './shared-file-protocol'
 
 /** Registered with the theme asset scheme: Electron takes the whole list in one call. */
 export const widgetSchemePrivileges = {
@@ -55,13 +56,16 @@ export function handleWidgets(appearance: () => Settings['appearance']): void {
 }
 
 /**
- * A frame inside the app window may only ever show a widget page. Refused at the
+ * A frame inside the app window may only ever show a widget page or a file shared in chat. Refused at the
  * request, so a widget that points its own frame elsewhere sends nothing.
  */
 export function guardWidgetFrames(contents: WebContents): void {
   contents.session.webRequest.onBeforeRequest((details, callback) => {
     callback({
-      cancel: details.resourceType === 'subFrame' && !details.url.startsWith(`${WIDGET_SCHEME}://`),
+      cancel:
+        details.resourceType === 'subFrame' &&
+        !details.url.startsWith(`${WIDGET_SCHEME}://`) &&
+        !details.url.startsWith(`${SHARED_FILE_SCHEME}://`),
     })
   })
 }

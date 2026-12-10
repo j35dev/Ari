@@ -3,18 +3,22 @@ import remarkParse from 'remark-parse'
 
 const parser = unified().use(remarkParse)
 export type VisualReplyPart =
-  { kind: 'markdown'; text: string } | { kind: 'visualization'; source: string; complete: boolean }
+  | { kind: 'markdown'; text: string }
+  | { kind: 'visualization'; source: string; complete: boolean }
+  | { kind: 'file'; source: string; complete: boolean }
+
+const FENCE_LANGS = { 'ari-viz': 'visualization', 'ari-file': 'file' } as const
 
 /** Only actual top-level fences opt in. Examples in quotes, lists and code stay code. */
 export function splitVisualizations(text: string): VisualReplyPart[] {
   // Keep the ordinary, high-frequency transcript path allocation-free.
-  if (!/(?:^|\n) {0,3}(?:`{3,}|~{3,})ari-viz(?:\s|$)/.test(text))
+  if (!/(?:^|\n) {0,3}(?:`{3,}|~{3,})ari-(?:viz|file)(?:\s|$)/.test(text))
     return [{ kind: 'markdown', text }]
   const tree = parser.parse(text)
   const parts: VisualReplyPart[] = []
   let offset = 0
   for (const node of tree.children) {
-    if (node.type !== 'code' || node.lang !== 'ari-viz') continue
+    if (node.type !== 'code' || (node.lang !== 'ari-viz' && node.lang !== 'ari-file')) continue
     const rawStart = node.position?.start.offset
     const end = node.position?.end.offset
     if (rawStart === undefined || end === undefined) continue
@@ -30,7 +34,7 @@ export function splitVisualizations(text: string): VisualReplyPart[] {
       closer.length >= opener.length &&
       raw.includes('\n')
     if (start > offset) parts.push({ kind: 'markdown', text: text.slice(offset, start) })
-    parts.push({ kind: 'visualization', source: node.value, complete })
+    parts.push({ kind: FENCE_LANGS[node.lang], source: node.value, complete })
     offset = end
   }
   if (parts.length === 0) return [{ kind: 'markdown', text }]
@@ -43,4 +47,60 @@ export function splitVisualizations(text: string): VisualReplyPart[] {
   if (definitions)
     for (const part of parts) if (part.kind === 'markdown') part.text += `\n\n${definitions}`
   return parts
+}
+
+/** One file an `ari-file` block shares. */
+export interface SharedFileRef {
+  path: string
+  /** Shown instead of the file name when given. */
+  title?: string
+}
+
+const MAX_SHARED_FILES = 12
+const MAX_FIELD_CHARS = 4096
+
+function field(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() && value.length <= MAX_FIELD_CHARS
+    ? value.trim()
+    : undefined
+}
+
+function refOf(value: unknown): SharedFileRef | null {
+  if (typeof value === 'string') {
+    const path = field(value)
+    return path ? { path } : null
+  }
+  if (typeof value !== 'object' || value === null) return null
+  const record = value as Record<string, unknown>
+  const path = field(record['path'])
+  if (!path) return null
+  const title = field(record['title'])
+  return title ? { path, title } : { path }
+}
+
+/**
+ * The files an `ari-file` block names: a JSON object (`{"path", "title"?}`),
+ * a JSON array of those or of paths, or one path per line.
+ */
+export function parseSharedFiles(source: string): SharedFileRef[] {
+  const trimmed = source.trim()
+  if (!trimmed) return []
+  let values: unknown[]
+  if (/^[[{]/.test(trimmed)) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      values = Array.isArray(parsed) ? parsed : [parsed]
+    } catch {
+      return []
+    }
+  } else {
+    values = trimmed
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/^(["'`])(.*)\1$/, '$2'))
+      .filter(Boolean)
+  }
+  return values
+    .map(refOf)
+    .filter((ref): ref is SharedFileRef => ref !== null)
+    .slice(0, MAX_SHARED_FILES)
 }

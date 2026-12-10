@@ -1068,6 +1068,17 @@ export const rpcParams = {
   'shell.openLocalFile': z.object({
     path: z.string().min(1).max(4096),
     sessionId: z.string().min(1).optional(),
+    /** Show the file in its folder instead of opening it. */
+    reveal: z.boolean().optional(),
+  }),
+  /**
+   * A file an agent shared in chat (an `ari-file` block). Relative paths resolve
+   * in the local session's workspace; the result's URL serves the bytes to the
+   * preview panel.
+   */
+  'sharedFile.resolve': z.object({
+    path: z.string().min(1).max(4096),
+    sessionId: z.string().min(1).optional(),
   }),
   'files.index': z
     .object({ projectId: z.string().min(1).optional(), sessionId: z.string().min(1).optional() })
@@ -1623,6 +1634,17 @@ export interface RpcResults
   'shell.revealPath': { revealed: boolean }
   'shell.openUrl': { opened: boolean }
   'shell.openLocalFile': { opened: true } | { opened: false; reason: string }
+  'sharedFile.resolve':
+    | {
+        found: true
+        /** `ari-shared-file://` address of the bytes; supports range requests. */
+        url: string
+        name: string
+        path: string
+        size: number
+        modifiedAt: number
+      }
+    | { found: false; reason: string }
   'files.index': { paths: string[] }
   'search.content': ContentSearchMatch[]
   'endpoints.list': {

@@ -205,6 +205,24 @@
   .diff-gutter {
     @apply w-9 shrink-0 select-none pr-2 text-right tabular-nums text-fg-subtle;
   }
+  .shared-files {
+    @apply my-3 flex flex-col gap-2;
+  }
+  .shared-file {
+    @apply flex items-center gap-3 rounded-xl bg-fg/5 px-3 py-2.5;
+  }
+  .shared-file-icon {
+    @apply grid size-9 shrink-0 place-items-center rounded-lg bg-info/12 text-info;
+  }
+  .shared-file-text {
+    @apply flex min-w-0 flex-col;
+  }
+  .shared-file-title {
+    @apply truncate text-[15px] font-medium;
+  }
+  .shared-file-caption {
+    @apply truncate text-[13px] text-fg-subtle;
+  }
   .markdown {
     @apply min-w-0 break-words text-[15px] leading-[1.6];
   }
@@ -383,7 +401,9 @@ button {
   touch-action: manipulation;
 }
 button {
-  transition: background-color var(--ari-dur-fast), color var(--ari-dur-fast);
+  transition:
+    background-color var(--ari-dur-fast),
+    color var(--ari-dur-fast);
   overflow-wrap: anywhere;
 }
 button:enabled:active {

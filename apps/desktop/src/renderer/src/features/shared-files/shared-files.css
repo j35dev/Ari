@@ -1,0 +1,87 @@
+/* A thin seek bar: played part in ink, the rest a faint wash. */
+.ari-audio-seek {
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ari-audio-seek:disabled {
+  cursor: default;
+}
+
+.ari-audio-seek::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--ari-fg) 0 var(--ari-seek, 0%),
+    color-mix(in oklab, var(--ari-fg) 16%, transparent) var(--ari-seek, 0%) 100%
+  );
+}
+
+.ari-audio-seek::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  border-radius: 999px;
+  background: var(--ari-fg);
+  opacity: 0;
+  transition: opacity var(--ari-dur-micro, 120ms) ease-out;
+}
+
+.ari-audio-seek:hover::-webkit-slider-thumb,
+.ari-audio-seek:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+
+.ari-audio-seek:focus-visible {
+  outline: none;
+}
+
+/* Spreadsheet preview: a quiet grid with a sticky header row and row numbers. */
+.ari-sheet th,
+.ari-sheet td {
+  max-width: 28rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.3rem 0.65rem;
+  border-right: 1px solid var(--ari-border);
+  border-bottom: 1px solid var(--ari-border);
+  text-align: left;
+}
+
+.ari-sheet thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ari-surface-1);
+  font-weight: 600;
+}
+
+.ari-sheet .ari-sheet-index {
+  position: sticky;
+  left: 0;
+  background: var(--ari-surface-1);
+  color: var(--ari-fg-subtle);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.ari-sheet thead .ari-sheet-index {
+  z-index: 2;
+}
+
+/* PDF pages: paper on the stage, drawn at screen density and shown at panel width. */
+.ari-pdf-page {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #fff;
+  border-radius: 2px;
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.25),
+    0 8px 24px rgb(0 0 0 / 0.12);
+}
