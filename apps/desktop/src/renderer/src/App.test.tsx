@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { OnboardingWorkspaceProps } from './features/onboarding/OnboardingGate'
 import { HELM_PROJECT_ID } from '@ari/contracts/helm'
-import type { BrowserTabState, ProviderAccountRow } from '@ari/contracts/rpc'
+import type { BrowserTabState, ProviderAccountRow, SessionSummary } from '@ari/contracts/rpc'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -390,6 +390,93 @@ describe('Shell session navigation keys', () => {
     render(<Composer sessionId="sess_alpha" onSend={vi.fn()} />)
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('')
     expect(screen.queryByRole('img', { name: 'delete.png' })).not.toBeInTheDocument()
+  })
+
+  it('empties the archive immediately and reconciles kept sessions before reloading', async () => {
+    const user = userEvent.setup()
+    const base = invokeMock.getMockImplementation()!
+    const rows = ((await base('session.list')) as SessionSummary[]).map((row) => ({
+      ...row,
+      archived: true,
+    }))
+    let finish!: (result: { deletedIds: string[] }) => void
+    const deletion = new Promise<{ deletedIds: string[] }>((resolve) => {
+      finish = resolve
+    })
+    const pendingLists: Array<(rows: SessionSummary[]) => void> = []
+    let deleting = false
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'session.emptyArchive') {
+        deleting = true
+        return deletion
+      }
+      if (method === 'session.list') {
+        if (deleting) return new Promise((resolve) => pendingLists.push(resolve))
+        return rows
+      }
+      return base(method, params)
+    })
+
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Archived' }))
+    expect(screen.getByText('Alpha')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Archived session actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Empty archive' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm empty archive' }))
+    expect(invokeMock).toHaveBeenCalledWith('session.emptyArchive', {
+      sessionIds: ['sess_alpha', 'sess_beta'],
+    })
+    expect(screen.queryByRole('button', { name: 'Archived' })).not.toBeInTheDocument()
+
+    const subscriptions = rpcMocks.subscribe.mock.calls as unknown as Array<
+      [string, Record<string, unknown>, (payload: unknown) => void]
+    >
+    const sessionEvents = subscriptions.filter(
+      ([name, params]) => name === 'session.events' && Object.keys(params).length === 0,
+    )
+    act(() => {
+      for (const [, , onEvent] of sessionEvents)
+        onEvent({ sessionId: 'sess_beta', event: { type: 'session.updated' } })
+    })
+    await vi.waitFor(() => expect(pendingLists).toHaveLength(1))
+
+    await act(async () => finish({ deletedIds: ['sess_alpha'] }))
+    await vi.waitFor(() => expect(pendingLists).toHaveLength(2))
+    await act(async () => pendingLists[0]!(rows))
+    await user.click(screen.getByRole('button', { name: 'Archived' }))
+    expect(screen.getByText('Beta')).toBeInTheDocument()
+    expect(screen.queryByText('Alpha')).not.toBeInTheDocument()
+    await act(async () => pendingLists[1]!(rows.filter(({ id }) => id === 'sess_beta')))
+  })
+
+  it('hides a single archived session immediately and restores it if deletion fails', async () => {
+    const user = userEvent.setup()
+    const base = invokeMock.getMockImplementation()!
+    const rows = ((await base('session.list')) as SessionSummary[]).map((row) => ({
+      ...row,
+      archived: row.id === 'sess_alpha',
+    }))
+    let fail!: (error: Error) => void
+    const deletion = new Promise<never>((_resolve, reject) => {
+      fail = reject
+    })
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'session.list') return rows
+      if (method === 'session.destroy') return deletion
+      return base(method, params)
+    })
+
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Archived' }))
+    await user.click(screen.getByRole('button', { name: 'Session actions for Alpha' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete session' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }))
+    expect(screen.queryByRole('button', { name: 'Archived' })).not.toBeInTheDocument()
+    expect(screen.getByText('Beta')).toBeInTheDocument()
+
+    await act(async () => fail(new Error('Database is locked')))
+    await user.click(await screen.findByRole('button', { name: 'Archived' }))
+    expect(screen.getByText('Alpha')).toBeInTheDocument()
   })
 
   it('Mod+2 opens the second session in sidebar order', async () => {

@@ -53,7 +53,7 @@ import { RemoteOrigins } from './remote-origins'
 import { TailscaleServe, type TailscaleState } from './tailscale'
 import { mobileWebRoot } from './mobile-web-root'
 import { descendantIds } from './subtree-ids'
-import { emptyArchive } from './empty-archive'
+import { destroyArchivedRecord, emptyArchive, type ArchiveRow } from './empty-archive'
 import { startAgentRuntime, dropSessionResources, revokeArchivedSessions } from './agent-runtime'
 import { registerOrchestrationRpc } from './orchestration-runtime'
 import { AttachmentStore } from './attachments'
@@ -88,6 +88,7 @@ import { ResumeSchedule, routineHost } from './resume-schedule'
 import { controlCliApproval } from '@ari/engine/control-cli'
 import { helmSnapshot } from '@ari/engine/helm'
 import type { SessionListEntry } from '@ari/engine/session-store'
+import { ManagedWorkspaces } from '@ari/engine/git'
 import { isHelmSession } from '@ari/contracts/helm'
 import type { HelmProject } from '@ari/contracts/agent-control'
 import { RpcRegistry } from './rpc-registry'
@@ -1723,6 +1724,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   let controlStarting = false
   const firstRuntime = !agentRuntimeStarted
   agentRuntimeStarted = true
+  const workspaces = new ManagedWorkspaces(join(app.getPath('userData'), 'worktrees'))
   const releaseProviderConnections = async (sessionId: string): Promise<void> => {
     await Promise.all([
       acpSessionPool.release(sessionId),
@@ -1999,6 +2001,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         version: app.getVersion(),
         engine,
         store: getSessionStore(),
+        workspaces,
         baseEnv: processEnvWithPath(environment.pathEnv),
         policy: () => getSettingsStore().current.delegation,
         ariaEnabled: () => getSettingsStore().current.experimental.ariaEnabled,
@@ -2006,11 +2009,12 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         onDrop: async (id, reason) => {
           browserMcpHandle?.revoke(id)
           await dropSessionResources(id, reason, releaseProviderConnections, async (id) => {
-            const session = (await getSessionStore().loadExisting(id))?.session
+            const session =
+              reason === 'destroy' ? (await getSessionStore().loadExisting(id))?.session : null
             const roots: string[] = []
             if (session?.workspace?.kind === 'managed-worktree') roots.push(session.workspace.path)
             // A startup retry has no session sidecar left to name its workspace.
-            const managedRoot = join(app.getPath('userData'), 'worktrees')
+            const managedRoot = workspaces.rootDir
             for (const project of await readdir(managedRoot, { withFileTypes: true }).catch(
               () => [],
             )) {
@@ -2950,39 +2954,60 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return { at: await resumeSchedule.get(sessionId) }
   })
 
-  async function destroySessionRecord(id: string, archivedOnly = false): Promise<boolean> {
-    const store = getSessionStore()
-    const model = await store.load(id)
-    if (archivedOnly && !model.session?.archived) return false
+  async function interruptSessionForDeletion(id: string) {
     try {
-      if (model.activeTurnId || engine.hasLiveTurn(id)) {
-        await engine.dispatch({ type: 'turn.interrupt', sessionId: id })
-        await engine.quiesce(id)
-      }
+      await engine.dispatch({ type: 'turn.interrupt', sessionId: id })
+      await engine.quiesce(id)
     } catch (error) {
       log.warn('session interrupt before deletion failed', {
         sessionId: id,
         error: String(error),
       })
     }
+  }
+
+  async function destroySessionRecord(id: string): Promise<void> {
+    const store = getSessionStore()
+    const model = await store.load(id)
+    if (model.activeTurnId || engine.hasLiveTurn(id)) await interruptSessionForDeletion(id)
     try {
       if (runtime) await runtime.revoke(id, 'destroy')
       else await releaseProviderConnections(id)
     } catch (error) {
       log.warn('session pre-delete cleanup failed', { sessionId: id, error: String(error) })
     }
-    if (archivedOnly) {
-      if (!(await store.destroyArchived(id))) return false
-    } else await store.destroy(id)
+    await store.destroy(id)
     await runtime?.release(id)
-    return true
+  }
+
+  let archiveCleanup = Promise.resolve()
+  async function deleteArchivedSession(row: ArchiveRow) {
+    const store = getSessionStore()
+    if (engine.hasLiveTurn(row.id)) {
+      if (!(await store.load(row.id)).session?.archived) return false
+      await interruptSessionForDeletion(row.id)
+    }
+    return destroyArchivedRecord(row, {
+      queueRelease: (id) => workspaces.queueRelease(id),
+      destroy: (id) => store.destroyArchived(id),
+      releaseInBackground: (id, worktree) => {
+        archiveCleanup = archiveCleanup
+          .then(async () => {
+            const activeRuntime = await controlReady
+            if (!stopping) await activeRuntime.release(id, worktree)
+          })
+          .catch((error: unknown) =>
+            log.warn('archived session cleanup deferred', { sessionId: id, error: String(error) }),
+          )
+      },
+    })
   }
 
   async function recordChildDestroyed(sessionId: string, parentId: string) {
     // The parent's transcript still holds this child's task card. Without the
     // event the CLI's own destroy journals, the card went on reading "Done"
     // and opened a session that no longer exists.
-    if (await getSessionStore().loadExisting(parentId))
+    if (await getSessionStore().exists(parentId))
       await engine.record(parentId, {
         type: 'child.session.destroyed',
         childSessionId: sessionId,
@@ -2991,18 +3016,23 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
 
   async function destroySession(sessionId: string) {
     const store = getSessionStore()
-    const ids = [...descendantIds(await store.listSessions(), sessionId), sessionId]
-    const parentId = (await store.load(sessionId)).session?.parentSessionId
-    for (const id of ids) await destroySessionRecord(id)
+    const rows = await store.listSessions()
+    const byId = new Map(rows.map((row) => [row.id, row]))
+    const ids = [...descendantIds(rows, sessionId), sessionId]
+    let parentId = byId.get(sessionId)?.parentSessionId
+    if (parentId === undefined) parentId = (await store.load(sessionId)).session?.parentSessionId
+    for (const id of ids) {
+      const row = byId.get(id)
+      if (row?.archived && (await deleteArchivedSession(row))) continue
+      await destroySessionRecord(id)
+    }
     if (parentId) await recordChildDestroyed(sessionId, parentId)
     return { destroyed: true }
   }
   r.register('session.destroy', ({ sessionId }) => destroySession(sessionId))
   r.register('session.emptyArchive', async ({ sessionIds }) => {
     const rows = await getSessionStore().listSessions()
-    const deletedIds = await emptyArchive(rows, sessionIds, (row) =>
-      destroySessionRecord(row.id, true),
-    )
+    const deletedIds = await emptyArchive(rows, sessionIds, deleteArchivedSession)
     const deleted = new Set(deletedIds)
     for (const { id, parentSessionId } of rows) {
       if (!parentSessionId || !deleted.has(id) || deleted.has(parentSessionId)) continue

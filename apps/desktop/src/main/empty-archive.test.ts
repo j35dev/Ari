@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { emptyArchive } from './empty-archive'
+import { destroyArchivedRecord, emptyArchive } from './empty-archive'
 
 it('deletes confirmed archived trees child first and keeps surviving parents', async () => {
   const rows = [
@@ -44,4 +44,46 @@ it('starts other trees while one is waiting on cleanup', async () => {
   await vi.waitFor(() => expect(destroy).toHaveBeenCalledTimes(8))
   finish(true)
   expect(await result).toHaveLength(8)
+})
+
+it('returns deleted rows while worktree cleanup is pending and skips restored rows', async () => {
+  const rows = [
+    { id: 'isolated', archived: true, workspaceKind: 'managed-worktree' as const },
+    { id: 'shared', archived: true, workspaceKind: 'project' as const },
+    { id: 'restored', archived: true, workspaceKind: 'managed-worktree' as const },
+  ]
+  let finish!: () => void
+  const cleanup = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const queued = new Set<string>()
+  const remaining = new Set(rows.map(({ id }) => id))
+  const deps = {
+    queueRelease: vi.fn(async (id: string) => {
+      queued.add(id)
+    }),
+    destroy: vi.fn(async (id: string) => {
+      if (id === 'restored') return false
+      if (id === 'isolated') expect(queued.has(id)).toBe(true)
+      return remaining.delete(id)
+    }),
+    releaseInBackground: vi.fn((id: string) => {
+      expect(remaining.has(id)).toBe(false)
+      return cleanup
+    }),
+  }
+  try {
+    const deleted = await emptyArchive(rows, [...remaining], (row) =>
+      destroyArchivedRecord(row, deps),
+    )
+    expect(deleted.sort()).toEqual(['isolated', 'shared'])
+    expect(deps.queueRelease).not.toHaveBeenCalledWith('shared')
+    expect(deps.releaseInBackground.mock.calls).toEqual(
+      expect.arrayContaining([['isolated', true], ['shared', false]]),
+    )
+    expect(deps.releaseInBackground).toHaveBeenCalledTimes(2)
+    expect([...remaining]).toEqual(['restored'])
+  } finally {
+    finish()
+  }
 })

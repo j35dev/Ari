@@ -276,6 +276,12 @@ export class ManagedWorkspaces {
     await this.#run(path, ['reset', '--quiet', '--mixed', head])
   }
 
+  /** Record cleanup before deleting the session that owns the workspace. */
+  async queueRelease(sessionId: string): Promise<void> {
+    this.#ref(sessionId)
+    await this.#savePending(sessionId, [])
+  }
+
   /**
    * Removes every Ari-owned trace of a child session: the linked worktree
    * (registration and directory), its `ari/…` branch, and all refs under
@@ -406,7 +412,7 @@ export class ManagedWorkspaces {
       .then(async () => {
         const pending = await this.#readPending()
         if (repos === null) delete pending[sessionId]
-        else pending[sessionId] = repos
+        else pending[sessionId] = [...new Set([...(pending[sessionId] ?? []), ...repos])]
         if (Object.keys(pending).length === 0) {
           await rm(join(this.rootDir, '.pending-releases.json'), { force: true })
           return
@@ -420,16 +426,16 @@ export class ManagedWorkspaces {
     await task
   }
 
-  /** Retries cleanup interrupted by locks or a previous process exit. */
+  /** Retries cleanup interrupted by locks or exit. Returning false keeps an entry queued. */
   async retryReleases(
-    beforeRelease?: (id: string) => Promise<void>,
+    beforeRelease?: (id: string) => Promise<void | false>,
     signal?: AbortSignal,
   ): Promise<void> {
     if (signal?.aborted) return
     for (const id of Object.keys(await this.#pendingReleases())) {
       if (signal?.aborted) return
       try {
-        await beforeRelease?.(id)
+        if ((await beforeRelease?.(id)) === false) continue
         if (signal?.aborted) return
         await this.release(id, signal)
       } catch (error) {

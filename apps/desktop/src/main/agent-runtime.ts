@@ -105,6 +105,7 @@ export interface AgentRuntimeOptions {
   socketRoot?: string
   /** Archives revoke access; only destruction and release close workspace handles. */
   onDrop?: (id: string, reason: 'archive' | 'destroy' | 'release') => void | Promise<void>
+  workspaces?: ManagedWorkspaces
 }
 
 /**
@@ -181,7 +182,7 @@ async function startControlTransport(
       `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${quote(options.executable)} ${quote(options.cliPath)} "$@"\n`,
       'utf8',
     )
-  const workspaces = new ManagedWorkspaces(join(options.userData, 'worktrees'))
+  const workspaces = options.workspaces ?? new ManagedWorkspaces(join(options.userData, 'worktrees'))
   const approvals = new DelegationApprovals(engine)
   const workspace = async (session: Session): Promise<string> => {
     const cwd = await engine.workspace(session)
@@ -370,7 +371,11 @@ async function startControlTransport(
   supervisor.start()
   const cleanupAbort = new AbortController()
   void (async () => {
-    await workspaces.retryReleases((id) => dropSession(id, 'release'), cleanupAbort.signal)
+    await workspaces.retryReleases(async (id) => {
+      // A queued workspace can still belong to a session if deletion never committed.
+      if ((await store.exists(id)) || cleanupAbort.signal.aborted) return false
+      return dropSession(id, 'release')
+    }, cleanupAbort.signal)
     if (cleanupAbort.signal.aborted) return
     const rows = await store.listSessions()
     if (cleanupAbort.signal.aborted) return
@@ -449,10 +454,10 @@ async function startControlTransport(
       return null
     },
     revoke: (id: string, reason: 'archive' | 'destroy' = 'archive') => dropSession(id, reason),
-    release: async (id: string) => {
+    release: async (id: string, worktree = true) => {
       try {
         await dropSession(id, 'release')
-        await workspaces.release(id)
+        if (worktree) await workspaces.release(id)
       } catch (error) {
         log.warn('released session workspace cleanup deferred', {
           sessionId: id,

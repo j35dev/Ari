@@ -249,6 +249,12 @@ function Shell({
   )
   const [projects, setProjects] = useState<ProjectRow[]>([])
   const navigation = useMachineProjects(projects, sessions)
+  const [pendingDeletions, setPendingDeletions] = useState<readonly ReadonlySet<string>[]>([])
+  const sidebarSessions = useMemo(() => {
+    if (pendingDeletions.length === 0) return navigation.sessions
+    const pending = new Set(pendingDeletions.flatMap((ids) => [...ids]))
+    return navigation.sessions.filter(({ id }) => !pending.has(id))
+  }, [navigation.sessions, pendingDeletions])
   const [draftRegistry] = useState(() => {
     try {
       return { entries: readProjectDrafts(), error: null }
@@ -762,13 +768,31 @@ function Shell({
       const scope = parseSessionViewKey(key)
       if (!scope) throw new Error('Unknown session scope.')
       await createSessionClient(scope).invoke('session.destroy', { sessionId: scope.sessionId })
-      setCreatedSessionKeys((old) => new Set([...old].filter((entry) => entry !== key)))
       void refreshInventory()
     },
     [refreshInventory],
   )
   const archiveDeletion = useRef(false)
   const [emptyingArchive, setEmptyingArchive] = useState(false)
+
+  function hidePendingDeletion(ids: ReadonlySet<string>): () => void {
+    setPendingDeletions((current) => [...current, ids])
+    return () => setPendingDeletions((current) => current.filter((pending) => pending !== ids))
+  }
+
+  function confirmDeletedSessions(deleted: ReadonlySet<string>): void {
+    if (deleted.size === 0) return
+    // A list started before deletion was confirmed may still include these rows.
+    appliedListRef.current = ++listsRef.current
+    setSessions((current) => current.filter(({ id }) => !deleted.has(id)))
+    setCreatedSessionKeys((current) => new Set([...current].filter((id) => !deleted.has(id))))
+    for (const id of deleted) {
+      forget(id)
+      deleteSessionDraftIntent(id)
+      deleteSessionDraftText(id)
+      writeReviewDrafts(id, [])
+    }
+  }
 
   /** Shows `patch` on each session at once and confirms them one by one. */
   const patchSessions = useCallback(
@@ -2122,7 +2146,7 @@ function Shell({
               )}
               <WidgetSlot slot="sidebar-top" className="shrink-0" />
               <SessionsUnderProjects
-                sessions={navigation.sessions}
+                sessions={sidebarSessions}
                 projects={navigation.sidebarProjects}
                 knownProjectNames={navigation.sidebarProjects}
                 searchInputRef={sidebarSearchRef}
@@ -2188,18 +2212,20 @@ function Shell({
                 onRename={(id, title) => patchSessions([id], { title })}
                 onDelete={(id) => {
                   const dropped = new Set([id, ...descendantIds(navigation.sessions, id)])
-                  for (const gone of dropped) forget(gone)
+                  const archived = navigation.sessions.some(
+                    (session) => session.id === id && session.archived,
+                  )
+                  const showRemaining = archived ? hidePendingDeletion(dropped) : undefined
                   void destroyScopedSession(id)
-                    // The refreshed list blanks the panes those sessions were in.
-                    .then(() => {
-                      for (const gone of dropped) {
-                        deleteSessionDraftIntent(gone)
-                        deleteSessionDraftText(gone)
-                        writeReviewDrafts(gone, [])
-                      }
+                    .then(() => confirmDeletedSessions(dropped))
+                    .catch((error: unknown) => {
+                      log.warn('session deletion failed', error)
+                      toast({ tone: 'danger', title: 'Couldn’t delete the session' })
+                    })
+                    .finally(() => {
+                      showRemaining?.()
                       refreshSessions()
                     })
-                    .catch((error: unknown) => log.warn('rpc call failed', error))
                 }}
                 onTogglePin={(id, pinned) => patchSessions([id], { pinned })}
                 onToggleArchive={(id, archived) => patchSessions([id], { archived })}
@@ -2211,21 +2237,14 @@ function Shell({
                   if (sessionIds.length === 0) return
                   archiveDeletion.current = true
                   setEmptyingArchive(true)
+                  const showRemaining = hidePendingDeletion(new Set(sessionIds))
                   void (async () => {
                     try {
                       const { deletedIds } = await rpc.invoke('session.emptyArchive', {
                         sessionIds,
                       })
                       const deleted = new Set(deletedIds)
-                      setCreatedSessionKeys(
-                        (old) => new Set([...old].filter((id) => !deleted.has(id))),
-                      )
-                      for (const id of deleted) {
-                        forget(id)
-                        deleteSessionDraftIntent(id)
-                        deleteSessionDraftText(id)
-                        writeReviewDrafts(id, [])
-                      }
+                      confirmDeletedSessions(deleted)
                       const kept = sessionIds.length - deleted.size
                       if (kept > 0)
                         toast({
@@ -2238,31 +2257,22 @@ function Shell({
                       log.warn('empty archive failed', error)
                       toast({ tone: 'danger', title: 'Couldn’t empty the archive' })
                     } finally {
-                      await reloadSessions().catch((error: unknown) =>
-                        log.warn('rpc call failed', error),
-                      )
+                      showRemaining()
                       archiveDeletion.current = false
                       setEmptyingArchive(false)
+                      refreshSessions()
                       void refreshInventory()
                     }
                   })()
                 }}
                 onDeleteMany={(ids) => {
-                  const dropped = new Set<string>()
-                  for (const id of ids) {
-                    dropped.add(id)
-                    for (const child of descendantIds(navigation.sessions, id)) dropped.add(child)
-                  }
-                  for (const gone of dropped) forget(gone)
                   void (async () => {
                     for (const id of ids) {
                       try {
                         await destroyScopedSession(id)
-                        for (const gone of [id, ...descendantIds(navigation.sessions, id)]) {
-                          deleteSessionDraftIntent(gone)
-                          deleteSessionDraftText(gone)
-                          writeReviewDrafts(gone, [])
-                        }
+                        confirmDeletedSessions(
+                          new Set([id, ...descendantIds(navigation.sessions, id)]),
+                        )
                       } catch (error: unknown) {
                         log.warn('rpc call failed', error)
                       }
