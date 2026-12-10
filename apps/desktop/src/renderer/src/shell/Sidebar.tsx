@@ -5,7 +5,6 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
-  Bot,
   Check,
   ChevronRight,
   FolderOpen,
@@ -2030,7 +2029,7 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
           }}
           className={cx(NAV_ROW_SHAPE, view === 'bots' ? rowSelected : NAV_ROW_IDLE)}
         >
-          <Bot size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />
+          <BotsHubIcon className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">Bots</span>
         </button>
       </div>
@@ -2139,6 +2138,33 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
     </>
   )
 })
+
+/**
+ * The Bots row's mark: the "Agent Hub" glyph — three rounded modules in an
+ * L, with a fourth slot sparkling into place. Hand-drawn to the lucide grid
+ * (24 box, round strokes) so it sits next to the icon rows without clashing.
+ */
+function BotsHubIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+      className={className}
+    >
+      <rect x="3.75" y="3.75" width="7.5" height="7.5" rx="2" />
+      <rect x="3.75" y="12.75" width="7.5" height="7.5" rx="2" />
+      <rect x="12.75" y="12.75" width="7.5" height="7.5" rx="2" />
+      <path d="M16.5 4.4l.75 2.28a1 1 0 0 0 .65.65l2.28.75-2.28.75a1 1 0 0 0-.65.65l-.75 2.28-.75-2.28a1 1 0 0 0-.65-.65l-2.28-.75 2.28-.75a1 1 0 0 0 .65-.65l.75-2.28z" />
+    </svg>
+  )
+}
 
 /**
  * Projects / Sessions: two equal halves of one quiet track, the current one
