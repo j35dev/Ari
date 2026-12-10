@@ -65,8 +65,8 @@ function setup(allowed: (deviceId: string, projectId: string) => boolean = () =>
     return pty
   }, allowed)
   managers.push(manager)
-  const create = (authorized: RemoteCaller = caller) => {
-    const result = manager.execute(
+  const create = async (authorized: RemoteCaller = caller) => {
+    const result = await manager.execute(
       authorized,
       { ...envelope, op: 'terminal.create', cols: 80, rows: 24 },
       { projectId: 'p', workspace: '/trusted/workspace' },
@@ -87,8 +87,8 @@ describe('remote terminals', () => {
     vi.setSystemTime(0)
     const { manager, shells, create } = setup()
     const managed = { ...caller, managedLeaseExpiresAt: 1500 }
-    const id = create(managed)
-    const local = create()
+    const id = await create(managed)
+    const local = await create()
     expect(manager.read(caller, 's', id, 0)).toBeNull()
     expect(manager.read(managed, 's', local, 0)).toBeNull()
     await vi.advanceTimersByTimeAsync(2000)
@@ -102,7 +102,7 @@ describe('remote terminals', () => {
     vi.setSystemTime(0)
     const { manager, shells, create } = setup()
     const managed = { ...caller, managedLeaseExpiresAt: 1500 }
-    const id = create(managed)
+    const id = await create(managed)
     await vi.advanceTimersByTimeAsync(1000)
     const renewed = { ...managed, managedLeaseExpiresAt: 3500 }
     expect(manager.read({ ...renewed, deviceId: 'other' }, 's', id, 0)).toBeNull()
@@ -120,8 +120,8 @@ describe('remote terminals', () => {
     vi.useFakeTimers()
     vi.setSystemTime(0)
     const { manager, shells, create } = setup()
-    create({ ...caller, managedLeaseExpiresAt: 10000 })
-    create()
+    await create({ ...caller, managedLeaseExpiresAt: 10000 })
+    await create()
     await manager.closeManaged()
     await vi.advanceTimersByTimeAsync(0)
     expect(shells[0]?.kill).toHaveBeenCalledOnce()
@@ -133,13 +133,13 @@ describe('remote terminals', () => {
     vi.setSystemTime(0)
     const { manager, shells, create } = setup()
     const managed = { ...caller, managedLeaseExpiresAt: 500 }
-    const id = create(managed)
+    const id = await create(managed)
     vi.setSystemTime(501)
     expect(manager.read({ ...managed, managedLeaseExpiresAt: 5000 }, 's', id, 0)).toBeNull()
     await vi.advanceTimersByTimeAsync(0)
     expect(shells[0]?.kill).toHaveBeenCalledOnce()
     expect(
-      manager.execute(
+      await manager.execute(
         managed,
         { ...envelope, op: 'terminal.create', cols: 80, rows: 24 },
         { projectId: 'p', workspace: '.' },
@@ -147,39 +147,43 @@ describe('remote terminals', () => {
     ).toMatchObject({ ok: false, code: 'access_revoked' })
   })
 
-  it('requires a desktop grant and preserves ownership for every operation', () => {
+  it('requires a desktop grant and preserves ownership for every operation', async () => {
     const { manager, shells, create, command } = setup()
     expect(
-      manager.execute(
+      await manager.execute(
         { ...caller, allowTerminal: false },
         { ...envelope, op: 'terminal.create', cols: 80, rows: 24 },
         { projectId: 'p', workspace: '.' },
       ),
     ).toMatchObject({ ok: false, code: 'access_revoked' })
-    const id = create()
+    const id = await create()
     for (const unauthorized of [
       { ...caller, deviceId: 'other' },
       { ...caller, allowTerminal: false },
     ]) {
       expect(manager.read(unauthorized, 's', id, 0)).toBeNull()
       expect(
-        manager.execute(
-          unauthorized,
-          command('terminal.write', id) as Extract<RemoteCommand, { op: `terminal.${string}` }>,
-          { projectId: 'p', workspace: '.' },
+        (
+          await manager.execute(
+            unauthorized,
+            command('terminal.write', id) as Extract<RemoteCommand, { op: `terminal.${string}` }>,
+            { projectId: 'p', workspace: '.' },
+          )
         ).ok,
       ).toBe(false)
     }
     expect(manager.read(caller, 'different-session', id, 0)).toBeNull()
     expect(
-      manager.execute(
-        caller,
-        command('terminal.write', id) as Extract<RemoteCommand, { op: `terminal.${string}` }>,
-        { projectId: 'p', workspace: '.' },
+      (
+        await manager.execute(
+          caller,
+          command('terminal.write', id) as Extract<RemoteCommand, { op: `terminal.${string}` }>,
+          { projectId: 'p', workspace: '.' },
+        )
       ).ok,
     ).toBe(true)
     expect(shells[0]?.write).toHaveBeenCalledWith('echo hi\r')
-    manager.execute(
+    await manager.execute(
       caller,
       command('terminal.resize', id) as Extract<RemoteCommand, { op: `terminal.${string}` }>,
       { projectId: 'p', workspace: '.' },
@@ -187,12 +191,12 @@ describe('remote terminals', () => {
     expect(shells[0]?.resize).toHaveBeenLastCalledWith(100, 40)
   })
 
-  it('bounds replay, announces reset and exited state, and limits concurrent shells', () => {
+  it('bounds replay, announces reset and exited state, and limits concurrent shells', async () => {
     const { manager, shells, create } = setup()
-    const id = create()
-    create()
+    const id = await create()
+    await create()
     expect(
-      manager.execute(
+      await manager.execute(
         caller,
         { ...envelope, op: 'terminal.create', cols: 80, rows: 24 },
         { projectId: 'p', workspace: '.' },
@@ -212,7 +216,7 @@ describe('remote terminals', () => {
     vi.stubEnv('ARI_CLI', 'private-launcher')
     let allowed = true
     const { manager, shells, spawned, create } = setup(() => allowed)
-    const id = create()
+    const id = await create()
     expect(spawned[0]?.cwd).toBe('/trusted/workspace')
     expect(spawned[0]?.env['ARI_CONTROL_TOKEN']).toBeUndefined()
     expect(spawned[0]?.env['ARI_CLI']).toBeUndefined()
@@ -226,7 +230,7 @@ describe('remote terminals', () => {
     vi.useFakeTimers()
     let granted = ['p']
     const { shells, create } = setup((_deviceId, projectId) => granted.includes(projectId))
-    create()
+    await create()
     vi.advanceTimersByTime(1000)
     expect(shells[0]?.kill).not.toHaveBeenCalled()
     granted = []

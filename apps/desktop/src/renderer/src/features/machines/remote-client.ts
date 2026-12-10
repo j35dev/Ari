@@ -38,6 +38,14 @@ const PRE_DISPATCH_REFUSALS = new Set([
 ])
 class RefusedCommand extends Error {}
 
+export function remoteActionWasRefused(error: unknown): boolean {
+  const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : null
+  return (
+    error instanceof RefusedCommand ||
+    (typeof code === 'string' && PRE_DISPATCH_REFUSALS.has(code))
+  )
+}
+
 export function scopeKey(machineId: string, sessionId: string): string {
   return JSON.stringify([machineId, sessionId])
 }
@@ -139,12 +147,7 @@ async function submitReceipt(receipt: RemoteReceipt, onConfirmed?: (result: unkn
   } catch (error) {
     // Execution/persistence failures and in-flight conflicts can follow a side effect.
     // Only a gateway guard refusal or an explicit accepted:false result proves non-dispatch.
-    const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : null
-    if (
-      error instanceof RefusedCommand ||
-      (typeof code === 'string' && PRE_DISPATCH_REFUSALS.has(code))
-    )
-      clearReceipt(receipt.machineId, receipt.scope)
+    if (remoteActionWasRefused(error)) clearReceipt(receipt.machineId, receipt.scope)
     throw error
   }
 }

@@ -96,8 +96,8 @@ describe('TerminalService', () => {
     ptys[0]?.emitData(chunk)
     ptys[0]?.emitData(chunk)
     // Two 600KB chunks → ring keeps only the last 1MB.
-    expect(service.replay('t2').length).toBeLessThanOrEqual(1024 * 1024)
-    expect(service.replay('missing')).toBe('')
+    expect(service.attachOutput('t2')?.data.length).toBeLessThanOrEqual(1024 * 1024)
+    expect(service.attachOutput('missing')).toBeNull()
   })
 
   it('write/resize delegate to the pty; resize of dead session is safe', async () => {
@@ -116,18 +116,18 @@ describe('TerminalService', () => {
 
   it('create is idempotent per id', () => {
     const { service, ptys } = makeService()
-    service.create('dup', '.')
-    service.create('dup', '.')
+    expect(service.create('dup', '.')).toBe(true)
+    expect(service.create('dup', '.')).toBe(false)
     expect(ptys).toHaveLength(1)
   })
 
   it('forwards pty exit so the host can name it instead of hanging blank', () => {
     const { service, ptys, exits } = makeService()
     service.create('t4', '.')
-    expect(service.hasExited('t4')).toBe(false)
+    expect(service.attachOutput('t4')).toMatchObject({ exited: false, replay: false })
     ptys[0]?.emitExit()
     expect(exits).toEqual(['t4'])
-    expect(service.hasExited('t4')).toBe(true)
+    expect(service.attachOutput('t4')).toMatchObject({ exited: true, replay: true })
   })
 
   it('closes only terminals opened inside the released workspace', async () => {

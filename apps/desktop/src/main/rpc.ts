@@ -2145,19 +2145,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     }
     return pty
   }
-  const signInExitMessage = '\r\n[Sign-in command exited]\r\n'
   const terminals = new TerminalService(
     {
       onData: (id, data) => rpcRegistry.publish('terminal.data', { id, data }),
-      // A shell that exits instantly (bad cwd, killed binary) used to leave a
-      // blank xterm with a blinking cursor; name the exit so it reads as one.
       onExit: (id) =>
-        rpcRegistry.publish('terminal.data', {
-          id,
-          data: id.startsWith('setup_')
-            ? signInExitMessage
-            : '\r\n[Shell exited — open a new terminal with +]\r\n',
-        }),
+        rpcRegistry.publish('terminal.data', { id, data: '', exited: true }),
     },
     ptyFactory,
   )
@@ -2170,7 +2162,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     if (!ptyModule) return { ok: false, error: 'The terminal backend is unavailable.' }
     const { pathEnv } = await resolveDetectionEnvironment()
     // The host chooses the login program and its cwd. The renderer attaches
-    // to this PTY by id, while terminal.create stays scoped to project folders.
+    // to this PTY by id to use the running sign-in program.
     return openProviderSetupTerminal({
       signIn,
       terminals,
@@ -3329,18 +3321,30 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     }),
   )
 
-  r.register('terminal.create', async (params) => {
-    // Await the guarded loader so a slow native import delays creation instead
-    // of failing it; a hard load failure becomes a descriptive error.
-    const mod = await loadPtyModule()
-    if (!mod) throw new Error('terminal backend unavailable (native module failed to load)')
-    ptyModule = mod
-    // The pty inherits the app's full environment by design (a local dev
-    // shell cannot run without it), so its working directory must stay
-    // inside the jail — otherwise any renderer compromise becomes a shell
-    // anywhere on the machine.
-    terminals.create(params.id, await jailPath(params.cwd))
-    return { created: true }
+  const terminalCreations = new Map<string, Promise<RpcResults['terminal.create']>>()
+  r.register('terminal.create', async ({ id, cwd }) => {
+    const pending = terminalCreations.get(id)
+    if (pending) {
+      await pending
+      return { created: false }
+    }
+    if (terminals.has(id)) return { created: false }
+
+    const creation = (async () => {
+      // A native load or directory lookup can still be pending when the pane closes.
+      const mod = await loadPtyModule()
+      if (!mod) throw new Error('terminal backend unavailable (native module failed to load)')
+      ptyModule = mod
+      // The desktop host chooses its own fallback. Explicit paths stay inside the jail.
+      const directory = cwd === null ? homedir() : await jailPath(cwd)
+      return { created: terminals.create(id, directory) }
+    })()
+    terminalCreations.set(id, creation)
+    try {
+      return await creation
+    } finally {
+      terminalCreations.delete(id)
+    }
   })
 
   r.register('terminal.write', (params) => {
@@ -3353,8 +3357,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return { resized: true }
   })
 
-  r.register('terminal.kill', async (params) => {
-    await terminals.kill(params.id)
+  r.register('terminal.kill', async ({ id }) => {
+    await terminalCreations.get(id)?.catch(() => undefined)
+    await terminals.kill(id)
     return { killed: true }
   })
 
@@ -3966,15 +3971,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     if (params.name === 'terminal.data') {
       const terminalId = params.params['id']
       if (typeof terminalId === 'string') {
-        const scrollback = terminals.replay(terminalId)
-        // A login process can finish before Settings hands the tab to the dock.
-        const data =
-          terminalId.startsWith('setup_') && terminals.hasExited(terminalId)
-            ? scrollback + signInExitMessage
-            : scrollback
-        if (data.length > 0) {
-          rpcRegistry.sendTo(params.id, { id: terminalId, data })
-        }
+        const frame = terminals.attachOutput(terminalId)
+        if (frame && (frame.data.length > 0 || frame.exited)) rpcRegistry.sendTo(params.id, frame)
       }
     }
     if (params.name === 'providers.updates') {

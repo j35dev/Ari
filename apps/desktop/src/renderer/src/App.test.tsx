@@ -22,7 +22,7 @@ import {
 } from './features/composer/draft-recovery-store'
 import { dropDraftTextMemory, DRAFTS_STORAGE_KEY } from './features/composer/use-drafts'
 import { rememberProjectModel } from './features/composer/project-models'
-import { resetTerminalDock } from './features/terminal/terminal-dock'
+import { openTerminalTab, resetTerminalDock, terminalDockState } from './features/terminal/terminal-dock'
 import { localSnapshotFixture } from './features/machines/fixtures.test-support'
 import { botsState, resetBotsStore } from './features/bots/bots-store'
 import { viewFixture } from './features/bots/test-fixtures'
@@ -1024,7 +1024,7 @@ describe('Shell split panes', () => {
           return [
             {
               id: 'sess_alpha',
-              projectId: 'adhoc',
+              projectId: 'proj-ari',
               title: 'Alpha',
               updatedAt: NOW - 60_000,
               messageCount: 1,
@@ -1042,7 +1042,7 @@ describe('Shell split panes', () => {
         case 'session.load':
           return { session: null, activeTurnId: null }
         case 'session.workspace':
-          return { path: '/projects/ari' }
+          return { path: '/worktrees/ari' }
         case 'terminal.create':
           return { created: true }
         case 'terminal.resize':
@@ -1072,7 +1072,7 @@ describe('Shell split panes', () => {
       () => {
         expect(invokeMock).toHaveBeenCalledWith(
           'terminal.create',
-          expect.objectContaining({ cwd: '/projects/ari' }),
+          expect.objectContaining({ cwd: '/worktrees/ari' }),
         )
       },
       { timeout: 10_000 },
@@ -1102,6 +1102,29 @@ describe('Shell split panes', () => {
       expect(creates[0]?.[1]).not.toEqual(creates[1]?.[1])
     })
     expect(invokeMock.mock.calls.some(([method]) => method === 'session.workspace')).toBe(false)
+  })
+
+  it('splits a terminal directly in the source worktree', async () => {
+    const base = invokeMock.getMockImplementation()!
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'terminal.create') return { created: true }
+      if (method === 'terminal.resize') return { resized: true }
+      return base(method, params)
+    })
+    const source = openTerminalTab({ title: 'Worktree shell', cwd: '/worktrees/source' })
+    splitLayoutActions.assignTerminal(splitLayoutSnapshot().focusedPaneId, source)
+    render(<App />)
+
+    const pane = await screen.findByRole('region', { name: 'Worktree shell' })
+    fireEvent.click(within(pane).getByRole('button', { name: 'Terminal pane actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Split terminal down' }))
+
+    const child = await screen.findByRole('region', { name: 'Ari Terminal' })
+    expect(child).toHaveAttribute('data-focused', 'true')
+    expect(screen.queryByRole('region', { name: 'Empty pane' })).not.toBeInTheDocument()
+    const tab = terminalDockState().tabs.find((entry) => entry.id !== source)!
+    expect(invokeMock).toHaveBeenCalledWith('terminal.create', { id: tab.id, cwd: '/worktrees/source' })
+    expect(invokeMock).not.toHaveBeenCalledWith('session.workspace', expect.anything())
   })
 
   it('leaves the pane chords alone while another view has the screen', async () => {
@@ -1402,6 +1425,7 @@ describe('Shell spaces', () => {
 describe('Starting a session with no project yet', () => {
   beforeEach(() => {
     splitLayoutActions.reset()
+    resetTerminalDock()
     invokeMock.mockReset()
     rpcMocks.subscribe.mockReset()
     rpcMocks.subscribe.mockImplementation(() => () => undefined)
@@ -1434,6 +1458,12 @@ describe('Starting a session with no project yet', () => {
           return { paths: [] }
         case 'session.load':
           return { session: null, activeTurnId: null }
+        case 'terminal.kill':
+          return { killed: true }
+        case 'terminal.create':
+          return { created: true }
+        case 'terminal.resize':
+          return { resized: true }
         default:
           throw new Error(`unexpected method: ${String(method)}`)
       }
@@ -1511,28 +1541,114 @@ describe('Starting a session with no project yet', () => {
     expect(invokeMock.mock.calls.some(([method]) => method === 'session.create')).toBe(false)
   })
 
-  it('offers a project instead of a shell the path jail would refuse', async () => {
+  it('opens separate terminals from an empty split with no session or project', async () => {
+    render(<App />)
+    await screen.findByRole('button', { name: 'Add a project to start' }, { timeout: 10_000 })
+
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+    const [first, second] = screen.getAllByRole('region', { name: 'Empty pane' })
+    const open = within(first!).getByRole('button', { name: 'Open terminal' })
+    await vi.waitFor(() => expect(open).toBeEnabled())
+    fireEvent.click(open)
+    fireEvent.contextMenu(second!, { clientX: 60, clientY: 60 })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open terminal' }))
+
+    await vi.waitFor(() => {
+      const creates = invokeMock.mock.calls.filter(([method]) => method === 'terminal.create')
+      expect(creates).toHaveLength(2)
+      for (const [, params] of creates) expect(params).toMatchObject({ cwd: null })
+      expect(creates[0]?.[1]).not.toEqual(creates[1]?.[1])
+    })
+    expect(invokeMock).not.toHaveBeenCalledWith('session.create', expect.anything())
+    expect(invokeMock).not.toHaveBeenCalledWith('session.workspace', expect.anything())
+  })
+
+  it('moves a shell to the terminal dock and keeps its identity', async () => {
+    const id = openTerminalTab({ title: 'Park this shell', cwd: null })
+    splitLayoutActions.assignTerminal(splitLayoutSnapshot().focusedPaneId, id)
+    render(<App />)
+
+    const pane = await screen.findByRole('region', { name: 'Park this shell' })
+    fireEvent.click(within(pane).getByRole('button', { name: 'Terminal pane actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to dock' }))
+
+    const dock = await screen.findByRole('complementary', { name: 'Terminal' })
+    expect(within(dock).getByRole('button', { name: 'Park this shell' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('region', { name: 'Park this shell' })).not.toBeInTheDocument()
+    expect(terminalDockState().tabs.map((tab) => tab.id)).toEqual([id])
+    expect(invokeMock).not.toHaveBeenCalledWith('terminal.kill', expect.anything())
+  })
+
+  it('restarts an exited shell in place after shutdown and terminates its replacement', async () => {
+    const id = openTerminalTab({ title: 'Test shell', cwd: null })
+    const paneId = splitLayoutSnapshot().focusedPaneId
+    splitLayoutActions.assignTerminal(paneId, id)
+    const base = invokeMock.getMockImplementation()!
+    let finishKill!: () => void
+    const shutdown = new Promise<void>((resolve) => { finishKill = resolve })
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'terminal.kill' && (params as { id: string }).id === id) await shutdown
+      return base(method, params)
+    })
+    render(<App />)
+    await screen.findByRole('region', { name: 'Test shell' })
+    const subscriptions = rpcMocks.subscribe.mock.calls as unknown as [
+      string, { id?: string }, (event: unknown) => void,
+    ][]
+    const subscription = await vi.waitFor(() => {
+      const active = subscriptions.find(([name, params]) => name === 'terminal.data' && params.id === id)
+      expect(active).toBeDefined()
+      return active!
+    })
+    act(() => subscription[2]({ id, data: '', exited: true }))
+    expect(await screen.findByText('Shell exited.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Restart terminal' }))
+    expect(invokeMock).toHaveBeenCalledWith('terminal.kill', { id })
+    expect(screen.getByRole('button', { name: 'Restart terminal' })).toBeDisabled()
+    expect(terminalDockState().tabs.map((tab) => tab.id)).toEqual([id])
+
+    await act(async () => finishKill())
+    const replacement = terminalDockState().tabs[0]!.id
+    expect(replacement).not.toBe(id)
+    expect(invokeMock).toHaveBeenCalledWith('terminal.create', { id: replacement, cwd: null })
+    expect(splitLayoutSnapshot().focusedPaneId).toBe(paneId)
+    expect(screen.queryByText('Shell exited.')).not.toBeInTheDocument()
+
+    const restartedPane = screen.getByRole('region', { name: 'Test shell' })
+    fireEvent.click(within(restartedPane).getByRole('button', { name: 'Terminal pane actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate terminal' }))
+    expect(await screen.findByRole('button', { name: 'Add a project to start' })).toBeInTheDocument()
+    expect(invokeMock).toHaveBeenCalledWith('terminal.kill', { id: replacement })
+    expect(terminalDockState().tabs).toHaveLength(0)
+  })
+
+  it('lets the user clear a pane whose saved terminal is missing', async () => {
+    splitLayoutActions.assignTerminal(splitLayoutSnapshot().focusedPaneId, 'term_missing')
+    render(<App />)
+
+    expect(await screen.findByText('This terminal is no longer available.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear pane' }))
+    expect(
+      await screen.findByRole('button', { name: 'Add a project to start' }),
+    ).toBeInTheDocument()
+    expect(invokeMock).not.toHaveBeenCalledWith('terminal.create', expect.anything())
+  })
+
+  it('opens the terminal dock when no project is registered', async () => {
     render(<App />)
     await screen.findByRole('button', { name: 'Add a project to start' }, { timeout: 10_000 })
 
     fireEvent.keyDown(window, { key: '`', ctrlKey: true })
 
-    // terminal.create jails its working directory against the registered
-    // project folders, so with none registered there is nowhere to open a
-    // shell. The rail asks for a project instead of spawning one that comes
-    // back refused.
     const rail = await screen.findByRole('complementary', { name: 'Terminal' })
-    expect(
-      await within(rail).findByText(
-        'Add a project to open a terminal — shells run inside a project folder.',
-      ),
-    ).toBeInTheDocument()
-    expect(within(rail).getByRole('button', { name: 'Add project' })).toBeInTheDocument()
-    expect(invokeMock.mock.calls.some(([method]) => method === 'terminal.create')).toBe(false)
+    expect(await within(rail).findByRole('button', { name: 'Ari Terminal' })).toBeInTheDocument()
+    expect(invokeMock).toHaveBeenCalledWith(
+      'terminal.create',
+      expect.objectContaining({ cwd: null }),
+    )
   })
 
   it('opens an added account’s sign-in terminal with no registered project', async () => {
-    resetTerminalDock()
     const user = userEvent.setup()
     const base = invokeMock.getMockImplementation()!
     const defaultAccount: ProviderAccountRow = {

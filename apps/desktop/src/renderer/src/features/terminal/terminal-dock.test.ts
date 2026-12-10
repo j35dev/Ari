@@ -120,7 +120,7 @@ describe('terminal-dock', () => {
       TERMINAL_DOCK_STORAGE_KEY,
       JSON.stringify({
         tabs: [
-          { id: 'term_1_abc', title: 'Ari Terminal', cwd: '/repo' },
+          { id: 'term_1_abc', title: 'Ari Terminal', cwd: null },
           { id: 'term_2_def', title: 'my-app: dev', cwd: '/repo', command: 'pnpm dev' },
         ],
         activeId: 'term_2_def',
@@ -132,7 +132,7 @@ describe('terminal-dock', () => {
     const { tabs, activeId } = reloaded.terminalDockState()
 
     expect(tabs).toEqual([
-      { id: 'term_1_abc', title: 'Ari Terminal', cwd: '/repo' },
+      { id: 'term_1_abc', title: 'Ari Terminal', cwd: null },
       { id: 'term_2_def', title: 'my-app: dev', cwd: '/repo' },
     ])
     expect(activeId).toBe('term_2_def')

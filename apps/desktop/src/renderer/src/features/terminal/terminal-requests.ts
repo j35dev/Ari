@@ -7,8 +7,8 @@
 export type TerminalTabRequest = {
   /** Tab title, e.g. "my-app: dev". */
   title: string
-  /** Working directory for the pty. */
-  cwd: string
+  /** Working directory for the pty, or null to open in the local home directory. */
+  cwd: string | null
 } & (
   | { command?: string; id?: never }
   /** Attach to a provider sign-in already running on this machine. */
