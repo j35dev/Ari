@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { resetSessionOrderCache } from '../features/session/session-order'
 import { SESSION_MIME } from '../features/split/drag-split'
 import userEvent from '@testing-library/user-event'
@@ -13,7 +13,7 @@ import {
 } from './Sidebar'
 import { PROJECT_EXPAND_STORAGE_KEY } from './use-project-expand'
 import { SIDEBAR_VIEW_STORAGE_KEY } from './use-sidebar-view'
-import { botsState, resetBotsStore } from '../features/bots/bots-store'
+import { botsState, resetBotsStore, setBotsRoute } from '../features/bots/bots-store'
 
 const HOUR = 60 * 60 * 1000
 
@@ -396,7 +396,23 @@ describe('SessionsUnderProjects', () => {
     expect(onOpenProject).toHaveBeenCalledOnce()
   })
 
-  it('swaps the list for the bot roster and the plus for New bot in the Bots view', async () => {
+  it('splits the view switch into Projects and Sessions only, under a Bots row', () => {
+    renderSidebar([])
+    const group = screen.getByRole('group', { name: 'Sidebar view' })
+    expect(
+      within(group)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Projects', 'Sessions'])
+    const bots = screen.getByRole('button', { name: 'Bots', pressed: false })
+    expect(group).not.toContainElement(bots)
+    // Bots sits right under New session, ahead of the switch.
+    const newSession = screen.getByRole('button', { name: 'New session' })
+    expect(newSession.nextElementSibling).toBe(bots)
+    expect(bots.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('swaps the list for the bot roster and drops the plus in the Bots view', async () => {
     resetBotsStore()
     const scout = {
       bot: {
@@ -426,13 +442,19 @@ describe('SessionsUnderProjects', () => {
     expect(await screen.findByRole('button', { name: /Scout/ })).toHaveTextContent('Nothing new')
     expect(screen.queryByText('Session alpha')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add project' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'New bot' })).not.toBeInTheDocument()
+    // Neither list shape is current while Bots is.
+    const group = screen.getByRole('group', { name: 'Sidebar view' })
+    expect(within(group).queryByRole('button', { pressed: true })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'New bot' }))
-    expect(botsState().route).toEqual({ kind: 'new' })
-    expect(screen.getByRole('button', { name: 'New bot' })).toHaveAttribute('aria-pressed', 'true')
+    // The Bots row is the way back to Bots home from a chat or a form.
+    act(() => setBotsRoute({ kind: 'new' }))
+    await user.click(screen.getByRole('button', { name: 'Bots', pressed: true }))
+    expect(botsState().route).toEqual({ kind: 'home' })
 
     // Leaving the Bots view brings the sessions back.
     await user.click(screen.getByRole('button', { name: 'Projects' }))
+    expect(screen.getByRole('button', { name: 'Bots', pressed: false })).toBeInTheDocument()
     expect(screen.getByText('Session alpha')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add project' })).toBeInTheDocument()
     resetBotsStore()
@@ -446,6 +468,19 @@ describe('SessionsUnderProjects', () => {
     expect(screen.queryByRole('group', { name: 'Sidebar view' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Add project' }))
     expect(onOpenProject).toHaveBeenCalledOnce()
+  })
+
+  it('clears a search when Bots is chosen so the roster shows', async () => {
+    resetBotsStore()
+    window.ari = { invoke: vi.fn(() => Promise.resolve([])), subscribe: () => () => {} }
+    renderSidebar([session('alpha', 1, 'proj-1')])
+    const user = userEvent.setup()
+    const search = screen.getByPlaceholderText('Search…')
+    await user.type(search, 'alpha')
+    await user.click(screen.getByRole('button', { name: 'Bots' }))
+    expect(search).toHaveValue('')
+    expect(screen.getByRole('navigation', { name: 'Bots' })).toBeInTheDocument()
+    resetBotsStore()
   })
 
   it('hands the new-session picker the rect of the button that opened it', async () => {

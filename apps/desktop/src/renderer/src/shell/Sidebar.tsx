@@ -5,6 +5,7 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
+  Bot,
   Check,
   ChevronRight,
   FolderOpen,
@@ -54,7 +55,7 @@ import { useStableHandlers } from './use-stable-handlers'
 import { useSessionCollapse } from './use-session-collapse'
 import { useSidebarView, type SidebarView } from './use-sidebar-view'
 import { BotRoster } from '../features/bots/BotRoster'
-import { setBotsRoute, useBotsState } from '../features/bots/bots-store'
+import { setBotsRoute } from '../features/bots/bots-store'
 import {
   archiveTargetIds,
   descendantIds,
@@ -130,8 +131,13 @@ function SessionTreeGuides({
 
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring'
 
-/** 34px top-level row: New session, and Aria above it. */
-const NAV_ROW = `group/nav flex h-[34px] w-full min-w-0 items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-fg-muted transition-colors hover:bg-fg/5 hover:text-fg ${FOCUS_RING}`
+/** 34px top-level row's shape: Aria, New session, Bots. */
+const NAV_ROW_SHAPE = `group/nav flex h-[34px] w-full min-w-0 items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors ${FOCUS_RING}`
+
+/** The row at rest; a selected row swaps this hover wash for {@link rowSelected}. */
+const NAV_ROW_IDLE = 'text-fg-muted hover:bg-fg/5 hover:text-fg'
+
+const NAV_ROW = `${NAV_ROW_SHAPE} ${NAV_ROW_IDLE}`
 
 /**
  * 34px bucket header: a project, Unfiled, the Archived shelf. The wash hangs
@@ -1994,7 +2000,7 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
 
   return (
     <>
-      <div className="shrink-0 px-2.5">
+      <div className="flex shrink-0 flex-col gap-px px-2.5">
         <button
           type="button"
           data-new-session-trigger
@@ -2010,36 +2016,47 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
             Mod+N
           </span>
         </button>
+        {/* Bots is a place, not a list order: its own row, and always the way
+            back to Bots home from a chat or a form. A search would hide the
+            roster, so choosing Bots clears it. */}
+        <button
+          type="button"
+          aria-label="Bots"
+          aria-pressed={view === 'bots'}
+          onClick={() => {
+            setBotsRoute({ kind: 'home' })
+            setView('bots')
+            setQuery('')
+          }}
+          className={cx(NAV_ROW_SHAPE, view === 'bots' ? rowSelected : NAV_ROW_IDLE)}
+        >
+          <Bot size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">Bots</span>
+        </button>
       </div>
-      <SidebarSearch query={query} onQueryChange={setQuery} inputRef={searchInputRef} collapsed />
-      {/* The list's caption row: which view it is, and the one way to grow it.
-          The view switch steps aside while a search flattens the list. */}
-      <div className="flex shrink-0 items-center pb-1.5 pl-5 pr-4 pt-4">
+      {/* The list's shape and the one way to grow it. The switch steps aside
+          while a search flattens the list; Bots has no project to add. */}
+      <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1.5 pt-1.5">
         {trimmed === '' ? (
-          <SidebarViewSwitch
-            view={view}
-            onChange={(next) => {
-              // The word "Bots" is also the way back to Bots home from a chat or a form.
-              if (next === 'bots') setBotsRoute({ kind: 'home' })
-              setView(next)
-            }}
-          />
-        ) : null}
-        <span className="flex-1" />
-        {showBots ? (
-          <NewBotButton />
+          <SidebarViewSwitch view={view} onChange={setView} />
+        ) : (
+          <span className="flex-1" />
+        )}
+        {view === 'bots' && trimmed === '' ? (
+          <span aria-hidden className="size-7 shrink-0" />
         ) : (
           <button
             type="button"
             aria-label="Add project"
             title="Add a folder as a project"
             onClick={() => onOpenProject?.()}
-            className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-fg/6 hover:text-fg ${FOCUS_RING}`}
+            className={iconButton}
           >
             <Plus size={14} strokeWidth={1.75} aria-hidden />
           </button>
         )}
       </div>
+      <SidebarSearch query={query} onQueryChange={setQuery} inputRef={searchInputRef} collapsed />
       <nav
         ref={navRef}
         style={{ overflowAnchor: 'none' }}
@@ -2124,8 +2141,8 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
 })
 
 /**
- * The list's caption doubling as the Projects / Sessions / Bots view switch:
- * three words, the current one in full ink. No pills, no track.
+ * Projects / Sessions: two equal halves of one quiet track, the current one
+ * lifted in full ink. Neither is pressed while the Bots row is.
  */
 function SidebarViewSwitch({
   view,
@@ -2134,7 +2151,7 @@ function SidebarViewSwitch({
   view: SidebarView
   onChange: (view: SidebarView) => void
 }) {
-  const tab = (id: SidebarView, label: string) => {
+  const tab = (id: Exclude<SidebarView, 'bots'>, label: string) => {
     const selected = view === id
     return (
       <button
@@ -2142,40 +2159,24 @@ function SidebarViewSwitch({
         type="button"
         aria-pressed={selected}
         onClick={() => onChange(id)}
-        className={`rounded-sm text-[12.5px] leading-6 transition-colors ${FOCUS_RING} ${
-          selected ? 'text-fg' : 'text-fg-subtle hover:text-fg-muted'
-        }`}
+        className={cx(
+          `min-w-0 truncate rounded-[5px] text-[12.5px] leading-6 transition-colors ${FOCUS_RING}`,
+          selected ? 'ari-theme-selected bg-fg/9 text-fg' : 'text-fg-subtle hover:text-fg-muted',
+        )}
       >
         {label}
       </button>
     )
   }
   return (
-    <div role="group" aria-label="Sidebar view" className="flex items-center gap-3">
+    <div
+      role="group"
+      aria-label="Sidebar view"
+      className="grid h-7 min-w-0 flex-1 grid-cols-2 gap-0.5 rounded-md bg-fg/4 p-0.5"
+    >
       {tab('projects', 'Projects')}
       {tab('sessions', 'Sessions')}
-      {tab('bots', 'Bots')}
     </div>
-  )
-}
-
-/** The caption row's plus while the roster is showing: it makes a bot, not a project. */
-function NewBotButton() {
-  const { route } = useBotsState()
-  const active = route.kind === 'new'
-  return (
-    <button
-      type="button"
-      aria-label="New bot"
-      title="New bot"
-      aria-pressed={active}
-      onClick={() => setBotsRoute({ kind: 'new' })}
-      className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-fg/6 hover:text-fg ${FOCUS_RING} ${
-        active ? 'bg-fg/9 text-fg' : 'text-fg-subtle'
-      }`}
-    >
-      <Plus size={14} strokeWidth={1.75} aria-hidden />
-    </button>
   )
 }
 
