@@ -2,12 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { app, BrowserWindow, nativeImage, WebContentsView } from 'electron'
-import {
-  AGENT_DESKTOP_VIEWPORT,
-  agentLayout,
-  hostedBrowserGuestFactory,
-  INPUT_FOCUS_HOLD_MS,
-} from '../browser-electron'
+import { AGENT_DESKTOP_VIEWPORT, agentLayout, hostedBrowserGuestFactory } from '../browser-electron'
 import { startBrowserMcpServer } from '../browser-mcp'
 import { BrowserService, type BrowserGuest } from '../browser-service'
 import { checkNativeBrowserInput } from './browser-native-input'
@@ -38,7 +33,7 @@ addEventListener('blur', () => {
   if (held.size > 0) blurredWhileHeld++
 })
 addEventListener('pointerdown', (event) => {
-  pending.push({ type: 'pointer', x: event.clientX, y: event.clientY })
+  pending.push({ type: 'pointer', x: Math.round(event.clientX), y: Math.round(event.clientY) })
 })
 function frame() {
   frames++
@@ -79,14 +74,33 @@ async function main(): Promise<void> {
   const win = new BrowserWindow({ width: 1200, height: 800 })
   win.removeMenu()
   await win.loadURL(
-    'data:text/html,<body style="background:rgb(255,255,255)">Ari browser test shell</body>',
+    `data:text/html,${encodeURIComponent('<textarea id="composer" autofocus></textarea>')}`,
   )
+  win.webContents.focus()
+  await win.webContents.executeJavaScript('document.getElementById("composer").focus()')
+  let focusedGuest: string | null = null
+  const assertComposerFocus = async (): Promise<void> => {
+    assert.equal(focusedGuest, null, 'browser tools focused an embedded view')
+    if (win.isFocused())
+      assert.ok(win.webContents.isFocused(), 'browser tools took keyboard focus from the composer')
+    assert.equal(
+      await win.webContents.executeJavaScript('document.activeElement?.id'),
+      'composer',
+      'browser tools interrupted composer focus',
+    )
+  }
   const guests = new Map<string, BrowserGuest>()
   const createGuest = hostedBrowserGuestFactory(win.webContents)
   const browsers = new BrowserService(
     (id, updated) => {
       const guest = createGuest(id, updated)
       guests.set(id, guest)
+      const view = win.contentView.children.at(-1)
+      assert.ok(view instanceof WebContentsView)
+      // Record a guest taking focus even if the host later loses OS focus.
+      view.webContents.on('focus', () => {
+        focusedGuest = id
+      })
       return guest
     },
     () => {},
@@ -140,6 +154,7 @@ async function main(): Promise<void> {
   const b = mcp.tokenFor('b')
   await callTool(a, 'browser_navigate', { url: `${base}/?tab=a` })
   await callTool(b, 'browser_navigate', { url: `${base}/?tab=b` })
+  await assertComposerFocus()
 
   for (const id of ['agent:a', 'agent:b']) {
     const capture = await browsers.screenshot(id)
@@ -166,13 +181,14 @@ async function main(): Promise<void> {
   assert.deepEqual(await state(a), freshA, 'state changed with no input')
 
   await callTool(a, 'browser_pointer', { action: 'click', x: 40, y: 30 })
+  await assertComposerFocus()
   const clickedA = { ...freshA, clicks: 1, lastPointer: { x: 40, y: 30 } }
   assert.deepEqual(await state(a), clickedA)
   assert.deepEqual(await state(b), freshB, 'a click on tab a reached tab b')
 
-  win.webContents.focus()
   await callTool(a, 'browser_key', { key: 'ArrowRight' })
   await callTool(a, 'browser_key', { key: 'ArrowRight' })
+  await assertComposerFocus()
   const movedA = { ...clickedA, player: { x: 2 } }
   assert.deepEqual(await state(a), movedA)
   assert.deepEqual(await state(b), freshB, 'a key on tab a reached tab b')
@@ -181,12 +197,9 @@ async function main(): Promise<void> {
     0,
     'hidden key input blurred the page while its key was held',
   )
-  // Agent input lends the page the shell's focus only briefly.
-  await new Promise((resolve) => setTimeout(resolve, INPUT_FOCUS_HOLD_MS + 200))
-  if (win.isFocused()) assert.ok(win.webContents.isFocused(), 'agent input kept the shell focus')
-
   await callTool(b, 'browser_pointer', { action: 'click', x: 100, y: 50 })
   await callTool(b, 'browser_key', { key: 'ArrowRight' })
+  await assertComposerFocus()
   assert.deepEqual(await state(b), {
     ...freshB,
     player: { x: 1 },
@@ -226,6 +239,16 @@ async function main(): Promise<void> {
     height: fittedHeight,
   })
   assert.deepEqual(page.getBounds(), bounds, 'the full-size capture left the page out of place')
+
+  await callTool(a, 'browser_pointer', { action: 'click', x: 128, y: 128 })
+  await callTool(a, 'browser_key', { key: 'ArrowRight' })
+  await assertComposerFocus()
+  assert.deepEqual(await state(a), {
+    ...movedA,
+    player: { x: 3 },
+    clicks: 2,
+    lastPointer: { x: 128, y: 128 },
+  })
 
   await checkNativeBrowserInput(win, page)
   const persisted: unknown = await page.webContents.executeJavaScript(
@@ -292,7 +315,9 @@ const watchdog = setTimeout(() => {
 main().then(
   () => {
     clearTimeout(watchdog)
-    console.log('E2E PASS browser input, native docking, resize, tray resume and cleanup')
+    console.log(
+      'E2E PASS composer focus, browser input, native docking, resize, tray resume and cleanup',
+    )
     app.exit(0)
   },
   (error: unknown) => {
