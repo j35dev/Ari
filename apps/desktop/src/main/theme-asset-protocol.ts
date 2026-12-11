@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, protocol } from 'electron'
 import { THEME_ASSET_SCHEME } from '@ari/contracts/themes'
 import { ThemeAssetStore, themeAssetMime } from './theme-assets'
+import { sharedFileSchemePrivileges } from './shared-file-protocol'
 import { widgetSchemePrivileges } from './widget-protocol'
 
 let store: ThemeAssetStore | null = null
@@ -18,6 +19,7 @@ export function registerThemeAssetScheme(): void {
       privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
     },
     widgetSchemePrivileges,
+    sharedFileSchemePrivileges,
   ])
 }
 

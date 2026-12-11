@@ -57,7 +57,7 @@ const FALLBACK_SYMBOL = '#eaeaea'
 
 /** Packaged renderer policy; remote audio is restricted to HTTPS media only. */
 export const PACKAGED_CONTENT_SECURITY_POLICY =
-  "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ari-theme-asset:; font-src 'self' ari-theme-asset:; connect-src 'self' http: https: ws: ari-theme-asset:; media-src 'self' https: blob:; frame-src ari-widget:"
+  "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ari-theme-asset: ari-shared-file:; font-src 'self' ari-theme-asset:; connect-src 'self' http: https: ws: ari-theme-asset: ari-shared-file:; media-src 'self' https: blob: ari-shared-file:; frame-src ari-widget: ari-shared-file:"
 
 export interface ThemeWindowChrome {
   backgroundColor: string
@@ -142,7 +142,8 @@ export function createMainWindow(): BrowserWindow {
   if (!process.env['ELECTRON_RENDERER_URL']) {
     win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
       // A widget page carries its own, narrower policy.
-      if (details.url.startsWith('ari-widget:')) return callback({})
+      if (details.url.startsWith('ari-widget:') || details.url.startsWith('ari-shared-file:'))
+        return callback({})
       callback({
         responseHeaders: {
           ...details.responseHeaders,

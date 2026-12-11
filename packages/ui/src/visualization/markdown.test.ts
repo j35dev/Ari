@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { splitVisualizations } from './markdown'
+import { parseSharedFiles, splitVisualizations } from './markdown'
+import { fileDisplayTitle, fileKindOf } from '../files/file-kinds'
 
 const body = '{"type":"metrics","title":"Count","items":[{"label":"Count","value":2}]}'
 const fence = `\`\`\`ari-viz\n${body}\n\`\`\``
@@ -50,5 +51,52 @@ describe('visual reply extraction', () => {
     const first = result[0]
     if (first?.kind !== 'markdown') throw new Error('Expected prose before the visual')
     expect(first.text).toContain('[ref]: https://example.com')
+  })
+})
+
+describe('ari-file blocks', () => {
+  it('splits a shared-file fence out of the reply', () => {
+    const parts = splitVisualizations(
+      'Done.\n\n```ari-file\nout/report.docx\n```\n\nAnything else?',
+    )
+    expect(parts.map((part) => part.kind)).toEqual(['markdown', 'file', 'markdown'])
+    expect(parts[1]).toEqual({ kind: 'file', source: 'out/report.docx', complete: true })
+  })
+
+  it('leaves an ari-file example inside a list as code', () => {
+    expect(splitVisualizations('- ```ari-file\n  a.pdf\n  ```')).toEqual([
+      { kind: 'markdown', text: '- ```ari-file\n  a.pdf\n  ```' },
+    ])
+  })
+
+  it('reads paths per line, JSON objects and arrays', () => {
+    expect(parseSharedFiles('a.pdf\n\n "b c.mp3" \n')).toEqual([
+      { path: 'a.pdf' },
+      { path: 'b c.mp3' },
+    ])
+    expect(parseSharedFiles('{"path": "x.docx", "title": "Update"}')).toEqual([
+      { path: 'x.docx', title: 'Update' },
+    ])
+    expect(parseSharedFiles('[{"path": "x.csv"}, "y.wav", {"title": "no path"}, 3]')).toEqual([
+      { path: 'x.csv' },
+      { path: 'y.wav' },
+    ])
+    expect(parseSharedFiles('{"path": ')).toEqual([])
+  })
+})
+
+describe('file kinds', () => {
+  it('labels files the way the card shows them', () => {
+    expect(fileKindOf('BKRM_V9_Daily_Update_2026-11-18.docx')).toMatchObject({
+      kind: 'document',
+      extension: 'docx',
+    })
+    expect(fileDisplayTitle('BKRM_V9_Daily_Update_2026-11-18.docx')).toBe(
+      'BKRM V9 Daily Update 2026 11 18',
+    )
+    expect(fileKindOf('C:\\music\\Theme.MP3')).toMatchObject({ kind: 'audio', mime: 'audio/mpeg' })
+    expect(fileKindOf('Dockerfile').kind).toBe('code')
+    expect(fileKindOf('notes').kind).toBe('file')
+    expect(fileDisplayTitle('.env')).toBe('.env')
   })
 })

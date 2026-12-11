@@ -23,6 +23,7 @@ import {
   botSessionInstructions,
   controlPreamble,
   IMAGE_DISPLAY_GUIDANCE,
+  SHARED_FILES_GUIDANCE,
   type BotPersona,
 } from '@ari/engine/control-preamble'
 import { isBotSession } from '@ari/contracts/bots'
@@ -1340,7 +1341,8 @@ export class Engine {
       // command turn goes out exactly as typed, without history or context.
       const command = slash.kind === 'rpc' || slash.kind === 'verbatim' ? slash.invocation : null
       // Older resumed threads without a system channel never received this capability.
-      const imageHint = hasControl && !fresh ? `[Ari: ${IMAGE_DISPLAY_GUIDANCE}]` : null
+      const imageHint =
+        hasControl && !fresh ? `[Ari: ${IMAGE_DISPLAY_GUIDANCE} ${SHARED_FILES_GUIDANCE}]` : null
       const body =
         command !== null
           ? prompt.trim()

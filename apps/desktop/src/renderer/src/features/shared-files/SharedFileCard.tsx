@@ -1,0 +1,225 @@
+import { useMemo, type ReactNode } from 'react'
+import { ExternalLink, FolderOpen, Pause, Play } from 'lucide-react'
+import { fileDisplayTitle, fileKindOf, type FileKindInfo } from '@ari/ui/file-kinds'
+import { parseSharedFiles, type SharedFileRef } from '@ari/ui/visualization-markdown'
+import { cx, rowAction } from '../../lib/recipes'
+import { useSessionClient } from '../session/session-client'
+import { useAudioTrack } from './audio-tracks'
+import { FileKindIcon, fileCaption, fileTint, formatDuration } from './file-visuals'
+import { openLocalFile, openSharedFile, type ResolvedSharedFile } from './shared-file-store'
+import './shared-files.css'
+import { useSharedFile } from './use-shared-file'
+
+function baseName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+}
+
+/**
+ * The files of one `ari-file` block, as cards in the reply. While the block is
+ * still being written, only its finished lines count.
+ */
+export function SharedFiles({ source, pending }: { source: string; pending: boolean }) {
+  const refs = useMemo(() => {
+    const settled = pending ? source.slice(0, source.lastIndexOf('\n') + 1) : source
+    return parseSharedFiles(settled)
+  }, [source, pending])
+  if (refs.length === 0)
+    return pending ? (
+      <div className="my-1 h-[68px] w-full max-w-[40rem] animate-pulse rounded-xl bg-fg/[0.045]" />
+    ) : null
+  return (
+    <div role="list" aria-label="Shared files" className="flex flex-col gap-2">
+      {refs.map((ref, index) => (
+        <SharedFileCard key={`${index}:${ref.path}`} file={ref} />
+      ))}
+    </div>
+  )
+}
+
+function SharedFileCard({ file }: { file: SharedFileRef }) {
+  const client = useSessionClient()
+  const local = client.scope.kind === 'local'
+  const sessionId = local && client.scope.sessionId ? client.scope.sessionId : null
+  const name = baseName(file.path)
+  const info = fileKindOf(name)
+  const title = file.title ?? fileDisplayTitle(name)
+  const resolution = useSharedFile(file.path, sessionId, local)
+  const found = resolution.found === true ? resolution : null
+  const problem = resolution.found === false ? resolution.reason : null
+
+  const open = found
+    ? () =>
+        openSharedFile({
+          ...found,
+          ...(file.title ? { title: file.title } : {}),
+          ...(sessionId ? { sessionId } : {}),
+        })
+    : undefined
+
+  return (
+    <div
+      role="listitem"
+      data-shared-file={info.kind}
+      title={problem ?? found?.path ?? file.path}
+      className={cx(
+        'group relative flex w-full max-w-[40rem] items-center gap-3.5 rounded-xl bg-fg/[0.045] px-3.5 py-3 transition-colors',
+        open && 'hover:bg-fg/[0.07]',
+      )}
+    >
+      {info.kind === 'audio' ? (
+        <AudioBody file={found} info={info} title={title} onOpen={open} problem={problem} />
+      ) : (
+        <>
+          <Tile info={info} url={found?.url ?? null} muted={problem !== null} />
+          <div className="min-w-0 flex-1">
+            <TitleButton title={title} onOpen={open} />
+            <p className="truncate text-[13px] leading-5 text-fg-subtle">
+              {problem !== null ? 'Not available' : fileCaption(info)}
+            </p>
+          </div>
+        </>
+      )}
+      {found ? (
+        <div className="relative z-10 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+          <button
+            type="button"
+            aria-label={`Open ${name} in its app`}
+            title="Open in its app"
+            onClick={() => openLocalFile(found.path, sessionId)}
+            className={rowAction}
+          >
+            <ExternalLink size={13} strokeWidth={1.8} aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label={`Show ${name} in folder`}
+            title="Show in folder"
+            onClick={() => openLocalFile(found.path, sessionId, true)}
+            className={rowAction}
+          >
+            <FolderOpen size={13} strokeWidth={1.8} aria-hidden />
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** The whole card is the target; the inner actions sit above it. */
+function TitleButton({ title, onOpen }: { title: string; onOpen: (() => void) | undefined }) {
+  const text = (
+    <span className="block truncate text-[15px] font-medium leading-6 text-fg">{title}</span>
+  )
+  if (!onOpen) return text
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="block w-full min-w-0 text-left after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent-ring"
+    >
+      {text}
+    </button>
+  )
+}
+
+function Tile({
+  info,
+  url,
+  muted,
+  children,
+}: {
+  info: FileKindInfo
+  url: string | null
+  muted: boolean
+  children?: ReactNode
+}) {
+  return (
+    <span
+      className={cx(
+        'relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg',
+        muted ? 'bg-fg/6 text-fg-subtle' : fileTint(info.kind),
+      )}
+    >
+      {children ??
+        (info.kind === 'image' && url !== null ? (
+          <img src={url} alt="" className="size-full object-cover" draggable={false} />
+        ) : (
+          <FileKindIcon kind={info.kind} />
+        ))}
+    </span>
+  )
+}
+
+function AudioBody({
+  file,
+  info,
+  title,
+  onOpen,
+  problem,
+}: {
+  file: ResolvedSharedFile | null
+  info: FileKindInfo
+  title: string
+  onOpen: (() => void) | undefined
+  problem: string | null
+}) {
+  const track = useAudioTrack(file?.url ?? null)
+  const known = Number.isFinite(track.duration) && track.duration > 0
+  const progress = known ? Math.min(1, track.current / track.duration) : 0
+  return (
+    <>
+      <button
+        type="button"
+        disabled={file === null || track.failed}
+        onClick={track.toggle}
+        aria-label={track.playing ? `Pause ${title}` : `Play ${title}`}
+        className={cx(
+          'relative z-10 grid size-10 shrink-0 place-items-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring disabled:opacity-60',
+          file === null ? 'bg-fg/6 text-fg-subtle' : 'bg-accent/14 text-accent hover:bg-accent/22',
+        )}
+      >
+        {track.playing ? (
+          <Pause size={17} strokeWidth={0} fill="currentColor" aria-hidden />
+        ) : (
+          <Play
+            size={17}
+            strokeWidth={0}
+            fill="currentColor"
+            className="translate-x-px"
+            aria-hidden
+          />
+        )}
+      </button>
+      <div className="min-w-0 flex-1">
+        <TitleButton title={title} onOpen={onOpen} />
+        {problem !== null || track.failed ? (
+          <p className="truncate text-[13px] leading-5 text-fg-subtle">
+            {problem !== null ? 'Not available' : `${fileCaption(info)} · can't play here`}
+          </p>
+        ) : (
+          <div className="relative z-10 flex h-5 items-center gap-2.5">
+            <input
+              type="range"
+              aria-label={`Seek ${title}`}
+              min={0}
+              max={known ? track.duration : 1}
+              step="any"
+              value={known ? track.current : 0}
+              disabled={!known}
+              onChange={(event) => track.seek(Number(event.currentTarget.value))}
+              className="ari-audio-seek min-w-0 flex-1"
+              style={{ '--ari-seek': `${progress * 100}%` } as React.CSSProperties}
+            />
+            <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
+              {track.playing || track.current > 0
+                ? `${formatDuration(track.current)} / ${known ? formatDuration(track.duration) : '–:––'}`
+                : known
+                  ? formatDuration(track.duration)
+                  : info.extension.toUpperCase()}
+            </span>
+          </div>
+        )}
+      </div>
+    </>
+  )
+}

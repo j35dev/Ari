@@ -1,3 +1,4 @@
+import type { Stats } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -73,15 +74,17 @@ interface FileActions {
   showItemInFolder(path: string): void
 }
 
-export async function openLocalFileLink(
+const INVALID_LINK = 'This link does not point to a file or folder on this computer.'
+
+/**
+ * The real path and kind of a file or folder named in chat: a native path, a
+ * local file URL, or a path relative to the session's workspace.
+ */
+export async function resolveLocalFileTarget(
   target: string,
   workspace: () => Promise<string | null>,
-  actions: FileActions,
-): Promise<RpcResults['shell.openLocalFile']> {
-  const invalid = {
-    opened: false,
-    reason: 'This link does not point to a file or folder on this computer.',
-  } as const
+): Promise<{ path: string; info: Stats } | { reason: string }> {
+  const invalid = { reason: INVALID_LINK }
   const input = parseLocalFileLink(target)
   if (input === null) return invalid
 
@@ -95,8 +98,7 @@ export async function openLocalFileLink(
   const kind = localPathKind(path)
   if (kind === 'relative') {
     const baseDir = await workspace()
-    if (!baseDir)
-      return { opened: false, reason: 'The chat workspace is unavailable for this relative link.' }
+    if (!baseDir) return { reason: 'The chat workspace is unavailable for this relative link.' }
     if (localPathKind(baseDir) !== nativeKind) return invalid
     path = resolve(baseDir, path)
   } else if (kind !== nativeKind) {
@@ -104,17 +106,30 @@ export async function openLocalFileLink(
   }
 
   const resolved = await realpath(path).catch(() => null)
-  if (!resolved)
-    return { opened: false, reason: 'The file or folder could not be found or accessed.' }
+  if (!resolved) return { reason: 'The file or folder could not be found or accessed.' }
   if (localPathKind(resolved) !== nativeKind) return invalid
   const info = await stat(resolved).catch(() => null)
   if (!info || (!info.isFile() && !info.isDirectory())) return invalid
+  return { path: resolved, info }
+}
 
-  const reveal = info.isDirectory()
-    ? // Finder can treat a directory as a launchable package.
-      process.platform === 'darwin'
-    : !OPENABLE_FILE_EXTENSIONS.has(extname(resolved).toLowerCase()) ||
-      (process.platform !== 'win32' && (info.mode & 0o111) !== 0)
+export async function openLocalFileLink(
+  target: string,
+  workspace: () => Promise<string | null>,
+  actions: FileActions,
+  options: { reveal?: boolean } = {},
+): Promise<RpcResults['shell.openLocalFile']> {
+  const found = await resolveLocalFileTarget(target, workspace)
+  if ('reason' in found) return { opened: false, reason: found.reason }
+  const { path: resolved, info } = found
+
+  const reveal =
+    (options.reveal === true && info.isFile()) ||
+    (info.isDirectory()
+      ? // Finder can treat a directory as a launchable package.
+        process.platform === 'darwin'
+      : !OPENABLE_FILE_EXTENSIONS.has(extname(resolved).toLowerCase()) ||
+        (process.platform !== 'win32' && (info.mode & 0o111) !== 0))
   try {
     if (reveal) actions.showItemInFolder(resolved)
     else {

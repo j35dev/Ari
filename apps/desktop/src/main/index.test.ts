@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WebContents } from 'electron'
 import type * as WindowModule from './window'
+import type * as SharedFileProtocolModule from './shared-file-protocol'
 import { RpcRegistry } from './rpc-registry'
 import { registerWindowControls } from './window'
 
@@ -152,6 +153,10 @@ vi.mock('./theme-asset-protocol', () => ({
   handleThemeAssets: vi.fn(),
 }))
 vi.mock('./widget-protocol', () => ({ handleWidgets: vi.fn(), guardWidgetFrames: vi.fn() }))
+vi.mock('./shared-file-protocol', async (importOriginal) => ({
+  ...(await importOriginal<typeof SharedFileProtocolModule>()),
+  handleSharedFiles: vi.fn(),
+}))
 vi.mock('./window', async (importOriginal) => ({
   ...(await importOriginal<typeof WindowModule>()),
   createMainWindow: fixture.createWindow,

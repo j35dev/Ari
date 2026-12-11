@@ -15,6 +15,7 @@ import { updateTrayStatus } from './tray-status'
 import { createMainWindow } from './window'
 import { handleThemeAssets, registerThemeAssetScheme } from './theme-asset-protocol'
 import { handleWidgets } from './widget-protocol'
+import { handleSharedFiles } from './shared-file-protocol'
 
 const log = createLogger('desktop:main')
 
@@ -107,6 +108,7 @@ if (!gotLock) {
       if (quitting) return
       handleThemeAssets()
       handleWidgets(() => settings.current.appearance)
+      handleSharedFiles()
       // One window owns the whole startup: it stays hidden until the renderer has
       // painted its first frame, which is the launch animation itself, so there
       // is never a separate splash surface to hand over from.

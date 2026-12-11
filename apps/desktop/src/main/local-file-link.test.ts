@@ -131,3 +131,21 @@ describe('openLocalFileLink', () => {
     })
   })
 })
+
+describe('openLocalFileLink reveal', () => {
+  it('shows an openable file in its folder when asked to', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'ari-file-reveal-'))
+    try {
+      const file = join(folder, 'report.pdf')
+      await writeFile(file, '')
+      const actions = { openPath: vi.fn(async () => ''), showItemInFolder: vi.fn() }
+      expect(await openLocalFileLink(file, async () => null, actions, { reveal: true })).toEqual({
+        opened: true,
+      })
+      expect(actions.showItemInFolder).toHaveBeenCalledWith(await realpath(file))
+      expect(actions.openPath).not.toHaveBeenCalled()
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+  })
+})

@@ -29,6 +29,8 @@ import { themePersistence } from './lib/theme-persistence'
 import { SidebarFooter } from './shell/SidebarFooter'
 import { WidgetSlot } from './features/widgets'
 import { PanelTabs, type PanelTab } from './shell/PanelTabs'
+import { SharedFilePreview } from './features/shared-files/SharedFilePreview'
+import { closeSharedFile, useOpenedSharedFile } from './features/shared-files/shared-file-store'
 import { outlineButton } from './lib/recipes'
 import { ScopedTitlebar } from './shell/ScopedTitlebar'
 import { GalleryView } from './views'
@@ -167,7 +169,9 @@ import { OnboardingGate, type OnboardingWorkspaceProps } from './features/onboar
 import './features/transcript/transcript.css'
 
 type InspectorId =
-  Exclude<SidebarNavId, 'session' | 'settings' | 'usage' | 'github' | 'source-control'> | 'overview'
+  | Exclude<SidebarNavId, 'session' | 'settings' | 'usage' | 'github' | 'source-control'>
+  | 'overview'
+  | 'preview'
 
 /** Rail headings, and the accessible name of the rail itself. */
 const INSPECTOR_TITLES: Record<InspectorId, string> = {
@@ -176,10 +180,14 @@ const INSPECTOR_TITLES: Record<InspectorId, string> = {
   changes: 'Changes',
   files: 'Files',
   overview: 'Overview',
+  preview: 'Preview',
 }
 
 /** Aria's own tab: the sessions she is leading. Offered only beside her chat. */
 const OVERVIEW_TAB: PanelTab<InspectorId> = { id: 'overview', label: 'Overview' }
+
+/** A file an agent shared in chat; offered while one is open. */
+const PREVIEW_TAB: PanelTab<InspectorId> = { id: 'preview', label: 'Preview' }
 
 /** The overview is a list, not a terminal: it never needs the dock's full width. */
 const OVERVIEW_MAX_WIDTH = 400
@@ -228,6 +236,11 @@ function Shell({
   const ariaEnabledRef = useRef(ariaEnabled)
   ariaEnabledRef.current = ariaEnabled
   const [inspector, setInspector] = useState<InspectorId | null>(null)
+  const sharedFile = useOpenedSharedFile()
+  // A file clicked in chat brings the panel to its Preview tab.
+  useEffect(() => {
+    if (sharedFile) setInspector('preview')
+  }, [sharedFile])
   const [terminalDockOverride, setTerminalDockOverride] = useState<{
     sessionKey: string | null
     scope: SessionScope
@@ -2059,7 +2072,7 @@ function Shell({
               ? ariaActive
                 ? 'overview'
                 : 'changes'
-              : last === 'browser' && remoteActive
+              : (last === 'browser' && remoteActive) || (last === 'preview' && !sharedFile)
                 ? 'changes'
                 : last
           leaveWorkspaceTool()
@@ -2650,7 +2663,11 @@ function Shell({
                   }}
                 >
                   <PanelTabs
-                    tabs={ariaActive ? [OVERVIEW_TAB, ...PANEL_TABS] : PANEL_TABS}
+                    tabs={[
+                      ...(ariaActive ? [OVERVIEW_TAB] : []),
+                      ...(sharedFile ? [PREVIEW_TAB] : []),
+                      ...PANEL_TABS,
+                    ]}
                     active={inspector}
                     onSelect={(id) => {
                       if (id === 'changes') setSourceControlTab('changes')
@@ -2662,10 +2679,23 @@ function Shell({
                       // Closing her overview is a choice; it stays closed.
                       if (inspector === 'overview') overviewDismissedRef.current = true
                       if (inspector === 'browser') setBrowserAutoReveal(false)
+                      if (inspector === 'preview') closeSharedFile()
                       setInspector(null)
                     }}
                   />
-                  {inspector === 'overview' ? (
+                  {inspector === 'preview' ? (
+                    <div className="min-h-0 flex-1">
+                      <ErrorBoundary label="Preview">
+                        {sharedFile ? (
+                          <SharedFilePreview file={sharedFile} />
+                        ) : (
+                          <div className="flex h-full items-center justify-center p-8 text-center text-sm text-fg-subtle">
+                            Files an agent shares in chat open here.
+                          </div>
+                        )}
+                      </ErrorBoundary>
+                    </div>
+                  ) : inspector === 'overview' ? (
                     <div className="min-h-0 flex-1">
                       <ErrorBoundary label="Overview">
                         <AriaOverview

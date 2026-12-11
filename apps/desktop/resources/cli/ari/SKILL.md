@@ -16,6 +16,31 @@ to 8 MiB each from your workspace or system temp folder into the current chat.
 The reply displays images that the user can open at full size. Use `--key`
 to retry the same request without posting another copy.
 
+## Share files in chat
+
+When you create or fill in a file for the user to look at (a document, PDF,
+spreadsheet, slides, audio, video, image, web page or code file), put a
+top-level `ari-file` fenced block in your reply. Ari draws each file as a card;
+clicking it opens the file in the preview panel beside the chat, and audio
+plays from the card itself. Use one path per line:
+
+```ari-file
+reports/BKRM_V9_Daily_Update_2026-11-18.docx
+```
+
+or JSON, with an optional display title, as one object or an array:
+
+```ari-file
+{"path": "C:/Users/me/Music/theme.mp3", "title": "Main theme"}
+```
+
+Relative paths resolve in your workspace. The preview shows PDF, Word
+(`.docx`), Excel (`.xlsx`), CSV, Markdown, text and code, images, audio, video,
+and HTML pages; HTML runs sandboxed, may load public `https:` libraries, and
+cannot reach local files, so inline its assets. Other types get a card that
+opens them in their own app. Write the file before sharing it, and share the
+final version rather than drafts.
+
 ## Custom Ari themes
 
 When the user asks for a personal Ari theme (including `/ari theme <brief>`),
