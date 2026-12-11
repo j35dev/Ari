@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { AtSign } from 'lucide-react'
 import type { Bot } from '@ari/contracts/bots'
 import { cx, iconButton, menu, menuItem } from '../../../lib/recipes'
@@ -46,6 +46,7 @@ export function TeamComposer({
   /** The draft position the picker was dismissed at; typing on reopens it. */
   const [dismissed, setDismissed] = useState<number | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const pendingCaret = useRef<number | null>(null)
   const listId = useId()
   const files = useChatAttachments()
   const ready = (text.trim() !== '' || files.count > 0) && !sending
@@ -58,15 +59,26 @@ export function TeamComposer({
   const picking = draft !== null && matches.length > 0
   const chosen = Math.min(active, Math.max(0, matches.length - 1))
 
-  const moveCaret = (position: number): void => {
+  useLayoutEffect(() => {
+    const position = pendingCaret.current
+    if (position === null) return
+    pendingCaret.current = null
+    input.current?.focus()
+    input.current?.setSelectionRange(position, position)
+  }, [text])
+
+  const moveCaret = (next: string, position: number): void => {
+    if (next === text) {
+      input.current?.focus()
+      input.current?.setSelectionRange(position, position)
+    } else {
+      // Set the selection after React updates the value, before typing resumes.
+      pendingCaret.current = position
+      setText(next)
+    }
     setCaret(position)
     setActive(0)
     setDismissed(null)
-    // Place the caret after React has written the new value.
-    requestAnimationFrame(() => {
-      input.current?.focus()
-      input.current?.setSelectionRange(position, position)
-    })
   }
 
   const pick = (bot: Bot): void => {
@@ -74,8 +86,7 @@ export function TeamComposer({
     const before = text.slice(0, draft.start)
     const after = text.slice(caret).replace(/^\s/, '')
     const inserted = `@${bot.name} `
-    setText(`${before}${inserted}${after}`)
-    moveCaret(before.length + inserted.length)
+    moveCaret(`${before}${inserted}${after}`, before.length + inserted.length)
   }
 
   const mention = (): void => {
@@ -83,13 +94,12 @@ export function TeamComposer({
     if (!element) return
     const position = element.selectionStart
     if (mentionDraft(text, position)) {
-      moveCaret(position)
+      moveCaret(text, position)
       return
     }
     const before = text.slice(0, position)
     const inserted = before && !/\s$/.test(before) ? ' @' : '@'
-    setText(`${before}${inserted}${text.slice(element.selectionEnd)}`)
-    moveCaret(position + inserted.length)
+    moveCaret(`${before}${inserted}${text.slice(element.selectionEnd)}`, position + inserted.length)
   }
 
   const submit = (): void => {
