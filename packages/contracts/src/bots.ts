@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { attachmentRefSchema, MAX_ATTACHMENTS } from './attachments'
 import { driverKindSchema, permissionModeSchema, timestampSchema } from './common'
 
 /**
@@ -229,6 +230,17 @@ export const teamSchema = z.object({
 })
 export type Team = z.infer<typeof teamSchema>
 
+const botDocumentSchema = z.strictObject({
+  name: z.string().min(1).max(512),
+  path: z.string().min(1).max(32_000),
+})
+export type BotDocument = z.infer<typeof botDocumentSchema>
+
+const teamMessageFiles = {
+  attachments: z.array(attachmentRefSchema).max(MAX_ATTACHMENTS).optional(),
+  documents: z.array(botDocumentSchema).max(MAX_ATTACHMENTS).optional(),
+}
+
 export const teamMessageSchema = z.object({
   id: shortId,
   teamId: teamIdSchema,
@@ -240,6 +252,7 @@ export const teamMessageSchema = z.object({
     z.object({ kind: z.literal('system'), botId: botIdSchema.optional() }),
   ]),
   text: z.string().max(32_000),
+  ...teamMessageFiles,
   /** Bots this message addresses with an @mention. */
   mentions: z.array(botIdSchema),
 })
@@ -427,8 +440,19 @@ export const botsRpcParams = {
     patch: teamSchema.pick({ name: true, botIds: true, leadBotId: true }).partial(),
   }),
   'bots.teams.delete': z.strictObject(team),
-  'bots.teams.thread': z.strictObject({ ...team, limit: z.number().int().min(1).max(500).optional() }),
-  'bots.teams.send': z.strictObject({ ...team, text: z.string().trim().min(1).max(32_000) }),
+  'bots.teams.thread': z.strictObject({
+    ...team,
+    limit: z.number().int().min(1).max(500).optional(),
+  }),
+  'bots.teams.send': z
+    .strictObject({ ...team, text: z.string().trim().max(32_000), ...teamMessageFiles })
+    .refine(
+      ({ text, attachments, documents }) =>
+        Boolean(text || attachments?.length || documents?.length),
+      {
+        message: 'Add a message or attach a file.',
+      },
+    ),
   'bots.teams.seen': z.strictObject(team),
   /** Stops every member that is answering in this team. */
   'bots.teams.stop': z.strictObject(team),

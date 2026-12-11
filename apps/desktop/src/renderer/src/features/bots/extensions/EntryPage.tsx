@@ -268,7 +268,11 @@ export function EntryPage({
       tile={entry.name}
       title={entry.name}
       subtitle={`Skill · ${CATEGORY_LABEL[entry.category]}`}
-      aside={installed ? <span className="shrink-0 text-[12.5px] text-fg-subtle">Installed</span> : undefined}
+      aside={
+        installed ? (
+          <span className="shrink-0 text-[12.5px] text-fg-subtle">Installed</span>
+        ) : undefined
+      }
     >
       {header}
       <SkillForm
@@ -367,7 +371,9 @@ function SkillForm({
           <button
             type="button"
             disabled={busy}
-            onClick={() => void run(async () => void (await rpc.invoke('marketplace.uninstall', { slug })))}
+            onClick={() =>
+              void run(async () => void (await rpc.invoke('marketplace.uninstall', { slug })))
+            }
             className={outlineButton}
           >
             Remove
@@ -400,7 +406,9 @@ export function ServerPage({
       aside={<StateText state={serverState(server)} />}
     >
       <p className="mt-4 break-all font-mono text-xs leading-5 text-fg-muted">
-        {transport.kind === 'http' ? transport.url : [transport.command, ...transport.args].join(' ')}
+        {transport.kind === 'http'
+          ? transport.url
+          : [transport.command, ...transport.args].join(' ')}
       </p>
       <ServerForm
         fields={server.secrets}

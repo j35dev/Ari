@@ -19,7 +19,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 export async function stageImages(files: File[]): Promise<AttachmentRef[]> {
   const encoded = await Promise.all(
     files.map(async (file) => ({
-      name: file.name,
+      name: file.name.trim().slice(0, 128) || 'image',
       mimeType: file.type,
       dataBase64: bytesToBase64(new Uint8Array(await file.arrayBuffer())),
     })),

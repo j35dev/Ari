@@ -1,3 +1,4 @@
+import { StrictMode, createElement } from 'react'
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSmoothText } from './use-smooth-text'
@@ -41,6 +42,16 @@ describe('useSmoothText', () => {
     expect(result.current).toBe(SLAB)
   })
 
+  it('keeps pacing a block that mounts with text under StrictMode effect replay', () => {
+    stubMotion(false)
+    const { result } = renderHook(() => useSmoothText(SLAB, true), {
+      wrapper: ({ children }) => createElement(StrictMode, null, children),
+    })
+    expect(result.current).toBe('')
+    act(() => vi.advanceTimersByTime(700))
+    expect(result.current).toBe(SLAB)
+  })
+
   it('shows text it was not asked to pace at once', () => {
     stubMotion(false)
     const { result, rerender } = renderHook(({ text }) => useSmoothText(text, true, false), {
@@ -59,6 +70,17 @@ describe('useSmoothText', () => {
     rerender({ text: SLAB })
     act(() => vi.advanceTimersByTime(0))
     expect(result.current).toBe(SLAB)
+  })
+
+  it('reveals at once when Ari has reduced motion enabled', () => {
+    stubMotion(false)
+    document.documentElement.setAttribute('data-ari-reduced-motion', '')
+    try {
+      const { result } = renderHook(() => useSmoothText(SLAB, true))
+      expect(result.current).toBe(SLAB)
+    } finally {
+      document.documentElement.removeAttribute('data-ari-reduced-motion')
+    }
   })
 
   it('drains what is left quickly once streaming stops', () => {

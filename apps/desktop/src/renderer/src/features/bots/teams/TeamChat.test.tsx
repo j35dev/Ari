@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BOT_HUES, type TeamMessage, type TeamThread } from '@ari/contracts/bots'
@@ -110,7 +110,7 @@ describe('TeamChat', () => {
     expect(answer).toHaveBeenCalledWith('main')
   })
 
-  it('shows the team, its members and the thread grouped per sender', async () => {
+  it('shows the team, its members and every message under its sender', async () => {
     thread.workingBotIds = [forge.bot.id]
     serve()
     const { container } = render(<TeamChat teamId={team.id} />)
@@ -122,12 +122,22 @@ describe('TeamChat', () => {
       (element) =>
         `${element.getAttribute('data-from') ?? ''}:${element.getAttribute('data-bot') ?? ''}`,
     )
-    expect(kinds).toEqual(['me:', `bot:${forge.bot.id}`, 'system:', `bot:${scout.bot.id}`])
-    // Forge's two messages sit in one group under its name, shown once.
-    const group = container.querySelector(`[data-bot="${forge.bot.id}"]`) as HTMLElement
-    expect(group.querySelectorAll('[data-message]')).toHaveLength(2)
-    expect(within(group).getAllByText('Forge')).toHaveLength(1)
-    expect(within(group).getByText('Forge')).toHaveClass('bot-name-ink')
+    expect(kinds).toEqual([
+      'me:',
+      `bot:${forge.bot.id}`,
+      `bot:${forge.bot.id}`,
+      'system:',
+      `bot:${scout.bot.id}`,
+    ])
+    // Each of Forge's two messages keeps its own face and name.
+    const forgeRows = [...container.querySelectorAll(`[data-bot="${forge.bot.id}"]`)]
+    expect(forgeRows).toHaveLength(2)
+    for (const row of forgeRows) {
+      expect(row.querySelectorAll('[data-message]')).toHaveLength(1)
+      expect(within(row as HTMLElement).getByText('Forge')).toHaveClass('bot-name-ink')
+      expect(row.querySelector('svg.bot-face')).not.toBeNull()
+      expect(row.querySelector('time')).toHaveAttribute('datetime')
+    }
     expect(screen.getByText('Forge asked Scout')).toBeInTheDocument()
 
     expect(screen.getByRole('status')).toHaveTextContent('Forge is working')
@@ -167,8 +177,10 @@ describe('TeamChat', () => {
       'bots.teams.stop': () => (thread = { ...sent, workingBotIds: [] }),
     })
     render(<TeamChat teamId={team.id} />)
-    const input = await screen.findByRole('textbox', { name: 'Message launch, @ to pick a bot' })
-    await userEvent.type(input, '@sc')
+    const input = await screen.findByRole('textbox', { name: 'Message launch' })
+    await userEvent.click(screen.getByRole('button', { name: 'Mention a bot' }))
+    expect(input).toHaveValue('@')
+    await userEvent.type(input, 'sc')
     const options = within(screen.getByRole('listbox', { name: 'Mention a bot' })).getAllByRole(
       'option',
     )
@@ -188,6 +200,57 @@ describe('TeamChat', () => {
     await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
     expect(calls('bots.teams.stop')).toEqual([{ teamId: team.id }])
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  })
+
+  it('stages a pasted image and sends it with a dropped document in a file-only message', async () => {
+    const image = new File(['abc'], 'screenshot.png', { type: 'image/png' })
+    Object.defineProperty(image, 'arrayBuffer', {
+      value: async () => new Uint8Array([97, 98, 99]).buffer,
+    })
+    const file = new File(['pdf'], 'release plan.pdf', { type: 'application/pdf' })
+    const document = { name: file.name, path: 'D:\\Work\\release plan.pdf' }
+    Object.defineProperty(file, 'path', { value: document.path })
+    const attachments = [{ id: 'att_team', name: image.name, mimeType: image.type, size: 3 }]
+    const documents = [document]
+    URL.createObjectURL = vi.fn(() => 'blob:team-preview')
+    URL.revokeObjectURL = vi.fn()
+    serve({
+      'attachments.stage': () => ({ attachments }),
+      'bots.teams.send': () => {
+        thread = {
+          ...thread,
+          messages: [
+            ...thread.messages,
+            { ...message({ kind: 'user' }, ''), attachments, documents },
+          ],
+        }
+        return thread
+      },
+    })
+
+    const { container } = render(<TeamChat teamId={team.id} />)
+    const input = await screen.findByRole('textbox', { name: 'Message launch' })
+    fireEvent.paste(input, { clipboardData: { files: [image] } })
+    fireEvent.drop(screen.getByRole('button', { name: 'Attach files' }), {
+      dataTransfer: { types: ['Files'], files: [file] },
+    })
+    expect(screen.getByAltText(image.name)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove ' + file.name })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => {
+      expect(calls('attachments.stage')).toEqual([
+        {
+          files: [{ name: image.name, mimeType: image.type, dataBase64: 'YWJj' }],
+        },
+      ])
+      expect(calls('bots.teams.send')).toEqual([
+        { teamId: team.id, text: '', attachments, documents },
+      ])
+      const last = [...container.querySelectorAll('[data-from="me"]')].at(-1)
+      expect(last).toHaveTextContent(image.name)
+      expect(last).toHaveTextContent(file.name)
+    })
   })
 
   it('keeps the draft and says why when a message is refused', async () => {
@@ -286,11 +349,13 @@ describe('TeamChat', () => {
 })
 
 describe('team chat helpers', () => {
-  it('groups a bot’s consecutive messages and nothing else', () => {
+  it('keeps every bot message as its own row and nothing else', () => {
     const items = teamItems(history())
-    expect(items.map((item) => item.kind)).toEqual(['me', 'bot', 'system', 'bot'])
+    expect(items.map((item) => item.kind)).toEqual(['me', 'bot', 'bot', 'system', 'bot'])
     expect(items[1]).toMatchObject({ botId: forge.bot.id })
-    expect(items[1]?.kind === 'bot' ? items[1].messages : []).toHaveLength(2)
+    expect(items[2]).toMatchObject({ botId: forge.bot.id })
+    expect(items[3]).toMatchObject({ botId: forge.bot.id })
+    expect(items[4]).toMatchObject({ botId: scout.bot.id })
   })
 
   it('finds the @word at the caret', () => {

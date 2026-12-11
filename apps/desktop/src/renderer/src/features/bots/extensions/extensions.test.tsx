@@ -94,7 +94,8 @@ const REVIEW: MarketplaceEntry = {
   description: 'Use when asked to review a diff.',
   category: 'code',
   publisher: 'Ari',
-  skillMd: '---\nname: code-review\ndescription: Use when asked to review a diff.\n---\n\n# Code review\n',
+  skillMd:
+    '---\nname: code-review\ndescription: Use when asked to review a diff.\n---\n\n# Code review\n',
 }
 
 /** A small stand-in for the main process, enough to drive the real flows. */
@@ -111,7 +112,9 @@ function backend() {
   }
   const entries = [GITHUB, LINEAR, REVIEW]
   const missing = (server: McpServer): boolean =>
-    server.secrets.some((field) => field.optional !== true && !server.secretsSet.includes(field.key))
+    server.secrets.some(
+      (field) => field.optional !== true && !server.secretsSet.includes(field.key),
+    )
   const item = (entry: MarketplaceEntry): MarketplaceItem => {
     if (entry.kind === 'connector') {
       const server = state.servers.find((candidate) => candidate.catalogSlug === entry.slug)
@@ -129,7 +132,9 @@ function backend() {
   }
   const extensions = (botId: string): BotExtensions => ({
     skills: state.skills.get(botId) ?? [],
-    servers: state.servers.filter((server) => server.botIds === null || server.botIds.includes(botId)),
+    servers: state.servers.filter(
+      (server) => server.botIds === null || server.botIds.includes(botId),
+    ),
   })
   const putSkill = (botId: string, skill: BotSkill): void => {
     const rest = (state.skills.get(botId) ?? []).filter((existing) => existing.slug !== skill.slug)
@@ -288,11 +293,15 @@ describe('MarketplaceDialog', () => {
     expect(screen.getByRole('button', { name: /Linear/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Code review/ })).not.toBeInTheDocument()
 
-    await user.click(within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Work' }))
+    await user.click(
+      within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Work' }),
+    )
     expect(screen.queryByRole('button', { name: /GitHub/ })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Linear/ })).toBeInTheDocument()
 
-    await user.click(within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'All' }))
+    await user.click(
+      within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'All' }),
+    )
     await user.type(screen.getByRole('searchbox'), 'pull requests')
     expect(screen.getByRole('button', { name: /GitHub/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Linear/ })).not.toBeInTheDocument()
@@ -497,7 +506,11 @@ describe('MarketplaceDialog', () => {
     await user.type(screen.getByLabelText(/write one: id/), 'release-check')
     await user.click(screen.getByRole('button', { name: 'Save skill' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Saved release-check to Ben.')
-    const [written] = calls('bots.skills.write') as { botId: string; slug: string; skillMd: string }[]
+    const [written] = calls('bots.skills.write') as {
+      botId: string
+      slug: string
+      skillMd: string
+    }[]
     expect(written).toMatchObject({ botId: BEN, slug: 'release-check' })
     expect(written?.skillMd).toContain('description:')
 
@@ -536,7 +549,13 @@ describe('BotExtensionsCard', () => {
   it('lists a bot’s skills and servers, toggles and removes skills', async () => {
     const state = backend()
     state.skills.set(ADA, [
-      { slug: 'code-review', name: 'Code review', description: 'Review diffs.', source: 'catalog', enabled: true },
+      {
+        slug: 'code-review',
+        name: 'Code review',
+        description: 'Review diffs.',
+        source: 'catalog',
+        enabled: true,
+      },
     ])
     state.servers.push({
       ...(GITHUB.server as NonNullable<MarketplaceEntry['server']>),
@@ -554,8 +573,12 @@ describe('BotExtensionsCard', () => {
     expect(screen.getByText('Needs setup')).toBeInTheDocument()
 
     await user.click(screen.getByRole('switch', { name: 'Code review enabled' }))
-    await waitFor(() => expect(screen.getByRole('switch', { name: 'Code review enabled' })).not.toBeChecked())
-    expect(calls('bots.skills.setEnabled')).toEqual([{ botId: ADA, slug: 'code-review', enabled: false }])
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: 'Code review enabled' })).not.toBeChecked(),
+    )
+    expect(calls('bots.skills.setEnabled')).toEqual([
+      { botId: ADA, slug: 'code-review', enabled: false },
+    ])
 
     await user.click(screen.getByRole('button', { name: 'Remove Code review' }))
     await waitFor(() => expect(screen.queryByText('Code review')).not.toBeInTheDocument())

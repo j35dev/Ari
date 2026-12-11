@@ -7,7 +7,10 @@ import type { ToolGroupRow, TranscriptImage } from '../../transcript/types'
 export interface ChatTurn {
   startedAt: number
   endedAt: number | null
+  /** The turn began on this subscription, so its text should reveal even if it settles in one frame. */
+  startedLive?: boolean
   error?: string
+  interrupted?: boolean
 }
 
 /** A session the bot started in a project, and the message it followed. */
@@ -19,11 +22,11 @@ export interface ChatSpawn {
 }
 
 export type BotPiece =
-  | { kind: 'bubble'; key: string; text: string; streaming: boolean }
-  | { kind: 'note'; key: string; tone: 'error' | 'notice'; text: string }
+  | { kind: 'bubble'; key: string; text: string }
+  | { kind: 'note'; key: string; tone: 'error' | 'notice' | 'stopped'; text: string }
   | { kind: 'session'; key: string; sessionId: string; title: string }
 
-/** Everything the bot said in one stretch, drawn as bubbles with its face beside the last. */
+/** Everything the bot said in one stretch, drawn as its bubbles and tool line. */
 export interface BotGroup {
   kind: 'bot'
   key: string
@@ -36,7 +39,12 @@ export interface BotGroup {
   durationMs: number | null
   /** The running turn is on this group. */
   live: boolean
+  startedLive: boolean
   at: number | null
+}
+
+export function replyHasWork(group: BotGroup): boolean {
+  return group.stepCount > 0 || group.pieces.some((piece) => piece.kind === 'session')
 }
 
 export interface MeItem {
@@ -44,13 +52,14 @@ export interface MeItem {
   key: string
   text: string
   images: TranscriptImage[]
+  queued?: boolean
 }
 
 /** A small centred line: a routine ran, another bot asked, a session reported back. */
 export interface EventItem {
   kind: 'event'
   key: string
-  icon: 'routine' | 'bot' | 'session'
+  icon: 'routine' | 'bot' | 'session' | 'stopped'
   text: string
   /** The message behind the line, for a tooltip. */
   detail?: string
@@ -73,25 +82,66 @@ export interface ChatContext {
   when?: (at: number) => string
 }
 
-const BLOCK_START = /^(\s*([-*+]|\d+[.)])\s|#{1,6}\s|>|\||\s{4,})/
+/**
+ * A line that starts structure markdown keeps together: a list, quote, table,
+ * code fence, or an indented continuation. Such a block joins the prose before
+ * it, so a lead-in stays with what it introduces. The test is deliberately on
+ * the first character alone, so it can never change its mind as the line
+ * streams in. A `#` is not structure here: an issue reference is far more
+ * common in a bot's reply, and a heading simply starts a bubble of its own.
+ */
+const STRUCTURED_START = /^[\s\d>`~|*+-]/
 
 /**
  * A reply of a few plain paragraphs reads as a few bubbles, the way a person
- * sends several short messages. Anything structured (a list, a table, a code
- * fence, a heading) stays one bubble so it is not torn apart.
+ * sends several short messages. A structured block stays with the prose before
+ * it; only a new plain paragraph starts a new bubble. A block is committed
+ * only once that next paragraph begins, so a reply that streams in never makes
+ * earlier bubbles merge or split again.
  */
 export function splitBubbles(text: string): string[] {
   const trimmed = text.trim()
   if (trimmed === '') return []
-  if (trimmed.includes('```') || trimmed.includes('~~~')) return [trimmed]
-  const paragraphs = trimmed
-    .split(/\n\s*\n/)
-    .map((part) => part.trim())
-    .filter(Boolean)
-  if (paragraphs.length < 2 || paragraphs.length > 4) return [trimmed]
-  if (paragraphs.some((part) => part.split('\n').some((line) => BLOCK_START.test(line))))
-    return [trimmed]
-  return paragraphs
+  const blocks: string[] = []
+  let lines: string[] = []
+  let blank = false
+  let fence: string | null = null
+
+  const flush = (): void => {
+    const block = lines.join('\n').trim()
+    if (block !== '') blocks.push(block)
+    lines = []
+    blank = false
+  }
+
+  for (const line of trimmed.split('\n')) {
+    if (fence !== null) {
+      lines.push(line)
+      const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line)
+      if (close?.[1]?.startsWith(fence)) fence = null
+      continue
+    }
+    const open = /^\s*(`{3,}|~{3,})/.exec(line)
+    if (open?.[1]) {
+      if (blank) lines.push('')
+      lines.push(line)
+      fence = open[1]
+      blank = false
+      continue
+    }
+    if (line.trim() === '') {
+      blank = true
+      continue
+    }
+    if (blank) {
+      if (STRUCTURED_START.test(line)) lines.push('')
+      else flush()
+      blank = false
+    }
+    lines.push(line)
+  }
+  flush()
+  return blocks
 }
 
 function messageIdOf(key: string): string {
@@ -139,8 +189,9 @@ function isQuietMarker(text: string, streaming: boolean): boolean {
  */
 export function chatItems(messages: Message[], context: ChatContext): ChatItem[] {
   const rows = groupBlocks(splitBlocks(messages))
-  const createdAt = new Map(messages.map((message) => [message.id, message.createdAt]))
+  const byId = new Map(messages.map((message) => [message.id, message]))
   const items: ChatItem[] = []
+  const groupedTurns = new Set<string>()
   let group: BotGroup | null = null
 
   const startedTitle = (sessionId: string): string | undefined => {
@@ -151,9 +202,12 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
   const botGroup = (key: string, turnId: string | null, at: number | null): BotGroup => {
     if (group !== null && group.turnId === turnId) return group
     const turn = turnId === null ? undefined : context.turns?.get(turnId)
+    // Keep the first reply's identity from the waiting row through to the answer.
+    const firstInTurn = turnId !== null && !groupedTurns.has(turnId)
+    if (turnId !== null) groupedTurns.add(turnId)
     group = {
       kind: 'bot',
-      key: `bot:${key}`,
+      key: firstInTurn ? `turn:${turnId}` : `bot:${key}`,
       turnId,
       pieces: [],
       steps: [],
@@ -161,7 +215,8 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
       durationMs:
         turn !== undefined && turn.endedAt !== null ? turn.endedAt - turn.startedAt : null,
       live: false,
-      at,
+      startedLive: turn?.startedLive ?? false,
+      at: at ?? turn?.endedAt ?? null,
     }
     items.push(group)
     return group
@@ -180,7 +235,7 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
       botGroup(row.key, row.call.turnId ?? null, null).stepCount += 1
       continue
     }
-    const at = createdAt.get(messageIdOf(row.key)) ?? null
+    const at = byId.get(messageIdOf(row.key))?.createdAt ?? null
     if (row.role === 'user') {
       const origin = row.origin
       const text = row.text ?? ''
@@ -273,7 +328,7 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
     const said = row.text ?? ''
     if (isQuietMarker(said, context.running && row === rows.at(-1))) continue
     splitBubbles(said).forEach((text, index) => {
-      target.pieces.push({ kind: 'bubble', key: `${row.key}/${index}`, text, streaming: false })
+      target.pieces.push({ kind: 'bubble', key: `${row.key}/${index}`, text })
     })
   }
 
@@ -299,12 +354,35 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
     }
   }
 
-  const last = items.at(-1)
-  if (context.running && last?.kind === 'bot') {
-    last.live = true
-    last.durationMs = null
-    const tail = last.pieces.at(-1)
-    if (tail?.kind === 'bubble') tail.streaming = true
+  if (context.running) {
+    const last = items.at(-1)
+    const activeTurnId = [...(context.turns ?? [])].findLast(
+      ([, turn]) => turn.endedAt === null,
+    )?.[0]
+    const lastTurnId = last?.kind === 'bot' ? last.turnId : undefined
+    const settledAt = lastTurnId ? (context.turns?.get(lastTurnId)?.endedAt ?? null) : null
+    const writing =
+      last?.kind === 'bot' &&
+      settledAt === null &&
+      (activeTurnId === undefined || activeTurnId === lastTurnId)
+    const promptTurnId =
+      last && last.kind !== 'bot' ? byId.get(messageIdOf(last.key))?.turnId : null
+    const reply = writing ? last : botGroup('pending', activeTurnId ?? promptTurnId ?? null, null)
+    reply.live = true
+    reply.durationMs = null
+  }
+  const interrupted = new Set(
+    [...(context.turns ?? [])].filter(([, turn]) => turn.interrupted).map(([id]) => id),
+  )
+  for (let index = items.length - 1; index >= 0 && interrupted.size > 0; index--) {
+    const item = items[index]!
+    const turnId = item.kind === 'bot' ? item.turnId : byId.get(messageIdOf(item.key))?.turnId
+    if (!turnId || !interrupted.delete(turnId)) continue
+    const key = `stopped:${turnId}`
+    if (item.kind === 'bot') {
+      item.pieces.push({ kind: 'note', key, tone: 'stopped', text: 'Stopped' })
+      item.at ??= context.turns?.get(turnId)?.endedAt ?? null
+    } else items.splice(index + 1, 0, { kind: 'event', key, icon: 'stopped', text: 'Stopped' })
   }
   // A stretch with nothing said and nothing done has nothing to draw.
   const shown = items.filter(
@@ -312,7 +390,7 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
   )
   // A message waiting its turn is still something the user said: it shows at once.
   ;(context.queued ?? []).forEach((text, index) => {
-    shown.push({ kind: 'me', key: `queued:${String(index)}`, text, images: [] })
+    shown.push({ kind: 'me', key: `queued:${String(index)}`, text, images: [], queued: true })
   })
   return shown
 }

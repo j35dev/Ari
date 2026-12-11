@@ -4,13 +4,7 @@ import type { BotView, McpServerInput, SecretField } from '@ari/contracts/bots'
 import { EXTENSION_SLUG } from '@ari/contracts/bots'
 import { cx, outlineButton, primaryButton, rowAction } from '../../../lib/recipes'
 import { rpc } from '../../../lib/rpc'
-import {
-  SKILL_TEMPLATE,
-  errorText,
-  parsePairs,
-  scopeIds,
-  type BotScope,
-} from './extensions-data'
+import { SKILL_TEMPLATE, errorText, parsePairs, scopeIds, type BotScope } from './extensions-data'
 import { AREA, BotPicker, ERROR, FIELD, HINT, LABEL } from './parts'
 
 const SEGMENT =
@@ -78,11 +72,14 @@ function ServerForm({
 
   function build(): McpServerInput | string {
     const id = name.trim()
-    if (!SERVER_NAME.test(id)) return 'Name it with lowercase letters, digits, dashes or underscores.'
+    if (!SERVER_NAME.test(id))
+      return 'Name it with lowercase letters, digits, dashes or underscores.'
     const rows = secrets.filter((row) => row.key.trim() !== '' || row.value !== '')
     for (const row of rows) {
       if (!SECRET_KEY.test(row.key.trim())) {
-        return local ? 'A secret needs a variable name, like API_KEY.' : 'A secret needs a header name, like Authorization.'
+        return local
+          ? 'A secret needs a variable name, like API_KEY.'
+          : 'A secret needs a header name, like Authorization.'
       }
     }
     const fields: SecretField[] = rows.map((row) => ({
@@ -111,7 +108,8 @@ function ServerForm({
         botIds,
       }
     }
-    if (!/^https?:\/\/\S+$/.test(url.trim())) return 'Enter the server’s address, starting with https://.'
+    if (!/^https?:\/\/\S+$/.test(url.trim()))
+      return 'Enter the server’s address, starting with https://.'
     return {
       name: id,
       title: id,
@@ -204,7 +202,9 @@ function ServerForm({
               spellCheck={false}
               className={AREA}
             />
-            <span className={HINT}>One per line. ${'{BOT_HOME}'} stands for the bot’s home folder.</span>
+            <span className={HINT}>
+              One per line. ${'{BOT_HOME}'} stands for the bot’s home folder.
+            </span>
           </label>
         </>
       ) : (
@@ -231,7 +231,8 @@ function ServerForm({
           className={AREA}
         />
         <span className={HINT}>
-          Plain values only, one per line. Keys and tokens go under Secrets, which are stored encrypted.
+          Plain values only, one per line. Keys and tokens go under Secrets, which are stored
+          encrypted.
         </span>
       </label>
       <div className="flex flex-col gap-1.5">
@@ -274,7 +275,12 @@ function ServerForm({
           Add a secret
         </button>
       </div>
-      <BotPicker bots={bots} scope={scope} onChange={setScope} allHint="including ones you make later" />
+      <BotPicker
+        bots={bots}
+        scope={scope}
+        onChange={setScope}
+        allHint="including ones you make later"
+      />
       {error ? (
         <p role="alert" className={ERROR}>
           {error}
@@ -368,7 +374,12 @@ function SkillForm({
           <p className={LABEL}>Import a folder</p>
           <p className={HINT}>A folder with a SKILL.md and any text files it refers to.</p>
         </div>
-        <button type="button" disabled={busy} onClick={() => void importFolder()} className={outlineButton}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void importFolder()}
+          className={outlineButton}
+        >
           <FolderOpen size={13} strokeWidth={1.8} aria-hidden />
           Choose folder
         </button>
@@ -395,7 +406,8 @@ function SkillForm({
           className={AREA}
         />
         <span className={HINT}>
-          The description says when the bot should use the skill; that line is all it reads until then.
+          The description says when the bot should use the skill; that line is all it reads until
+          then.
         </span>
       </label>
       {error ? (

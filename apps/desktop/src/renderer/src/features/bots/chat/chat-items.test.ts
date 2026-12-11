@@ -148,9 +148,14 @@ describe('chatItems', () => {
     const run = (said: string, running: boolean) =>
       chatItems(
         [
-          message('user', 't1', [text('[Routine "CI watch": Ari sent this on its schedule.]\n\nGo')], {
-            origin: { kind: 'routine', routineId: 'r1' },
-          }),
+          message(
+            'user',
+            't1',
+            [text('[Routine "CI watch": Ari sent this on its schedule.]\n\nGo')],
+            {
+              origin: { kind: 'routine', routineId: 'r1' },
+            },
+          ),
           message('assistant', 't1', [text(said)]),
         ],
         { ...context, running },
@@ -220,6 +225,29 @@ describe('chatItems', () => {
     expect(group.stepCount).toBe(1)
   })
 
+  it('gives a new turn its own waiting row before the user message arrives', () => {
+    const prior = message('assistant', 't1', [text('Previous answer.')])
+    const turns = new Map([
+      ['t1', { startedAt: 10, endedAt: 20 }],
+      ['t2', { startedAt: 30, endedAt: null }],
+    ])
+    const active = { ...context, running: true, turns }
+    const justStarted = chatItems([prior], active)
+    expect(justStarted).toMatchObject([
+      { live: false, turnId: 't1' },
+      { live: true, turnId: 't2', pieces: [] },
+    ])
+    const answered = chatItems(
+      [
+        prior,
+        message('user', 't2', [text('Continue')]),
+        message('assistant', 't2', [text('Done.')]),
+      ],
+      active,
+    )
+    expect(answered.at(-1)?.key).toBe(justStarted.at(-1)?.key)
+  })
+
   it('shows a message sent while the bot works, below the turn still running', () => {
     const items = chatItems(
       [message('user', 't1', [text('Go')]), message('assistant', 't1', [text('On it')])],
@@ -240,11 +268,47 @@ describe('chatItems', () => {
 })
 
 describe('splitBubbles', () => {
-  it('splits a few plain paragraphs and leaves structure whole', () => {
+  it('splits plain paragraphs and keeps structure with its lead-in', () => {
     expect(splitBubbles('One.\n\nTwo.')).toEqual(['One.', 'Two.'])
     expect(splitBubbles('Steps:\n\n- a\n- b')).toEqual(['Steps:\n\n- a\n- b'])
-    expect(splitBubbles('Look:\n\n```ts\nx\n\ny\n```')).toHaveLength(1)
-    expect(splitBubbles('a\n\nb\n\nc\n\nd\n\ne')).toHaveLength(1)
+    expect(splitBubbles('Steps:\n\n- a\n\n- b')).toEqual(['Steps:\n\n- a\n\n- b'])
+    expect(splitBubbles('Look:\n\n```ts\nx\n\ny\n```')).toEqual(['Look:\n\n```ts\nx\n\ny\n```'])
+    expect(splitBubbles('a\n\nb\n\nc\n\nd\n\ne')).toEqual(['a', 'b', 'c', 'd', 'e'])
+    expect(splitBubbles('Morning.\n\n#612 is ready.')).toEqual(['Morning.', '#612 is ready.'])
+    expect(splitBubbles('Lead:\n\n# Heading')).toEqual(['Lead:', '# Heading'])
     expect(splitBubbles('  ')).toEqual([])
+  })
+
+  it('never re-splits a bubble as the reply streams in', () => {
+    const text = [
+      'First paragraph.',
+      '',
+      'Second paragraph.',
+      '',
+      '- one',
+      '',
+      '- two',
+      '',
+      'Lead-in:',
+      '',
+      '```ts',
+      '',
+      'const x = 1',
+      '',
+      '```',
+      '',
+      'Final paragraph.',
+    ].join('\n')
+    let previous = splitBubbles('')
+    for (let end = 1; end <= text.length; end++) {
+      const next = splitBubbles(text.slice(0, end))
+      expect(next.length).toBeGreaterThanOrEqual(previous.length)
+      if (previous.length > 0) {
+        const tail = previous.at(-1)!
+        expect(next[previous.length - 1]!.startsWith(tail)).toBe(true)
+        expect(next.slice(0, previous.length - 1)).toEqual(previous.slice(0, -1))
+      }
+      previous = next
+    }
   })
 })

@@ -92,16 +92,18 @@ export const BotAvatar = memo(function BotAvatar({
             height={cell.height}
           />
         ))}
-        {pixelEyes(look.shape, mood).map((cell) => (
-          <rect
-            key={`${cell.x}:${cell.y}`}
-            className="bot-eye"
-            x={cell.x}
-            y={cell.y}
-            width={cell.width}
-            height={cell.height}
-          />
-        ))}
+        <g className="bot-eyes">
+          {pixelEyes(look.shape, mood).map((cell) => (
+            <rect
+              key={`${cell.x}:${cell.y}`}
+              className="bot-eye"
+              x={cell.x}
+              y={cell.y}
+              width={cell.width}
+              height={cell.height}
+            />
+          ))}
+        </g>
       </svg>
     )
   }
@@ -156,9 +158,11 @@ export const BotAvatar = memo(function BotAvatar({
         <path {...outline} className="bot-body" />
       )}
       <g transform={`translate(0 ${shape.ey - 45})`}>
-        {eyeMarks(mood, shape.dx).map((mark, index) => (
-          <Eye key={index} mark={mark} />
-        ))}
+        <g className="bot-eyes">
+          {eyeMarks(mood, shape.dx).map((mark, index) => (
+            <Eye key={index} mark={mark} />
+          ))}
+        </g>
       </g>
     </svg>
   )

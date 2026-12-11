@@ -1,24 +1,22 @@
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { Clock, MoreHorizontal } from 'lucide-react'
 import type { BotMood, BotView } from '@ari/contracts/bots'
 import { parseQuestionPayload } from '@ari/contracts/questions'
+import { withFileReferences } from '../../../../../shared/prompt-files'
 import { rpc } from '../../../lib/rpc'
-import { cx, iconButton } from '../../../lib/recipes'
+import { iconButton } from '../../../lib/recipes'
 import { formatApprovalToolName } from '../../approvals/ApprovalCard'
-import { BotAvatar } from '../BotAvatar'
+import { BotAvatar, botTint } from '../BotAvatar'
 import { ModelBadge } from '../BotBrain'
-import { clock, dayClock, moodOf } from '../bot-format'
+import { dayClock, moodOf } from '../bot-format'
 import { useBotDetails } from '../bot-details'
-import { BotWash } from '../BotWash'
 import { BotComposer } from './BotComposer'
 import { BotPanel, type NeedsYou } from './BotPanel'
 import { BotThread, type WorkingSession } from './BotThread'
-import { chatItems } from './chat-items'
+import { chatItems, replyHasWork, type BotGroup } from './chat-items'
+import { ChatHeader, ChatIntro, ChatNotice } from './chat-parts'
 import { useBotSession } from './use-bot-session'
-
-const CHIP =
-  'inline-flex h-[26px] items-center gap-1.5 rounded-lg border border-border bg-bg/70 px-2.5 text-[12.5px] text-fg-muted'
-const COLUMN = 'mx-auto w-full max-w-[660px] px-4'
+import { useChatScroll } from './use-chat-scroll'
 
 /** A bot's chat: its header, the conversation, the one-line composer and the panel beside it. */
 export function BotChat({
@@ -56,7 +54,7 @@ export function BotChat({
   return (
     <>
       <Stage view={view} onOpenProfile={onOpenProfile}>
-        <p role="status" className="relative m-auto text-sm text-fg-subtle">
+        <p role="status" className="bot-chat-opening m-auto">
           Getting {bot.name} ready…
         </p>
       </Stage>
@@ -73,52 +71,55 @@ export function BotChat({
   )
 }
 
-/** The chat's stage: the wash, then the bot's name, role, brain and next run. */
 function Stage({
   view,
+  mood,
   onOpenProfile,
   children,
 }: {
   view: BotView
+  /** The live face, so the header changes with the chat even before the roster poll. */
+  mood?: BotMood
   onOpenProfile: () => void
   children: ReactNode
 }) {
   const { bot } = view
+  const nextRun =
+    view.nextRunAt === null
+      ? null
+      : `Next run ${dayClock(view.nextRunAt, Date.now()).replace(/^today /, '')}`
   return (
     <section
       aria-label={`Chat with ${bot.name}`}
-      className="ari-stage flex min-w-0 flex-1 flex-col"
+      className="ari-stage bot-chat bot-chat-direct bot-tint flex min-w-0 flex-1 flex-col"
+      style={botTint(bot.look.colour)}
     >
-      <BotWash colour={bot.look.colour} />
-      <header className="relative flex h-[60px] shrink-0 items-center gap-3 px-5">
-        <BotAvatar look={bot.look} size={30} mood={moodOf(view)} />
-        <div className="flex min-w-0 flex-col gap-[3px]">
-          <h1 className="ari-pixel truncate text-lg leading-none text-fg">{bot.name}</h1>
-          {bot.role ? (
-            <p className="truncate text-[12.5px] leading-tight text-fg-subtle">{bot.role}</p>
-          ) : null}
-        </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <span className={CHIP}>
+      <ChatHeader
+        name={bot.name}
+        subtitle={bot.role}
+        mark={<BotAvatar look={bot.look} size={30} mood={mood ?? moodOf(view)} />}
+        details={
+          <>
             <ModelBadge driverKind={bot.driverKind} modelId={bot.modelId} />
-          </span>
-          {view.nextRunAt !== null ? (
-            <span className={CHIP}>
-              <Clock size={12} strokeWidth={1.7} aria-hidden />
-              Next run {dayClock(view.nextRunAt, Date.now()).replace(/^today /, '')}
-            </span>
-          ) : null}
-          <button
-            type="button"
-            aria-label={`${bot.name}'s profile`}
-            title="Profile"
-            onClick={onOpenProfile}
-            className={iconButton}
-          >
-            <MoreHorizontal size={16} strokeWidth={1.7} aria-hidden />
-          </button>
-        </div>
-      </header>
+            {nextRun !== null ? (
+              <span className="flex min-w-0 items-center gap-1.5" title={nextRun}>
+                <Clock size={13} strokeWidth={1.7} aria-hidden className="shrink-0" />
+                <span className="truncate">{nextRun}</span>
+              </span>
+            ) : null}
+          </>
+        }
+      >
+        <button
+          type="button"
+          aria-label={`${bot.name}'s profile`}
+          title="Profile"
+          onClick={onOpenProfile}
+          className={iconButton}
+        >
+          <MoreHorizontal size={16} strokeWidth={1.7} aria-hidden />
+        </button>
+      </ChatHeader>
       {children}
     </section>
   )
@@ -145,8 +146,9 @@ function Conversation({
 }) {
   const { bot } = view
   const session = useBotSession(sessionId)
-  const scroller = useRef<HTMLDivElement>(null)
-  const pinned = useRef(true)
+  const { viewport, content, onScroll, followLatest } = useChatScroll(
+    session.ready || session.messages.length > 0,
+  )
 
   const routines = details.routines
   const items = useMemo(
@@ -173,12 +175,6 @@ function Conversation({
     ],
   )
 
-  // The thread follows new messages unless the user has scrolled up to read.
-  useEffect(() => {
-    const element = scroller.current
-    if (element && pinned.current) element.scrollTop = element.scrollHeight
-  }, [items, session.approvals.length, session.question])
-
   // Opening the chat, or a new line arriving while it is open, marks it read.
   const { unread, lineAt } = view
   useEffect(() => {
@@ -190,7 +186,14 @@ function Conversation({
   }, [bot.id])
 
   const asking = session.approvals.length > 0 || session.question !== null
-  const mood: BotMood = asking ? 'need' : session.running ? 'work' : moodOf(view)
+  const live = items.find((item): item is BotGroup => item.kind === 'bot' && item.live)
+  const active =
+    live && (replyHasWork(live) || live.pieces.some((piece) => piece.kind === 'bubble'))
+  const restingMood =
+    session.ready && (view.status === 'working' || view.status === 'needs-you')
+      ? 'idle'
+      : moodOf(view)
+  const mood: BotMood = asking ? 'need' : live ? (active ? 'work' : 'think') : restingMood
   const working = useMemo(
     () =>
       new Map<string, WorkingSession>(
@@ -219,7 +222,7 @@ function Conversation({
         ]
       : []),
   ]
-  const lastAt = [...items].reverse().find((item) => item.kind === 'bot')?.at ?? null
+  const empty = items.length === 0 && !asking
   // A typed reply answers a question that takes free text.
   const freeText =
     session.question !== null &&
@@ -227,29 +230,24 @@ function Conversation({
 
   return (
     <>
-      <Stage view={view} onOpenProfile={onOpenProfile}>
-        <div
-          ref={scroller}
-          onScroll={(event) => {
-            const element = event.currentTarget
-            pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80
-          }}
-          className="ari-scroll relative flex min-h-0 flex-1 flex-col overflow-y-auto"
-        >
-          <div className={cx(COLUMN, 'mt-auto')}>
-            {!session.ready && items.length === 0 ? (
-              <p role="status" className="py-10 text-center text-sm text-fg-subtle">
-                Opening the chat…
-              </p>
-            ) : items.length === 0 && !asking ? (
-              <div className="flex flex-col items-center gap-3 py-10 text-center">
-                <BotAvatar look={bot.look} size={64} mood="idle" />
-                <p className="text-sm text-fg-muted">{bot.name} is ready. Say what you need.</p>
-              </div>
+      <Stage view={view} mood={mood} onOpenProfile={onOpenProfile}>
+        <div ref={viewport} onScroll={onScroll} className="ari-scroll bot-chat-viewport">
+          <div ref={content} className="bot-chat-column" data-empty={empty ? '' : undefined}>
+            {empty ? (
+              !session.ready ? (
+                <p role="status" className="bot-chat-opening">
+                  Opening the chat…
+                </p>
+              ) : (
+                <ChatIntro
+                  colour={bot.look.colour}
+                  mark={<BotAvatar look={bot.look} size={54} mood={mood} />}
+                  title="Start a conversation"
+                />
+              )
             ) : (
               <BotThread
                 bot={bot}
-                mood={mood}
                 items={items}
                 approvals={session.approvals}
                 question={session.question}
@@ -259,33 +257,30 @@ function Conversation({
                 onOpenSession={onOpenSession}
               />
             )}
-            {lastAt !== null && items.length > 0 ? (
-              <p className="-mt-2 mb-3 ml-[42px] text-[11.5px] text-fg-subtle">
-                {clock(lastAt)}
-                {asking ? ', waiting for your answer' : session.running ? ', working' : ''}
-              </p>
-            ) : null}
           </div>
         </div>
-        <div className={cx(COLUMN, 'relative shrink-0 pb-[18px]')}>
+        <footer className="bot-chat-column bot-chat-dock">
           {session.error ? (
-            <p role="status" className="mb-2 px-2 text-[12.5px] text-fg-subtle">
+            <ChatNotice tone="error" alert>
               {session.error}
-            </p>
+            </ChatNotice>
           ) : null}
           <BotComposer
             placeholder={freeText ? `Answer ${bot.name}` : `Message ${bot.name}`}
             running={session.running}
-            onSend={async (text, images) => {
+            onSend={async (text, { images, documents }) => {
+              const prompt = withFileReferences(text, documents)
               if (freeText && images.length === 0) {
-                session.answer(text)
+                session.answer(prompt)
                 return true
               }
-              return session.send(text, images)
+              const sent = await session.send(prompt, images)
+              if (sent) followLatest()
+              return sent
             }}
             onStop={session.stop}
           />
-        </div>
+        </footer>
       </Stage>
       {panelOpen ? (
         <BotPanel

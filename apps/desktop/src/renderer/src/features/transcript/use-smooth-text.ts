@@ -24,6 +24,7 @@ const WORD_REACH = 14
  * display to pace for (no media queries: a DOM shim, not a window).
  */
 function revealAtOnce(): boolean {
+  if (document.documentElement.hasAttribute('data-ari-reduced-motion')) return true
   if (typeof matchMedia !== 'function') return true
   return matchMedia('(prefers-reduced-motion: reduce)').matches
 }
@@ -44,17 +45,25 @@ function wordEnd(text: string, cut: number): number {
 /**
  * Paces a streamed reply's text so it flows rather than lands in chunks: the
  * visible prefix catches up with the received text at a rate proportional to
- * the backlog, cut on word ends. Text that was never streamed here (history,
- * a settled reply) is returned whole at once.
+ * the backlog, cut on word ends. History is visible immediately unless the
+ * caller supplies a shorter initial prefix, for example after a burst and
+ * its settlement have arrived in the same frame.
  *
  * The rate adapts, so the reveal never falls more than a fraction of a second
  * behind the provider however bursty it is, and it never invents a delay for
  * text that arrives slowly. When `streaming` turns off, the remainder drains
  * quickly instead of snapping in.
  */
-export function useSmoothText(text: string, streaming: boolean, enabled = true): string {
-  // A paced block that is streaming when it mounts reveals from nothing.
-  const shownRef = useRef(enabled && streaming ? 0 : text.length)
+export function useSmoothText(
+  text: string,
+  streaming: boolean,
+  enabled = true,
+  {
+    initiallyVisible = streaming ? 0 : text.length,
+    skipLargeBacklogs = true,
+  }: { initiallyVisible?: number; skipLargeBacklogs?: boolean } = {},
+): string {
+  const shownRef = useRef(enabled ? initiallyVisible : text.length)
   if (!enabled) shownRef.current = text.length
   const textRef = useRef(text)
   textRef.current = text
@@ -84,7 +93,7 @@ export function useSmoothText(text: string, streaming: boolean, enabled = true):
       lastRef.current = now
       let shown = shownRef.current
       let backlog = target.length - shown
-      if (backlog > MAX_BACKLOG) {
+      if (skipLargeBacklogs && backlog > MAX_BACKLOG) {
         shown = target.length - SKIP_TO_BACKLOG
         backlog = SKIP_TO_BACKLOG
       }
@@ -103,11 +112,14 @@ export function useSmoothText(text: string, streaming: boolean, enabled = true):
       }
     }
     frameRef.current = requestAnimationFrame(step)
-  }, [behind, text])
+  }, [behind, text, skipLargeBacklogs])
 
   useEffect(
     () => () => {
-      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current)
+        frameRef.current = null
+      }
     },
     [],
   )

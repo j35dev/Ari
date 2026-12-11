@@ -3,7 +3,8 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { TEAM_MAX_HOPS, type Bot, type Team } from '@ari/contracts/bots'
+import type { AttachmentRef } from '@ari/contracts/attachments'
+import { botsRpcParams, TEAM_MAX_HOPS, type Bot, type Team } from '@ari/contracts/bots'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { BotTurnResult } from './service'
 import { isPass, TeamService, teamPrompt, type TeamBots, type TeamNotice } from './teams'
@@ -34,7 +35,12 @@ class FakeBots implements TeamBots {
   /** Thread session id to the bot that owns it. */
   readonly sessions = new Map<string, string>()
   readonly destroyed: string[] = []
-  readonly turns: { name: string; sessionId: string; prompt: string }[] = []
+  readonly turns: {
+    name: string
+    sessionId: string
+    prompt: string
+    attachments: AttachmentRef[]
+  }[] = []
   /** Per bot name: what it says each time it is asked. Unscripted turns stay open. */
   script: Record<string, (prompt: string, nth: number) => Reply> = {}
   readonly #open = new Map<string, (result: BotTurnResult) => void>()
@@ -53,10 +59,19 @@ class FakeBots implements TeamBots {
     return id
   }
 
-  runThreadTurn = async (sessionId: string, prompt: string): Promise<BotTurnResult> => {
+  runThreadTurn = async (
+    sessionId: string,
+    prompt: string,
+    options?: { attachments?: AttachmentRef[] },
+  ): Promise<BotTurnResult> => {
     const owner = this.bots.get(this.sessions.get(sessionId) ?? '')
     if (!owner) throw new Error('That is not a bot session.')
-    this.turns.push({ name: owner.name, sessionId, prompt })
+    this.turns.push({
+      name: owner.name,
+      sessionId,
+      prompt,
+      attachments: options?.attachments ?? [],
+    })
     const nth = this.turns.filter((turn) => turn.name === owner.name).length
     const reply = this.script[owner.name]?.(prompt, nth)
     if (reply === undefined)
@@ -174,6 +189,56 @@ it('makes a team only from two to six bots that exist, with a lead among them', 
   const view = await teams.create({ name: 'pair', botIds: [forge.id, scout.id] })
   expect(view).toMatchObject({ line: null, lineAt: null, unread: false, workingBotIds: [] })
   expect(view.team).toMatchObject({ name: 'pair', leadBotId: null })
+})
+
+const image = (id: string): AttachmentRef => ({
+  id,
+  name: id + '.png',
+  mimeType: 'image/png',
+  size: 8,
+})
+
+it('persists files and delivers an attachment-only message to the lead', async () => {
+  const teamId = await launch(forge.id)
+  const attachments = [image('screen')]
+  const documents = [{ name: '@Scout plan.pdf', path: 'D:\\Work\\@Scout plan.pdf' }]
+  const schema = botsRpcParams['bots.teams.send']
+  expect(schema.safeParse({ teamId, text: '' }).success).toBe(false)
+  const input = schema.parse({ teamId, text: '', attachments, documents })
+  fake.script.Forge = () => 'Checked the files.'
+
+  await teams.send(input.teamId, input.text, input)
+  await teams.whenIdle(teamId)
+
+  expect(fake.turns.map(({ name }) => name)).toEqual(['Forge'])
+  expect(fake.turns[0]).toMatchObject({ attachments })
+  expect(fake.turns[0]?.prompt).toContain('"D:\\Work\\@Scout plan.pdf"')
+  expect(fake.turns[0]?.prompt).toContain('[Image: screen.png]')
+  const reopened = new TeamService({ dir, bots: fake })
+  expect((await reopened.thread(teamId)).messages[0]).toMatchObject({
+    text: '',
+    mentions: [],
+    attachments,
+    documents,
+  })
+})
+
+it('delivers queued images across turns when they exceed the per-turn limit', async () => {
+  const teamId = await launch(forge.id)
+  await teams.send(teamId, 'Start')
+  await answering('Forge')
+  const first = ['a', 'b', 'c'].map(image)
+  const second = ['d', 'e'].map(image)
+  await teams.send(teamId, 'First group', { attachments: first })
+  await teams.send(teamId, 'Second group', { attachments: second })
+  fake.script.Forge = () => '[pass]'
+  fake.say('Forge', '[pass]')
+  await teams.whenIdle(teamId)
+
+  expect(fake.turns.map(({ attachments }) => attachments)).toEqual([[], first, second])
+  expect(fake.turns[1]?.prompt).toContain('First group')
+  expect(fake.turns[1]?.prompt).not.toContain('Second group')
+  expect(fake.turns[2]?.prompt).toContain('Second group')
 })
 
 it('returns the thread at once and lets the first member answer a message that names nobody', async () => {

@@ -1,3 +1,4 @@
+import { MAX_ATTACHMENTS, type AttachmentRef } from '@ari/contracts/attachments'
 import {
   TEAM_MAX_BOTS,
   TEAM_MAX_HOPS,
@@ -11,6 +12,7 @@ import {
 import type { JournalEvent } from '@ari/contracts/events'
 import { oneLine } from '@ari/engine/bot-routines'
 import { createLogger } from '@ari/shared/logger'
+import { withFileReferences } from '../../shared/prompt-files'
 import type { RpcRegistry } from '../rpc-registry'
 import type { BotService } from './service'
 import { parseMentions, teamLine, TeamStore } from './team-store'
@@ -78,7 +80,9 @@ export function teamPrompt(input: {
         : message.from.kind === 'bot'
           ? nameOf(message.from.botId)
           : 'Note'
-    return `${sender}: ${message.text}`
+    const text = withFileReferences(message.text, message.documents ?? [])
+    const images = message.attachments?.map(({ name }) => `[Image: ${oneLine(name, 128)}]`) ?? []
+    return `${sender}: ${[text, ...images].filter(Boolean).join('\n')}`
   })
   const other = members.find((member) => member.id !== bot.id)
   return [
@@ -350,11 +354,15 @@ export class TeamService {
    * background. The message goes to the bots it names, or to the lead, or to
    * the first member when there is no lead.
    */
-  async send(teamId: string, text: string): Promise<TeamThread> {
+  async send(
+    teamId: string,
+    text: string,
+    files: Pick<TeamMessage, 'attachments' | 'documents'> = {},
+  ): Promise<TeamThread> {
     const team = await this.#require(teamId)
     const members = await this.#members(team)
     const mentions = parseMentions(text, members)
-    await this.store.append(teamId, { from: { kind: 'user' }, text, mentions })
+    await this.store.append(teamId, { from: { kind: 'user' }, text, mentions, ...files })
     const first =
       team.leadBotId !== null && team.botIds.includes(team.leadBotId)
         ? team.leadBotId
@@ -471,18 +479,33 @@ export class TeamService {
       .slice(-UNSEEN_MAX)
     const newest = all.at(-1)
     if (unseen.length === 0 || !newest) return
+
+    // A busy bot may have several messages with images waiting behind its turn.
+    const attachments: AttachmentRef[] = []
+    let end = 0
+    for (const message of unseen) {
+      const images = message.attachments ?? []
+      if (attachments.length + images.length > MAX_ATTACHMENTS) break
+      attachments.push(...images)
+      end++
+    }
+    const hasMore = end < unseen.length
+    const batch = hasMore ? unseen.slice(0, end) : unseen
+    const through = hasMore ? batch.at(-1)! : newest
     const sessionId = await this.#threadFor(team, bot)
     run.sessionId = sessionId
     this.#threadTeams.set(sessionId, teamId)
     // Moved before the turn: whatever is posted while it runs is new to it next time.
     await this.store.patchState(teamId, (state) => ({
       ...state,
-      cursors: { ...state.cursors, [botId]: newest.id },
+      cursors: { ...state.cursors, [botId]: through.id },
     }))
     if (round.stops !== stops) {
       await this.#system(teamId, `${bot.name} stopped`, botId)
       return
     }
+    if (hasMore) round.queued.add(botId)
+
     const stillMember = async (): Promise<boolean> =>
       ((await this.store.get(teamId))?.botIds.includes(botId) ?? false) &&
       (await this.#deps.bots.getBot(botId)) !== null
@@ -490,8 +513,8 @@ export class TeamService {
     try {
       result = await this.#deps.bots.runThreadTurn(
         sessionId,
-        teamPrompt({ team, members: await this.#members(team), bot, unseen }),
-        { timeoutMs: TURN_TIMEOUT_MS },
+        teamPrompt({ team, members: await this.#members(team), bot, unseen: batch }),
+        { timeoutMs: TURN_TIMEOUT_MS, ...(attachments.length > 0 ? { attachments } : {}) },
       )
     } catch (error) {
       // A removed member's thread is deleted under its turn; that is not a failure.
@@ -571,7 +594,9 @@ export function registerTeamsRpc(r: RpcRegistry, teams: TeamService): void {
   r.register('bots.teams.update', ({ teamId, patch }) => teams.update(teamId, patch))
   r.register('bots.teams.delete', ({ teamId }) => teams.delete(teamId))
   r.register('bots.teams.thread', ({ teamId, limit }) => teams.thread(teamId, limit))
-  r.register('bots.teams.send', ({ teamId, text }) => teams.send(teamId, text))
+  r.register('bots.teams.send', ({ teamId, text, attachments, documents }) =>
+    teams.send(teamId, text, { attachments, documents }),
+  )
   r.register('bots.teams.seen', ({ teamId }) => teams.seen(teamId))
   r.register('bots.teams.stop', ({ teamId }) => teams.stop(teamId))
 }
