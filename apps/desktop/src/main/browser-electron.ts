@@ -65,12 +65,6 @@ export const CAPTURE_ATTEMPTS = 21
 /** A full-size capture attempt that has not answered in this long is abandoned. */
 const FULL_SIZE_CAPTURE_MS = 250
 /**
- * Agent input borrows keyboard focus for the page and gives it back this long
- * after its last event, unless a key or mouse button is still held down.
- */
-export const INPUT_FOCUS_HOLD_MS = 500
-
-/**
  * The narrowest page an agent tab lays out at, and its size before any panel
  * has placed it. An agent reads and screenshots a page the way a desktop
  * visitor sees it, however narrow the docked panel is: a panel narrower than
@@ -211,6 +205,8 @@ export function createElectronBrowserGuest(
   const view = new WebContentsView({
     webPreferences: {
       offscreen: false,
+      // Loading a URL in this guest should leave the current input focused.
+      focusOnNavigation: false,
       backgroundThrottling: !agent,
       sandbox: true,
       contextIsolation: true,
@@ -318,56 +314,6 @@ export function createElectronBrowserGuest(
     win.on('blur', updatePresentation)
   }
   const wake = (): boolean => painter?.wake() ?? false
-  // sendInputEvent needs the page focused. Agent input borrows that focus from
-  // whoever had it and holds it across calls while a key or button is down, so
-  // a held key or a drag split over several tool calls sees no blur. It goes
-  // back INPUT_FOCUS_HOLD_MS after the last release, or at once when the user
-  // types (that key is not delivered to the page) or the page is hidden or
-  // closed. A click elsewhere moves focus natively and ends the loan.
-  const heldKeys = new Set<string>()
-  let lender: WebContents | null = null
-  let sending = false
-  let giveBack: ReturnType<typeof setTimeout> | undefined
-  const returnFocus = (): void => {
-    clearTimeout(giveBack)
-    const target = lender
-    lender = null
-    if (target === null || target.isDestroyed() || wc.isDestroyed() || !wc.isFocused()) return
-    target.focus()
-  }
-  const input = (send: () => void): void => {
-    clearTimeout(giveBack)
-    if (!wc.isFocused()) {
-      if (agent) {
-        lender =
-          win.contentView.children
-            .filter((child): child is WebContentsView => child instanceof WebContentsView)
-            .map((child) => child.webContents)
-            .find((contents) => contents !== wc && contents.isFocused()) ?? win.webContents
-      }
-      wc.focus()
-    }
-    sending = true
-    try {
-      send()
-    } finally {
-      sending = false
-      if (lender !== null && heldKeys.size === 0 && heldButton === null)
-        giveBack = setTimeout(returnFocus, INPUT_FOCUS_HOLD_MS)
-    }
-  }
-  if (agent) {
-    wc.on('blur', () => {
-      clearTimeout(giveBack)
-      lender = null
-    })
-    // Keys from sendInputEvent pass through here synchronously, inside `sending`.
-    wc.on('before-input-event', (event) => {
-      if (sending || lender === null) return
-      event.preventDefault()
-      returnFocus()
-    })
-  }
   const freshFrame = async (): Promise<void> => {
     if (!agent) return
     await new Promise<void>((resolve) => {
@@ -539,16 +485,14 @@ export function createElectronBrowserGuest(
         await new Promise((resolve) => setTimeout(resolve, CAPTURE_RETRY_MS))
       }
     },
+    // sendInputEvent targets the guest directly and leaves keyboard focus with
+    // whatever the user is interacting with, such as the composer.
     sendKey: (key, phase, modifiers) => {
       wake()
-      input(() => {
-        wc.sendInputEvent({
-          type: phase === 'down' ? 'keyDown' : 'keyUp',
-          keyCode: acceleratorKey(key),
-          modifiers,
-        })
-        if (phase === 'down') heldKeys.add(key)
-        else heldKeys.delete(key)
+      wc.sendInputEvent({
+        type: phase === 'down' ? 'keyDown' : 'keyUp',
+        keyCode: acceleratorKey(key),
+        modifiers,
       })
     },
     sendMouse: (phase, cssX, cssY, button, modifiers) => {
@@ -557,26 +501,24 @@ export function createElectronBrowserGuest(
       // smaller, and Chromium maps widget input back through that scale.
       const x = Math.round(cssX * layoutScale)
       const y = Math.round(cssY * layoutScale)
-      input(() => {
-        if (phase === 'down' || phase === 'up') {
-          wc.sendInputEvent({
-            type: phase === 'down' ? 'mouseDown' : 'mouseUp',
-            x,
-            y,
-            button,
-            clickCount: 1,
-            modifiers,
-          })
-          heldButton = phase === 'down' ? button : null
-          return
-        }
+      if (phase !== 'move') {
         wc.sendInputEvent({
-          type: 'mouseMove',
+          type: phase === 'down' ? 'mouseDown' : 'mouseUp',
           x,
           y,
-          modifiers:
-            heldButton === null ? modifiers : [...modifiers, `${heldButton}buttondown` as const],
+          button,
+          clickCount: 1,
+          modifiers,
         })
+        heldButton = phase === 'down' ? button : null
+        return
+      }
+      wc.sendInputEvent({
+        type: 'mouseMove',
+        x,
+        y,
+        modifiers:
+          heldButton === null ? modifiers : [...modifiers, `${heldButton}buttondown` as const],
       })
     },
     setBounds: (bounds) => {
@@ -595,14 +537,10 @@ export function createElectronBrowserGuest(
         win.contentView.addChildView(view)
       }
       view.setVisible(visible)
-      if (agent && !visible) {
-        if (lender !== null) returnFocus()
-        else if (wc.isFocused()) win.webContents.focus()
-      }
+      if (agent && !visible && wc.isFocused()) win.webContents.focus()
       updatePresentation()
     },
     destroy: () => {
-      returnFocus()
       if (agent) {
         win.removeListener('show', updatePresentation)
         win.removeListener('hide', updatePresentation)
