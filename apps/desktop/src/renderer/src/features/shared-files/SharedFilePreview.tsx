@@ -363,7 +363,7 @@ function DocxView({ file }: { file: OpenedSharedFile }) {
     const style = document.createElement('style')
     style.textContent = DOCX_STYLES
     const body = document.createElement('div')
-    root.replaceChildren(libraryStyles, style, body)
+    root.replaceChildren()
     void (async () => {
       try {
         if (file.size > MAX_BINARY_BYTES) throw new Error('This file is too large to preview here.')
@@ -378,8 +378,17 @@ function DocxView({ file }: { file: OpenedSharedFile }) {
           ignoreLastRenderedPageBreak: true,
           renderHeaders: true,
           renderFooters: true,
+          // Word can embed HTML parts. The document viewer only renders Word content.
+          renderAltChunks: false,
         })
-        if (!cancelled) setState({ ready: true })
+        if (cancelled) return
+        for (const link of body.querySelectorAll('a[href]')) {
+          const href = link.getAttribute('href')?.trim() ?? ''
+          if (!href.startsWith('#') && !/^(https?:|mailto:)/i.test(href))
+            link.removeAttribute('href')
+        }
+        root.replaceChildren(libraryStyles, style, body)
+        setState({ ready: true })
       } catch (error) {
         if (!cancelled)
           setState({
