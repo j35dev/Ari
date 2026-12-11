@@ -61,11 +61,11 @@ export class RemoteTerminals {
     this.#watchdog.unref()
   }
 
-  execute(
+  async execute(
     caller: RemoteCaller,
     command: TerminalCommand,
     session: { projectId: string; workspace: string },
-  ): { ok: true; result: unknown } | { ok: false; code: string; message: string } {
+  ): Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }> {
     if (caller.allowTerminal !== true)
       return {
         ok: false,
@@ -117,7 +117,7 @@ export class RemoteTerminals {
       )
         return { ok: false, code: 'not_found', message: 'no such terminal' }
       if (command.op === 'terminal.kill') {
-        void this.#kill(command.terminalId)
+        await this.#kill(command.terminalId)
         return { ok: true, result: { killed: true } }
       }
       if (entry.exited)

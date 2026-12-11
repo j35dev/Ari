@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { FolderPlus, Plus, RotateCcw, X } from 'lucide-react'
+import { Plus, RotateCcw, X } from 'lucide-react'
 import type { RpcResults } from '@ari/contracts/rpc'
 import {
   cx,
@@ -50,15 +50,8 @@ const PRESETS: TabPreset[] = [
 /**
  * Terminal rail (M24.2): the machine's own shell docked to the right of the
  * transcript, the way T3 Code keeps one. Every tab is a real pty from the OS —
- * PowerShell, zsh or bash, spawned in the active project's folder, not an
- * emulated command box — so `git`, `pnpm` and the agent CLIs behave exactly as
- * they do in a standalone terminal.
- *
- * `cwd` is that project folder, and it is the only place a shell can start:
- * `terminal.create` jails its working directory against the registered project
- * roots. A null `cwd` therefore means there is nowhere to run — no project at
- * all, or a legacy Unfiled session whose workspace is the home directory —
- * and the rail says so rather than opening a shell the main process refuses.
+ * PowerShell, zsh or bash. Local shells start in the selected workspace
+ * or in the home directory when `cwd` is null.
  *
  * Tabs live in the module-level dock store, so closing the rail parks the
  * shells instead of killing them; only the tab's × does that. The rail has no
@@ -66,12 +59,10 @@ const PRESETS: TabPreset[] = [
  */
 export function TerminalDock({
   cwd,
-  onAddProject,
   paneTerminalIds,
 }: {
-  cwd: string | null
-  /** Opens the folder picker, so a railless project can still be added. */
-  onAddProject?: () => void
+  /** Null selects the local home directory. Undefined means the project list is loading. */
+  cwd: string | null | undefined
   /**
    * Accepted for the host's sake and never drawn: the docked panel's tab row
    * owns the close button, so the rail does not repeat it.
@@ -98,7 +89,8 @@ export function TerminalDock({
         ? 'Grant terminal access on the owning machine to open a shell.'
         : rpc.capabilityReason('terminal.create')
     : null
-  const canOpen = !unavailableReason && (remote || cwd !== null)
+  const launchCwd = remote ? '.' : cwd
+  const canOpen = !unavailableReason && launchCwd !== undefined
   const dock = useSyncExternalStore(subscribeTerminalDock, terminalDockState)
   const paneHosted = paneTerminalIds ?? new Set<string>()
   // Each rail mounts only shells owned by its immutable host/session scope.
@@ -137,11 +129,11 @@ export function TerminalDock({
       if (!canOpen) return
       openTerminalTab({
         title: preset.label,
-        cwd: remote ? '.' : cwd!,
+        cwd: launchCwd,
         ...(remote ? { owner } : { command: preset.command }),
       })
     },
-    [cwd, remote, canOpen, ownerKey],
+    [launchCwd, remote, canOpen, ownerKey],
   )
 
   // Run-script requests (M21.3) and CLI sign-in (M22.1) open their own tab.
@@ -171,10 +163,10 @@ export function TerminalDock({
       return
     openTerminalTab({
       title: SHELL_PRESET.label,
-      cwd: remote ? '.' : cwd!,
+      cwd: launchCwd,
       ...(remote ? { owner } : {}),
     })
-  }, [cwd, canOpen, remote, ownerKey, paneTerminalIds])
+  }, [launchCwd, canOpen, remote, ownerKey, paneTerminalIds])
 
   const closeTab = useCallback(
     (id: string) => {
@@ -282,8 +274,6 @@ export function TerminalDock({
             )
           })}
         </div>
-        {/* Nothing to launch into without a root — the rail offers the fix
-            instead, in the empty state below. */}
         {canOpen ? (
           <RailButton
             label="New terminal"
@@ -361,18 +351,6 @@ export function TerminalDock({
               </div>
             )
           })
-        ) : !remote && cwd === null ? (
-          // Parked shells outrank this: a session switch resolves its
-          // workspace a beat late, and an open shell must not blink out.
-          <EmptyRail message="Add a project to open a terminal — shells run inside a project folder.">
-            {onAddProject ? (
-              <RailAction
-                label="Add project"
-                icon={<FolderPlus size={14} aria-hidden />}
-                onClick={onAddProject}
-              />
-            ) : null}
-          </EmptyRail>
         ) : (
           <EmptyRail message="No terminal open.">
             {canOpen ? (

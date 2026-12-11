@@ -31,15 +31,18 @@ describe('highlightCode', () => {
 
   it('highlights a known language with dual GitHub themes and the code text', async () => {
     const code = 'const a = "<b>";'
-    const html = await highlightCode(code, 'ts')
+    const [html, repeated] = await Promise.all([highlightCode(code, 'ts'), highlightCode(code, 'ts')])
     expect(html).toContain('shiki')
     expect(html).toContain(code)
+    expect(repeated).toBe(html)
+    expect(shiki.codeToHtml).toHaveBeenCalledTimes(1)
     expect(shiki.codeToHtml).toHaveBeenCalledWith(code, {
       lang: 'ts',
       themes: { light: 'github-light', dark: 'github-dark' },
       defaultColor: 'dark',
     })
     expect(shiki.loadLanguage).toHaveBeenCalledWith(expect.any(Function))
+    expect(shiki.loadLanguage).toHaveBeenCalledTimes(1)
   })
 
   it('always highlights with the dark default color', async () => {

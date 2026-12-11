@@ -20,8 +20,8 @@ export interface TerminalTab {
   id: string
   /** Tab label, e.g. "Ari Terminal 2" or "my-app: dev". */
   title: string
-  /** Working directory the pty was spawned in. */
-  cwd: string
+  /** Working directory the pty was spawned in, or null for the local home directory. */
+  cwd: string | null
   /** First command written into the shell after spawn (presets, run scripts). */
   command?: string
   /** Sign-in process already started by the local host. */
@@ -79,7 +79,12 @@ function load(): TerminalDockState {
         hostTerminalId,
         creationAttempted,
       } = entry as Record<string, unknown>
-      if (typeof id !== 'string' || typeof title !== 'string' || typeof cwd !== 'string') continue
+      if (
+        typeof id !== 'string' ||
+        typeof title !== 'string' ||
+        (cwd !== null && typeof cwd !== 'string')
+      )
+        continue
       const owner = parseOwner(rawOwner)
       // A damaged remote owner/binding must never become a local terminal.
       if (owner === null || (id.startsWith('rterm_') && owner.kind !== 'remote')) continue
@@ -184,8 +189,7 @@ export function openTerminalTab(tab: TerminalTabRequest & { owner?: TerminalOwne
       return tab.id
     }
   }
-  const prefix = owner.kind === 'remote' ? 'rterm' : 'term'
-  const id = tab.id ?? `${prefix}_${++seq}_${Math.random().toString(36).slice(2, 8)}`
+  const id = tab.id ?? nextTerminalId(owner)
   const titled: TerminalTab = {
     ...tab,
     ...(owner.kind === 'remote' ? { owner, creationAttempted: false } : {}),
@@ -195,6 +199,30 @@ export function openTerminalTab(tab: TerminalTabRequest & { owner?: TerminalOwne
   }
   commit({ tabs: [...state.tabs, titled], activeId: id })
   return id
+}
+
+function nextTerminalId(owner: TerminalOwner): string {
+  const prefix = owner.kind === 'remote' ? 'rterm' : 'term'
+  return `${prefix}_${++seq}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+/** Keeps the tab in place while giving the replacement shell its own identity. */
+export function replaceTerminalTab(id: string): string | undefined {
+  const tab = findTerminalTab(id)
+  if (!tab || tab.attachOnly) return undefined
+  const owner = terminalOwnerOf(tab)
+  const replacement: TerminalTab = {
+    id: nextTerminalId(owner),
+    title: tab.title,
+    cwd: tab.cwd,
+    command: tab.command,
+    ...(owner.kind === 'remote' ? { owner, creationAttempted: false } : {}),
+  }
+  commit({
+    tabs: state.tabs.map((entry) => (entry.id === id ? replacement : entry)),
+    activeId: state.activeId === id ? replacement.id : state.activeId,
+  })
+  return replacement.id
 }
 
 function validId(value: unknown): value is string {
@@ -263,7 +291,11 @@ export function findTerminalTab(id: string): TerminalTab | undefined {
 }
 
 /** A durable dispatch latch; only an explicit new tab can request a new shell. */
-export function markRemoteTerminalCreation(id: string, owner: TerminalOwner): boolean {
+export function setRemoteTerminalCreationAttempted(
+  id: string,
+  owner: TerminalOwner,
+  attempted: boolean,
+): boolean {
   const tab = findTerminalTab(id)
   if (
     owner.kind !== 'remote' ||
@@ -271,12 +303,12 @@ export function markRemoteTerminalCreation(id: string, owner: TerminalOwner): bo
     terminalOwnerKey(owner) !== terminalOwnerKey(tab.owner)
   )
     throw new Error('The terminal does not belong to this session.')
-  if (tab.creationAttempted) return false
+  if (tab.hostTerminalId !== undefined || tab.creationAttempted === attempted) return false
   commit(
     {
       ...state,
       tabs: state.tabs.map((entry) =>
-        entry.id === id ? { ...entry, creationAttempted: true } : entry,
+        entry.id === id ? { ...entry, creationAttempted: attempted } : entry,
       ),
     },
     true,

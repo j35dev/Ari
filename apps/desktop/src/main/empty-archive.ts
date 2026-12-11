@@ -4,7 +4,26 @@ import { createLogger } from '@ari/shared/logger'
 const log = createLogger('desktop:empty-archive')
 const CONCURRENT_TREES = 4
 
-type ArchiveRow = Pick<SessionListEntry, 'id' | 'parentSessionId' | 'archived'>
+export type ArchiveRow = Pick<
+  SessionListEntry,
+  'id' | 'parentSessionId' | 'archived' | 'workspaceKind'
+>
+
+export async function destroyArchivedRecord(
+  { id, workspaceKind }: ArchiveRow,
+  deps: {
+    queueRelease: (id: string) => Promise<void>
+    destroy: (id: string) => Promise<boolean>
+    releaseInBackground: (id: string, worktree: boolean) => void
+  },
+): Promise<boolean> {
+  // Older indexes may omit the workspace kind. Keep their cleanup recoverable too.
+  const worktree = workspaceKind !== 'project'
+  if (worktree) await deps.queueRelease(id)
+  const deleted = await deps.destroy(id)
+  if (deleted) deps.releaseInBackground(id, worktree)
+  return deleted
+}
 
 /** Delete confirmed archive rows from a single inventory snapshot. Keep any
  * parent that still has a child, including a restored child or a failed delete. */
@@ -41,8 +60,7 @@ export async function emptyArchive(
       return false
     }
   }
-  // Parallelize independent trees without opening every journal or running
-  // worktree cleanup for the whole archive at once.
+  // Bound concurrent store operations while allowing independent trees to advance.
   let next = 0
   await Promise.all(
     Array.from({ length: Math.min(roots.length, CONCURRENT_TREES) }, async () => {

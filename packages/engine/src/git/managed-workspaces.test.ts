@@ -602,14 +602,18 @@ it('retries a failed removal on the next manager, including Git refs after .git 
     return actualFs.rm(path, options)
   })
   await expect(manager.release('retry-child')).rejects.toMatchObject({ code: 'EBUSY' })
+  await manager.queueRelease('retry-child')
   const pending = JSON.parse(
     await readFile(join(manager.rootDir, '.pending-releases.json'), 'utf8'),
   ) as Record<string, string[]>
   expect(pending['retry-child']?.map((path) => resolve(path))).toEqual([repo])
   vi.restoreAllMocks()
   vi.mocked(fs.rm).mockImplementation(actualFs.rm)
+  const restart = new ManagedWorkspaces(manager.rootDir)
+  await restart.retryReleases(async () => false)
+  expect((await fs.lstat(workspace.path)).isDirectory()).toBe(true)
   const stop = vi.fn(async () => undefined)
-  await new ManagedWorkspaces(manager.rootDir).retryReleases(stop)
+  await restart.retryReleases(stop)
   expect(stop).toHaveBeenCalledWith('retry-child')
   await expect(fs.lstat(workspace.path)).rejects.toMatchObject({ code: 'ENOENT' })
   await expect(fs.lstat(join(manager.rootDir, '.pending-releases.json'))).rejects.toMatchObject({
