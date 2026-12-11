@@ -60,13 +60,15 @@ export function ChatIntro({
 export function ChatPresence({
   bot,
   mood,
+  activity,
   showName = false,
 }: {
   bot: Bot
   mood: 'think' | 'work'
+  activity?: string | null
   showName?: boolean
 }) {
-  const state = mood === 'work' ? 'Working' : 'Thinking'
+  const state = activity ?? (mood === 'work' ? 'Working' : 'Thinking')
   const label = `${bot.name} is ${state.toLowerCase()}`
   return (
     <div
