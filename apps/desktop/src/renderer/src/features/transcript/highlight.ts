@@ -1,4 +1,4 @@
-import { bundledLanguages, createHighlighter, type BundledLanguage, type Highlighter } from 'shiki'
+import type { BundledLanguage, Highlighter } from 'shiki'
 
 /**
  * Shiki highlighting for transcript code blocks (PLAN §6.5: highlighter warmed
@@ -17,15 +17,11 @@ const CACHE_MAX_ENTRIES = 2_000
 const CACHE_MAX_CHARS = 16_000_000
 
 let pool: Promise<Highlighter> | null = null
+const languageLoads = new Map<string, Promise<void>>()
 
 /** The warmed highlighter and the languages it holds, once a first highlight resolved. */
 let warm: Highlighter | null = null
 const warmLanguages = new Set<string>()
-
-function getPool(): Promise<Highlighter> {
-  pool ??= createHighlighter({ themes: [...Object.values(THEMES)], langs: [] })
-  return pool
-}
 
 const cache = new Map<string, string>()
 let cacheChars = 0
@@ -41,6 +37,7 @@ function cacheGet(key: string): string | undefined {
 }
 
 function cacheSet(key: string, html: string): void {
+  if (key.length + html.length > CACHE_MAX_CHARS) return
   const before = cache.get(key)
   if (before !== undefined) {
     cache.delete(key)
@@ -50,15 +47,9 @@ function cacheSet(key: string, html: string): void {
   cacheChars += key.length + html.length
   for (const [oldKey, oldHtml] of cache) {
     if (cache.size <= CACHE_MAX_ENTRIES && cacheChars <= CACHE_MAX_CHARS) break
-    if (oldKey === key) break
     cache.delete(oldKey)
     cacheChars -= oldKey.length + oldHtml.length
   }
-}
-
-/** Which bundled theme is the default color source. Ari is dark-only. */
-function defaultColor(): 'light' | 'dark' {
-  return 'dark'
 }
 
 /**
@@ -81,19 +72,34 @@ export async function highlightCode(code: string, lang: string): Promise<string 
   const cached = cacheGet(key)
   if (cached !== undefined) return cached
 
-  if (!(lang in bundledLanguages)) return null
-  const languageInput = bundledLanguages[lang as BundledLanguage]
-
   try {
-    const pool = await getPool()
-    await pool.loadLanguage(languageInput)
-    warm = pool
-    warmLanguages.add(lang)
-    const html = pool.codeToHtml(code, {
-      lang,
-      themes: THEMES,
-      defaultColor: defaultColor(),
-    })
+    let highlighter = warm
+    if (highlighter === null || !warmLanguages.has(lang)) {
+      const { bundledLanguages, createHighlighter } = await import('shiki')
+      if (!Object.hasOwn(bundledLanguages, lang)) return null
+      const languageInput = bundledLanguages[lang as BundledLanguage]
+      pool ??= createHighlighter({ themes: [...Object.values(THEMES)], langs: [] })
+      highlighter = await pool
+      if (!warmLanguages.has(lang)) {
+        let loading = languageLoads.get(lang)
+        if (!loading) {
+          const instance = highlighter
+          loading = instance
+            .loadLanguage(languageInput)
+            .then(() => {
+              warm = instance
+              warmLanguages.add(lang)
+            })
+            .finally(() => languageLoads.delete(lang))
+          languageLoads.set(lang, loading)
+        }
+        await loading
+      }
+      // Another row may have colored the same code while the language loaded.
+      const loaded = cacheGet(key)
+      if (loaded !== undefined) return loaded
+    }
+    const html = highlighter.codeToHtml(code, { lang, ...HIGHLIGHT_THEME_OPTIONS })
     cacheSet(key, html)
     return html
   } catch {
@@ -102,7 +108,7 @@ export async function highlightCode(code: string, lang: string): Promise<string 
 }
 
 /** The dual-theme options every highlight in the transcript shares. */
-export const HIGHLIGHT_THEME_OPTIONS = { themes: THEMES, defaultColor: defaultColor() }
+export const HIGHLIGHT_THEME_OPTIONS = { themes: THEMES, defaultColor: 'dark' } as const
 
 /** The warmed highlighter when it already holds `lang`; null until it does. */
 export function warmHighlighter(lang: string): Highlighter | null {
@@ -123,7 +129,7 @@ export function highlightCodeSync(code: string, lang: string, compute: boolean):
   if (cached !== undefined) return cached
   if (!compute || warm === null || !warmLanguages.has(lang)) return null
   try {
-    return warm.codeToHtml(code, { lang, themes: THEMES, defaultColor: defaultColor() })
+    return warm.codeToHtml(code, { lang, ...HIGHLIGHT_THEME_OPTIONS })
   } catch {
     return null
   }

@@ -28,7 +28,10 @@ export default defineConfig({
   main: {
     define: { __ARI_BUILD_COMMIT__: JSON.stringify(buildCommit()) },
     plugins: [mainCommonjsShimPlugin()],
+    // Keep function and class names in production crash reports.
+    esbuild: { keepNames: true },
     build: {
+      minify: 'esbuild',
       rollupOptions: {
         // Bundle workspace sources (@ari/*) into out/main — Node's runtime
         // loader cannot execute the raw TS sources, and the packaged asar
@@ -82,6 +85,7 @@ export default defineConfig({
     plugins: [react()],
     worker: { format: 'es' },
     build: {
+      minify: 'esbuild',
       rollupOptions: {
         input: {
           index: resolve('src/renderer/index.html'),
