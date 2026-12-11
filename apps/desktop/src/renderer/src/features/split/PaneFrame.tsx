@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
-import { GripVertical, TerminalSquare, X } from 'lucide-react'
+import { Ellipsis, GripVertical, TerminalSquare, X } from 'lucide-react'
 import { Button } from '@ari/ui/button'
 import { setDragPane } from './drag-split'
 import { PaneDropOverlay } from './PaneDropOverlay'
 import { usePaneDrop } from './use-pane-drop'
-import { usePaneMenu } from './use-pane-menu'
+import { usePaneMenu, type TerminalPaneActions } from './use-pane-menu'
+import { iconButton } from '../../lib/recipes'
 import type { PaneEdge } from './split-layout'
 
 export interface PaneFrameProps {
@@ -21,19 +22,19 @@ export interface PaneFrameProps {
   onFocus: (paneId: string) => void
   onClose: (paneId: string) => void
   onSplit: (paneId: string, edge: PaneEdge) => void
-  onToggleZoom: (paneId: string) => void
+  onToggleZoom?: (paneId: string) => void
   onDropSession: (paneId: string, sessionId: string, edge: PaneEdge) => void
   onDropPane: (paneId: string, draggedPaneId: string) => void
   onOpenTerminal?: (paneId: string) => void
   canOpenTerminal?: boolean
+  terminal?: TerminalPaneActions
   children: ReactNode
 }
 
 /**
  * One pane's chrome: the header from the reference layout, with the focused
- * pane taking the accent treatment the active sidebar row already uses. The
- * shell renders this only when the layout holds more than one pane, so a lone
- * pane keeps the chrome-free view it has always had.
+ * pane taking the accent treatment the active sidebar row already uses.
+ * Terminals keep their actions in the header even when this is the only pane.
  */
 export function PaneFrame({
   paneId,
@@ -50,6 +51,7 @@ export function PaneFrame({
   onDropPane,
   onOpenTerminal,
   canOpenTerminal,
+  terminal,
   children,
 }: PaneFrameProps) {
   const label = title ?? 'Empty pane'
@@ -63,15 +65,21 @@ export function PaneFrame({
     onToggleZoom,
     onOpenTerminal,
     canOpenTerminal,
+    terminal,
   })
   const drop = usePaneDrop({ paneId, blank, canSplit, onDropSession, onDropPane })
+  const focusFrom = (container: HTMLElement, target: EventTarget): void => {
+    if (!(target instanceof Element) || !container.contains(target)) return
+    if (terminal && target.closest('[data-terminal-pane-menu]')) return
+    onFocus(paneId)
+  }
   return (
     <section
       aria-label={label}
       // Focus follows the pointer and the keyboard, so a pane is the active one
       // before anything inside it reacts — clicking a composer focuses the pane.
-      onPointerDownCapture={() => onFocus(paneId)}
-      onFocusCapture={() => onFocus(paneId)}
+      onPointerDownCapture={(event) => focusFrom(event.currentTarget, event.target)}
+      onFocusCapture={(event) => focusFrom(event.currentTarget, event.target)}
       {...menu.menuProps}
       {...drop.dropProps}
       data-focused={focused}
@@ -99,15 +107,30 @@ export function PaneFrame({
         >
           {label}
         </span>
-        <button
-          type="button"
-          aria-label={`Close ${label}`}
-          title="Close pane"
-          onClick={() => onClose(paneId)}
-          className="flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-subtle opacity-0 transition-[opacity,color,background-color] hover:bg-fg/9 hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring group-hover/pane:opacity-100"
-        >
-          <X size={12} aria-hidden />
-        </button>
+        {terminal ? (
+          <button
+            type="button"
+            aria-label="Terminal pane actions"
+            title="Terminal pane actions"
+            aria-haspopup="menu"
+            data-terminal-pane-menu
+            aria-expanded={menu.isOpen}
+            onClick={menu.toggleFromButton}
+            className={iconButton}
+          >
+            <Ellipsis size={15} aria-hidden />
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label={`Close ${label}`}
+            title="Close pane"
+            onClick={() => onClose(paneId)}
+            className="flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-subtle opacity-0 transition-[opacity,color,background-color] hover:bg-fg/9 hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring group-hover/pane:opacity-100"
+          >
+            <X size={12} aria-hidden />
+          </button>
+        )}
       </header>
       {/* Deliberately not `overflow-hidden`: the composer's model picker, file
           suggestions and agent menu are plain absolutely-positioned children
@@ -146,7 +169,9 @@ export function BlankPane({
           variant="secondary"
           disabled={!canOpenTerminal}
           title={
-            canOpenTerminal ? 'Open a terminal in this pane' : 'Add a project to open a terminal'
+            canOpenTerminal
+              ? 'Open a terminal in this pane'
+              : 'Terminal access is unavailable for this pane'
           }
           onClick={onOpenTerminal}
         >

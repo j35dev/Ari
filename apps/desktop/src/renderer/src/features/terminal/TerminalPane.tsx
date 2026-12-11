@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { TerminalDataFrame } from '@ari/contracts/rpc'
+import { outlineButton } from '../../lib/recipes'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
@@ -30,6 +32,8 @@ export function TerminalPane({
   attachOnly = false,
   active,
   onError,
+  onRestart,
+  restartDisabled = false,
 }: {
   terminalId: string
   cwd: string | null
@@ -41,6 +45,8 @@ export function TerminalPane({
   active: boolean
   /** Receives the `terminal.create` rejection message so the dock can offer a retry. */
   onError?: (message: string) => void
+  onRestart?: () => void
+  restartDisabled?: boolean
 }) {
   const owner = findTerminalTab(terminalId)?.owner
   const scopeKey =
@@ -57,20 +63,25 @@ export function TerminalPane({
   const remote = sessionClient.scope.kind === 'remote' || terminalId.startsWith('rterm_')
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
+  const [issue, setIssue] = useState<string | null>(null)
   // Kept out of the spawn effect's deps: reporting a failure must not respawn the pty.
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
 
   useEffect(() => {
+    const reportIssue = (message: string): void => {
+      setIssue(message)
+      onErrorRef.current?.(message)
+    }
     if (remote && rpc.readOnly) {
-      onErrorRef.current?.('Reconnect this terminal to its owning machine.')
+      reportIssue('Reconnect this terminal to its owning machine.')
       return
     }
     if (remote && initialCommand) {
-      onErrorRef.current?.('Launch presets are unavailable remotely. Use the host shell directly.')
+      reportIssue('Launch presets are unavailable remotely. Use the host shell directly.')
       return
     }
-    if (cwd === null && !remote) return
+    setIssue(null)
     const host = hostRef.current
     if (!host) return
 
@@ -177,54 +188,70 @@ export function TerminalPane({
       attributeFilter: ['style', 'data-ari-theme', 'data-ari-custom-theme'],
     })
 
+    let exited = false
+    let replaying = 0
+    const attachOutput = () =>
+      rpc.subscribe('terminal.data', { id: terminalId }, (payload) => {
+        const frame = payload as TerminalDataFrame & { reset?: boolean; error?: string }
+        if (frame.id !== terminalId) return
+        if (frame.reset) term.reset()
+        if (frame.replay && frame.data.length > 0) {
+          // Parsing history can produce cursor or device replies meant for the original stream.
+          replaying++
+          term.write(frame.data, () => {
+            replaying--
+          })
+        } else {
+          term.write(frame.data)
+        }
+        if (frame.error || (frame.exited && !exited)) {
+          exited = frame.exited === true
+          term.options.disableStdin = true
+          const message = frame.error ?? (attachOnly ? 'Sign-in command exited.' : 'Shell exited.')
+          term.writeln(`\r\n[${message}]`)
+          if (frame.error) reportIssue(message)
+          else setIssue(message)
+        }
+      })
+    let dataSub = remote || attachOnly ? attachOutput() : undefined
+
     // A rejected create used to vanish into `.catch(() => undefined)`, leaving
     // a blank xterm with a blinking cursor and no way to tell it had failed.
     if (!attachOnly)
       void rpc
-        .invoke('terminal.create', { id: terminalId, cwd: cwd ?? '.' })
-        .then(async () => {
-          if (!remote && initialCommand !== undefined && initialCommand.length > 0) {
+        .invoke('terminal.create', { id: terminalId, cwd })
+        .then(async (result) => {
+          if (!remote && termRef.current === term) dataSub = attachOutput()
+          if (!remote && initialCommand && result.created) {
             await rpc.invoke('terminal.write', { id: terminalId, data: `${initialCommand}\r` })
           }
-          if (remote)
+          if (termRef.current !== term) return
+          if (remote) {
             await rpc.invoke('terminal.resize', {
               id: terminalId,
               cols: term.cols,
               rows: term.rows,
             })
+          } else {
+            fitAndResize()
+          }
         })
         .catch((error: unknown) => {
+          if (termRef.current !== term) return
           const message = error instanceof Error ? error.message : String(error)
+          term.options.disableStdin = true
           term.writeln(`\r\n[Terminal failed to start: ${message}]`)
-          onErrorRef.current?.(message)
+          reportIssue(message)
         })
-
-    const dataSub = rpc.subscribe('terminal.data', { id: terminalId }, (payload) => {
-      const frame = payload as {
-        id: string
-        data: string
-        reset?: boolean
-        exited?: boolean
-        error?: string
-      }
-      if (frame.id !== terminalId) return
-      if (frame.reset) term.reset()
-      if (frame.error || frame.exited) {
-        term.options.disableStdin = true
-        const message = frame.error ?? 'The host shell exited.'
-        term.writeln(`\r\n[${message}]`)
-        onErrorRef.current?.(message)
-      }
-      term.write(frame.data)
-    })
     const inputSub = term.onData((data) => {
+      if (replaying > 0) return
       void rpc.invoke('terminal.write', { id: terminalId, data }).catch((error: unknown) => {
-        if (!remote) return
+        if (!remote || termRef.current !== term) return
         term.options.disableStdin = true
         const message =
           error instanceof Error ? error.message : 'The terminal action could not be confirmed.'
         term.writeln(`\r\n[${message}]`)
-        onErrorRef.current?.(message)
+        reportIssue(message)
       })
     })
 
@@ -238,7 +265,7 @@ export function TerminalPane({
       termRef.current = null
       observer.disconnect()
       fontObserver.disconnect()
-      dataSub()
+      dataSub?.()
       inputSub.dispose()
       disposeClipboard()
       term.dispose()
@@ -253,8 +280,23 @@ export function TerminalPane({
   }, [active])
 
   return (
-    <div data-ari-part="terminal" className="h-full min-h-0 w-full overflow-hidden">
-      <div ref={hostRef} className="h-full min-h-0 w-full overflow-hidden p-2.5" />
+    <div data-ari-part="terminal" className="flex h-full min-h-0 w-full flex-col overflow-hidden">
+      {issue !== null && onRestart !== undefined ? (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1 text-[13px]">
+          <span role="status" className="min-w-0 flex-1 truncate text-fg-muted" title={issue}>
+            {issue}
+          </span>
+          <button
+            type="button"
+            className={outlineButton}
+            onClick={onRestart}
+            disabled={restartDisabled}
+          >
+            Restart terminal
+          </button>
+        </div>
+      ) : null}
+      <div ref={hostRef} className="min-h-0 w-full flex-1 overflow-hidden p-2.5" />
     </div>
   )
 }

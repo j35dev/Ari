@@ -451,9 +451,9 @@ export class RemoteService {
             ? {}
             : {
                 terminals: {
-                  execute: (...args: Parameters<RemoteTerminals['execute']>) =>
+                  execute: async (...args: Parameters<RemoteTerminals['execute']>) =>
                     current()
-                      ? terminals.execute(...args)
+                      ? await terminals.execute(...args)
                       : {
                           ok: false as const,
                           code: 'access_revoked',
