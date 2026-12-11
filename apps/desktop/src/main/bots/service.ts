@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { BotControlMethod } from '@ari/contracts/agent-control'
 import { controlParams } from '@ari/contracts/agent-control'
+import type { AttachmentRef } from '@ari/contracts/attachments'
 import {
   BOT_RUN_HISTORY,
   isBotSession,
@@ -186,7 +187,9 @@ export class BotService {
     if (cached) return cached
     let state: BotState = { ...EMPTY_STATE, told: {} }
     try {
-      const raw = JSON.parse(await readFile(this.bots.paths(botId).state, 'utf8')) as Partial<BotState>
+      const raw = JSON.parse(
+        await readFile(this.bots.paths(botId).state, 'utf8'),
+      ) as Partial<BotState>
       state = {
         seenAt: typeof raw.seenAt === 'number' ? raw.seenAt : 0,
         unreadAt: typeof raw.unreadAt === 'number' ? raw.unreadAt : null,
@@ -228,10 +231,7 @@ export class BotService {
     return this.#view(await this.#require(botId), await this.#deps.store.listSessions())
   }
 
-  async #view(
-    bot: Bot,
-    rows: Awaited<ReturnType<SessionStore['listSessions']>>,
-  ): Promise<BotView> {
+  async #view(bot: Bot, rows: Awaited<ReturnType<SessionStore['listSessions']>>): Promise<BotView> {
     const model = bot.sessionId ? await this.#deps.store.loadExisting(bot.sessionId) : null
     const own = new Set(rows.filter((row) => row.projectId === bot.id).map((row) => row.id))
     const launched: LaunchedSnapshot[] = []
@@ -372,7 +372,11 @@ export class BotService {
     for (const row of own) {
       if (row.parentSessionId && ownIds.has(row.parentSessionId)) continue
       await this.#deps.destroySession(row.id).catch((error: unknown) =>
-        log.warn('bot session could not be deleted', { botId, sessionId: row.id, error: String(error) }),
+        log.warn('bot session could not be deleted', {
+          botId,
+          sessionId: row.id,
+          error: String(error),
+        }),
       )
     }
     await this.bots.delete(botId)
@@ -669,7 +673,9 @@ export class BotService {
       detail: null,
       turnId: null,
     }
-    if ((await runs.list()).some((run) => run.routineId === routine.id && run.outcome === 'running'))
+    if (
+      (await runs.list()).some((run) => run.routineId === routine.id && run.outcome === 'running')
+    )
       return runs.record({ ...base, detail: 'Skipped: its previous run was still going.' })
     if (!bot.sessionId) return runs.record({ ...base, detail: 'Skipped: the bot has no chat.' })
     const run = await runs.record({ ...base, endedAt: null, outcome: 'running' })
@@ -732,7 +738,9 @@ export class BotService {
             .reverse()
             .find(
               (message) =>
-                message.role === 'user' && isRun(message.origin) && message.createdAt >= run.startedAt,
+                message.role === 'user' &&
+                isRun(message.origin) &&
+                message.createdAt >= run.startedAt,
             )
         : undefined
       if (!model || !sent?.turnId) {
@@ -825,7 +833,7 @@ export class BotService {
   async runThreadTurn(
     sessionId: string,
     prompt: string,
-    options: { origin?: MessageOrigin; timeoutMs?: number } = {},
+    options: { origin?: MessageOrigin; timeoutMs?: number; attachments?: AttachmentRef[] } = {},
   ): Promise<BotTurnResult> {
     const before = await this.#deps.store.loadExisting(sessionId)
     if (!before?.session || !isBotSession(before.session))
@@ -841,7 +849,12 @@ export class BotService {
     const deadline = options.timeoutMs === undefined ? null : this.#now() + options.timeoutMs
     try {
       const result = await this.#deps.dispatch(
-        { type: 'message.enqueue', sessionId, text: prompt, attachments: [] },
+        {
+          type: 'message.enqueue',
+          sessionId,
+          text: prompt,
+          attachments: options.attachments ?? [],
+        },
         options.origin,
       )
       if (!result.accepted) throw new Error(result.reason ?? 'The bot could not start this turn.')
@@ -869,7 +882,13 @@ export class BotService {
         }
         if (!mine && !queued && model.activeTurnId === null)
           // Dropped from the queue (the session was stopped before it ran).
-          return { sessionId, turnId: null, stopReason: 'interrupted', text: '', errorMessage: null }
+          return {
+            sessionId,
+            turnId: null,
+            stopReason: 'interrupted',
+            text: '',
+            errorMessage: null,
+          }
         if (deadline !== null && this.#now() >= deadline)
           throw new Error('The bot did not finish in time.')
         await new Promise<void>((resolve) => {

@@ -110,6 +110,37 @@ describe('normal host terminal adapter', () => {
     ).toHaveLength(1)
   })
 
+  it('checks a lost close response with its original key before releasing the shell', async () => {
+    const id = openTerminalTab({ title: 'shell', cwd: '.', owner })
+    const adapter = client()
+    await adapter.invoke('terminal.create', { id, cwd: '.' })
+    mocks.invoke.mockRejectedValueOnce(new Error('close response lost'))
+    await expect(adapter.invoke('terminal.kill', { id })).rejects.toThrow('close response lost')
+    const receipt = readReceipt('machine', key(id))!
+
+    mocks.invoke.mockResolvedValueOnce({ ok: true, result: { killed: true } })
+    await adapter.invoke('terminal.kill', { id })
+    expect(mocks.invoke.mock.calls.at(-1)?.[0]).toBe('machines.query')
+    expect(mocks.invoke.mock.calls.at(-1)?.[1]).toMatchObject({
+      query: { op: 'command.status', idempotencyKey: receipt.command.idempotencyKey },
+    })
+    expect(readReceipt('machine', key(id))).toBeNull()
+    expect(mocks.invoke.mock.calls.filter(([method]) => method === 'machines.command')).toHaveLength(2)
+  })
+
+  it('can release a split that the host refused at its shell limit', async () => {
+    const id = openTerminalTab({ title: 'shell', cwd: '.', owner })
+    const adapter = client()
+    mocks.invoke.mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'rate_limited', message: 'Close an existing terminal first.' },
+    })
+    await expect(adapter.invoke('terminal.create', { id, cwd: '.' })).rejects.toThrow('Close an existing terminal first.')
+    expect(readReceipt('machine', key(id))).toBeNull()
+    await adapter.invoke('terminal.kill', { id })
+    expect(mocks.invoke).toHaveBeenCalledTimes(1)
+  })
+
   it('preserves the receipt when storing a confirmed host reference fails', async () => {
     const id = openTerminalTab({ title: 'shell', cwd: '.', owner })
     const original = Storage.prototype.setItem

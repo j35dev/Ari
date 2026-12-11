@@ -8,7 +8,6 @@ import {
   agentLayout,
   CAPTURE_ATTEMPTS,
   CAPTURE_RETRY_MS,
-  INPUT_FOCUS_HOLD_MS,
   createElectronBrowserGuest,
   guardBrowserSession,
   hostedBrowserGuestFactory,
@@ -136,6 +135,7 @@ describe('createElectronBrowserGuest rendering', () => {
 
     expect(view.webPreferences).toMatchObject({
       offscreen: false,
+      focusOnNavigation: false,
       backgroundThrottling: false,
       sandbox: true,
       contextIsolation: true,
@@ -547,205 +547,43 @@ describe('cached frame fallback', () => {
 })
 
 describe('guest input', () => {
-  /** A host window whose shell (the chat composer) has keyboard focus. */
-  function focusedShell(): BrowserWindow {
-    const win = hostWindow()
-    win.webContents.focus()
-    vi.mocked(win.webContents.focus).mockClear()
-    return win
-  }
-
-  it.each(['key', 'pointer'])(
-    'focuses a hidden agent page for %s input and gives focus back once input stops',
-    async (kind) => {
-      vi.useFakeTimers()
-      const win = focusedShell()
-      const guest = createElectronBrowserGuest(win, 'agent:sess-a', vi.fn())
+  it.each([
+    ['background agent', 'agent:sess-a', false],
+    ['docked agent', 'agent:sess-a', true],
+    ['inspector', 'inspector', true],
+  ] as const)(
+    'sends key and pointer input to the %s page while the composer stays focused',
+    (_, id, visible) => {
+      const win = hostWindow()
+      win.webContents.focus()
+      const guest = createElectronBrowserGuest(win, id, vi.fn())
+      guest.setVisible(visible)
       const wc = firstView().webContents
 
-      if (kind === 'key') {
-        guest.sendKey('a', 'down', [])
-        guest.sendKey('a', 'up', [])
-      } else guest.sendMouse('move', 20, 30, 'left', [])
+      guest.sendKey('ArrowRight', 'down', [])
+      guest.sendMouse('down', 20, 30, 'left', [])
+      guest.sendMouse('up', 20, 30, 'left', [])
+      guest.sendKey('ArrowRight', 'up', [])
 
-      const focused = wc.focus.mock.invocationCallOrder[0]
-      const sent = wc.sendInputEvent.mock.invocationCallOrder[0]
-      if (focused === undefined || sent === undefined) throw new Error('page was not focused')
-      expect(focused).toBeLessThan(sent)
-      // No blur between the events of one gesture.
-      expect(win.webContents.focus).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS - 1)
-      expect(win.webContents.focus).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(1)
-      expect(win.webContents.focus).toHaveBeenCalledOnce()
+      expect(wc.sendInputEvent).toHaveBeenCalledTimes(4)
+      expect(wc.focus).not.toHaveBeenCalled()
+      expect(win.webContents.isFocused()).toBe(true)
     },
   )
 
-  it('keeps a held key focused across tool calls until it is released', async () => {
-    vi.useFakeTimers()
-    const win = focusedShell()
-    const guest = createElectronBrowserGuest(win, 'agent:sess-a', vi.fn())
-
-    guest.sendKey('ArrowRight', 'down', [])
-    await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS * 10)
-    guest.sendKey(' ', 'down', [])
-    guest.sendKey(' ', 'up', [])
-    await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS * 10)
-    expect(win.webContents.focus).not.toHaveBeenCalled()
-    expect(firstView().webContents.focus).toHaveBeenCalledOnce()
-
-    guest.sendKey('ArrowRight', 'up', [])
-    await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS)
-    expect(win.webContents.focus).toHaveBeenCalledOnce()
-  })
-
-  it('keeps a drag split over several calls focused until the button is released', async () => {
-    vi.useFakeTimers()
-    const win = focusedShell()
-    const guest = createElectronBrowserGuest(win, 'agent:sess-a', vi.fn())
-
-    guest.sendMouse('down', 20, 30, 'left', [])
-    await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS * 4)
-    guest.sendMouse('move', 40, 50, 'left', [])
-    await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS * 4)
-    expect(win.webContents.focus).not.toHaveBeenCalled()
-
-    guest.sendMouse('up', 40, 50, 'left', [])
-    await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS)
-    expect(win.webContents.focus).toHaveBeenCalledOnce()
-  })
-
-  it('gives focus back to another visible native page that had it', async () => {
-    vi.useFakeTimers()
+  it('leaves focus on the browser page the user is interacting with', () => {
     const win = hostWindow()
-    const guest = createElectronBrowserGuest(win, 'agent:sess-a', vi.fn())
     const inspector = createElectronBrowserGuest(win, 'inspector', vi.fn())
     inspector.setVisible(true)
-    const peer = mocks.views[1]
-    if (peer === undefined) throw new Error('no inspector view')
-    peer.webContents.focus()
-    peer.webContents.focus.mockClear()
-    Object.defineProperty(win.contentView, 'children', { value: [...mocks.views] })
+    const inspectorContents = firstView().webContents
+    inspectorContents.focus()
+    const guest = createElectronBrowserGuest(win, 'agent:sess-a', vi.fn())
 
     guest.sendKey('a', 'down', [])
     guest.sendKey('a', 'up', [])
-    await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS)
-    expect(peer.webContents.focus).toHaveBeenCalledOnce()
-    expect(win.webContents.focus).not.toHaveBeenCalled()
-  })
 
-  it('gives the composer its focus back after input to a visible agent page', async () => {
-    vi.useFakeTimers()
-    const win = focusedShell()
-    const guest = createElectronBrowserGuest(win, 'agent:sess-a', vi.fn())
-    guest.setVisible(true)
-
-    guest.sendMouse('down', 20, 30, 'left', [])
-    guest.sendMouse('up', 20, 30, 'left', [])
-    expect(firstView().webContents.focus).toHaveBeenCalledOnce()
-    expect(firstView().webContents.sendInputEvent).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS)
-    expect(win.webContents.focus).toHaveBeenCalledOnce()
-  })
-
-  it('leaves focus on a page the user had already focused', async () => {
-    vi.useFakeTimers()
-    const win = hostWindow()
-    const guest = createElectronBrowserGuest(win, 'agent:sess-a', vi.fn())
-    guest.setVisible(true)
-    const wc = firstView().webContents
-    wc.focus()
-    wc.focus.mockClear()
-
-    guest.sendKey('a', 'down', [])
-    guest.sendKey('a', 'up', [])
-    await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS * 2)
-    expect(wc.focus).not.toHaveBeenCalled()
-    expect(win.webContents.focus).not.toHaveBeenCalled()
-  })
-
-  it('returns focus at once, without delivering it, when the user types during the loan', () => {
-    const win = focusedShell()
-    const guest = createElectronBrowserGuest(win, 'agent:sess-a', vi.fn())
-    const wc = firstView().webContents
-    const agentKey = { preventDefault: vi.fn() }
-    // Electron raises before-input-event inside sendInputEvent for synthetic keys.
-    wc.sendInputEvent.mockImplementation(() => emit(wc, 'before-input-event', agentKey, {}))
-
-    guest.sendKey('ArrowRight', 'down', [])
-    expect(agentKey.preventDefault).not.toHaveBeenCalled()
-    expect(win.webContents.focus).not.toHaveBeenCalled()
-
-    const userKey = { preventDefault: vi.fn() }
-    emit(wc, 'before-input-event', userKey, {})
-    expect(userKey.preventDefault).toHaveBeenCalledOnce()
-    expect(win.webContents.focus).toHaveBeenCalledOnce()
-  })
-
-  it('leaves the user keys alone on a page they focused themselves', () => {
-    const guest = createElectronBrowserGuest(hostWindow(), 'agent:sess-a', vi.fn())
-    const wc = firstView().webContents
-    guest.setVisible(true)
-    wc.focus()
-    guest.sendKey('a', 'down', [])
-
-    const userKey = { preventDefault: vi.fn() }
-    emit(wc, 'before-input-event', userKey, {})
-    expect(userKey.preventDefault).not.toHaveBeenCalled()
-  })
-
-  it('ends the loan when the user clicks elsewhere', () => {
-    const win = focusedShell()
-    const guest = createElectronBrowserGuest(win, 'agent:sess-a', vi.fn())
-    const wc = firstView().webContents
-    guest.setVisible(true)
-    guest.sendKey('ArrowRight', 'down', [])
-
-    // The user clicks the shell, then back into the page, and types there.
-    mocks.focus.current = win.webContents
-    emit(wc, 'blur')
-    mocks.focus.current = wc
-    const userKey = { preventDefault: vi.fn() }
-    emit(wc, 'before-input-event', userKey, {})
-    expect(userKey.preventDefault).not.toHaveBeenCalled()
-    expect(win.webContents.focus).not.toHaveBeenCalled()
-  })
-
-  it.each(['hidden', 'destroyed'])('gives focus back at once when the page is %s', (how) => {
-    const win = focusedShell()
-    const guest = createElectronBrowserGuest(win, 'agent:sess-a', vi.fn())
-    guest.setVisible(true)
-    guest.sendKey('ArrowRight', 'down', [])
-
-    if (how === 'hidden') guest.setVisible(false)
-    else guest.destroy()
-    expect(win.webContents.focus).toHaveBeenCalledOnce()
-  })
-
-  it('gives focus back even when hidden agent input throws', async () => {
-    vi.useFakeTimers()
-    const win = focusedShell()
-    const guest = createElectronBrowserGuest(win, 'agent:sess-a', vi.fn())
-    firstView().webContents.sendInputEvent.mockImplementation(() => {
-      throw new Error('input failed')
-    })
-
-    expect(() => guest.sendKey('a', 'down', [])).toThrow('input failed')
-    await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS)
-    expect(win.webContents.focus).toHaveBeenCalledOnce()
-  })
-
-  it('keeps the old focus behaviour for the human-facing browser', async () => {
-    vi.useFakeTimers()
-    const win = focusedShell()
-    const guest = createElectronBrowserGuest(win, 'inspector', vi.fn())
-    guest.setVisible(true)
-
-    guest.sendKey('a', 'down', [])
-    guest.sendKey('a', 'up', [])
-    await vi.advanceTimersByTimeAsync(INPUT_FOCUS_HOLD_MS * 2)
-    expect(firstView().webContents.focus).toHaveBeenCalledOnce()
-    expect(win.webContents.focus).not.toHaveBeenCalled()
+    expect(inspectorContents.isFocused()).toBe(true)
+    expect(inspectorContents.sendInputEvent).not.toHaveBeenCalled()
   })
 
   it('uses Chromium accelerator key names and preserves held buttons during a drag', () => {

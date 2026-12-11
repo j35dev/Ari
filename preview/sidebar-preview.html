@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Ari sidebar — Bots row + Projects/Sessions tabs (static preview)</title>
+<style>
+  /* Neutral approximation of the default dark theme. fg washes mirror the app's bg-fg/N classes. */
+  :root {
+    --bg: #161617;
+    --chrome: #1c1c1e;
+    --fg: #ececee;
+    --fg-muted: #a8a8ae;
+    --fg-subtle: #6f6f76;
+    --fg-4: rgba(236, 236, 238, 0.04);
+    --fg-5: rgba(236, 236, 238, 0.05);
+    --fg-6: rgba(236, 236, 238, 0.06);
+    --fg-9: rgba(236, 236, 238, 0.09);
+    --ring: #6b8cff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    font: 14px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--fg-muted);
+    display: flex;
+    gap: 32px;
+    padding: 24px;
+  }
+  .frame { display: flex; flex-direction: column; gap: 8px; }
+  .caption { font-size: 11px; color: var(--fg-subtle); padding-left: 4px; }
+  aside {
+    width: 260px;
+    height: 460px;
+    background: var(--chrome);
+    border-radius: 10px;
+    padding-top: 4px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .px { padding: 0 10px; }
+  .stack { display: flex; flex-direction: column; gap: 1px; }
+
+  /* NAV_ROW: 34px top-level row */
+  .nav {
+    display: flex; align-items: center; gap: 10px;
+    height: 34px; width: 100%; padding: 0 10px;
+    border: 0; border-radius: 6px; background: transparent;
+    color: var(--fg-muted); font: inherit; text-align: left; cursor: pointer;
+  }
+  .nav:hover { background: var(--fg-5); color: var(--fg); }
+  .nav.selected { background: var(--fg-9); color: var(--fg); }
+  .nav .label { flex: 1; }
+  .nav .hint { font-size: 12px; color: var(--fg-subtle); opacity: 0; }
+  .nav:hover .hint { opacity: 1; }
+  .nav svg { flex-shrink: 0; }
+
+  /* View switch row: two equal halves + trailing plus */
+  .switch-row { display: flex; align-items: center; gap: 6px; padding: 6px 10px; }
+  .track {
+    flex: 1; min-width: 0; height: 28px;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
+    padding: 2px; border-radius: 6px; background: var(--fg-4);
+  }
+  .tab {
+    border: 0; border-radius: 5px; background: transparent;
+    font: inherit; font-size: 12.5px; line-height: 24px;
+    color: var(--fg-subtle); cursor: pointer;
+  }
+  .tab:hover { color: var(--fg-muted); }
+  .tab.on { background: var(--fg-9); color: var(--fg); }
+  .icon-btn {
+    width: 28px; height: 28px; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 6px; background: transparent;
+    color: var(--fg-subtle); cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--fg-6); color: var(--fg); }
+  .slot { width: 28px; height: 28px; flex-shrink: 0; }
+
+  /* List */
+  nav.list { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 1px; }
+  .group-head {
+    display: flex; align-items: center; gap: 8px;
+    height: 34px; padding: 0 10px; border-radius: 6px; color: var(--fg-muted);
+  }
+  .group-head .count { margin-left: auto; font-size: 12px; color: var(--fg-subtle); }
+  .row {
+    display: flex; align-items: center; gap: 10px;
+    height: 32px; padding: 0 10px 0 30px; border-radius: 6px;
+    font-size: 13.5px; color: var(--fg-muted);
+  }
+  .row.current { background: var(--fg-9); color: var(--fg); }
+  .row .age { margin-left: auto; font-size: 12px; color: var(--fg-subtle); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: #5fbf7f; flex-shrink: 0; margin-left: -16px; }
+  .bot {
+    display: flex; align-items: center; gap: 10px;
+    height: 40px; padding: 0 10px; border-radius: 6px; color: var(--fg-muted);
+  }
+  .bot .face { width: 22px; height: 22px; border-radius: 7px; background: #3d6b56; flex-shrink: 0; }
+  .bot .face.b { background: #5a4c80; }
+  .bot .face.c { background: #7a5a35; }
+  .bot small { display: block; font-size: 11.5px; color: var(--fg-subtle); }
+  .aria-mark { width: 16px; height: 16px; border-radius: 50%; border: 1.75px solid currentColor; flex-shrink: 0; }
+</style>
+</head>
+<body>
+<!-- Lucide-style icons inline (SquarePen, Bot, Plus, ChevronRight) at 16px / 1.75 stroke. -->
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="square-pen" viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></symbol>
+  <symbol id="bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+</svg>
+
+<!-- Projects view -->
+<div class="frame">
+  <div class="caption">Projects view</div>
+  <aside>
+    <div class="px stack">
+      <button class="nav"><span class="aria-mark"></span><span class="label">Aria</span></button>
+      <button class="nav"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#square-pen"/></svg><span class="label">New session</span><span class="hint">Mod+N</span></button>
+      <button class="nav" aria-pressed="false"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#bot"/></svg><span class="label">Bots</span></button>
+    </div>
+    <div class="switch-row">
+      <div class="track" role="group" aria-label="Sidebar view">
+        <button class="tab on" aria-pressed="true">Projects</button>
+        <button class="tab" aria-pressed="false">Sessions</button>
+      </div>
+      <button class="icon-btn" aria-label="Add project"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><use href="#plus"/></svg></button>
+    </div>
+    <nav class="list">
+      <div class="group-head"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" style="transform:rotate(90deg)"><use href="#chev"/></svg>Ari<span class="count">3</span></div>
+      <div class="row current"><span class="dot"></span>Sidebar Bots button<span class="age">now</span></div>
+      <div class="row">Usage dialog polish<span class="age">2h</span></div>
+      <div class="row">Release 0.4.5<span class="age">1d</span></div>
+      <div class="group-head"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" style="transform:rotate(90deg)"><use href="#chev"/></svg>Ari-Connect<span class="count">1</span></div>
+      <div class="row">Broker DNS records<span class="age">4d</span></div>
+    </nav>
+  </aside>
+</div>
+
+<!-- Sessions view -->
+<div class="frame">
+  <div class="caption">Sessions view</div>
+  <aside>
+    <div class="px stack">
+      <button class="nav"><span class="aria-mark"></span><span class="label">Aria</span></button>
+      <button class="nav"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#square-pen"/></svg><span class="label">New session</span><span class="hint">Mod+N</span></button>
+      <button class="nav"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#bot"/></svg><span class="label">Bots</span></button>
+    </div>
+    <div class="switch-row">
+      <div class="track">
+        <button class="tab">Projects</button>
+        <button class="tab on">Sessions</button>
+      </div>
+      <button class="icon-btn" aria-label="Add project"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><use href="#plus"/></svg></button>
+    </div>
+    <nav class="list">
+      <div class="row current" style="padding-left:10px">Sidebar Bots button<span class="age">now</span></div>
+      <div class="row" style="padding-left:10px">Usage dialog polish<span class="age">2h</span></div>
+      <div class="row" style="padding-left:10px">Release 0.4.5<span class="age">1d</span></div>
+      <div class="row" style="padding-left:10px">Broker DNS records<span class="age">4d</span></div>
+      <div class="row" style="padding-left:10px">Scroll paint repro<span class="age">6d</span></div>
+    </nav>
+  </aside>
+</div>
+
+<!-- Bots view -->
+<div class="frame">
+  <div class="caption">Bots view (Bots row selected)</div>
+  <aside>
+    <div class="px stack">
+      <button class="nav"><span class="aria-mark"></span><span class="label">Aria</span></button>
+      <button class="nav"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#square-pen"/></svg><span class="label">New session</span><span class="hint">Mod+N</span></button>
+      <button class="nav selected" aria-pressed="true"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#bot"/></svg><span class="label">Bots</span></button>
+    </div>
+    <div class="switch-row">
+      <div class="track">
+        <button class="tab">Projects</button>
+        <button class="tab">Sessions</button>
+      </div>
+      <span class="slot" aria-hidden="true"></span>
+    </div>
+    <nav class="list">
+      <div class="bot"><span class="face"></span><span>Scout<small>Nothing new</small></span></div>
+      <div class="bot"><span class="face b"></span><span>Forge<small>Building release notes</small></span></div>
+      <div class="bot"><span class="face c"></span><span>Herald<small>Next run 09:00</small></span></div>
+    </nav>
+  </aside>
+</div>
+</body>
+</html>

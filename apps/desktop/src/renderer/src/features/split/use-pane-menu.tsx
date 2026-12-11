@@ -1,8 +1,32 @@
 import type { MouseEvent, ReactNode } from 'react'
-import { Maximize2, Minimize2, PanelBottom, PanelRight, TerminalSquare, X } from 'lucide-react'
-import { ContextMenu, useContextMenu, type ContextMenuItem } from '../../shell/ContextMenu'
+import {
+  Maximize2,
+  Minimize2,
+  PanelBottom,
+  PanelRight,
+  RotateCcw,
+  Square,
+  TerminalSquare,
+  X,
+} from 'lucide-react'
+import {
+  anchorBelow,
+  ContextMenu,
+  useContextMenu,
+  type ContextMenuItem,
+} from '../../shell/ContextMenu'
 import { ownsContextMenu } from '../../shell/editable-target'
 import { MAX_PANES, type PaneEdge } from './split-layout'
+
+export interface TerminalPaneActions {
+  busy: boolean
+  splitReason: string | null
+  restartReason: string | null
+  terminateReason: string | null
+  moveToDock: () => void
+  restart: () => void
+  terminate: () => void
+}
 
 export interface PaneMenuOptions {
   paneId: string
@@ -19,8 +43,8 @@ export interface PaneMenuOptions {
   onToggleZoom?: (paneId: string) => void
   /** Offered on a blank pane, so a split can host a terminal without a session. */
   onOpenTerminal?: (paneId: string) => void
-  /** False when there is no project folder to jail a shell in. */
   canOpenTerminal?: boolean
+  terminal?: TerminalPaneActions
 }
 
 export interface PaneMenu {
@@ -28,17 +52,11 @@ export interface PaneMenu {
   menuProps: { onContextMenu: (event: MouseEvent<HTMLElement>) => void }
   /** The menu itself once this pane's is the open one, otherwise null. */
   element: ReactNode
+  isOpen: boolean
+  toggleFromButton: (event: MouseEvent<HTMLButtonElement>) => void
 }
 
-/**
- * The herdr pane menu, minus its terminal-specific entries. It never opens over
- * something that owns its own menu — a composer, a transcript's code block —
- * because those right-clicks belong to the text.
- *
- * Only the splits can be unavailable (at the ceiling). Closing and zooming are
- * offered exactly where they have something to do, which is beside another
- * pane: on the only pane, splitting is the whole menu.
- */
+/** Shares the pane actions between its context menu and terminal header. */
 export function usePaneMenu({
   paneId,
   label,
@@ -49,24 +67,28 @@ export function usePaneMenu({
   onToggleZoom,
   onOpenTerminal,
   canOpenTerminal = true,
+  terminal,
 }: PaneMenuOptions): PaneMenu {
   const menu = useContextMenu()
   const splitLimit = `A layout holds at most ${String(MAX_PANES)} panes`
+  const busyReason = terminal?.busy ? 'Wait for the terminal action to finish.' : undefined
+  const splitReason = canSplit ? (busyReason ?? terminal?.splitReason ?? undefined) : splitLimit
+  const isOpen = menu.openFor === paneId
   const items: ContextMenuItem[] = [
     {
       id: 'split-right',
-      label: 'Split right',
+      label: terminal ? 'Split terminal right' : 'Split right',
       icon: PanelRight,
-      disabled: !canSplit,
-      disabledReason: splitLimit,
+      disabled: splitReason !== undefined,
+      disabledReason: splitReason,
       onSelect: () => onSplit(paneId, 'right'),
     },
     {
       id: 'split-down',
-      label: 'Split down',
+      label: terminal ? 'Split terminal down' : 'Split down',
       icon: PanelBottom,
-      disabled: !canSplit,
-      disabledReason: splitLimit,
+      disabled: splitReason !== undefined,
+      disabledReason: splitReason,
       onSelect: () => onSplit(paneId, 'below'),
     },
   ]
@@ -76,7 +98,7 @@ export function usePaneMenu({
       label: 'Open terminal',
       icon: TerminalSquare,
       disabled: !canOpenTerminal,
-      disabledReason: 'Add a project to open a terminal',
+      disabledReason: 'Terminal access is unavailable for this pane',
       onSelect: () => onOpenTerminal(paneId),
     })
   }
@@ -88,7 +110,35 @@ export function usePaneMenu({
       onSelect: () => onToggleZoom(paneId),
     })
   }
-  if (onClose !== undefined) {
+  if (terminal) {
+    items.push(
+      {
+        id: 'move-terminal',
+        label: 'Move to dock',
+        icon: TerminalSquare,
+        disabled: terminal.busy,
+        disabledReason: busyReason,
+        onSelect: terminal.moveToDock,
+      },
+      {
+        id: 'restart-terminal',
+        label: 'Restart terminal',
+        icon: RotateCcw,
+        disabled: terminal.busy || terminal.restartReason !== null,
+        disabledReason: busyReason ?? terminal.restartReason ?? undefined,
+        onSelect: terminal.restart,
+      },
+      {
+        id: 'terminate-terminal',
+        label: 'Terminate terminal',
+        icon: Square,
+        danger: true,
+        disabled: terminal.busy || terminal.terminateReason !== null,
+        disabledReason: busyReason ?? terminal.terminateReason ?? undefined,
+        onSelect: terminal.terminate,
+      },
+    )
+  } else if (onClose !== undefined) {
     items.push({
       id: 'close',
       label: 'Close pane',
@@ -104,14 +154,26 @@ export function usePaneMenu({
         menu.open(paneId, event)
       },
     },
-    element:
-      menu.openFor === paneId ? (
-        <ContextMenu
-          anchor={menu.anchor}
-          label={`${label} pane`}
-          onClose={menu.close}
-          items={items}
-        />
-      ) : null,
+    isOpen,
+    toggleFromButton: (event) => {
+      if (isOpen) {
+        menu.close()
+        return
+      }
+      const anchor = anchorBelow(event.currentTarget)
+      menu.open(paneId, {
+        clientX: anchor.x,
+        clientY: anchor.y,
+        preventDefault: () => event.preventDefault(),
+      })
+    },
+    element: isOpen ? (
+      <ContextMenu
+        anchor={menu.anchor}
+        label={`${label} pane`}
+        onClose={menu.close}
+        items={items}
+      />
+    ) : null,
   }
 }

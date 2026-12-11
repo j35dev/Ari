@@ -65,6 +65,22 @@ function estimateRowSize(row: TranscriptRow): number {
 
 /** Rows keep their identity across flushes, so each is estimated once. */
 const estimates = new WeakMap<TranscriptRow, number>()
+const quotes = new WeakMap<Message, string>()
+
+function quoteTextFor(message: Message | undefined): string | undefined {
+  if (!message) return undefined
+  let quote = quotes.get(message)
+  if (quote === undefined) {
+    quote = writtenReply(
+      message.parts
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text)
+        .join('\n'),
+    )
+    quotes.set(message, quote)
+  }
+  return quote
+}
 
 function estimateUncached(row: TranscriptRow): number {
   if (row.kind === 'tool-group') return 30
@@ -285,20 +301,16 @@ export function TranscriptView({
     return null
   }, [messages])
 
-  // Quote uses every text part, joined with newlines. The footer copy button
-  // stays on the last block, which splitBlocks may have merged differently.
-  const quoteTextById = useMemo(() => {
-    const map = new Map<string, string>()
+  // Only mounted, settled footers need the full message text for quoting.
+  const canQuote = onQuoteAssistant !== undefined
+  const assistantMessages = useMemo(() => {
+    if (!canQuote) return null
+    const byId = new Map<string, Message>()
     for (const message of messages) {
-      if (message.role !== 'assistant') continue
-      const text = message.parts
-        .filter((part) => part.type === 'text')
-        .map((part) => part.text)
-        .join('\n')
-      if (text.trim().length > 0) map.set(message.id, writtenReply(text))
+      if (message.role === 'assistant') byId.set(message.id, message)
     }
-    return map
-  }, [messages])
+    return byId
+  }, [canQuote, messages])
 
   const lazyRows = useLazyRows(scrollRef, rows, sessionId, (index) => {
     const row = rows[index]
@@ -514,75 +526,75 @@ export function TranscriptView({
         data-session={sessionId}
       >
         <div ref={innerRef} className="ari-chat-column">
-          {rows.map((row, index) => (
-            <div
-              key={row.key}
-              className={freshRows.has(row.key) ? 'ari-enter-rise' : undefined}
-              data-turn-end={turnEnds.get(row.key)}
-              // Once it has played, the class comes off: a pane shown again
-              // after being hidden restarts CSS animations, and every row that
-              // arrived live would rise at once.
-              onAnimationEnd={(event) => {
-                if (event.target !== event.currentTarget) return
-                if (freshRows.delete(row.key)) settleEntrance()
-              }}
-            >
-              {lazyRows.isMounted(row.key) ? (
-                <TranscriptRowView
-                  row={row}
-                  modelLabel={
-                    row.kind === 'provider-switch' && row.switch.modelId !== null
-                      ? modelLabel?.(row.switch.driverKind, row.switch.modelId)
-                      : undefined
-                  }
-                  sessionId={sessionId}
-                  index={index}
-                  sessionTitle={sessionTitle}
-                  onOpenSession={onOpenSession}
-                  onEditUserMessage={onEditUserMessage}
-                  // Only the newest answer's footer row regenerates; handing the
-                  // callback to every row would re-render all of them whenever
-                  // it changes, which is every flush.
-                  onRegenerate={
-                    row.kind === 'markdown' &&
-                    row.isLastOfMessage === true &&
-                    row.messageId === lastAssistantMessageId
-                      ? onRegenerate
-                      : undefined
-                  }
-                  onQuote={onQuoteAssistant}
-                  quoteText={
-                    row.kind === 'markdown' && row.role === 'assistant' && row.messageId
-                      ? quoteTextById.get(row.messageId)
-                      : undefined
-                  }
-                  readAloud={readAloud}
-                  regenerateDisabled={regenerateDisabled}
-                  active={
-                    running &&
-                    (index === activeIndex ||
-                      (row.kind === 'tool-group' &&
-                        rowTurnId(row) !== null &&
-                        rowTurnId(row) === activeTurnId &&
-                        row.calls.some(
-                          (call) =>
-                            !call.callId ||
-                            !row.resultsByCallId.get(call.callId) ||
-                            row.resultsByCallId.get(call.callId)?.isPartial === true,
-                        )))
-                  }
-                  reveal={bornLive.has(row.key)}
-                  terminal={chatStyle === 'terminal'}
-                  onDiffComment={onDiffComment}
-                  onRetryTurnDiff={onRetryTurnDiff}
-                  onUndoTurn={onUndoTurn}
-                  undoDisabled={running}
-                />
-              ) : (
-                <RowPlaceholder row={row} index={index} observe={lazyRows.observe} />
-              )}
-            </div>
-          ))}
+          {rows.map((row, index) => {
+            const mounted = lazyRows.isMounted(row.key)
+            const active =
+              mounted &&
+              running &&
+              (index === activeIndex ||
+                (row.kind === 'tool-group' &&
+                  rowTurnId(row) !== null &&
+                  rowTurnId(row) === activeTurnId &&
+                  row.calls.some(
+                    (call) =>
+                      !call.callId ||
+                      !row.resultsByCallId.get(call.callId) ||
+                      row.resultsByCallId.get(call.callId)?.isPartial === true,
+                  )))
+            return (
+              <TranscriptRowFrame
+                key={row.key}
+                rowKey={row.key}
+                index={index}
+                turnEnd={turnEnds.get(row.key)}
+                estimate={mounted ? undefined : estimateRowSize(row)}
+                observe={lazyRows.observe}
+                entrance={freshRows.has(row.key) ? freshRows : undefined}
+                onSettleEntrance={settleEntrance}
+              >
+                {mounted ? (
+                  <TranscriptRowView
+                    row={row}
+                    modelLabel={
+                      row.kind === 'provider-switch' && row.switch.modelId !== null
+                        ? modelLabel?.(row.switch.driverKind, row.switch.modelId)
+                        : undefined
+                    }
+                    sessionId={sessionId}
+                    index={index}
+                    sessionTitle={sessionTitle}
+                    onOpenSession={onOpenSession}
+                    onEditUserMessage={onEditUserMessage}
+                    // Only the newest answer's footer row regenerates; handing the
+                    // callback to every row would re-render all of them whenever
+                    // it changes, which is every flush.
+                    onRegenerate={
+                      row.kind === 'markdown' &&
+                      row.isLastOfMessage === true &&
+                      row.messageId === lastAssistantMessageId
+                        ? onRegenerate
+                        : undefined
+                    }
+                    onQuote={onQuoteAssistant}
+                    quoteText={
+                      !active && row.kind === 'markdown' && row.isLastOfMessage && row.messageId
+                        ? quoteTextFor(assistantMessages?.get(row.messageId))
+                        : undefined
+                    }
+                    readAloud={readAloud}
+                    regenerateDisabled={regenerateDisabled}
+                    active={active}
+                    reveal={bornLive.has(row.key)}
+                    terminal={chatStyle === 'terminal'}
+                    onDiffComment={onDiffComment}
+                    onRetryTurnDiff={onRetryTurnDiff}
+                    onUndoTurn={onUndoTurn}
+                    undoDisabled={running}
+                  />
+                ) : null}
+              </TranscriptRowFrame>
+            )
+          })}
         </div>
 
         {activity}
@@ -634,24 +646,47 @@ export function TranscriptView({
   )
 }
 
-/** A row not mounted yet: its estimated height, watched for the viewport. */
-const RowPlaceholder = memo(function RowPlaceholder({
-  row,
+/** Keeps the same target for the turn observer as a placeholder becomes a row. */
+const TranscriptRowFrame = memo(function TranscriptRowFrame({
+  rowKey,
   index,
+  turnEnd,
+  estimate,
   observe,
+  entrance,
+  onSettleEntrance,
+  children,
 }: {
-  row: TranscriptRow
+  rowKey: string
   index: number
+  turnEnd?: string
+  estimate?: number
   observe: (element: HTMLElement | null) => (() => void) | undefined
+  entrance?: Set<string>
+  onSettleEntrance: () => void
+  children: React.ReactNode
 }) {
+  const placeholder = estimate !== undefined
   return (
     <div
-      ref={observe}
-      data-index={index}
-      data-lazy-row={row.key}
-      aria-hidden="true"
-      style={{ height: estimateRowSize(row) }}
-    />
+      ref={placeholder ? observe : undefined}
+      data-index={placeholder ? index : undefined}
+      data-lazy-row={placeholder ? rowKey : undefined}
+      data-turn-end={turnEnd}
+      aria-hidden={placeholder || undefined}
+      style={placeholder ? { height: estimate } : undefined}
+      className={entrance ? 'ari-enter-rise' : undefined}
+      onAnimationEnd={
+        entrance
+          ? (event) => {
+              if (event.target === event.currentTarget && entrance.delete(rowKey))
+                onSettleEntrance()
+            }
+          : undefined
+      }
+    >
+      {children}
+    </div>
   )
 })
 

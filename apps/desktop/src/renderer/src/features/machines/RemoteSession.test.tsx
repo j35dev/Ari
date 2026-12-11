@@ -131,10 +131,12 @@ describe('RemoteSession', () => {
       />,
     )
     await screen.findByText('Hello from the host')
-    expect(mocks.subscribe).toHaveBeenCalledWith(
-      'machines.events',
-      { machineId: 'host-a', sessionId: 'same-session', fromSeq: 12 },
-      expect.any(Function),
+    await waitFor(() =>
+      expect(mocks.subscribe).toHaveBeenCalledWith(
+        'machines.events',
+        { machineId: 'host-a', sessionId: 'same-session', fromSeq: 12 },
+        expect.any(Function),
+      ),
     )
     const calls = mocks.invoke.mock.calls.length
     act(() => {

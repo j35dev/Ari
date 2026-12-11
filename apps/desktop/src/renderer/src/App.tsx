@@ -76,6 +76,11 @@ import { deleteSessionDraftText, readSessionDraftText } from './features/compose
 import { writeReviewDrafts } from './features/changes/review-drafts'
 import { TerminalDock, TerminalPane } from './features/terminal'
 import {
+  LOCAL_TERMINAL_SCOPE,
+  terminalScopeOf,
+  useTerminalPaneActions,
+} from './features/terminal/use-terminal-pane-actions'
+import {
   openTerminalTab,
   subscribeTerminalDock,
   terminalDockState,
@@ -118,7 +123,6 @@ import {
 } from './features/spaces'
 import { focusNeighbour } from './features/split/split-geometry'
 import {
-  MAX_PANES,
   activePaneOf,
   assignSession,
   assignTerminal,
@@ -237,7 +241,11 @@ function Shell({
   useEffect(() => {
     if (sharedFile) setInspector('preview')
   }, [sharedFile])
-  const [localTerminalForSession, setLocalTerminalForSession] = useState<string | null>(null)
+  const [terminalDockOverride, setTerminalDockOverride] = useState<{
+    sessionKey: string | null
+    scope: SessionScope
+    keepWhileClosed?: boolean
+  } | null>(null)
   const [fullPage, setFullPage] = useState<'changes' | 'source-control' | null>(null)
   const [workspaceDialog, setWorkspaceDialog] = useState<'settings' | 'usage' | null>(null)
   const settingsOpen = workspaceDialog === 'settings'
@@ -261,7 +269,14 @@ function Shell({
     [listedSessions, patches, ariaEnabled],
   )
   const [projects, setProjects] = useState<ProjectRow[]>([])
+  const [projectsLoaded, setProjectsLoaded] = useState(false)
   const navigation = useMachineProjects(projects, sessions)
+  const [pendingDeletions, setPendingDeletions] = useState<readonly ReadonlySet<string>[]>([])
+  const sidebarSessions = useMemo(() => {
+    if (pendingDeletions.length === 0) return navigation.sessions
+    const pending = new Set(pendingDeletions.flatMap((ids) => [...ids]))
+    return navigation.sessions.filter(({ id }) => !pending.has(id))
+  }, [navigation.sessions, pendingDeletions])
   const [draftRegistry] = useState(() => {
     try {
       return { entries: readProjectDrafts(), error: null }
@@ -317,14 +332,18 @@ function Shell({
   const activeSessionId = activeSessionOf(layout)
   const activeSessionScope = activeSessionId ? parseSessionViewKey(activeSessionId) : null
   const remoteActive = activeSessionScope?.kind === 'remote'
-  const remoteTerminalDock = remoteActive && localTerminalForSession !== activeSessionId
+  const terminalDockScope =
+    terminalDockOverride?.sessionKey === activeSessionId
+      ? terminalDockOverride.scope
+      : (activeSessionScope ?? LOCAL_TERMINAL_SCOPE)
   useEffect(() => {
     if (
-      localTerminalForSession !== null &&
-      (inspector !== 'terminal' || localTerminalForSession !== activeSessionId)
+      terminalDockOverride &&
+      (terminalDockOverride.sessionKey !== activeSessionId ||
+        (inspector !== 'terminal' && !terminalDockOverride.keepWhileClosed))
     )
-      setLocalTerminalForSession(null)
-  }, [inspector, activeSessionId, localTerminalForSession])
+      setTerminalDockOverride(null)
+  }, [inspector, activeSessionId, terminalDockOverride])
   // The session whose browser page the panel shows; read when an agent navigates.
   const revealSessionRef = useRef<string | undefined>(undefined)
   revealSessionRef.current = remoteActive ? undefined : (activeSessionId ?? undefined)
@@ -653,21 +672,19 @@ function Shell({
     return () => window.removeEventListener(LINK_FAILED_EVENT, onFailed)
   }, [toast])
 
-  /**
-   * Splits the pane the user is in — what `Mod+\`, `Mod+Shift+\` and the
-   * palette's two entries all do. The model refuses a split at the ceiling
-   * silently, which a chord cannot afford: nothing at all happens, so the
-   * shortcut reads as broken. The refusal is announced here instead.
-   */
+  const revealTerminalDock = useCallback((scope: SessionScope) => {
+    setTerminalDockOverride({
+      sessionKey: activeSessionOf(splitLayoutSnapshot()),
+      scope,
+      keepWhileClosed: true,
+    })
+    setBrowserAutoReveal(false)
+    setInspector('terminal')
+  }, [])
+  const { splitWorkspacePane, terminalActionsFor } = useTerminalPaneActions(revealTerminalDock)
   const splitActivePane = useCallback(
-    (edge: PaneEdge) => {
-      if (paneCount(layout) >= MAX_PANES) {
-        toast({ tone: 'warning', title: `A layout holds at most ${String(MAX_PANES)} panes` })
-        return
-      }
-      splitLayoutActions.split(activePaneOf(layout), edge)
-    },
-    [layout, toast],
+    (edge: PaneEdge) => splitWorkspacePane(activePaneOf(splitLayoutSnapshot()), edge),
+    [splitWorkspacePane],
   )
 
   /**
@@ -775,13 +792,31 @@ function Shell({
       const scope = parseSessionViewKey(key)
       if (!scope) throw new Error('Unknown session scope.')
       await createSessionClient(scope).invoke('session.destroy', { sessionId: scope.sessionId })
-      setCreatedSessionKeys((old) => new Set([...old].filter((entry) => entry !== key)))
       void refreshInventory()
     },
     [refreshInventory],
   )
   const archiveDeletion = useRef(false)
   const [emptyingArchive, setEmptyingArchive] = useState(false)
+
+  function hidePendingDeletion(ids: ReadonlySet<string>): () => void {
+    setPendingDeletions((current) => [...current, ids])
+    return () => setPendingDeletions((current) => current.filter((pending) => pending !== ids))
+  }
+
+  function confirmDeletedSessions(deleted: ReadonlySet<string>): void {
+    if (deleted.size === 0) return
+    // A list started before deletion was confirmed may still include these rows.
+    appliedListRef.current = ++listsRef.current
+    setSessions((current) => current.filter(({ id }) => !deleted.has(id)))
+    setCreatedSessionKeys((current) => new Set([...current].filter((id) => !deleted.has(id))))
+    for (const id of deleted) {
+      forget(id)
+      deleteSessionDraftIntent(id)
+      deleteSessionDraftText(id)
+      writeReviewDrafts(id, [])
+    }
+  }
 
   /** Shows `patch` on each session at once and confirms them one by one. */
   const patchSessions = useCallback(
@@ -877,6 +912,7 @@ function Shell({
       .invoke('project.list')
       .then((list) => setProjects(visibleProjects(list)))
       .catch((error: unknown) => log.warn('rpc call failed', error))
+      .finally(() => setProjectsLoaded(true))
   }, [])
 
   // New sessions start in the mode Settings → Permissions names; without this
@@ -1801,13 +1837,15 @@ function Shell({
           : undefined
     },
   })
-  // Where a shell can actually run — the rule and its precedence live in
-  // `shellRootFor`, which is unit-tested. A null answer is what makes the rail
-  // offer a project instead of a spawn the main process would refuse.
-  const shellRoot = useMemo(
-    () => (remoteActive ? null : shellRootFor(activeSession, activeProjectPath, projects)),
-    [remoteActive, activeSession, activeProjectPath, projects],
-  )
+  const terminalProject =
+    openProjects.find((project) => project.status === 'ok') ??
+    projects.find((project) => project.status === 'ok')
+  // Wait for the project list before falling back to the local home directory.
+  const defaultTerminalRoot = projectsLoaded ? (terminalProject?.path ?? null) : undefined
+  const shellRoot =
+    remoteActive || activeSessionId === null
+      ? defaultTerminalRoot
+      : shellRootFor(activeSession, activeProjectPath, projects)
   const localProjectIdFor = (groupId: string): string | null => {
     const group = navigation.groups.find((entry) => entry.id === groupId)
     if (!group) return projects.some((project) => project.id === groupId) ? groupId : null
@@ -1887,14 +1925,9 @@ function Shell({
     () => new Set(spaceStore.spaces.flatMap((space) => terminalIdsInPanes(space.layout))),
     [spaceStore.spaces],
   )
-  const defaultTerminalRoot =
-    (
-      openProjects.find((project) => project.status === 'ok') ??
-      projects.find((project) => project.status === 'ok')
-    )?.path ?? null
   const canOpenTerminalInPane = (paneId: string): boolean => {
     const key = terminalContextSessionOf(spaceStore, paneId)
-    if (key === null) return defaultTerminalRoot !== null
+    if (key === null) return defaultTerminalRoot !== undefined
     const scope = parseSessionViewKey(key)
     return (
       scope !== null &&
@@ -1921,13 +1954,16 @@ function Shell({
       }
       void (async () => {
         try {
-          const cwd =
-            scope?.kind === 'remote'
-              ? '.'
-              : scope !== null
-                ? (await rpc.invoke('session.workspace', { sessionId: scope.sessionId })).path
-                : defaultTerminalRoot
-          if (!cwd || client?.capabilityReason('terminal.create')) return
+          let cwd = defaultTerminalRoot
+          if (scope?.kind === 'remote') cwd = '.'
+          if (scope?.kind === 'local') {
+            const session = sessions.find((entry) => entry.id === scope.sessionId)
+            cwd =
+              session?.projectId === UNFILED_GROUP_ID
+                ? null
+                : (await rpc.invoke('session.workspace', { sessionId: scope.sessionId })).path
+          }
+          if (cwd === undefined || client?.capabilityReason('terminal.create')) return
           // A late workspace result cannot replace a different pane or follow focus to another host.
           const current = spaceStoreSnapshot()
           const space = current.spaces.find((space) => space.id === origin.id)
@@ -1960,7 +1996,7 @@ function Shell({
         }
       })()
     },
-    [defaultTerminalRoot, toast],
+    [defaultTerminalRoot, sessions, toast],
   )
 
   if (galleryOpen) {
@@ -2086,7 +2122,7 @@ function Shell({
         onOpenSetup={onOpenSetup}
         workspacePath={sessionWorkspace?.path ?? null}
         onOpenTerminal={() => {
-          if (remoteActive) setLocalTerminalForSession(activeSessionId)
+          setTerminalDockOverride({ sessionKey: activeSessionId, scope: LOCAL_TERMINAL_SCOPE })
           setWorkspaceDialog(null)
           setFullPage(null)
           setInspector('terminal')
@@ -2135,7 +2171,7 @@ function Shell({
               )}
               <WidgetSlot slot="sidebar-top" className="shrink-0" />
               <SessionsUnderProjects
-                sessions={navigation.sessions}
+                sessions={sidebarSessions}
                 projects={navigation.sidebarProjects}
                 knownProjectNames={navigation.sidebarProjects}
                 searchInputRef={sidebarSearchRef}
@@ -2201,18 +2237,20 @@ function Shell({
                 onRename={(id, title) => patchSessions([id], { title })}
                 onDelete={(id) => {
                   const dropped = new Set([id, ...descendantIds(navigation.sessions, id)])
-                  for (const gone of dropped) forget(gone)
+                  const archived = navigation.sessions.some(
+                    (session) => session.id === id && session.archived,
+                  )
+                  const showRemaining = archived ? hidePendingDeletion(dropped) : undefined
                   void destroyScopedSession(id)
-                    // The refreshed list blanks the panes those sessions were in.
-                    .then(() => {
-                      for (const gone of dropped) {
-                        deleteSessionDraftIntent(gone)
-                        deleteSessionDraftText(gone)
-                        writeReviewDrafts(gone, [])
-                      }
+                    .then(() => confirmDeletedSessions(dropped))
+                    .catch((error: unknown) => {
+                      log.warn('session deletion failed', error)
+                      toast({ tone: 'danger', title: 'Couldn’t delete the session' })
+                    })
+                    .finally(() => {
+                      showRemaining?.()
                       refreshSessions()
                     })
-                    .catch((error: unknown) => log.warn('rpc call failed', error))
                 }}
                 onTogglePin={(id, pinned) => patchSessions([id], { pinned })}
                 onToggleArchive={(id, archived) => patchSessions([id], { archived })}
@@ -2224,21 +2262,14 @@ function Shell({
                   if (sessionIds.length === 0) return
                   archiveDeletion.current = true
                   setEmptyingArchive(true)
+                  const showRemaining = hidePendingDeletion(new Set(sessionIds))
                   void (async () => {
                     try {
                       const { deletedIds } = await rpc.invoke('session.emptyArchive', {
                         sessionIds,
                       })
                       const deleted = new Set(deletedIds)
-                      setCreatedSessionKeys(
-                        (old) => new Set([...old].filter((id) => !deleted.has(id))),
-                      )
-                      for (const id of deleted) {
-                        forget(id)
-                        deleteSessionDraftIntent(id)
-                        deleteSessionDraftText(id)
-                        writeReviewDrafts(id, [])
-                      }
+                      confirmDeletedSessions(deleted)
                       const kept = sessionIds.length - deleted.size
                       if (kept > 0)
                         toast({
@@ -2251,31 +2282,22 @@ function Shell({
                       log.warn('empty archive failed', error)
                       toast({ tone: 'danger', title: 'Couldn’t empty the archive' })
                     } finally {
-                      await reloadSessions().catch((error: unknown) =>
-                        log.warn('rpc call failed', error),
-                      )
+                      showRemaining()
                       archiveDeletion.current = false
                       setEmptyingArchive(false)
+                      refreshSessions()
                       void refreshInventory()
                     }
                   })()
                 }}
                 onDeleteMany={(ids) => {
-                  const dropped = new Set<string>()
-                  for (const id of ids) {
-                    dropped.add(id)
-                    for (const child of descendantIds(navigation.sessions, id)) dropped.add(child)
-                  }
-                  for (const gone of dropped) forget(gone)
                   void (async () => {
                     for (const id of ids) {
                       try {
                         await destroyScopedSession(id)
-                        for (const gone of [id, ...descendantIds(navigation.sessions, id)]) {
-                          deleteSessionDraftIntent(gone)
-                          deleteSessionDraftText(gone)
-                          writeReviewDrafts(gone, [])
-                        }
+                        confirmDeletedSessions(
+                          new Set([id, ...descendantIds(navigation.sessions, id)]),
+                        )
                       } catch (error: unknown) {
                         log.warn('rpc call failed', error)
                       }
@@ -2451,7 +2473,7 @@ function Shell({
                           }}
                           onFocus={splitLayoutActions.focus}
                           onClose={splitLayoutActions.close}
-                          onSplit={splitLayoutActions.split}
+                          onSplit={splitWorkspacePane}
                           onToggleZoom={splitLayoutActions.toggleZoom}
                           onResize={splitLayoutActions.resize}
                           onDropSession={splitLayoutActions.dropSession}
@@ -2461,23 +2483,39 @@ function Shell({
                           terminalTitleOf={(id) =>
                             terminalDock.tabs.find((tab) => tab.id === id)?.title ?? 'Terminal'
                           }
-                          renderTerminal={(terminalId, paneId) => {
+                          terminalActionsFor={terminalActionsFor}
+                          renderTerminal={(terminalId, paneId, actions) => {
                             const tab = terminalDock.tabs.find((entry) => entry.id === terminalId)
+                            if (!tab) {
+                              return (
+                                <div className="flex h-full flex-col items-center justify-center gap-2 p-4">
+                                  <p role="status" className="text-sm text-fg-muted">
+                                    This terminal is no longer available.
+                                  </p>
+                                  <button
+                                    type="button"
+                                    className={outlineButton}
+                                    onClick={() => splitLayoutActions.clear(paneId)}
+                                  >
+                                    Clear pane
+                                  </button>
+                                </div>
+                              )
+                            }
                             return (
                               <ErrorBoundary label="Terminal">
                                 <div className="h-full min-h-0 overflow-hidden">
-                                  <SessionClientProvider
-                                    scope={
-                                      tab?.owner?.kind === 'remote'
-                                        ? tab.owner
-                                        : { kind: 'local', sessionId: '' }
-                                    }
-                                  >
+                                  <SessionClientProvider scope={terminalScopeOf(tab)}>
                                     <TerminalPane
                                       key={`${paneId}:${terminalId}`}
                                       terminalId={terminalId}
-                                      cwd={tab?.cwd ?? shellRoot}
-                                      initialCommand={tab?.command}
+                                      cwd={tab.cwd}
+                                      initialCommand={tab.command}
+                                      attachOnly={tab.attachOnly}
+                                      onRestart={actions?.restart}
+                                      restartDisabled={
+                                        actions?.busy || actions?.restartReason != null
+                                      }
                                       active={visible && paneId === activePaneOf(layout)}
                                     />
                                   </SessionClientProvider>
@@ -2674,17 +2712,10 @@ function Shell({
                   ) : inspector === 'terminal' ? (
                     <div className="min-h-0 flex-1">
                       <ErrorBoundary label="Terminal">
-                        <SessionClientProvider
-                          scope={
-                            activeSessionScope && (!remoteActive || remoteTerminalDock)
-                              ? activeSessionScope
-                              : { kind: 'local', sessionId: '' }
-                          }
-                        >
+                        <SessionClientProvider scope={terminalDockScope}>
                           <TerminalDock
-                            cwd={remoteTerminalDock ? '.' : shellRoot}
+                            cwd={terminalDockScope.kind === 'remote' ? '.' : shellRoot}
                             paneTerminalIds={paneTerminalIds}
-                            onAddProject={() => openProjectViaDialog()}
                             onClose={() => setInspector(null)}
                           />
                         </SessionClientProvider>

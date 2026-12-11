@@ -9,6 +9,7 @@ import {
 } from '../session/session-machine-access'
 import {
   readReceipt,
+  remoteActionWasRefused,
   remoteQuery,
   resolveReceipt,
   sendRemote,
@@ -17,7 +18,7 @@ import {
 import {
   bindRemoteTerminalTab,
   findTerminalTab,
-  markRemoteTerminalCreation,
+  setRemoteTerminalCreationAttempted,
   terminalOwnerKey,
   type TerminalOwner,
 } from './terminal-dock'
@@ -69,6 +70,14 @@ export function createTerminalSessionAdapter(client: SessionClient) {
   }
   const execute = async (method: RpcMethod, p: Record<string, unknown>): Promise<unknown> => {
     const id = z.string().parse(p.id)
+    if (method === 'terminal.kill') {
+      // A retry can finish a confirmed close using its exact original receipt.
+      const receipt = readReceipt(machineId, receiptScope(id))
+      if (receipt) {
+        await checkTerminal(id)
+        if (receipt.command.op === 'terminal.kill') return undefined
+      }
+    }
     const current = tab(id)
     if (method === 'terminal.create') {
       await guard('terminal.create')
@@ -77,16 +86,22 @@ export function createTerminalSessionAdapter(client: SessionClient) {
         await checkTerminal(id)
         return undefined
       }
-      if (!markRemoteTerminalCreation(id, owner))
+      if (!setRemoteTerminalCreationAttempted(id, owner, true))
         throw new Error(
           'The shell creation outcome is unknown. Check its original receipt; it will not be sent again.',
         )
-      await sendRemote(
-        machineId,
-        receiptScope(id),
-        { op: 'terminal.create', sessionId, cols: 80, rows: 24 },
-        (result) => bind(id, result),
-      )
+      try {
+        await sendRemote(
+          machineId,
+          receiptScope(id),
+          { op: 'terminal.create', sessionId, cols: 80, rows: 24 },
+          (result) => bind(id, result),
+        )
+      } catch (error) {
+        if (remoteActionWasRefused(error) && findTerminalTab(id))
+          setRemoteTerminalCreationAttempted(id, owner, false)
+        throw error
+      }
       return undefined
     }
     if (!current.hostTerminalId) {
@@ -142,7 +157,7 @@ export function createTerminalSessionAdapter(client: SessionClient) {
   const subscribe: SessionClient['subscribe'] = (name, params, onEvent) => {
     if (name !== 'terminal.data') return client.subscribe(name, params, onEvent)
     const id = z.string().parse(params.id)
-    tab(id)
+    let replay = tab(id).hostTerminalId !== undefined
     let closed = false
     let reading = false
     let cursor = 0
@@ -173,8 +188,9 @@ export function createTerminalSessionAdapter(client: SessionClient) {
             (!page.reset && page.seq < cursor)
           )
             throw new Error(page.error ?? 'The host returned an invalid terminal frame.')
-          onEvent({ id, data: page.data, reset: page.reset, exited: page.exited })
+          onEvent({ id, data: page.data, reset: page.reset, exited: page.exited, replay })
           cursor = page.seq
+          if (!page.hasMore) replay = false
           if (!page.hasMore || page.exited) break
         }
       } catch (error) {

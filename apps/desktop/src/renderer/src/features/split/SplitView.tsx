@@ -3,7 +3,7 @@ import { BlankPane, PaneFrame } from './PaneFrame'
 import { PaneDropOverlay } from './PaneDropOverlay'
 import { SplitSeparator } from './SplitSeparator'
 import { usePaneDrop } from './use-pane-drop'
-import { usePaneMenu } from './use-pane-menu'
+import { usePaneMenu, type TerminalPaneActions } from './use-pane-menu'
 import {
   MAX_PANES,
   activePaneOf,
@@ -36,7 +36,8 @@ export interface SplitViewProps {
   renderBlank?: (paneId: string) => ReactNode
   blankTitleOf?: (paneId: string) => string | null
   /** A pane hosting a terminal rather than a session. */
-  renderTerminal?: (terminalId: string, paneId: string) => ReactNode
+  renderTerminal?: (terminalId: string, paneId: string, actions?: TerminalPaneActions) => ReactNode
+  terminalActionsFor?: (terminalId: string, paneId: string) => TerminalPaneActions | undefined
   terminalTitleOf?: (terminalId: string) => string | null
   onOpenTerminal?: (paneId: string) => void
   canOpenTerminal?: boolean | ((paneId: string) => boolean)
@@ -63,6 +64,7 @@ export function SplitView({
   renderBlank,
   blankTitleOf,
   renderTerminal,
+  terminalActionsFor,
   terminalTitleOf,
   onOpenTerminal,
   canOpenTerminal = true,
@@ -84,6 +86,7 @@ export function SplitView({
   const renderLeaf = (leaf: PaneLeaf): ReactNode => {
     const { paneId, sessionId } = leaf
     const terminalId = terminalIdOf(leaf)
+    const terminal = terminalId === null ? undefined : terminalActionsFor?.(terminalId, paneId)
     const blank = isBlankLeaf(leaf)
     const terminalAvailable = typeof canOpenTerminal === 'function' ? canOpenTerminal(paneId) : canOpenTerminal
     const content = blank ? renderBlank?.(paneId) ?? (
@@ -94,11 +97,11 @@ export function SplitView({
     ) : sessionId !== null ? (
       renderSession(sessionId, paneId)
     ) : terminalId !== null && renderTerminal !== undefined ? (
-      renderTerminal(terminalId, paneId)
+      renderTerminal(terminalId, paneId, terminal)
     ) : (
       <BlankPane />
     )
-    if (solo) {
+    if (solo && terminal === undefined) {
       // The only pane has no chrome, but it is still what the two gestures act
       // on: the right-click that splits it, and the sidebar drag that is how
       // the second pane comes into being.
@@ -129,11 +132,12 @@ export function SplitView({
         onFocus={onFocus}
         onClose={onClose}
         onSplit={onSplit}
-        onToggleZoom={onToggleZoom}
+        onToggleZoom={solo ? undefined : onToggleZoom}
         onDropSession={onDropSession}
         onDropPane={onDropPane}
         onOpenTerminal={blank ? onOpenTerminal : undefined}
         canOpenTerminal={terminalAvailable}
+        terminal={terminal}
       >
         {content}
       </PaneFrame>

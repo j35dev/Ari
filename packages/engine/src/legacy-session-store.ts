@@ -946,7 +946,11 @@ export class LegacySessionStore {
 
   async destroyArchived(sessionId: string): Promise<boolean> {
     return this.#serial(sessionId, async () => {
-      if (!(await this.#modelFor(sessionId)).session?.archived) return false
+      const cached = this.#models.get(sessionId)
+      const archived = cached
+        ? cached.session?.archived
+        : (await this.#readIndex(sessionId, true))?.archived
+      if (!archived) return false
       await this.#destroy(sessionId)
       return true
     })
