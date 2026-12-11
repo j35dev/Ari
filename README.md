@@ -75,16 +75,18 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
 
 - **Review and ship.** A Changes panel with split or unified diffs, then commit, push and open a
   pull request from the titlebar. Pull requests and issues are listed through the GitHub CLI.
-- **Files and terminals.** A file explorer with an editor, jailed to the project, and terminals
-  in the side panel or in any split pane. With a local project registered, you can open split
-  terminals before starting a chat.
+- **Files and terminals.** A project file explorer with an editor. Open a terminal in the side
+  panel or in any split pane before starting a chat, even with no project open.
+- **Files shared in chat.** Ask an agent to share a file it made. Open its card to preview it beside
+  the chat, or play audio from the card.
 - **A composer that keeps up.** `@file` mentions, each provider's own `/` commands, a prompt
   stash, dictation, and steering a turn while it runs.
 - **Sub-agents you can follow.** Native sub-agents and delegated child sessions get their own
   transcripts instead of a wall of nested output.
 - **Machines.** Pair another computer over Tailscale and run projects, agents and terminals there.
 - **Bots and teams.** Give each bot its own chat, instructions, memory, and routines. Bring bots
-  together in teams and add connectors and skills from the marketplace.
+  together in teams, attach images and documents to messages, and add connectors and skills from
+  the marketplace.
 - **Make it yours.** Choose a bundled or custom theme, wallpaper, font, and chat width. Ask an
   agent to add a live widget to the sidebar or title bar with `/ari widget`. The command palette
   (<kbd>Ctrl/Cmd</kbd> <kbd>K</kbd>) reaches everything.
