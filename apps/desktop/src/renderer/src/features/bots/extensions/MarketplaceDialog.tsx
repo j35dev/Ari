@@ -74,7 +74,9 @@ function EntryCard({
             <span className="shrink-0 text-[12.5px] text-fg-subtle">Installed</span>
           ) : null}
         </span>
-        <span className="line-clamp-2 text-[13px] leading-[1.45] text-fg-muted">{entry.summary}</span>
+        <span className="line-clamp-2 text-[13px] leading-[1.45] text-fg-muted">
+          {entry.summary}
+        </span>
       </button>
     </li>
   )
@@ -172,9 +174,12 @@ export function MarketplaceDialog({
       (needle === '' || `${server.title} ${server.name}`.toLowerCase().includes(needle)),
   )
 
-  const openItem = page?.kind === 'entry' ? data?.items.find((item) => item.entry.slug === page.slug) : undefined
+  const openItem =
+    page?.kind === 'entry' ? data?.items.find((item) => item.entry.slug === page.slug) : undefined
   const openServer =
-    page?.kind === 'server' ? data?.servers.find((server) => server.id === page.serverId) : undefined
+    page?.kind === 'server'
+      ? data?.servers.find((server) => server.id === page.serverId)
+      : undefined
   const browsing = openItem === undefined && openServer === undefined
 
   return (
@@ -219,7 +224,9 @@ export function MarketplaceDialog({
         ) : null}
 
         {data === null ? (
-          error ? null : <p className={cx(HINT, 'px-6')}>Loading…</p>
+          error ? null : (
+            <p className={cx(HINT, 'px-6')}>Loading…</p>
+          )
         ) : openItem ? (
           <EntryPage
             key={openItem.entry.slug}
@@ -259,7 +266,11 @@ export function MarketplaceDialog({
             <div className="min-h-0 flex-1 overflow-y-auto">
               {tab === 'connectors' || tab === 'skills' ? (
                 <>
-                  <div role="group" aria-label="Category" className="flex flex-wrap gap-0.5 px-5 pb-3">
+                  <div
+                    role="group"
+                    aria-label="Category"
+                    className="flex flex-wrap gap-0.5 px-5 pb-3"
+                  >
                     <button
                       type="button"
                       aria-pressed={category === null}
@@ -297,7 +308,9 @@ export function MarketplaceDialog({
                   />
                   {custom.length > 0 ? (
                     <section aria-label="Custom servers" className="px-6 pb-6">
-                      <h3 className="mb-2 text-[13px] font-medium text-fg-subtle">Custom servers</h3>
+                      <h3 className="mb-2 text-[13px] font-medium text-fg-subtle">
+                        Custom servers
+                      </h3>
                       <ul className="divide-y divide-border rounded-xl border border-border">
                         {custom.map((server) => (
                           <li key={server.id}>
@@ -306,7 +319,9 @@ export function MarketplaceDialog({
                               onClick={() => setPage({ kind: 'server', serverId: server.id })}
                               className="flex h-11 w-full items-center gap-3 px-3 text-left transition-colors hover:bg-fg/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
                             >
-                              <span className="min-w-0 flex-1 truncate text-sm text-fg">{server.title}</span>
+                              <span className="min-w-0 flex-1 truncate text-sm text-fg">
+                                {server.title}
+                              </span>
                               <StateText state={serverState(server)} />
                             </button>
                           </li>

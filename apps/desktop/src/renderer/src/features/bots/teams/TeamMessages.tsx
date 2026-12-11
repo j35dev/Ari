@@ -1,36 +1,30 @@
 import { Fragment, useLayoutEffect, useRef } from 'react'
+import { FileText, Image as ImageIcon, Workflow } from 'lucide-react'
 import type { Bot, BotLook, TeamMessage } from '@ari/contracts/bots'
 import { mentionSpans } from '../../../../../shared/team-mentions'
-import { cx } from '../../../lib/recipes'
 import { MarkdownBlock } from '../../transcript/MarkdownBlock'
 import { BotAvatar, botHue, botTint } from '../BotAvatar'
+import { ChatEvent, ChatPresence, ChatTime } from '../chat/chat-parts'
 
-const BUBBLE = 'bot-bubble max-w-[86%] rounded-[18px] bg-surface-1 px-3.5 py-[9px] text-fg'
 const MENTION = 'bot-tint bot-name-ink font-medium'
 /** The face of a member whose bot has since been deleted. */
 const GONE: BotLook = { shape: 'round', style: 'flat', colour: 0 }
 
-/** One stretch of the thread: the user's bubble, a system line, or one bot's run of bubbles. */
+/** One drawable row: the user's bubble, a system line, or one bot's message. */
 export type TeamItem =
   | { kind: 'me'; key: string; message: TeamMessage }
   | { kind: 'system'; key: string; message: TeamMessage; botId: string | null }
-  | { kind: 'bot'; key: string; botId: string; messages: TeamMessage[] }
+  | { kind: 'bot'; key: string; botId: string; message: TeamMessage }
 
-/** Groups a bot's consecutive messages, so its name and face show once per run. */
+/** Flattens a thread into rows, one per message, so every bot message keeps its sender. */
 export function teamItems(messages: readonly TeamMessage[]): TeamItem[] {
-  const items: TeamItem[] = []
-  for (const message of messages) {
+  return messages.map((message) => {
     const { from } = message
-    if (from.kind === 'user') items.push({ kind: 'me', key: message.id, message })
-    else if (from.kind === 'system')
-      items.push({ kind: 'system', key: message.id, message, botId: from.botId ?? null })
-    else {
-      const last = items.at(-1)
-      if (last?.kind === 'bot' && last.botId === from.botId) last.messages.push(message)
-      else items.push({ kind: 'bot', key: message.id, botId: from.botId, messages: [message] })
-    }
-  }
-  return items
+    if (from.kind === 'user') return { kind: 'me', key: message.id, message }
+    if (from.kind === 'system')
+      return { kind: 'system', key: message.id, message, botId: from.botId ?? null }
+    return { kind: 'bot', key: message.id, botId: from.botId, message }
+  })
 }
 
 /** The bots a message names, as the mention reader wants them. */
@@ -97,15 +91,33 @@ function tintMentions(root: HTMLElement, bots: readonly Bot[]): void {
   }
 }
 
-function BotBubble({
-  message,
-  bots,
-  corners,
-}: {
-  message: TeamMessage
-  bots: ReadonlyMap<string, Bot>
-  corners: string
-}) {
+function MessageFiles({ message }: { message: TeamMessage }) {
+  const images = message.attachments ?? []
+  const documents = message.documents ?? []
+  if (images.length === 0 && documents.length === 0) return null
+  return (
+    <span className={message.text ? 'mt-1.5 flex flex-wrap gap-1.5' : 'flex flex-wrap gap-1.5'}>
+      {images.map(({ id, name }) => (
+        <span key={id} className="inline-flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
+          <ImageIcon size={13} aria-hidden className="shrink-0" />
+          {name}
+        </span>
+      ))}
+      {documents.map(({ name, path }, index) => (
+        <span
+          key={path + ':' + String(index)}
+          title={path}
+          className="inline-flex min-w-0 items-center gap-1.5 text-xs text-fg-muted"
+        >
+          <FileText size={13} aria-hidden className="shrink-0" />
+          {name}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+function BotBubble({ message, bots }: { message: TeamMessage; bots: ReadonlyMap<string, Bot> }) {
   const ref = useRef<HTMLDivElement>(null)
   const mentioned = named(message, bots)
   // Names and colours, so a renamed or recoloured bot is picked up, and
@@ -116,113 +128,70 @@ function BotBubble({
     // `mentioned` is rebuilt every render; `signature` is what it depends on.
   }, [message.text, signature])
   return (
-    <div ref={ref} data-message={message.id} className={cx(BUBBLE, corners)}>
+    <div ref={ref} data-message={message.id} className="bot-bubble bot-team-body">
       <MarkdownBlock text={message.text} />
     </div>
   )
 }
 
-/**
- * A team's conversation as a messaging thread: the user on the right, each
- * bot's run of bubbles on the left under its name in its colour, small
- * centred lines for handoffs and other events, and a typing row for every
- * bot that is answering.
- */
 export function TeamMessages({
   messages,
   bots,
   workingBotIds,
-  colour,
 }: {
   messages: readonly TeamMessage[]
   /** Every bot by id: members, and anyone a message still names. */
   bots: ReadonlyMap<string, Bot>
   workingBotIds: readonly string[]
-  /** The team's colour, worn by the user's bubbles. */
-  colour: number
 }) {
   const items = teamItems(messages)
   return (
-    <div className="bot-tint flex flex-col gap-2.5 pb-4 pt-6" style={botTint(colour)}>
-      {items.map((item) => {
-        if (item.kind === 'system') {
-          const bot = item.botId ? bots.get(item.botId) : undefined
+    <>
+      {items.map((item, index) => {
+        if (item.kind === 'system')
           return (
-            <p
-              key={item.key}
-              data-from="system"
-              className="flex items-center gap-1.5 self-center py-1.5 text-center text-[12.5px] text-fg-subtle"
-            >
-              {bot ? <BotAvatar look={bot.look} size={16} /> : null}
+            <ChatEvent key={item.key} icon={Workflow}>
               {item.message.text}
-            </p>
+            </ChatEvent>
           )
-        }
         if (item.kind === 'me')
           return (
-            <div
-              key={item.key}
-              data-from="me"
-              className="bot-me bot-bubble max-w-[74%] self-end whitespace-pre-wrap rounded-[18px] rounded-br-md px-3.5 py-[9px] text-fg"
-            >
+            <div key={item.key} data-from="me" className="bot-me bot-bubble">
               <MentionText text={item.message.text} bots={named(item.message, bots)} />
+              <MessageFiles message={item.message} />
             </div>
           )
         const bot = bots.get(item.botId)
+        const previous = items[index - 1]
+        const continued = previous?.kind === 'bot' && previous.botId === item.botId
         return (
-          <div
+          <article
             key={item.key}
             data-from="bot"
             data-bot={item.botId}
-            className="grid grid-cols-[30px_minmax(0,1fr)] items-end gap-x-2.5"
+            data-continuation={continued ? '' : undefined}
+            className="bot-team-message bot-tint"
+            style={botTint(bot?.look.colour ?? 0)}
           >
-            <BotAvatar look={bot?.look ?? GONE} size={30} />
-            <div className="flex min-w-0 flex-col items-start gap-1">
-              <span
-                className="bot-tint bot-name-ink mb-px ml-1 text-[12.5px] font-medium"
-                style={botTint(bot?.look.colour ?? 0)}
-              >
-                {bot?.name ?? 'A bot'}
-              </span>
-              {item.messages.map((message, index) => (
-                <BotBubble
-                  key={message.id}
-                  message={message}
-                  bots={bots}
-                  // Bubbles in a run share a flattened left edge, like the bot's own chat.
-                  corners={cx(
-                    index > 0 && 'rounded-tl-md',
-                    index < item.messages.length - 1 && 'rounded-bl-md',
-                  )}
-                />
-              ))}
+            <div className="bot-team-face">
+              <BotAvatar look={bot?.look ?? GONE} size={20} />
             </div>
-          </div>
+            <header className="bot-team-sender">
+              <span className="bot-name-ink">{bot?.name ?? 'A bot'}</span>
+              <ChatTime at={item.message.at} />
+            </header>
+            <BotBubble message={item.message} bots={bots} />
+          </article>
         )
       })}
-      {workingBotIds.map((id) => {
-        const bot = bots.get(id)
-        if (!bot) return null
-        return (
-          <div
-            key={id}
-            role="status"
-            data-typing={id}
-            className="ml-1 mt-0.5 flex items-center gap-2 text-[12.5px] text-fg-subtle"
-          >
-            <BotAvatar look={bot.look} size={22} mood="work" />
-            <span
-              className="bot-typing inline-flex gap-[3px] rounded-xl bg-surface-1 px-2.5 py-2"
-              aria-hidden
-            >
-              <i />
-              <i />
-              <i />
-            </span>
-            {bot.name} is working
-          </div>
-        )
-      })}
-    </div>
+      {workingBotIds.length > 0 ? (
+        <div className="bot-team-presence">
+          {workingBotIds.map((id) => {
+            const bot = bots.get(id)
+            return bot ? <ChatPresence key={id} bot={bot} mood="work" showName /> : null
+          })}
+        </div>
+      ) : null}
+    </>
   )
 }

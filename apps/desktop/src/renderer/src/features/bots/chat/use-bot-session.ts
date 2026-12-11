@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { AttachmentRef } from '@ari/contracts/attachments'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { Message } from '@ari/contracts/message'
 import type { SessionEventFrame } from '@ari/contracts/rpc'
 import { rpc } from '../../../lib/rpc'
 import type { ApprovalAnswer } from '../../approvals/ApprovalCard'
 import { historyJournal } from '../../session/history-journal'
-import { encodeImages } from '../../session/session-client'
+import { stageImages } from '../../composer/stage-images'
 import { transcriptStore, useTranscriptMessages } from '../../session/transcript-store'
 import type { ChatSpawn, ChatTurn } from './chat-items'
 
@@ -113,7 +114,7 @@ export function useBotSession(sessionId: string): BotSession {
         case 'assistant.parts.appended':
           return false
         case 'turn.started':
-          turns.set(event.turnId, { startedAt: event.at, endedAt: null })
+          turns.set(event.turnId, { startedAt: event.at, endedAt: null, startedLive: replayDone })
           if (replayDone) running = true
           break
         case 'turn.settled': {
@@ -121,7 +122,9 @@ export function useBotSession(sessionId: string): BotSession {
           turns.set(event.turnId, {
             startedAt: turn?.startedAt ?? event.at,
             endedAt: event.at,
+            startedLive: turn?.startedLive ?? false,
             ...(event.stopReason === 'error' ? { error: event.errorMessage ?? 'Stopped' } : {}),
+            ...(event.stopReason === 'interrupted' ? { interrupted: true } : {}),
           })
           if (replayDone) running = false
           break
@@ -227,23 +230,27 @@ export function useBotSession(sessionId: string): BotSession {
   const running = live.running
   const send = useCallback(
     async (text: string, images: File[] = []): Promise<boolean> => {
-      let attachments: unknown[] = []
+      let attachments: AttachmentRef[] = []
       if (images.length > 0) {
         try {
-          const staged = await rpc.invoke('attachments.stage', {
-            files: await encodeImages(images),
-          })
-          attachments = staged.attachments
+          attachments = await stageImages(images)
         } catch (reason) {
           setError(failure(reason, 'Could not attach the images.'))
           return false
         }
       }
-      // A message sent while the bot works waits its turn instead of being refused.
-      return dispatch(
-        { type: running ? 'message.enqueue' : 'turn.start', sessionId, text, attachments },
+      const message = { sessionId, text, attachments }
+      const sent = await dispatch(
+        { type: 'message.enqueue', ...message },
         'Could not send the message.',
       )
+      if (sent && running) {
+        // The saved entry remains the follow-up if a live transport cannot take it.
+        void rpc
+          .invoke('command.dispatch', { command: { type: 'message.steer', ...message } })
+          .catch(() => undefined)
+      }
+      return sent
     },
     [dispatch, running, sessionId],
   )
