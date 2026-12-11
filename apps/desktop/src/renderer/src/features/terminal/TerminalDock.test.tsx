@@ -41,9 +41,6 @@ vi.mock('./TerminalPane', () => ({
   ),
 }))
 
-// `app.info` is deliberately absent: the dock used to fall back to the home
-// directory when it had no project, and terminal.create refuses that path, so
-// a resurrected fallback should blow up here rather than pass quietly.
 function installRpc(detections: { kind: string; binaryPath: string | null }[] = []): void {
   invokeFn.mockImplementation(async (method: string) => {
     switch (method) {
@@ -96,37 +93,27 @@ describe('TerminalDock', () => {
     expect(screen.queryByRole('button', { name: 'remote-only' })).not.toBeInTheDocument()
   })
 
-  it('asks for a project instead of opening a shell it cannot run', async () => {
-    const user = userEvent.setup()
-    const onAddProject = vi.fn()
+  it('waits for the project list before opening a local shell in the default directory', async () => {
     installRpc()
-    render(<TerminalDock cwd={null} onAddProject={onAddProject} />)
-
-    expect(
-      await screen.findByText(
-        'Add a project to open a terminal — shells run inside a project folder.',
-      ),
-    ).toBeInTheDocument()
-    // No shell: terminal.create jails its working directory against the
-    // registered project folders, so a spawn from here only comes back refused.
+    const rail = render(<TerminalDock cwd={undefined} />)
     expect(panes()).toHaveLength(0)
-    expect(screen.queryByRole('button', { name: 'New terminal' })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Add project' }))
-    expect(onAddProject).toHaveBeenCalledOnce()
+    rail.rerender(<TerminalDock cwd={null} />)
+
+    await waitFor(() => expect(panes()).toHaveLength(1))
+    expect(panes()[0]).toHaveAttribute('data-cwd', '')
+    expect(screen.getByRole('button', { name: 'New terminal' })).toBeEnabled()
   })
 
-  it('keeps parked shells when the new root has nowhere to run', async () => {
+  it('keeps existing shells in their directories when the default changes', async () => {
     installRpc()
     const rail = render(<TerminalDock cwd="/repo" />)
     await waitFor(() => expect(panes()).toHaveLength(1))
 
     rail.rerender(<TerminalDock cwd={null} />)
 
-    // Parking the rail is not closing it: a shell still running must not blink
-    // out because the next session has no project behind it.
     expect(panes()).toHaveLength(1)
-    expect(screen.queryByText(/Add a project to open a terminal/)).not.toBeInTheDocument()
+    expect(panes()[0]).toHaveAttribute('data-cwd', '/repo')
   })
 
   it('keeps background shells mounted when another tab takes focus', async () => {

@@ -127,24 +127,20 @@ export function groupBlocks(
   previous?: GroupedRow[],
   subagentCalls?: ReadonlySet<string>,
 ): GroupedRow[] {
-  const rows = buildRows(blocks, turnDiffs, subagentCalls)
-  if (previous === undefined || previous.length === 0) return rows
-  const prior = new Map(previous.map((row) => [row.key, row]))
-  return rows.map((row) => {
+  const prior = new Map<string, GroupedRow>()
+  for (const row of previous ?? []) prior.set(row.key, row)
+  const rows = buildRows(blocks, turnDiffs, subagentCalls, prior)
+  if (prior.size === 0) return rows
+  for (const [index, row] of rows.entries()) {
     const before = prior.get(row.key)
-    return before !== undefined && sameRow(before, row) ? before : row
-  })
+    if (before !== undefined && sameRow(before, row)) rows[index] = before
+  }
+  return rows
 }
 
-/** Plain blocks already share identity; groups and diff cards compare by content. */
+/** Plain blocks and tool groups already share identity. */
 function sameRow(a: GroupedRow, b: GroupedRow): boolean {
   if (a === b) return true
-  if (a.kind === 'tool-group' && b.kind === 'tool-group') {
-    return (
-      a.blocks.length === b.blocks.length &&
-      a.blocks.every((block, index) => block === b.blocks[index])
-    )
-  }
   if (a.kind === 'turn-diff' && b.kind === 'turn-diff') {
     return (
       a.diffText === b.diffText &&
@@ -161,8 +157,9 @@ function sameRow(a: GroupedRow, b: GroupedRow): boolean {
 
 function buildRows(
   blocks: TranscriptBlock[],
-  turnDiffs?: Readonly<Record<string, TurnDiffValue>>,
-  subagentCalls?: ReadonlySet<string>,
+  turnDiffs: Readonly<Record<string, TurnDiffValue>> | undefined,
+  subagentCalls: ReadonlySet<string> | undefined,
+  prior: ReadonlyMap<string, GroupedRow>,
 ): GroupedRow[] {
   const rows: GroupedRow[] = []
   let run: TranscriptBlock[] = []
@@ -185,7 +182,17 @@ function buildRows(
       run = []
       return
     }
-    if (!hasToolTraffic(run)) {
+    const key = `activity:${first.key}`
+    const previous = prior.get(key)
+    // A streaming flush usually changes only the tail. Keep earlier tool
+    // groups without rebuilding their call and result indexes.
+    if (
+      previous?.kind === 'tool-group' &&
+      previous.blocks.length === run.length &&
+      run.every((block, index) => block === previous.blocks[index])
+    ) {
+      rows.push(previous)
+    } else if (!hasToolTraffic(run)) {
       rows.push(...run)
     } else {
       const calls = run.filter((b) => b.kind === 'tool-call')
@@ -197,7 +204,7 @@ function buildRows(
       }
       rows.push({
         kind: 'tool-group',
-        key: `activity:${first.key}`,
+        key,
         blocks: run,
         calls,
         resultsByCallId,

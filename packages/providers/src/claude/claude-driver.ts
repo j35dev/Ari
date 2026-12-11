@@ -1,11 +1,11 @@
-import {
-  query,
-  type CanUseTool,
-  type Options,
-  type PermissionResult,
-  type Query,
-  type SDKMessage,
-  type SDKUserMessage,
+import type {
+  CanUseTool,
+  ElicitationResult,
+  Options,
+  PermissionResult,
+  Query,
+  SDKMessage,
+  SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -24,7 +24,6 @@ import { teardownChild } from '../teardown'
 import { parseAskUserQuestions, encodeQuestionnaire, replyAskUser } from '../acp/client-requests'
 import { parsePlanExit, replyPlanExit } from '../acp/client-requests'
 import { parseElicitationForm, replyElicitation } from '../acp/client-requests'
-import type { ElicitationResult } from '@anthropic-ai/claude-agent-sdk'
 import { ACP_PROVIDER_DEFAULT_EFFORT } from '../acp/thought'
 import { resolveOfferedModel } from '../catalogs'
 import { AsyncQueue } from './async-queue'
@@ -829,7 +828,7 @@ export class ClaudeDriver implements Driver {
       openClaudeSession(
         session,
         { ...options, ...(mcpServers ? { mcpServers } : {}) },
-        this.options.query ?? query,
+        this.options.query ?? (await import('@anthropic-ai/claude-agent-sdk')).query,
         this.options.onAuthRequired
           ? (wall) =>
               this.options.onAuthRequired?.({
@@ -860,6 +859,7 @@ export async function withClaudeQuery<T>(
   operation: (runtime: Query) => Promise<T>,
   timeoutMs = 45_000,
 ): Promise<T> {
+  const { query } = await import('@anthropic-ai/claude-agent-sdk')
   let runtime!: Query
   const session: AdapterSession = {
     sessionId: 'claude-probe',

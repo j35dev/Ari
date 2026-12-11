@@ -1,6 +1,7 @@
 import { exec } from 'node:child_process'
 import { resolve } from 'node:path'
 import { isWithinRoot } from '@ari/shared/paths'
+import type { TerminalDataFrame } from '@ari/contracts/rpc'
 
 const MAX_SCROLLBACK = 1024 * 1024
 /**
@@ -81,6 +82,7 @@ interface Session {
   pty: PtyLike
   scrollback: string
   exited: boolean
+  attached: boolean
   cwd: string
 }
 
@@ -102,14 +104,14 @@ export class TerminalService {
     this.#spawnPty = spawnPty
   }
 
-  /** Interactive shell inside a jailed project directory. */
-  create(id: string, cwd: string): void {
+  /** Opens a shell in a host-approved working directory. Returns false for an existing PTY. */
+  create(id: string, cwd: string): boolean {
     const shell = defaultShell()
     const env: Record<string, string> = {}
     for (const [name, value] of Object.entries(process.env)) {
       if (typeof value === 'string') env[name] = value
     }
-    this.spawn(id, shell.file, shell.args, cwd, env)
+    return this.spawn(id, shell.file, shell.args, cwd, env)
   }
 
   /**
@@ -122,18 +124,25 @@ export class TerminalService {
     args: string[] | string,
     cwd: string,
     env: Record<string, string>,
-  ): void {
+  ): boolean {
     if (this.#closed) throw new Error('Ari is shutting down')
-    if (this.#sessions.has(id)) return
+    if (this.#sessions.has(id)) return false
     const pty = this.#spawnPty(file, args, {
       name: 'xterm-256color',
       cwd,
       env,
       windowsHide: true,
     })
-    const session: Session = { pty, scrollback: '', exited: false, cwd: resolve(cwd) }
+    const session: Session = {
+      pty,
+      scrollback: '',
+      exited: false,
+      attached: false,
+      cwd: resolve(cwd),
+    }
     this.#sessions.set(id, session)
     pty.onData((data) => {
+      if (this.#sessions.get(id) !== session) return
       session.scrollback += data
       if (session.scrollback.length > MAX_SCROLLBACK) {
         session.scrollback = session.scrollback.slice(-TRIM_FLOOR)
@@ -141,9 +150,11 @@ export class TerminalService {
       this.#events.onData(id, data)
     })
     pty.onExit(() => {
+      if (this.#sessions.get(id) !== session) return
       session.exited = true
       this.#events.onExit(id)
     })
+    return true
   }
 
   write(id: string, data: string): void {
@@ -201,8 +212,13 @@ export class TerminalService {
     return this.#sessions.get(id)?.scrollback ?? ''
   }
 
-  hasExited(id: string): boolean {
-    return this.#sessions.get(id)?.exited === true
+  /** The first view can answer startup queries. Later views replay the output silently. */
+  attachOutput(id: string): TerminalDataFrame | null {
+    const session = this.#sessions.get(id)
+    if (!session) return null
+    const frame = { id, data: session.scrollback, exited: session.exited, replay: session.attached }
+    session.attached = true
+    return frame
   }
 
   has(id: string): boolean {

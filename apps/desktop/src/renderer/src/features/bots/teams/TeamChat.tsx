@@ -7,10 +7,12 @@ import { rpc } from '../../../lib/rpc'
 import { cx, iconButton, menuItem, outlineButton, quietButton } from '../../../lib/recipes'
 import { ApprovalCard } from '../../approvals/ApprovalCard'
 import { QuestionPanel } from '../../approvals/QuestionPanel'
+import { stageImages } from '../../composer/stage-images'
 import { useBotSession } from '../chat/use-bot-session'
-import { TeamMark } from '../BotAvatar'
+import { TeamMark, botTint } from '../BotAvatar'
 import { errorText, refreshBots, setBotsRoute, useBots } from '../bots-store'
-import { BotWash } from '../BotWash'
+import { ChatHeader, ChatIntro, ChatNotice, ChatRequestHeading } from '../chat/chat-parts'
+import { useChatScroll } from '../chat/use-chat-scroll'
 import { TeamComposer } from './TeamComposer'
 import { TeamFormDialog, type TeamFormValue } from './TeamForm'
 import { TeamMessages } from './TeamMessages'
@@ -19,8 +21,6 @@ import { TeamPanel } from './TeamPanel'
 /** There is no push channel for teams: the thread is re-read, faster while bots answer. */
 export const TEAM_POLL_WORKING_MS = 2000
 export const TEAM_POLL_IDLE_MS = 6000
-
-const COLUMN = 'mx-auto w-full max-w-[660px] px-4'
 
 type Editing = 'rename' | 'members' | 'lead' | 'delete'
 
@@ -84,11 +84,8 @@ function TeamAttention({ sessionId, name }: { sessionId: string; name: string })
   const { approvals, question, respondApproval, answer, error } = useBotSession(sessionId)
   if (approvals.length === 0 && question === null && !error) return null
   return (
-    <section
-      aria-label={`Requests from ${name}`}
-      className="mb-3 rounded-xl border border-border bg-surface-0 p-2"
-    >
-      <p className="px-2 py-1 text-[12.5px] text-fg-muted">{name} is waiting for you</p>
+    <section aria-label={`Requests from ${name}`} className="bot-chat-request">
+      <ChatRequestHeading>{name} needs your input</ChatRequestHeading>
       {approvals.map((approval, index) => (
         <ApprovalCard
           key={approval.approvalId}
@@ -111,9 +108,9 @@ function TeamAttention({ sessionId, name }: { sessionId: string; name: string })
         />
       )}
       {error ? (
-        <p role="alert" className="px-2 text-[12.5px] text-danger">
+        <ChatNotice tone="error" alert>
           {error}
-        </p>
+        </ChatNotice>
       ) : null}
     </section>
   )
@@ -138,12 +135,11 @@ export function TeamChat({
   const { thread, error, apply, fail, reload } = useTeamThread(teamId)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
-  const scroller = useRef<HTMLDivElement>(null)
-  const pinned = useRef(true)
 
   // The thread's copy is the newest; the roster's shows the header before it arrives.
   const team: Team | undefined =
     thread?.team ?? teams?.find((view) => view.team.id === teamId)?.team
+  const { viewport, content, onScroll, followLatest } = useChatScroll(thread !== null)
   const roster = useMemo(() => bots ?? [], [bots])
   const byId = useMemo(
     () => new Map<string, Bot>(roster.map((view) => [view.bot.id, view.bot])),
@@ -156,13 +152,8 @@ export function TeamChat({
   const memberBots = useMemo(() => members.map((view) => view.bot), [members])
   const messages = thread?.messages ?? []
   const workingBotIds = thread?.workingBotIds ?? []
+  const waitingThreads = thread?.waitingThreads ?? []
   const lastId = messages.at(-1)?.id ?? null
-
-  // The thread follows new messages unless the user has scrolled up to read.
-  useEffect(() => {
-    const element = scroller.current
-    if (element && pinned.current) element.scrollTop = element.scrollHeight
-  }, [lastId, workingBotIds.length])
 
   // Opening the chat, or a new message arriving while it is open, marks it read.
   useEffect(() => {
@@ -174,6 +165,8 @@ export function TeamChat({
 
   const lead = members.find((view) => view.bot.id === team.leadBotId) ?? members[0]
   const colour = lead?.bot.look.colour ?? 0
+  const colours = memberBots.map((bot) => bot.look.colour)
+  const empty = messages.length === 0 && workingBotIds.length === 0 && waitingThreads.length === 0
   const update = async (patch: Partial<TeamFormValue>): Promise<void> => {
     await rpc.invoke('bots.teams.update', { teamId, patch })
     await Promise.all([reload(), refreshBots()])
@@ -185,117 +178,122 @@ export function TeamChat({
 
   return (
     <>
-      <section aria-label={team.name} className="ari-stage flex min-w-0 flex-1 flex-col">
-        <BotWash colour={colour} />
-        <header className="relative flex h-[60px] shrink-0 items-center gap-3 px-5">
-          <TeamMark colours={members.map((view) => view.bot.look.colour)} size={30} />
-          <div className="flex min-w-0 flex-col gap-[3px]">
-            <h1 className="ari-pixel truncate text-lg leading-none text-fg">{team.name}</h1>
-            <p className="truncate text-[12.5px] leading-tight text-fg-subtle">
-              {nameList(memberBots.map((bot) => bot.name))}
-            </p>
-          </div>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-              <Popover.Trigger
-                aria-label="Team options"
-                title="Team options"
-                className={iconButton}
-              >
-                <MoreHorizontal size={16} strokeWidth={1.7} aria-hidden />
-              </Popover.Trigger>
-              <Popover.Content side="bottom" align="end" role="menu" className="w-48">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => open('rename')}
-                  className={menuItem}
-                >
-                  Rename
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => open('members')}
-                  className={menuItem}
-                >
-                  Manage members
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => open('lead')}
-                  className={menuItem}
-                >
-                  Set lead
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => open('delete')}
-                  className={cx(menuItem, 'text-danger hover:text-danger')}
-                >
-                  Delete team
-                </button>
-              </Popover.Content>
-            </Popover>
-          </div>
-        </header>
-
-        <div
-          ref={scroller}
-          onScroll={(event) => {
-            const element = event.currentTarget
-            pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80
-          }}
-          className="ari-scroll relative flex min-h-0 flex-1 flex-col overflow-y-auto"
+      <section
+        aria-label={team.name}
+        className="ari-stage bot-chat bot-tint flex min-w-0 flex-1 flex-col"
+        style={botTint(colour)}
+      >
+        <ChatHeader
+          name={team.name}
+          subtitle={nameList(memberBots.map((bot) => bot.name))}
+          mark={<TeamMark colours={colours} size={30} />}
         >
-          <div className={cx(COLUMN, 'mt-auto')}>
+          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+            <Popover.Trigger aria-label="Team options" title="Team options" className={iconButton}>
+              <MoreHorizontal size={16} strokeWidth={1.7} aria-hidden />
+            </Popover.Trigger>
+            <Popover.Content side="bottom" align="end" role="menu" className="w-48">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => open('rename')}
+                className={menuItem}
+              >
+                Rename
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => open('members')}
+                className={menuItem}
+              >
+                Manage members
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => open('lead')}
+                className={menuItem}
+              >
+                Set lead
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => open('delete')}
+                className={cx(menuItem, 'text-danger hover:text-danger')}
+              >
+                Delete team
+              </button>
+            </Popover.Content>
+          </Popover>
+        </ChatHeader>
+
+        <div ref={viewport} onScroll={onScroll} className="ari-scroll bot-chat-viewport">
+          <div ref={content} className="bot-chat-column" data-empty={empty ? '' : undefined}>
             {thread === null ? (
-              <p role="status" className="py-10 text-center text-sm text-fg-subtle">
-                {error ?? 'Opening the chat…'}
-              </p>
-            ) : messages.length === 0 && workingBotIds.length === 0 ? (
-              <div className="flex flex-col items-center gap-3 py-10 text-center">
-                <TeamMark colours={members.map((view) => view.bot.look.colour)} size={56} />
-                <p className="text-sm text-fg-muted">
-                  {lead
-                    ? `Say what you need. ${lead.bot.name} answers unless you name someone with @.`
-                    : 'Say what you need.'}
-                </p>
+              <div className="bot-chat-opening">
+                {error ? (
+                  <ChatNotice tone="error" alert>
+                    {error}
+                  </ChatNotice>
+                ) : (
+                  <p role="status">Opening the chat…</p>
+                )}
               </div>
-            ) : (
-              <TeamMessages
-                messages={messages}
-                bots={byId}
-                workingBotIds={workingBotIds}
+            ) : empty ? (
+              <ChatIntro
                 colour={colour}
-              />
+                mark={<TeamMark colours={colours} size={54} />}
+                title="Start a conversation"
+              >
+                {lead
+                  ? `${lead.bot.name} answers by default. Use @ to bring in another bot.`
+                  : null}
+              </ChatIntro>
+            ) : (
+              <div className="bot-chat-thread">
+                <TeamMessages
+                  messages={messages}
+                  bots={byId}
+                  workingBotIds={workingBotIds.filter(
+                    (id) => !waitingThreads.some((entry) => entry.botId === id),
+                  )}
+                />
+                {waitingThreads.map(({ botId, sessionId }) => (
+                  <TeamAttention
+                    key={sessionId}
+                    sessionId={sessionId}
+                    name={byId.get(botId)?.name ?? 'Team member'}
+                  />
+                ))}
+              </div>
             )}
-            {thread?.waitingThreads.map(({ botId, sessionId }) => (
-              <TeamAttention
-                key={sessionId}
-                sessionId={sessionId}
-                name={byId.get(botId)?.name ?? 'Team member'}
-              />
-            ))}
           </div>
         </div>
 
-        <div className={cx(COLUMN, 'relative shrink-0 pb-[18px]')}>
+        <footer className="bot-chat-column bot-chat-dock">
           {error && thread !== null ? (
-            <p role="status" className="mb-2 px-2 text-[12.5px] text-fg-subtle">
+            <ChatNotice tone="error" alert>
               {error}
-            </p>
+            </ChatNotice>
           ) : null}
           <TeamComposer
-            placeholder={`Message ${team.name}, @ to pick a bot`}
+            placeholder={`Message ${team.name}`}
             members={memberBots}
             working={workingBotIds.length > 0}
-            onSend={async (text) => {
+            onSend={async (text, { images, documents }) => {
               try {
-                apply(await rpc.invoke('bots.teams.send', { teamId, text }))
-                pinned.current = true
+                const attachments = images.length > 0 ? await stageImages(images) : []
+                apply(
+                  await rpc.invoke('bots.teams.send', {
+                    teamId,
+                    text,
+                    ...(attachments.length > 0 ? { attachments } : {}),
+                    ...(documents.length > 0 ? { documents } : {}),
+                  }),
+                )
+                followLatest()
                 return true
               } catch (reason) {
                 fail(reason)
@@ -306,7 +304,7 @@ export function TeamChat({
               void rpc.invoke('bots.teams.stop', { teamId }).then(apply, fail)
             }}
           />
-        </div>
+        </footer>
       </section>
 
       {panelOpen ? (

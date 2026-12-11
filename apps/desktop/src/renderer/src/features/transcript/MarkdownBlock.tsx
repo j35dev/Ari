@@ -137,9 +137,11 @@ function parseBlock(html: string): Node {
 const MarkdownText = memo(function MarkdownText({
   text,
   streaming = false,
+  onContent,
 }: {
   text: string
   streaming?: boolean
+  onContent?: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const streamRef = useRef<MarkdownStream | null>(null)
@@ -178,7 +180,10 @@ const MarkdownText = memo(function MarkdownText({
     })
     while (root.childNodes.length > next.length) root.lastChild?.remove()
     shownRef.current = next
-  }, [])
+    if (onContent && (root.textContent.trim() !== '' || root.querySelector('img, hr'))) {
+      onContent()
+    }
+  }, [onContent])
 
   // A first paint and a settled block render before the browser paints, so
   // history never flashes empty and the final flush lands whole.
@@ -230,23 +235,31 @@ export const MarkdownBlock = memo(function MarkdownBlock({
   text,
   streaming = false,
   reveal = false,
+  onContent,
 }: {
   text: string
   streaming?: boolean
   reveal?: boolean
+  /** Called when the block has rendered displayable content. */
+  onContent?: () => void
 }) {
   const paced = useSmoothText(text, streaming, reveal)
   // `reveal` off, `paced` is `text` and only the marker balancing applies.
   const live = streaming || paced !== text
   const shown = live ? closeOpenInline(paced) : text
   const parts = useMemo(() => splitVisualizations(shown), [shown])
+  const hasVisualization = parts.some((part) => part.kind !== 'markdown')
+  useLayoutEffect(() => {
+    if (hasVisualization) onContent?.()
+  }, [hasVisualization, onContent])
+
   if (parts.length === 1 && parts[0]?.kind === 'markdown')
-    return <MarkdownText text={shown} streaming={live} />
+    return <MarkdownText text={shown} streaming={live} onContent={onContent} />
   return (
     <div className="ari-visual-reply">
       {parts.map((part, i) =>
         part.kind === 'markdown' ? (
-          <MarkdownText key={i} text={part.text} streaming={live} />
+          <MarkdownText key={i} text={part.text} streaming={live} onContent={onContent} />
         ) : (
           <Visualization key={i} source={part.source} pending={live && !part.complete} />
         ),

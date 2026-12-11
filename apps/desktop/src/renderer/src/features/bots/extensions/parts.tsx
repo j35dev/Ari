@@ -8,7 +8,10 @@ export const LABEL = 'text-[13px] font-medium text-fg'
 export const HINT = 'text-[12.5px] leading-5 text-fg-subtle'
 export const ERROR = 'text-[12.5px] leading-5 text-danger'
 export const FIELD = cx(SETTINGS_FIELD_CLASS, 'w-full')
-export const AREA = cx(SETTINGS_FIELD_CLASS, 'h-auto w-full resize-none py-2 font-mono text-xs leading-5')
+export const AREA = cx(
+  SETTINGS_FIELD_CLASS,
+  'h-auto w-full resize-none py-2 font-mono text-xs leading-5',
+)
 
 /**
  * A neutral tile with the entry's icon. A server the user added by hand has no
@@ -40,7 +43,11 @@ export function StateText({ state }: { state: ServerState }) {
         aria-hidden
         className={cx(
           'size-1.5 rounded-full',
-          state === 'connected' ? 'bg-success' : state === 'needs-setup' ? 'bg-warning' : 'bg-fg/25',
+          state === 'connected'
+            ? 'bg-success'
+            : state === 'needs-setup'
+              ? 'bg-warning'
+              : 'bg-fg/25',
         )}
       />
       {SERVER_STATE_LABEL[state]}
@@ -144,7 +151,9 @@ export function SecretFields({
           <label key={field.key} className="flex flex-col gap-1.5">
             <span className={cx(LABEL, 'flex items-center gap-2')}>
               {field.label}
-              {field.optional === true ? <span className="font-normal text-fg-subtle">Optional</span> : null}
+              {field.optional === true ? (
+                <span className="font-normal text-fg-subtle">Optional</span>
+              ) : null}
               {isSaved ? <span className="font-normal text-success">Saved</span> : null}
             </span>
             <input

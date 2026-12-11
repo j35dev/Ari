@@ -43,7 +43,8 @@ export function teamLine(
   max = 160,
 ): string | null {
   if (!message) return null
-  const text = oneLine(message.text, max)
+  const files = [...(message.attachments ?? []), ...(message.documents ?? [])]
+  const text = oneLine(message.text || files.map((file) => file.name).join(', '), max)
   if (message.from.kind !== 'bot') return text || null
   const name = nameOf(message.from.botId)
   return name ? `${name}: ${text}` : text || null
@@ -226,7 +227,9 @@ export class TeamStore {
   /** Appends one message. Appends run one at a time, so lines never interleave. */
   append(
     teamId: string,
-    message: Pick<TeamMessage, 'from' | 'text'> & { mentions?: string[] },
+    message: Pick<TeamMessage, 'from' | 'text' | 'attachments' | 'documents'> & {
+      mentions?: string[]
+    },
   ): Promise<TeamMessage> {
     return this.#serial(async () => {
       if (!(await this.#all()).has(teamId)) throw new Error('That team no longer exists.')
@@ -239,6 +242,8 @@ export class TeamStore {
         at: Math.max(this.#now(), last?.at ?? 0),
         from: message.from,
         text: message.text.slice(0, 32_000),
+        ...(message.attachments?.length ? { attachments: message.attachments } : {}),
+        ...(message.documents?.length ? { documents: message.documents } : {}),
         mentions: message.mentions ?? [],
       })
       await mkdir(this.paths(teamId).root, { recursive: true })

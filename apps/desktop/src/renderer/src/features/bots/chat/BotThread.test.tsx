@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { Message, MessagePart } from '@ari/contracts/message'
@@ -43,18 +44,110 @@ const messages = [
 ]
 
 describe('BotThread', () => {
-  it('draws the user right, the bot left with one face per group', () => {
+  it('draws the user right and the bot’s words left without a face beside each message', () => {
     const items = chatItems(messages, { botName: 'Scout', running: false })
     const { container } = render(
-      <BotThread bot={bot} mood="idle" items={items} onOpenSession={() => undefined} />,
+      <BotThread bot={bot} items={items} onOpenSession={() => undefined} />,
     )
     const mine = container.querySelector('[data-from="me"]')
     expect(mine).toHaveTextContent('Fix the typecheck on 609.')
     const groups = container.querySelectorAll('[data-from="bot"]')
     expect(groups).toHaveLength(1)
-    expect(groups[0]?.querySelectorAll('svg.bot-face')).toHaveLength(1)
+    expect(groups[0]?.querySelectorAll('svg.bot-face')).toHaveLength(0)
     expect(within(groups[0] as HTMLElement).getByText('On it.')).toBeInTheDocument()
     expect(within(groups[0] as HTMLElement).getByText('Fixed and pushed.')).toBeInTheDocument()
+  })
+
+  it.each([
+    { phase: 'while the turn streams', settles: false },
+    { phase: 'when the turn settles before the first word', settles: true },
+  ])('keeps one face until the first visible words $phase under StrictMode', ({ settles }) => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] })
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    try {
+      const sent = message('user', 't1', [text('Status?')])
+      const reply = message('assistant', 't1', [call('read', 'Read', { file_path: 'checks.txt' })])
+      const renderThread = (messages: Message[], running = true) => (
+        <StrictMode>
+          <BotThread
+            bot={bot}
+            items={chatItems(messages, { botName: 'Scout', running })}
+            onOpenSession={() => undefined}
+          />
+        </StrictMode>
+      )
+      const { container, rerender } = render(renderThread([sent]))
+      const presence = screen.getByRole('status', { name: 'Scout is thinking' })
+      expect(presence).toHaveAttribute('aria-live', 'polite')
+      expect(presence.querySelector('svg.bot-face')).toHaveAttribute('data-mood', 'think')
+
+      rerender(renderThread([sent, reply]))
+      expect(screen.getByRole('status', { name: 'Scout is working' })).toBe(presence)
+      expect(presence.querySelector('svg.bot-face')).toHaveAttribute('data-mood', 'work')
+
+      const answer = 'All checks passed. The build and the migration are ready for review.'
+      const received = [sent, { ...reply, parts: [...reply.parts, text(answer)] }]
+      rerender(renderThread(received))
+      if (settles) rerender(renderThread(received, false))
+      expect(screen.getByRole('status')).toBe(presence)
+      expect(container.querySelector('[data-bot-answer]')).not.toBeInTheDocument()
+
+      act(() => vi.advanceTimersByTime(32))
+      const rendered = container.querySelector('[data-bot-answer]')
+      expect(rendered).toBeVisible()
+      expect(rendered).toHaveTextContent(/^All/)
+      expect(rendered).not.toHaveTextContent(answer)
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(container.querySelector('svg.bot-face')).toBeNull()
+
+      act(() => vi.advanceTimersByTime(600))
+      expect(rendered).toHaveTextContent(answer)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('waits with a working state while the running turn only runs tools', () => {
+    const items = chatItems(
+      [
+        message('user', 't1', [text('Fix it.')]),
+        message('assistant', 't1', [
+          call('c1', 'Bash', { command: 'pnpm typecheck' }),
+          result('c1'),
+        ]),
+      ],
+      { botName: 'Scout', running: true },
+    )
+    const { container } = render(
+      <BotThread bot={bot} items={items} onOpenSession={() => undefined} />,
+    )
+    expect(screen.getByRole('status', { name: 'Scout is working' })).toHaveTextContent('Working')
+    expect(container.querySelectorAll('svg.bot-face')).toHaveLength(1)
+  })
+
+  it('keeps timestamps with the copy action on settled replies', async () => {
+    const first = message('assistant', 't1', [text('I’m here.')])
+    const second = message('assistant', 't2', [text('Hey!')])
+    const items = chatItems([first, message('user', 't2', [text('hey')]), second], {
+      botName: 'Scout',
+      running: false,
+    })
+    const user = userEvent.setup()
+    const { container } = render(
+      <BotThread bot={bot} items={items} onOpenSession={() => undefined} />,
+    )
+
+    const replies = container.querySelectorAll<HTMLElement>('[data-from="bot"]')
+    expect(replies).toHaveLength(2)
+    expect(replies[0]).not.toHaveAttribute('data-latest')
+    expect(replies[1]).toHaveAttribute('data-latest')
+    expect(replies[1]?.querySelector('time')).toHaveAttribute(
+      'datetime',
+      new Date(second.createdAt).toISOString(),
+    )
+    await user.click(within(replies[1]!).getByRole('button', { name: 'Copy' }))
+    expect(await navigator.clipboard.readText()).toBe('Hey!')
   })
 
   it('collapses the bot’s tool work to one line that opens to the step list', async () => {
@@ -63,7 +156,7 @@ describe('BotThread', () => {
       running: false,
       turns: new Map([['t1', { startedAt: 0, endedAt: 124_000 }]]),
     })
-    render(<BotThread bot={bot} mood="idle" items={items} onOpenSession={() => undefined} />)
+    render(<BotThread bot={bot} items={items} onOpenSession={() => undefined} />)
     const line = screen.getByRole('button', { name: '2 steps, 2m 04s' })
     expect(line).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText(/pnpm typecheck/)).toBeNull()
@@ -84,7 +177,6 @@ describe('BotThread', () => {
     render(
       <BotThread
         bot={bot}
-        mood="work"
         items={items}
         working={new Map([['child1', { projectName: 'Ari' }]])}
         onOpenSession={onOpen}
@@ -100,7 +192,6 @@ describe('BotThread', () => {
     render(
       <BotThread
         bot={bot}
-        mood="need"
         items={[]}
         question={{
           inputId: 'q1',
@@ -121,7 +212,6 @@ describe('BotThread', () => {
     render(
       <BotThread
         bot={bot}
-        mood="need"
         items={[]}
         approvals={[
           {
@@ -143,17 +233,54 @@ describe('BotThread', () => {
     expect(onRespond).toHaveBeenCalledWith('a1', { decision: 'allow' })
   })
 
-  it('shows event lines centred between messages', () => {
+  it('renders routine messages as their own event row', () => {
     render(
       <BotThread
         bot={bot}
-        mood="idle"
         items={[
           { kind: 'event', key: 'e1', icon: 'routine', text: 'Morning PR sweep, today 09:00' },
         ]}
         onOpenSession={() => undefined}
       />,
     )
-    expect(screen.getByText('Morning PR sweep, today 09:00')).toHaveClass('self-center')
+    expect(
+      screen.getByText('Morning PR sweep, today 09:00').closest('[data-from="system"]'),
+    ).toHaveClass('bot-chat-event')
+  })
+
+  it('takes over the waiting row when the bot asks a question', () => {
+    const items = chatItems([message('user', 't1', [text('Proceed?')])], {
+      botName: 'Scout',
+      running: true,
+    })
+    render(
+      <BotThread
+        bot={bot}
+        items={items}
+        question={{ inputId: 'q1', prompt: 'Which branch?', choicesJson: null }}
+        onOpenSession={() => undefined}
+      />,
+    )
+    expect(screen.getByRole('region', { name: 'Needs your input' })).toHaveTextContent(
+      'Which branch?',
+    )
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('marks only the bubble the running reply is writing as live', () => {
+    const items = chatItems(
+      [
+        message('user', 't1', [text('Status?')]),
+        message('assistant', 't1', [text('Checking.')]),
+        message('assistant', 't1', [text('All green.')]),
+      ],
+      { botName: 'Scout', running: true },
+    )
+    const { container } = render(
+      <BotThread bot={bot} items={items} onOpenSession={() => undefined} />,
+    )
+    const live = [...container.querySelectorAll('.bot-chat-answer[data-live]')]
+    expect(live).toHaveLength(1)
+    expect(live[0]).toHaveTextContent('All green.')
   })
 })

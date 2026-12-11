@@ -53,7 +53,7 @@ import { RemoteOrigins } from './remote-origins'
 import { TailscaleServe, type TailscaleState } from './tailscale'
 import { mobileWebRoot } from './mobile-web-root'
 import { descendantIds } from './subtree-ids'
-import { emptyArchive } from './empty-archive'
+import { destroyArchivedRecord, emptyArchive, type ArchiveRow } from './empty-archive'
 import { startAgentRuntime, dropSessionResources, revokeArchivedSessions } from './agent-runtime'
 import { registerOrchestrationRpc } from './orchestration-runtime'
 import { AttachmentStore } from './attachments'
@@ -88,6 +88,7 @@ import { ResumeSchedule, routineHost } from './resume-schedule'
 import { controlCliApproval } from '@ari/engine/control-cli'
 import { helmSnapshot } from '@ari/engine/helm'
 import type { SessionListEntry } from '@ari/engine/session-store'
+import { ManagedWorkspaces } from '@ari/engine/git'
 import { isHelmSession } from '@ari/contracts/helm'
 import type { HelmProject } from '@ari/contracts/agent-control'
 import { RpcRegistry } from './rpc-registry'
@@ -1723,6 +1724,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   let controlStarting = false
   const firstRuntime = !agentRuntimeStarted
   agentRuntimeStarted = true
+  const workspaces = new ManagedWorkspaces(join(app.getPath('userData'), 'worktrees'))
   const releaseProviderConnections = async (sessionId: string): Promise<void> => {
     await Promise.all([
       acpSessionPool.release(sessionId),
@@ -1999,6 +2001,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         version: app.getVersion(),
         engine,
         store: getSessionStore(),
+        workspaces,
         baseEnv: processEnvWithPath(environment.pathEnv),
         policy: () => getSettingsStore().current.delegation,
         ariaEnabled: () => getSettingsStore().current.experimental.ariaEnabled,
@@ -2006,11 +2009,12 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         onDrop: async (id, reason) => {
           browserMcpHandle?.revoke(id)
           await dropSessionResources(id, reason, releaseProviderConnections, async (id) => {
-            const session = (await getSessionStore().loadExisting(id))?.session
+            const session =
+              reason === 'destroy' ? (await getSessionStore().loadExisting(id))?.session : null
             const roots: string[] = []
             if (session?.workspace?.kind === 'managed-worktree') roots.push(session.workspace.path)
             // A startup retry has no session sidecar left to name its workspace.
-            const managedRoot = join(app.getPath('userData'), 'worktrees')
+            const managedRoot = workspaces.rootDir
             for (const project of await readdir(managedRoot, { withFileTypes: true }).catch(
               () => [],
             )) {
@@ -2145,19 +2149,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     }
     return pty
   }
-  const signInExitMessage = '\r\n[Sign-in command exited]\r\n'
   const terminals = new TerminalService(
     {
       onData: (id, data) => rpcRegistry.publish('terminal.data', { id, data }),
-      // A shell that exits instantly (bad cwd, killed binary) used to leave a
-      // blank xterm with a blinking cursor; name the exit so it reads as one.
       onExit: (id) =>
-        rpcRegistry.publish('terminal.data', {
-          id,
-          data: id.startsWith('setup_')
-            ? signInExitMessage
-            : '\r\n[Shell exited — open a new terminal with +]\r\n',
-        }),
+        rpcRegistry.publish('terminal.data', { id, data: '', exited: true }),
     },
     ptyFactory,
   )
@@ -2170,7 +2166,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     if (!ptyModule) return { ok: false, error: 'The terminal backend is unavailable.' }
     const { pathEnv } = await resolveDetectionEnvironment()
     // The host chooses the login program and its cwd. The renderer attaches
-    // to this PTY by id, while terminal.create stays scoped to project folders.
+    // to this PTY by id to use the running sign-in program.
     return openProviderSetupTerminal({
       signIn,
       terminals,
@@ -2950,39 +2946,60 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return { at: await resumeSchedule.get(sessionId) }
   })
 
-  async function destroySessionRecord(id: string, archivedOnly = false): Promise<boolean> {
-    const store = getSessionStore()
-    const model = await store.load(id)
-    if (archivedOnly && !model.session?.archived) return false
+  async function interruptSessionForDeletion(id: string) {
     try {
-      if (model.activeTurnId || engine.hasLiveTurn(id)) {
-        await engine.dispatch({ type: 'turn.interrupt', sessionId: id })
-        await engine.quiesce(id)
-      }
+      await engine.dispatch({ type: 'turn.interrupt', sessionId: id })
+      await engine.quiesce(id)
     } catch (error) {
       log.warn('session interrupt before deletion failed', {
         sessionId: id,
         error: String(error),
       })
     }
+  }
+
+  async function destroySessionRecord(id: string): Promise<void> {
+    const store = getSessionStore()
+    const model = await store.load(id)
+    if (model.activeTurnId || engine.hasLiveTurn(id)) await interruptSessionForDeletion(id)
     try {
       if (runtime) await runtime.revoke(id, 'destroy')
       else await releaseProviderConnections(id)
     } catch (error) {
       log.warn('session pre-delete cleanup failed', { sessionId: id, error: String(error) })
     }
-    if (archivedOnly) {
-      if (!(await store.destroyArchived(id))) return false
-    } else await store.destroy(id)
+    await store.destroy(id)
     await runtime?.release(id)
-    return true
+  }
+
+  let archiveCleanup = Promise.resolve()
+  async function deleteArchivedSession(row: ArchiveRow) {
+    const store = getSessionStore()
+    if (engine.hasLiveTurn(row.id)) {
+      if (!(await store.load(row.id)).session?.archived) return false
+      await interruptSessionForDeletion(row.id)
+    }
+    return destroyArchivedRecord(row, {
+      queueRelease: (id) => workspaces.queueRelease(id),
+      destroy: (id) => store.destroyArchived(id),
+      releaseInBackground: (id, worktree) => {
+        archiveCleanup = archiveCleanup
+          .then(async () => {
+            const activeRuntime = await controlReady
+            if (!stopping) await activeRuntime.release(id, worktree)
+          })
+          .catch((error: unknown) =>
+            log.warn('archived session cleanup deferred', { sessionId: id, error: String(error) }),
+          )
+      },
+    })
   }
 
   async function recordChildDestroyed(sessionId: string, parentId: string) {
     // The parent's transcript still holds this child's task card. Without the
     // event the CLI's own destroy journals, the card went on reading "Done"
     // and opened a session that no longer exists.
-    if (await getSessionStore().loadExisting(parentId))
+    if (await getSessionStore().exists(parentId))
       await engine.record(parentId, {
         type: 'child.session.destroyed',
         childSessionId: sessionId,
@@ -2991,18 +3008,23 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
 
   async function destroySession(sessionId: string) {
     const store = getSessionStore()
-    const ids = [...descendantIds(await store.listSessions(), sessionId), sessionId]
-    const parentId = (await store.load(sessionId)).session?.parentSessionId
-    for (const id of ids) await destroySessionRecord(id)
+    const rows = await store.listSessions()
+    const byId = new Map(rows.map((row) => [row.id, row]))
+    const ids = [...descendantIds(rows, sessionId), sessionId]
+    let parentId = byId.get(sessionId)?.parentSessionId
+    if (parentId === undefined) parentId = (await store.load(sessionId)).session?.parentSessionId
+    for (const id of ids) {
+      const row = byId.get(id)
+      if (row?.archived && (await deleteArchivedSession(row))) continue
+      await destroySessionRecord(id)
+    }
     if (parentId) await recordChildDestroyed(sessionId, parentId)
     return { destroyed: true }
   }
   r.register('session.destroy', ({ sessionId }) => destroySession(sessionId))
   r.register('session.emptyArchive', async ({ sessionIds }) => {
     const rows = await getSessionStore().listSessions()
-    const deletedIds = await emptyArchive(rows, sessionIds, (row) =>
-      destroySessionRecord(row.id, true),
-    )
+    const deletedIds = await emptyArchive(rows, sessionIds, deleteArchivedSession)
     const deleted = new Set(deletedIds)
     for (const { id, parentSessionId } of rows) {
       if (!parentSessionId || !deleted.has(id) || deleted.has(parentSessionId)) continue
@@ -3329,18 +3351,30 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     }),
   )
 
-  r.register('terminal.create', async (params) => {
-    // Await the guarded loader so a slow native import delays creation instead
-    // of failing it; a hard load failure becomes a descriptive error.
-    const mod = await loadPtyModule()
-    if (!mod) throw new Error('terminal backend unavailable (native module failed to load)')
-    ptyModule = mod
-    // The pty inherits the app's full environment by design (a local dev
-    // shell cannot run without it), so its working directory must stay
-    // inside the jail — otherwise any renderer compromise becomes a shell
-    // anywhere on the machine.
-    terminals.create(params.id, await jailPath(params.cwd))
-    return { created: true }
+  const terminalCreations = new Map<string, Promise<RpcResults['terminal.create']>>()
+  r.register('terminal.create', async ({ id, cwd }) => {
+    const pending = terminalCreations.get(id)
+    if (pending) {
+      await pending
+      return { created: false }
+    }
+    if (terminals.has(id)) return { created: false }
+
+    const creation = (async () => {
+      // A native load or directory lookup can still be pending when the pane closes.
+      const mod = await loadPtyModule()
+      if (!mod) throw new Error('terminal backend unavailable (native module failed to load)')
+      ptyModule = mod
+      // The desktop host chooses its own fallback. Explicit paths stay inside the jail.
+      const directory = cwd === null ? homedir() : await jailPath(cwd)
+      return { created: terminals.create(id, directory) }
+    })()
+    terminalCreations.set(id, creation)
+    try {
+      return await creation
+    } finally {
+      terminalCreations.delete(id)
+    }
   })
 
   r.register('terminal.write', (params) => {
@@ -3353,8 +3387,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return { resized: true }
   })
 
-  r.register('terminal.kill', async (params) => {
-    await terminals.kill(params.id)
+  r.register('terminal.kill', async ({ id }) => {
+    await terminalCreations.get(id)?.catch(() => undefined)
+    await terminals.kill(id)
     return { killed: true }
   })
 
@@ -3966,15 +4001,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     if (params.name === 'terminal.data') {
       const terminalId = params.params['id']
       if (typeof terminalId === 'string') {
-        const scrollback = terminals.replay(terminalId)
-        // A login process can finish before Settings hands the tab to the dock.
-        const data =
-          terminalId.startsWith('setup_') && terminals.hasExited(terminalId)
-            ? scrollback + signInExitMessage
-            : scrollback
-        if (data.length > 0) {
-          rpcRegistry.sendTo(params.id, { id: terminalId, data })
-        }
+        const frame = terminals.attachOutput(terminalId)
+        if (frame && (frame.data.length > 0 || frame.exited)) rpcRegistry.sendTo(params.id, frame)
       }
     }
     if (params.name === 'providers.updates') {

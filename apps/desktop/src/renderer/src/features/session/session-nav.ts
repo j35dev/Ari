@@ -11,26 +11,10 @@ import { applySessionOrder, readSessionOrder } from './session-order'
 export const UNFILED_GROUP_ID = 'adhoc'
 
 /**
- * The folder a shell may open in for a session, or null when there is nowhere
- * it could run.
- *
- * `terminal.create` jails its working directory against the registered project
- * folders plus managed session worktrees, so the answer has to be one of those
- * and the order below is load-bearing:
- *
- * - An ad-hoc session resolves its workspace to the home directory, which the
- *   jail never accepts — null whatever else resolved, because a path from that
- *   bucket is a lie even when it came back cleanly.
- * - A resolved workspace wins otherwise. It is a project folder or a managed
- *   worktree, both trusted, and a worktree outlives the project it was cut
- *   from — removing that project must not tear down its running shells.
- * - Falling through, the session's own project folder. The resolved workspace
- *   arrives a beat late on a session switch, and the empty state in that gap
- *   would blink the rail on every switch.
- *
- * A removed project is gone from the registry, so nothing matches and its
- * sessions land on null: the rail offers to add a folder, which is the same
- * move that brings those sessions back.
+ * Selects the working directory for a local shell. A null result lets the
+ * desktop host use its home directory, including for legacy Unfiled sessions.
+ * A resolved workspace wins for a project session; its project folder is
+ * available as a fallback while the workspace lookup is in flight.
  */
 export function shellRootFor(
   session: { projectId: string } | undefined,

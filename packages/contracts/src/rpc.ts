@@ -499,6 +499,8 @@ export interface SessionEventFrame {
 export interface TerminalDataFrame {
   id: string
   data: string
+  exited?: boolean
+  replay?: boolean
 }
 
 /** One account a provider can run as. */
@@ -1015,7 +1017,8 @@ export const rpcParams = {
   'widget.list': z.object({}).strict(),
   'widget.setEnabled': z.object({ id: customWidgetIdSchema, enabled: z.boolean() }).strict(),
   'widget.remove': z.object({ id: customWidgetIdSchema }).strict(),
-  'terminal.create': z.object({ id: z.string().min(1), cwd: z.string().min(1) }),
+  // A null cwd asks the desktop host to start a local shell in its home directory.
+  'terminal.create': z.object({ id: z.string().min(1), cwd: z.string().min(1).nullable() }),
   'terminal.write': z.object({ id: z.string().min(1), data: z.string() }),
   'terminal.resize': z.object({
     id: z.string().min(1),

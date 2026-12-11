@@ -1,13 +1,17 @@
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultSettings } from '@ari/contracts/settings'
 import { applyAppearance } from '../../lib/appearance'
 import { TerminalPane } from './TerminalPane'
 
-const { ctorOptions, liveOptions, invokeFn, writelnFn } = vi.hoisted(() => ({
+const { ctorOptions, liveOptions, invokeFn, subscribeFn, wire, writelnFn } = vi.hoisted(() => ({
   ctorOptions: [] as Record<string, unknown>[],
   liveOptions: [] as Record<string, unknown>[],
   invokeFn: vi.fn(),
+  subscribeFn: vi.fn<
+    (name: string, params: { id: string }, receive: (frame: unknown) => void) => () => void
+  >(() => () => undefined),
+  wire: {} as { input?: (data: string) => void; frameParsed?: () => void },
   writelnFn: vi.fn(),
 }))
 
@@ -23,7 +27,9 @@ vi.mock('@xterm/xterm', () => ({
     }
     loadAddon(): void {}
     open(): void {}
-    write(): void {}
+    write(_data: string, callback?: () => void): void {
+      wire.frameParsed = callback
+    }
     writeln(data: string): void {
       writelnFn(data)
     }
@@ -38,7 +44,8 @@ vi.mock('@xterm/xterm', () => ({
     onSelectionChange(): { dispose: () => void } {
       return { dispose: () => undefined }
     }
-    onData(): { dispose: () => void } {
+    onData(callback: (data: string) => void): { dispose: () => void } {
+      wire.input = callback
       return { dispose: () => undefined }
     }
   },
@@ -53,7 +60,7 @@ vi.mock('@xterm/addon-fit', () => ({
 }))
 
 vi.mock('../../lib/rpc', () => ({
-  rpc: { invoke: invokeFn, subscribe: vi.fn(() => () => undefined) },
+  rpc: { invoke: invokeFn, subscribe: subscribeFn },
 }))
 
 function mount(): Record<string, unknown> {
@@ -71,6 +78,9 @@ describe('TerminalPane', () => {
     liveOptions.length = 0
     invokeFn.mockReset()
     invokeFn.mockResolvedValue(undefined)
+    subscribeFn.mockClear()
+    wire.input = undefined
+    wire.frameParsed = undefined
     writelnFn.mockClear()
   })
 
@@ -139,11 +149,46 @@ describe('TerminalPane', () => {
     expect(host?.className).toMatch(/min-h-0/)
   })
 
-  it('stays idle until a cwd is known', () => {
-    render(<TerminalPane terminalId="term_2" cwd={null} active={false} />)
+  it('lets the desktop host pick the working directory when no project is available', () => {
+    render(<TerminalPane terminalId="term_2" cwd={null} active />)
 
-    expect(ctorOptions).toHaveLength(0)
-    expect(invokeFn).not.toHaveBeenCalled()
+    expect(invokeFn).toHaveBeenCalledWith('terminal.create', { id: 'term_2', cwd: null })
+  })
+
+  it('runs a launch command once when a pane reattaches to its PTY', async () => {
+    invokeFn.mockResolvedValueOnce({ created: true })
+    const pane = <TerminalPane terminalId="term_run" cwd="/repo" initialCommand="pnpm dev" active />
+    const { unmount } = render(pane)
+    await vi.waitFor(() =>
+      expect(invokeFn).toHaveBeenCalledWith('terminal.write', {
+        id: 'term_run',
+        data: 'pnpm dev\r',
+      }),
+    )
+    unmount()
+
+    invokeFn.mockResolvedValueOnce({ created: false })
+    await act(async () => {
+      render(pane)
+    })
+
+    expect(invokeFn.mock.calls.filter(([method]) => method === 'terminal.create')).toHaveLength(2)
+    expect(invokeFn.mock.calls.filter(([method]) => method === 'terminal.write')).toHaveLength(1)
+  })
+
+  it('suppresses terminal replies while parsing restored output', async () => {
+    await act(async () => {
+      render(<TerminalPane terminalId="term_4" cwd="/repo" active />)
+    })
+    const receive = subscribeFn.mock.calls[0]?.[2]
+    if (!receive) throw new Error('Terminal did not subscribe to output')
+    const reply = '\x1b[1;2R'
+    receive({ id: 'term_4', data: '\x1b[6n', replay: true })
+    wire.input?.(reply)
+    expect(invokeFn).not.toHaveBeenCalledWith('terminal.write', expect.anything())
+    wire.frameParsed?.()
+    wire.input?.(reply)
+    expect(invokeFn).toHaveBeenCalledWith('terminal.write', { id: 'term_4', data: reply })
   })
 
   it('names a rejected create in the pane and reports it for retry', async () => {

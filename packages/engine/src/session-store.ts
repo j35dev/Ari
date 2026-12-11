@@ -590,25 +590,40 @@ export class SessionStore extends LegacySessionStore {
 
   override async destroy(id: string): Promise<void> {
     if (!this.#database) return super.destroy(id)
-    await this.#serial(id, () => this.#destroy(id))
+    await this.#serial(id, async () => {
+      if (!(await this.exists(id))) {
+        const error = new Error('Session not found.') as NodeJS.ErrnoException
+        error.code = 'session_not_found'
+        throw error
+      }
+      await this.#destroy(id)
+    })
   }
   override async destroyArchived(id: string): Promise<boolean> {
-    if (!this.#database) return super.destroyArchived(id)
+    const database = this.#database
+    if (!database) return super.destroyArchived(id)
     return this.#serial(id, async () => {
-      if (!(await this.#model(id)).session?.archived) return false
+      const cached = this.#models.get(id)
+      if (cached) {
+        if (!cached.session?.archived) return false
+      } else {
+        const row = await database.head(id)
+        // A legacy-only archive can be removed directly from its old store.
+        if (!row) return super.destroyArchived(id)
+        const archived =
+          parseSessionIndex(row.index_json)?.archived ??
+          parseConversationState(JSON.parse(row.state_json)).session?.archived
+        if (!archived) return false
+      }
       await this.#destroy(id)
       return true
     })
   }
   async #destroy(id: string): Promise<void> {
-    if (!(await this.exists(id))) {
-      const error = new Error('Session not found.') as NodeJS.ErrnoException
-      error.code = 'session_not_found'
-      throw error
-    }
     await this.#flush(id)
-    await this.#database!.delete(id)
     const directory = join(this.#root, id)
+    // Remove the legacy copy first so a file error leaves the authoritative
+    // database record available for a retry.
     if (
       await stat(directory).catch((error) => {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -616,6 +631,7 @@ export class SessionStore extends LegacySessionStore {
       })
     )
       await super.destroy(id)
+    await this.#database!.delete(id)
     this.#models.delete(id)
     this.#history.delete(id)
     this.#diagnostics.delete(id)

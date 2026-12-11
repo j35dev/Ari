@@ -30,7 +30,8 @@ export function BotExtensionsCard({ botId }: { botId: string }): React.JSX.Eleme
       setExtensions(next)
       setError(null)
     } catch (reason) {
-      if (mine === request.current) setError(errorText(reason, 'Skills and connections are unavailable.'))
+      if (mine === request.current)
+        setError(errorText(reason, 'Skills and connections are unavailable.'))
     }
   }, [botId])
 
@@ -87,7 +88,12 @@ export function BotExtensionsCard({ botId }: { botId: string }): React.JSX.Eleme
           <ul className="divide-y divide-border">
             {skills.map((skill) => (
               <li key={`skill:${skill.slug}`} className={ROW}>
-                <BookOpen size={14} strokeWidth={1.7} aria-hidden className="shrink-0 text-fg-subtle" />
+                <BookOpen
+                  size={14}
+                  strokeWidth={1.7}
+                  aria-hidden
+                  className="shrink-0 text-fg-subtle"
+                />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-fg">{skill.name}</p>
                   {skill.description ? (
@@ -123,7 +129,12 @@ export function BotExtensionsCard({ botId }: { botId: string }): React.JSX.Eleme
               const state = serverState(server)
               return (
                 <li key={`server:${server.id}`} className={ROW}>
-                  <Plug size={14} strokeWidth={1.7} aria-hidden className="shrink-0 text-fg-subtle" />
+                  <Plug
+                    size={14}
+                    strokeWidth={1.7}
+                    aria-hidden
+                    className="shrink-0 text-fg-subtle"
+                  />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-fg">{server.title}</p>
                     <p className="truncate text-[13px] text-fg-subtle">
