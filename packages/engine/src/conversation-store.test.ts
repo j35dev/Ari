@@ -62,6 +62,26 @@ describe('SQLite conversations', () => {
     expect(await readdir(rootDir)).toEqual([])
   })
 
+  it.each(['sqlite', 'jsonl'] as const)(
+    'deletes an unopened archived conversation without loading its transcript (%s)',
+    async (storage) => {
+      const writer = createStore(storage === 'jsonl' ? 'jsonl' : undefined)
+      await createTurn(writer)
+      await writer.append(session.id, { type: 'session.updated', archived: true })
+      await writer.closeJournal(session.id)
+      await writer.close()
+
+      const databaseRead = vi.spyOn(ConversationDatabase.prototype, 'get')
+      const journalRead = vi.spyOn(Journal.prototype, 'readByChunk')
+      const store = createStore()
+      expect(await store.destroyArchived(session.id)).toBe(true)
+      expect(databaseRead).not.toHaveBeenCalled()
+      expect(journalRead).not.toHaveBeenCalled()
+      expect(await store.listSessions()).toEqual([])
+      if (storage === 'jsonl') expect(await readdir(rootDir)).toEqual([])
+    },
+  )
+
   it('reopens complete messages and resumes the exact provider context without replaying history', async () => {
     const store = createStore()
     await createTurn(store)
