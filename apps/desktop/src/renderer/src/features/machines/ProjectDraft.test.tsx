@@ -366,4 +366,42 @@ describe('project draft with normal Composer', () => {
     expect(props.onCreated).toHaveBeenCalledWith({ kind: 'remote', machineId: 'host-a', sessionId: 'sess_created' },
       expect.objectContaining({ text: 'Original with images', images: [expect.objectContaining({ metadata: expect.objectContaining({ name: 'shot.png' }) })] }))
   })
+  it('offers Full auto at the start for providers whose native ACP modes omit a full-access mode (e.g. Antigravity)', async () => {
+    const catalog = remoteModelCatalogSchema.parse({
+      defaults: { driverKind: 'antigravity', modelId: 'gemini-4-neon', permissionMode: 'full', configuredDriverKind: 'antigravity' },
+      providers: [{
+        driverKind: 'antigravity',
+        available: true,
+        defaultModelId: 'gemini-4-neon',
+        models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: [{ id: 'high', label: 'High' }] }],
+        efforts: [{ id: 'high', label: 'High' }],
+        modes: [
+          { id: 'default', label: 'Default', description: 'Ask before edits and commands.', ariMode: 'ask', current: true },
+          { id: 'accept-edits', label: 'Accept edits', description: 'Approve file edits automatically.', ariMode: 'allow-edits' },
+          { id: 'plan', label: 'Plan', description: 'Plan carefully before executing.', ariMode: 'ask' },
+        ],
+      }],
+    })
+    client.catalog = vi.fn(async () => catalog)
+    props.defaultFor = () => ({ driverKind: 'antigravity', modelId: 'gemini-4-neon', permissionMode: 'full', effort: 'high' })
+    const user = userEvent.setup()
+    render(<ProjectDraft {...props} />)
+    await screen.findByRole('button', { name: 'Project workspace' })
+
+    const permissionButton = screen.getByRole('button', { name: /Permission mode/ })
+    expect(permissionButton).toHaveTextContent('Full auto')
+    await user.click(permissionButton)
+    expect(screen.getByRole('option', { name: /Default/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Plan/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Accept edits/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Full auto/ })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('option', { name: /Full auto/ }))
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Start with full auto')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(client.create).toHaveBeenCalledOnce())
+    expect(client.create).toHaveBeenCalledWith(expect.objectContaining({
+      pick: expect.objectContaining({ driverKind: 'antigravity', permissionMode: 'full' }),
+    }))
+  })
 })
