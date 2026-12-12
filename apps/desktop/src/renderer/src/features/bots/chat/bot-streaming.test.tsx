@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Command } from '@ari/contracts/commands'
+import type { MessagePart } from '@ari/contracts/message'
 import { botFixture } from '../test-fixtures'
 import { BotComposer } from './BotComposer'
 import { BotThread } from './BotThread'
@@ -28,9 +29,13 @@ function advance(ms: number): void {
   act(() => vi.advanceTimersByTime(ms))
 }
 
-function mount(sessionId: string) {
+const turnId = 'turn-stream'
+
+function mount(
+  sessionId: string,
+  replay?: { events: Record<string, unknown>[]; liveTurnId: string | null },
+) {
   const bot = botFixture({ sessionId })
-  const turnId = 'turn-stream'
   let receive: (frame: unknown) => void = () => {
     throw new Error('The bot is not subscribed.')
   }
@@ -69,10 +74,19 @@ function mount(sessionId: string) {
       <Thread />
     </StrictMode>,
   )
-  act(() => receive({ sessionId, replayDone: true, liveTurnId: null }))
-
-  const journal = (event: Record<string, unknown>) =>
-    receive({ sessionId, event: { ...event, sessionId, seq: ++seq, at: seq * 10 } })
+  const stamp = (event: Record<string, unknown>) => ({
+    ...event,
+    sessionId,
+    seq: ++seq,
+    at: seq * 10,
+  })
+  act(() => {
+    if (replay) receive({ sessionId, replay: true, events: replay.events.map(stamp) })
+    receive({ sessionId, replayDone: true, liveTurnId: replay?.liveTurnId ?? null })
+  })
+  const journal = (event: Record<string, unknown>) => receive({ sessionId, event: stamp(event) })
+  const appendParts = (parts: MessagePart[]) =>
+    journal({ type: 'assistant.parts.appended', messageId: 'reply', parts })
 
   return {
     begin: () => {
@@ -89,13 +103,8 @@ function mount(sessionId: string) {
         },
       })
     },
-    append: (text: string) => {
-      journal({
-        type: 'assistant.parts.appended',
-        messageId: 'reply',
-        parts: [{ type: 'text', text }],
-      })
-    },
+    append: (text: string) => appendParts([{ type: 'text', text }]),
+    appendParts,
     enqueue: (text: string) => journal({ type: 'message.enqueued', text, attachments: [] }),
     acceptSteer: (text: string) => {
       journal({ type: 'message.dequeued', text, attachments: [] })
@@ -111,7 +120,8 @@ function mount(sessionId: string) {
         },
       })
     },
-    settle: () => journal({ type: 'turn.settled', turnId, stopReason: 'completed' }),
+    settle: (stopReason: 'completed' | 'interrupted' | 'error' = 'completed') =>
+      journal({ type: 'turn.settled', turnId, stopReason }),
     answers: () => [...container.querySelectorAll('[data-bot-answer]')],
   }
 }
@@ -211,32 +221,145 @@ it('submits a message sent from an idle chat once', async () => {
   expect(sentCommands()).toEqual([{ type: 'message.enqueue', sessionId, text, attachments: [] }])
 })
 
-it('shows text from live journal frames before the turn settles', () => {
+it('keeps a live status after drafts paint and between tools with steps collapsed', () => {
   const chat = mount('sess_stream_deltas')
   const first = 'The installer passed on a clean Windows machine.'
+  const second = 'The next draft is ready for review.'
   act(chat.begin)
-  expect(screen.getByRole('status', { name: 'Scout is thinking' })).toBeInTheDocument()
+  const status = screen.getByRole('status', { name: 'Scout is thinking' })
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled()
 
-  act(() => chat.append(first))
+  act(() => chat.append(first + '\n\n' + second))
   advance(16)
   advance(600)
 
-  const [bubble] = chat.answers()
-  expect(bubble).toBeVisible()
-  expect(bubble).toHaveTextContent(first)
-  expect(bubble).toHaveAttribute('data-live')
-  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  const [firstBubble, secondBubble] = chat.answers()
+  expect(firstBubble).toBeVisible()
+  expect(firstBubble).toHaveTextContent(first)
+  expect(secondBubble).toBeVisible()
+  expect(secondBubble).toHaveTextContent(second)
+  expect(secondBubble).toHaveAttribute('data-live')
+  expect(screen.getByRole('status', { name: 'Scout is working' })).toBe(status)
 
-  const next = ' Rollback also completed successfully.'
+  act(() =>
+    chat.appendParts([{ type: 'tool-call', callId: 'search', name: 'web_search', argsJson: '{}' }]),
+  )
+  advance(16)
+  const steps = screen.getByRole('button', { name: '1 step' })
+  expect(steps).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.getByRole('status', { name: 'Scout is searching the web' })).toBe(status)
+  expect(screen.getByText('Searching the web')).toBeVisible()
+
+  const result = {
+    type: 'tool-result',
+    callId: 'search',
+    resultJson: '"ok"',
+    isError: false,
+  } as const
+  act(() => chat.appendParts([{ ...result, isPartial: true }]))
+  advance(16)
+  expect(screen.getByRole('status', { name: 'Scout is searching the web' })).toBe(status)
+
+  act(() => chat.appendParts([result]))
+  advance(16)
+  expect(screen.getByRole('status', { name: 'Scout is working' })).toBe(status)
+  expect(steps).toHaveAttribute('aria-expanded', 'false')
+
+  const next = 'Rollback also completed successfully.'
   act(() => chat.append(next))
   advance(16)
   advance(600)
-  expect(chat.answers()[0]).toBe(bubble)
-  expect(bubble).toHaveTextContent(first + next)
-  expect(bubble).toHaveAttribute('data-live')
+  expect(chat.answers()[0]).toBe(firstBubble)
+  expect(chat.answers()[1]).toBe(secondBubble)
+  expect(chat.answers().at(-1)).toHaveTextContent(next)
+  expect(chat.answers().at(-1)).toHaveAttribute('data-live')
 
   act(chat.settle)
-  expect(bubble).not.toHaveAttribute('data-live')
+  expect(chat.answers().at(-1)).not.toHaveAttribute('data-live')
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
+})
+
+it('clears the in-chat status when a stopped turn settles', async () => {
+  const sessionId = 'sess_stream_stopped'
+  const chat = mount(sessionId)
+  act(chat.begin)
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop' })))
+  expect(sentCommands()).toEqual([{ type: 'turn.interrupt', sessionId }])
+  expect(screen.getByRole('status', { name: 'Scout is thinking' })).toBeVisible()
+
+  act(() => chat.settle('interrupted'))
+  expect(screen.getByText('Stopped')).toBeVisible()
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
+})
+
+it('clears the in-chat status on failure and keeps the error visible', () => {
+  const chat = mount('sess_stream_failed')
+  act(chat.begin)
+  expect(screen.getByRole('status', { name: 'Scout is thinking' })).toBeVisible()
+
+  act(() => {
+    chat.append('⚠ Research provider disconnected.')
+    chat.settle('error')
+  })
+  expect(screen.getByText('Research provider disconnected.')).toBeVisible()
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
+})
+
+it.each([
+  { phase: 'busy', liveTurnId: turnId },
+  { phase: 'idle', liveTurnId: null },
+])('reopens a routine chat $phase according to the runtime', ({ phase, liveTurnId }) => {
+  const sessionId = `sess_stream_routine_${phase}`
+  const chat = mount(sessionId, {
+    liveTurnId,
+    events: [
+      { type: 'turn.started', turnId: 'earlier' },
+      {
+        type: 'assistant.parts.appended',
+        messageId: 'earlier-reply',
+        parts: [{ type: 'tool-call', callId: 'fetch', name: 'WebFetch', argsJson: '{}' }],
+      },
+      { type: 'turn.settled', turnId: 'earlier', stopReason: 'completed' },
+      { type: 'turn.started', turnId },
+      {
+        type: 'user.message.added',
+        message: {
+          id: 'routine-prompt',
+          role: 'user',
+          sessionId,
+          turnId,
+          createdAt: 40,
+          origin: { kind: 'routine', routineId: 'morning' },
+          parts: [
+            {
+              type: 'text',
+              text: '[Routine "Morning review": Ari sent this on its schedule]\nReview the drafts.',
+            },
+          ],
+        },
+      },
+      {
+        type: 'assistant.parts.appended',
+        messageId: 'reply',
+        parts: [{ type: 'text', text: 'Here are the first drafts.' }],
+      },
+    ],
+  })
+
+  expect(screen.getByText('Morning review')).toBeVisible()
+  expect(screen.getByText('Here are the first drafts.')).toBeVisible()
+  if (liveTurnId === null) {
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
+  } else {
+    expect(screen.getByRole('status', { name: 'Scout is working' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled()
+    act(chat.settle)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  }
 })
 
 it('reveals paragraphs in order when the reply and settlement arrive in one batch', () => {
@@ -254,7 +377,7 @@ it('reveals paragraphs in order when the reply and settlement arrive in one batc
   })
 
   expect(chat.answers()).toHaveLength(0)
-  expect(screen.getByRole('status', { name: 'Scout is thinking' })).toBeInTheDocument()
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
 
   advance(32)
   const [bubble] = chat.answers()
