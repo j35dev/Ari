@@ -505,3 +505,75 @@ it('parses the bot command group', () => {
     everyMs: 1_800_000,
   })
 })
+
+it('parses the Aria bot commands, naming a bot with --bot', () => {
+  expect(
+    cli.parse([
+      'bot', 'create', '--name', ' Scout ', '--role', 'Finds news', '--instructions', 'Keep it short.',
+      '--agent', 'claude', '--model', 'opus', '--effort', 'high', '--permission', 'allow-edits', '--key', 'scout-1',
+    ]),
+  ).toMatchObject({
+    method: 'bot.create',
+    params: {
+      name: 'Scout',
+      role: 'Finds news',
+      instructions: 'Keep it short.',
+      driverKind: 'claude',
+      modelId: 'opus',
+      effort: 'high',
+      permissionMode: 'allow-edits',
+      idempotencyKey: 'scout-1',
+    },
+  })
+  expect(cli.parse(['bot', 'update', 'bot_abc123', '--role', 'Reads news', '--key', 'u1']).params).toEqual({
+    botId: 'bot_abc123',
+    role: 'Reads news',
+    idempotencyKey: 'u1',
+  })
+  expect(
+    cli.parse(['bot', 'update', 'bot_abc123', '--agent', 'codex', '--model', 'gpt', '--key', 'u2']).params,
+  ).toEqual({ botId: 'bot_abc123', driverKind: 'codex', modelId: 'gpt', idempotencyKey: 'u2' })
+  expect(cli.parse(['bot', 'ask', 'bot_abc123', 'Find', 'the notes.', '--wait', '--key', 'a1'])).toMatchObject({
+    method: 'bot.ask',
+    params: { botId: 'bot_abc123', text: 'Find the notes.', idempotencyKey: 'a1' },
+    flags: { wait: true },
+  })
+  expect(cli.parse(['bot', 'delete', 'bot_abc123', '--key', 'd1'])).toMatchObject({
+    method: 'bot.delete',
+    params: { botId: 'bot_abc123', idempotencyKey: 'd1' },
+  })
+  expect(cli.parse(['bot', 'remember', '--bot', 'bot_abc123', 'Weekly digests']).params).toEqual({
+    botId: 'bot_abc123',
+    text: 'Weekly digests',
+  })
+  expect(cli.parse(['bot', 'memory', '--bot', 'bot_abc123']).params).toEqual({ botId: 'bot_abc123' })
+  expect(cli.parse(['bot', 'forget', 'f001', '--bot', 'bot_abc123']).params).toEqual({
+    botId: 'bot_abc123',
+    factId: 'f001',
+  })
+  expect(cli.parse(['bot', 'routine', 'pause', 'r001', '--bot', 'bot_abc123']).params).toEqual({
+    botId: 'bot_abc123',
+    routineId: 'r001',
+    enabled: false,
+  })
+  expect(
+    cli.parse(['bot', 'routine', 'add', '--bot', 'bot_abc123', '--name', 'n', '--every', '2h', '--prompt', 'p']).params,
+  ).toMatchObject({ botId: 'bot_abc123', routine: { name: 'n' } })
+  // Without --bot the commands keep acting on the calling bot.
+  expect(cli.parse(['bot', 'routine', 'list']).params).toEqual({})
+  for (const bad of [
+    ['bot', 'create', '--name', 'Scout', '--agent', 'claude'],
+    ['bot', 'create', '--name', 'Scout', '--model', 'opus'],
+    ['bot', 'create', '--agent', 'claude', '--model', 'opus'],
+    ['bot', 'create', 'Scout', '--name', 'Scout', '--agent', 'claude', '--model', 'opus'],
+    ['bot', 'update', 'bot_abc123'],
+    ['bot', 'update', 'bot_abc123', '--agent', 'codex'],
+    ['bot', 'update', 'bot_abc123', '--model', 'gpt'],
+    ['bot', 'update', 'bot_abc123', '--effort', 'high'],
+    ['bot', 'ask', 'bot_abc123'],
+    ['bot', 'delete'],
+    ['bot', 'list', '--bot', 'bot_abc123'],
+    ['bot', 'ask', 'bot_abc123', 'hi', '--bot', 'bot_abc123'],
+  ])
+    expect(() => cli.parse(bad)).toThrow()
+})

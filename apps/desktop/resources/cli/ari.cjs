@@ -30,6 +30,19 @@ const WIDGET_USAGE = [
   'The file is the widget object itself (version, id, name, slot, html, ...), not wrapped in another key.',
   'Check the result with ari theme screenshot --json.',
 ].join('\n')
+const BOT_USAGE = [
+  'In a bot’s own chat (acts on that bot):',
+  '  ari bot list | memory | remember "<fact>" | forget <factId>',
+  '  ari bot routine add --name <name> (--every 2h | --daily 09:00 [--days mon,tue] | --at <iso>) --prompt "<what to do>" [--quiet]',
+  '  ari bot routine list | pause|resume|remove <routineId>',
+  'Aria only:',
+  '  ari bot list --json                 Every bot: id, name, role, status, chat session, brain.',
+  '  ari bot create --name "<name>" [--role "<one line>"] [--instructions "<text>"] --agent <provider> --model <model> [--effort <level>] [--permission <mode>] --key <k> --json',
+  '  ari bot update <botId> [--name] [--role] [--instructions] [--permission] [--agent <provider> --model <model> [--effort]] --key <k> --json',
+  '  ari bot ask <botId> "<message>" [--wait] --key <k> --json   Then ari session read|wait <sessionId>.',
+  '  ari bot delete <botId> --key <k> --json   Only when the user explicitly asks.',
+  '  Add --bot <botId> to memory, remember, forget and routine commands.',
+].join('\n')
 const failure = (code, message) => ({ ok: false, error: { code, message } })
 
 function parse(argv) {
@@ -77,6 +90,8 @@ function parse(argv) {
     'effort',
     'permission',
     'workspace',
+    'instructions',
+    'bot',
     'key',
     'tail',
     'turns',
@@ -480,46 +495,96 @@ function parse(argv) {
         throw new Error('Unknown session command')
     }
   } else if (group === 'bot') {
-    // A bot's own memory and routines. Ari answers for the bot whose chat runs the command.
-    const usage =
-      'Use ari bot list, ari bot memory, ari bot remember "<fact>", ari bot forget <factId>, ari bot routine add --name <name> (--every 2h | --daily 09:00 [--days mon,tue] | --at <iso>) --prompt "<what to do>" [--quiet], or ari bot routine list|pause|resume|remove <id>'
+    // Inside a bot's chat these act on that bot. Aria names one with --bot, and
+    // alone creates, updates, asks and deletes bots.
+    const usage = BOT_USAGE
+    const profile = ['name', 'role', 'instructions', 'agent', 'model', 'effort', 'permission']
     for (const name of Object.keys(flags))
       if (
         ![
           'key',
           'timeout',
           'json',
+          ...(['memory', 'remember', 'forget', 'routine'].includes(verb) ? ['bot'] : []),
           ...(verb === 'routine' && target === 'add'
             ? ['name', 'every', 'daily', 'days', 'at', 'prompt', 'quiet']
             : []),
+          ...(verb === 'create' || verb === 'update' ? profile : []),
+          ...(verb === 'ask' ? ['wait'] : []),
         ].includes(name)
       )
         throw new Error(`Unsupported bot option --${name}`)
+    const named = flags.bot ? { botId: flags.bot } : {}
+    const choices = {
+      ...(flags.role ? { role: flags.role } : {}),
+      ...(flags.instructions ? { instructions: flags.instructions } : {}),
+      ...(flags.agent ? { driverKind: flags.agent } : {}),
+      ...(flags.model ? { modelId: flags.model } : {}),
+      ...(flags.effort ? { effort: flags.effort } : {}),
+      ...(flags.permission ? { permissionMode: flags.permission } : {}),
+    }
     if (verb === 'list' && target === undefined) {
       method = 'bot.list'
       params = {}
+    } else if (verb === 'create') {
+      if (target) throw new Error('bot create takes options only; name the bot with --name')
+      if (!flags.name?.trim()) throw new Error('bot create needs --name')
+      if (!flags.agent || !flags.model)
+        throw new Error(
+          'bot create needs --agent and --model. Ask the user which provider and model the bot should run on.',
+        )
+      method = 'bot.create'
+      params = { name: flags.name.trim(), ...choices, idempotencyKey: key }
+    } else if (verb === 'update') {
+      if (!target || rest.length) throw new Error('bot update needs one bot id from ari bot list')
+      if ((flags.agent || flags.model || flags.effort) && !(flags.agent && flags.model))
+        throw new Error(
+          'bot update changes the brain with --agent and --model together, plus optional --effort. Ask the user which model to use.',
+        )
+      if (!profile.some((name) => flags[name] !== undefined))
+        throw new Error(
+          'bot update needs --name, --role, --instructions, --permission, or --agent with --model',
+        )
+      method = 'bot.update'
+      params = {
+        botId: target,
+        ...(flags.name ? { name: flags.name.trim() } : {}),
+        ...choices,
+        idempotencyKey: key,
+      }
+    } else if (verb === 'ask') {
+      const text = rest.join(' ').trim()
+      if (!target || !text) throw new Error('bot ask needs a bot id and the message, in quotes')
+      method = 'bot.ask'
+      params = { botId: target, text, idempotencyKey: key }
+    } else if (verb === 'delete' || verb === 'rm') {
+      if (!target || rest.length) throw new Error('bot delete needs one bot id from ari bot list')
+      method = 'bot.delete'
+      params = { botId: target, idempotencyKey: key }
     } else if (verb === 'memory' && target === undefined) {
       method = 'bot.memory.list'
-      params = {}
+      params = { ...named }
     } else if (verb === 'remember') {
       const fact = [target, ...rest].filter(Boolean).join(' ').trim()
       if (!fact) throw new Error('bot remember needs the fact to keep, in quotes')
       method = 'bot.memory.add'
-      params = { text: fact }
+      params = { ...named, text: fact }
     } else if (verb === 'forget') {
       if (!target || rest.length) throw new Error('bot forget needs one fact id from ari bot memory')
       method = 'bot.memory.remove'
-      params = { factId: target }
+      params = { ...named, factId: target }
     } else if (verb === 'routine') {
       const [id, ...extra] = rest
       if (target === 'list' || target === 'ls') {
         if (id) throw new Error('bot routine list takes no arguments')
         method = 'bot.routine.list'
-        params = {}
+        params = { ...named }
       } else if (['pause', 'resume', 'remove', 'rm'].includes(target)) {
         if (!id || extra.length) throw new Error(`bot routine ${target} needs one routine id`)
         method = target === 'pause' || target === 'resume' ? 'bot.routine.setEnabled' : 'bot.routine.remove'
-        params = method === 'bot.routine.remove' ? { routineId: id } : { routineId: id, enabled: target === 'resume' }
+        params = method === 'bot.routine.remove'
+          ? { ...named, routineId: id }
+          : { ...named, routineId: id, enabled: target === 'resume' }
       } else if (target === 'add') {
         if (id) throw new Error('bot routine add takes options only')
         if (!flags.name?.trim()) throw new Error('bot routine add needs --name')
@@ -559,6 +624,7 @@ function parse(argv) {
         }
         method = 'bot.routine.add'
         params = {
+          ...named,
           routine: {
             name: flags.name.trim(),
             prompt: flags.prompt,
@@ -599,7 +665,7 @@ function parse(argv) {
     } else throw new Error('Unknown routine command')
   } else
     throw new Error(
-      'Use ari env, ari agents, ari image show <path>, ari projects, ari project <command>, ari sessions, ari session <command>, ari routine <command>, or ari --skill',
+      'Use ari env, ari agents, ari image show <path>, ari projects, ari project <command>, ari sessions, ari session <command>, ari bot <command>, ari routine <command>, or ari --skill',
     )
   return { method, params, flags, timeoutMs }
 }
@@ -697,7 +763,7 @@ async function main(argv) {
   if (
     result.ok &&
     command.flags.wait &&
-    ['session.prompt', 'session.spawn', 'projects.ask'].includes(command.method)
+    ['session.prompt', 'session.spawn', 'projects.ask', 'bot.ask'].includes(command.method)
   ) {
     const id = result.result.sessionId || result.result.child.id
     const waited = await request(

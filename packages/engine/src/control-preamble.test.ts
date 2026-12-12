@@ -158,6 +158,24 @@ it('tells only Aria to create a project for new code work with no existing match
   expect(controlPreamble(root, null)).not.toContain('ari project create')
 })
 
+it('tells only Aria to manage bots, asking for the model and deleting only on request', () => {
+  for (const channel of ['prompt', 'system'] as const) {
+    const text = controlPreamble({ ...root, projectId: 'helm' }, null, channel)
+    expect(text).toContain('ari bot ask <botId> "<message>"')
+    expect(text).toContain('the reply reports back to you like a session you prompted')
+    expect(text).toContain('Create a bot only when the user asks')
+    expect(text).toContain('ari bot create --name "<name>"')
+    expect(text).toContain('otherwise ask the user which to use')
+    expect(text).toContain('`--bot <botId>` on `ari bot memory|remember|forget|routine`')
+    expect(text).toContain('only when the user explicitly asks to delete that bot')
+    expect(text).toContain('bot list|create|update|ask|delete')
+  }
+  expect(controlPreamble(root, null)).not.toContain('ari bot create')
+  expect(controlPreamble({ ...root, projectId: 'bot_abcdef' }, null)).not.toContain(
+    'ari bot create',
+  )
+})
+
 it('tells a session Aria started that it reports to Aria and may delegate', () => {
   const started = { ...root, createdBy: { kind: 'session' as const, sessionId: 'helm1' } }
   const text = controlPreamble(started, null)

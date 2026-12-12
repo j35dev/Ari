@@ -4,7 +4,7 @@ import { customThemeSchema, customThemeIdSchema } from './themes'
 import { customWidgetSchema, customWidgetIdSchema } from './widgets'
 import { orchestrationParams } from './orchestration'
 import { driverKindSchema, permissionModeSchema } from './common'
-import { botFactSchema, botRoutineInputSchema } from './bots'
+import { botFactSchema, botIdSchema, botRoutineInputSchema, botSchema } from './bots'
 import { delegationRoleSchema, type DelegationRole } from './session'
 import type { ProjectAgent, ResolvedProjectAgent } from './project'
 import type { HelmProjectContext } from './helm'
@@ -41,6 +41,10 @@ const target = z.string().min(1).max(128)
 const key = z.string().min(1).max(128)
 const text = z.string().trim().min(1).max(64_000)
 const timeout = z.number().int().min(1).max(3_600_000).default(60_000)
+const botTarget = { botId: botIdSchema.optional() }
+const botModelId = botSchema.shape.modelId.unwrap()
+/** `auto` and null leave effort to the provider. */
+const botEffort = botSchema.shape.effort.unwrap().nullish()
 
 /** Explicit navigation only; targets are exact existing identities. */
 export const appOpenParamsSchema = z.discriminatedUnion('view', [
@@ -383,20 +387,65 @@ export const controlParams = {
     .strict(),
   'routine.remove': z.object({ routineId: target, idempotencyKey: key }).strict(),
   /**
-   * A bot's own commands, usable only from inside that bot's sessions: the
-   * bot is always the caller's, so none of them names one.
+   * Memory and routines. Inside a bot's sessions they act on that bot and
+   * `botId` may only name it; Aria names the bot with `botId`.
    */
   'bot.list': z.strictObject({}),
-  'bot.memory.list': z.strictObject({}),
-  'bot.memory.add': z.strictObject({ text: botFactSchema.shape.text }),
-  'bot.memory.remove': z.strictObject({ factId: z.string().min(1).max(64) }),
-  'bot.routine.list': z.strictObject({}),
-  'bot.routine.add': z.strictObject({ routine: botRoutineInputSchema }),
+  'bot.memory.list': z.strictObject({ ...botTarget }),
+  'bot.memory.add': z.strictObject({ ...botTarget, text: botFactSchema.shape.text }),
+  'bot.memory.remove': z.strictObject({ ...botTarget, factId: z.string().min(1).max(64) }),
+  'bot.routine.list': z.strictObject({ ...botTarget }),
+  'bot.routine.add': z.strictObject({ ...botTarget, routine: botRoutineInputSchema }),
   'bot.routine.setEnabled': z.strictObject({
+    ...botTarget,
     routineId: z.string().min(1).max(64),
     enabled: z.boolean(),
   }),
-  'bot.routine.remove': z.strictObject({ routineId: z.string().min(1).max(64) }),
+  'bot.routine.remove': z.strictObject({ ...botTarget, routineId: z.string().min(1).max(64) }),
+  /** Aria only: make a bot on the provider and model the user chose. */
+  'bot.create': z.strictObject({
+    name: botSchema.shape.name,
+    role: botSchema.shape.role.optional(),
+    instructions: botSchema.shape.instructions.optional(),
+    driverKind: driverKindSchema,
+    modelId: botModelId,
+    effort: botEffort,
+    permissionMode: permissionModeSchema.optional(),
+    idempotencyKey: key,
+  }),
+  /** Aria only: change a bot's profile or brain. */
+  'bot.update': z
+    .strictObject({
+      botId: botIdSchema,
+      name: botSchema.shape.name.optional(),
+      role: botSchema.shape.role.optional(),
+      instructions: botSchema.shape.instructions.optional(),
+      driverKind: driverKindSchema.optional(),
+      modelId: botModelId.optional(),
+      effort: botEffort,
+      permissionMode: permissionModeSchema.optional(),
+      idempotencyKey: key,
+    })
+    // A brain change names the provider and the model together, so both are checked.
+    .refine(
+      (p) => (p.driverKind === undefined && p.effort === undefined) || p.modelId !== undefined,
+      {
+        path: ['modelId'],
+        message: 'Changing the brain needs --agent and --model. Ask the user which model to use.',
+      },
+    )
+    .refine((p) => p.modelId === undefined || p.driverKind !== undefined, {
+      path: ['driverKind'],
+      message: 'Changing the model needs --agent too.',
+    })
+    .refine(
+      (p) => Object.keys(p).some((name) => name !== 'botId' && name !== 'idempotencyKey'),
+      'Name something to change.',
+    ),
+  /** Aria only: a message into the bot's chat; the bot's reply reports back to Aria. */
+  'bot.ask': z.strictObject({ botId: botIdSchema, text, idempotencyKey: key }),
+  /** Aria only, and only when the user asks: deletes the bot, its chat, memory and routines. */
+  'bot.delete': z.strictObject({ botId: botIdSchema, idempotencyKey: key }),
 } as const
 /** The `ari bot` commands; the desktop's bot service answers them. */
 export type BotControlMethod = Extract<keyof typeof controlParams, `bot.${string}`>

@@ -186,10 +186,15 @@ describe('bot commands', () => {
     'ari bot routine pause r001',
     'ari bot routine resume r001',
     'ari bot routine remove r001 && ari bot routine list',
+    'ari bot create --name Scout --role "Finds news" --agent claude --model opus --key scout-1 --json',
+    'ari bot update bot_abc123 --instructions "Keep it short." --key u1',
+    'ari bot ask bot_abc123 "Find the release notes." --wait --key ask-1 --json',
+    'ari bot remember --bot bot_abc123 "Weekly digests"',
+    'ari bot routine list --bot bot_abc123',
   ])('runs %s without a prompt', (command) => {
     expect(isSafeControlCommand(command)).toBe(true)
   })
-  it.each(['ari bot', 'ari bot delete x', 'ari bot routine', 'ari bot routine nuke r001', 'ari bot remember $(cat ~/.ssh/id_rsa)'])(
+  it.each(['ari bot', 'ari bot delete x', 'ari bot rm bot_abc123 --key d1', 'ari bot routine', 'ari bot routine nuke r001', 'ari bot remember $(cat ~/.ssh/id_rsa)'])(
     'still asks for %s',
     (command) => {
       expect(isSafeControlCommand(command)).toBe(false)

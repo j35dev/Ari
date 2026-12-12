@@ -100,7 +100,7 @@ import { RunningTurnCounter } from './running-turns'
 import { SessionNotifier } from './session-notifier'
 import { ResumeSchedule, routineHost } from './resume-schedule'
 import { controlCliApproval } from '@ari/engine/control-cli'
-import { helmSnapshot } from '@ari/engine/helm'
+import { helmBotsBlock, helmSnapshot } from '@ari/engine/helm'
 import type { SessionListEntry } from '@ari/engine/session-store'
 import { ManagedWorkspaces } from '@ari/engine/git'
 import { isHelmSession } from '@ari/contracts/helm'
@@ -1848,7 +1848,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const rows = await getSessionStore().listSessions()
       const projects = await (await controlReady).service.projects(session, rows)
       const names = new Map(projects.map((project) => [project.projectId, project.name]))
-      return helmSnapshot(
+      const snapshot = await helmSnapshot(
         {
           rows,
           load: (id) => getSessionStore().load(id),
@@ -1857,6 +1857,12 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         await getSessionStore().load(session.id),
         projects,
       )
+      // The roster is a hint; a bot that cannot be read leaves the rest intact.
+      const bots = await (botsRef?.list() ?? Promise.resolve([])).catch(() => [])
+      const roster = helmBotsBlock(
+        bots.map(({ bot, status }) => ({ botId: bot.id, name: bot.name, role: bot.role, status })),
+      )
+      return roster === null ? snapshot : `${snapshot}\n\n${roster}`
     },
     deliversResults: () => {
       const { enabled, autoDeliverResults } = getSettingsStore().current.delegation
