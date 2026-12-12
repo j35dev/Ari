@@ -9,7 +9,7 @@ import {
 import { Dialog } from '@ari/ui/dialog'
 import { cx, primaryButton, quietButton } from '../../../lib/recipes'
 import { SETTINGS_FIELD_CLASS } from '../../settings/SettingsSection'
-import { BotAvatar } from '../BotAvatar'
+import { BotAvatar } from '@ari/ui/bot-avatar'
 
 const LABEL = 'text-[13px] font-medium text-fg'
 const ERROR = 'mt-1 text-xs text-danger'

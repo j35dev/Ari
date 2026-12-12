@@ -3,7 +3,7 @@ import { FileText, Image as ImageIcon, Workflow } from 'lucide-react'
 import type { Bot, BotLook, TeamMessage } from '@ari/contracts/bots'
 import { mentionSpans } from '../../../../../shared/team-mentions'
 import { MarkdownBlock } from '../../transcript/MarkdownBlock'
-import { BotAvatar, botHue, botTint } from '../BotAvatar'
+import { BotAvatar, botHue, botTint } from '@ari/ui/bot-avatar'
 import { ChatEvent, ChatPresence, ChatTime } from '../chat/chat-parts'
 
 const MENTION = 'bot-tint bot-name-ink font-medium'

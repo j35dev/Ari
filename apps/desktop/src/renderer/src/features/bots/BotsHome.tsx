@@ -3,7 +3,7 @@ import { Clock } from 'lucide-react'
 import type { BotRoutine, BotRun, BotView, TeamView } from '@ari/contracts/bots'
 import { rpc } from '../../lib/rpc'
 import { cx, outlineButton, primaryButton } from '../../lib/recipes'
-import { BotAvatar, TeamMark } from './BotAvatar'
+import { BotAvatar, TeamMark } from '@ari/ui/bot-avatar'
 import { ModelBadge } from './BotBrain'
 import {
   botLine,

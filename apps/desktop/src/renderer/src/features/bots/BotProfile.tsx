@@ -10,7 +10,7 @@ import {
 import { rpc } from '../../lib/rpc'
 import { card, cx, primaryButton, quietButton } from '../../lib/recipes'
 import { destructiveButton } from '../approvals/buttons'
-import { BotAvatar } from './BotAvatar'
+import { BotAvatar } from '@ari/ui/bot-avatar'
 import { BrainPickers, PERMISSION_OPTIONS } from './BotBrain'
 import { moodOf } from './bot-format'
 import { useBotDetails } from './bot-details'

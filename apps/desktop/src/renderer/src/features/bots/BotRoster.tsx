@@ -1,6 +1,6 @@
 import type { BotView, TeamView } from '@ari/contracts/bots'
 import { cx, sectionLabel } from '../../lib/recipes'
-import { BotAvatar, TeamMark } from './BotAvatar'
+import { BotAvatar, TeamMark } from '@ari/ui/bot-avatar'
 import { ago, botLine, moodOf, statusDot } from './bot-format'
 import { setBotsRoute, useBots, type BotsRoute } from './bots-store'
 

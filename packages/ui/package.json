@@ -26,6 +26,8 @@
     "./layer-root": "./src/layer-root.ts",
     "./motion": "./src/motion/index.ts",
     "./motion-provider": "./src/motion/MotionProvider.tsx",
+    "./bot-avatar": "./src/bots/BotAvatar.tsx",
+    "./bot-look": "./src/bots/bot-look.ts",
     "./button": "./src/components/Button.tsx",
     "./icon-button": "./src/components/IconButton.tsx",
     "./input": "./src/components/Input.tsx",

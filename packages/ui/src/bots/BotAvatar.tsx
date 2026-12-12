@@ -10,7 +10,7 @@ import {
   styleAt,
   type EyeMark,
 } from './bot-look'
-import './bots.css'
+import './bot-face.css'
 
 /** The hue a look wears, as an oklch angle. */
 export function botHue(colour: number): number {
