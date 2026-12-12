@@ -14,7 +14,7 @@ import {
 } from './computer'
 
 const BOT = 'bot_alpha01'
-const KEY = 'e2b_super-secret-key-1234567890'
+const KEY = 'boat_super-secret-key-1234567890'
 
 let root: string
 const box = aesGcmSecretBox(randomBytes(32))
@@ -39,15 +39,7 @@ function fakeDesktop(sandboxId: string) {
     pause: vi.fn(async () => true),
     kill: vi.fn(async () => true),
     setTimeout: vi.fn(async () => undefined),
-    stream: {
-      start: vi.fn(async () => undefined),
-      stop: vi.fn(async () => undefined),
-      getAuthKey: vi.fn(() => 'pw'),
-      getUrl: vi.fn(
-        (opts?: { authKey?: string }) =>
-          `https://6080-x.e2b.app/vnc.html?password=${opts?.authKey ?? ''}`,
-      ),
-    },
+    desktopUrl: vi.fn(async () => 'https://desktop.boat.example/stream.html#token=secret'),
   } satisfies CloudDesktop
 }
 
@@ -136,13 +128,13 @@ afterEach(async () => {
 describe('provider keys', () => {
   it('stores the key encrypted and only ever reports whether it is set', async () => {
     const { computers } = service()
-    expect(await computers.settings()).toEqual([{ provider: 'e2b', keySet: false }])
-    expect(await computers.setKey('e2b', `  ${KEY}  `)).toEqual({ provider: 'e2b', keySet: true })
-    expect(await computers.settings()).toEqual([{ provider: 'e2b', keySet: true }])
+    expect(await computers.settings()).toEqual([{ provider: 'boat', keySet: false }])
+    expect(await computers.setKey('boat', `  ${KEY}  `)).toEqual({ provider: 'boat', keySet: true })
+    expect(await computers.settings()).toEqual([{ provider: 'boat', keySet: true }])
     expect(JSON.stringify(await computers.state(BOT))).not.toContain(KEY)
     expect(await everythingOnDisk()).not.toContain(KEY)
-    await computers.setKey('e2b', '')
-    expect(await computers.settings()).toEqual([{ provider: 'e2b', keySet: false }])
+    await computers.setKey('boat', '')
+    expect(await computers.settings()).toEqual([{ provider: 'boat', keySet: false }])
   })
 })
 
@@ -151,13 +143,13 @@ describe('the cloud desktop', () => {
     const { computers, sdk } = service()
     await expect(computers.start(BOT)).rejects.toThrow(/Turn it on/)
     await computers.setCloud(BOT, true)
-    await expect(computers.start(BOT)).rejects.toThrow(/Connect an E2B account/)
+    await expect(computers.start(BOT)).rejects.toThrow(/Connect a boat.dev account/)
     expect(sdk.create).not.toHaveBeenCalled()
   })
 
   it('is created on first use, remembered, and reused while running', async () => {
     const { computers, sdk } = service()
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     await computers.setCloud(BOT, true)
     const first = await computers.desktop(BOT)
     const again = await computers.desktop(BOT)
@@ -172,7 +164,7 @@ describe('the cloud desktop', () => {
 
   it('starts once when two calls race', async () => {
     const { computers, sdk } = service()
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     await computers.setCloud(BOT, true)
     const [a, b] = await Promise.all([computers.desktop(BOT), computers.desktop(BOT)])
     expect(a).toBe(b)
@@ -182,7 +174,7 @@ describe('the cloud desktop', () => {
   it('pauses when idle and resumes the same desktop on the next use', async () => {
     vi.useFakeTimers()
     const { computers, sdk, desktops } = service({ idlePauseMs: 1000 })
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     await computers.setCloud(BOT, true)
     await computers.desktop(BOT)
     await vi.advanceTimersByTimeAsync(1001)
@@ -197,26 +189,25 @@ describe('the cloud desktop', () => {
   it('stays up while the user has taken it over', async () => {
     vi.useFakeTimers()
     const { computers, desktops, browsers } = service({ idlePauseMs: 1000 })
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     await computers.setCloud(BOT, true)
     expect(await computers.takeOver(BOT, 'cloud')).toEqual({ tabId: `computer:${BOT}` })
     const desktop = desktops[0]!
-    expect(desktop.stream.start).toHaveBeenCalledWith({ requireAuth: true })
     expect(browsers.open).toHaveBeenCalledWith(
       `computer:${BOT}`,
-      expect.stringContaining('password=pw'),
+      expect.stringContaining('#token=secret'),
     )
     expect(browsers.reveal).toHaveBeenCalledWith(`computer:${BOT}`)
     await vi.advanceTimersByTimeAsync(3000)
     expect(desktop.pause).not.toHaveBeenCalled()
-    // A second take-over reuses the stream it started.
+    // Each take-over asks for a fresh link; boat's expire within minutes.
     await computers.takeOver(BOT, 'cloud')
-    expect(desktop.stream.start).toHaveBeenCalledTimes(1)
+    expect(desktop.desktopUrl).toHaveBeenCalledTimes(2)
   })
 
   it('starts a new desktop when the remembered one is gone', async () => {
     const { computers, sdk } = service()
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     await computers.setCloud(BOT, true)
     await computers.desktop(BOT)
     await computers.pause(BOT)
@@ -228,7 +219,7 @@ describe('the cloud desktop', () => {
 
   it('reports a failed start without keeping it', async () => {
     const { computers, sdk } = service()
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     await computers.setCloud(BOT, true)
     sdk.create.mockRejectedValueOnce(new Error('quota reached'))
     await expect(computers.desktop(BOT)).rejects.toThrow('quota reached')
@@ -239,7 +230,7 @@ describe('the cloud desktop', () => {
 
   it('stop deletes a paused desktop without resuming it', async () => {
     const { computers, sdk } = service()
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     await computers.setCloud(BOT, true)
     await computers.desktop(BOT)
     await computers.pause(BOT)
@@ -251,7 +242,7 @@ describe('the cloud desktop', () => {
 
   it('forget deletes a running desktop', async () => {
     const { computers, desktops } = service()
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     await computers.setCloud(BOT, true)
     await computers.desktop(BOT)
     await computers.forget(BOT)
@@ -260,7 +251,7 @@ describe('the cloud desktop', () => {
 
   it('turning the cloud computer off pauses it', async () => {
     const { computers, desktops } = service()
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     await computers.setCloud(BOT, true)
     await computers.desktop(BOT)
     const state = await computers.setCloud(BOT, false)
@@ -273,7 +264,7 @@ describe('the cloud desktop', () => {
 describe('previews and take-over', () => {
   it('never wakes the cloud desktop for a preview', async () => {
     const { computers, sdk } = service()
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     await computers.setCloud(BOT, true)
     expect(await computers.screenshot(BOT, 'cloud')).toBeNull()
     expect(sdk.create).not.toHaveBeenCalled()
@@ -312,7 +303,7 @@ describe('session servers', () => {
     expect(await computers.sessionServers(session)).toEqual([])
     await computers.setCloud(BOT, true)
     expect(await computers.sessionServers(session)).toEqual([])
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     const [server] = await computers.sessionServers(session)
     expect(server).toMatchObject({ kind: 'http', name: 'ari-computer' })
     expect(JSON.stringify(server)).not.toContain(KEY)
@@ -321,7 +312,7 @@ describe('session servers', () => {
 
   it('hands its tools a working desktop through the MCP server', async () => {
     const { computers, desktops } = service()
-    await computers.setKey('e2b', KEY)
+    await computers.setKey('boat', KEY)
     await computers.setCloud(BOT, true)
     const [server] = await computers.sessionServers(session)
     if (server?.kind !== 'http') throw new Error('expected an http server')

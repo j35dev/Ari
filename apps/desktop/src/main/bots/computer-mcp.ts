@@ -5,7 +5,7 @@ import type { BotComputerView } from '@ari/contracts/bot-computer'
 
 const log = createLogger('desktop:computer-mcp')
 
-/** The part of a cloud desktop the tools drive; the E2B desktop sandbox has all of it. */
+/** The part of a cloud desktop the tools drive. */
 export interface DesktopControls {
   screenshot(): Promise<Uint8Array>
   leftClick(x?: number, y?: number): Promise<void>
@@ -61,9 +61,9 @@ const RUN_MAX_TIMEOUT_MS = 10 * 60_000
 const MAX_OUTPUT_CHARS = 20_000
 
 export const COMPUTER_MCP_INSTRUCTIONS =
-  "You have your own cloud computer: a Linux desktop (XFCE) running on the user's E2B account. " +
+  "You have your own cloud computer: an Ubuntu desktop with Chrome, running on the user's boat.dev account. You work as `user` with passwordless sudo. " +
   'It is yours alone and it persists: files, installed apps and sign-ins are still there next time. ' +
-  'Ari pauses it when it has been idle for a while and resumes it on your next computer_* call, so never worry about starting or stopping it. ' +
+  'Ari stops it when it has been idle for a while and resumes it on your next computer_* call, so never worry about starting or stopping it. ' +
   'Take a computer_screenshot before you click; coordinates are screen pixels from that screenshot. ' +
   'Use computer_run for shell commands, computer_open_url to open a page in the desktop browser, and computer_type / computer_key for keyboard input. ' +
   "For quick web reading Ari's in-app browser tools are lighter; use this computer for desktop apps, long jobs, and sites that need a real desktop. " +

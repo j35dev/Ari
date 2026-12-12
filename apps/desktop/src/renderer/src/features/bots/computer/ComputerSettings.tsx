@@ -10,11 +10,11 @@ import { computerError } from './use-bot-computer'
 const CAPTION = 'mb-2 flex items-center text-[13px] font-medium text-fg-subtle'
 const ROW = 'flex min-h-11 items-center gap-3 px-4 py-2'
 const ICON = 'shrink-0 text-fg-subtle'
-const E2B_KEYS = 'https://e2b.dev'
+const BOAT_KEYS = 'https://boat.dev/dashboard?tab=api-keys'
 
 /**
  * The computer section of a bot's profile: its own browser, and the switch for
- * a cloud desktop on the user's own E2B account, with the key field inline
+ * a cloud desktop on the user's own boat.dev account, with the key field inline
  * when there is no key yet. The key is sent once and never read back.
  */
 export function ComputerSettings({ botId }: { botId: string }): React.JSX.Element {
@@ -59,7 +59,7 @@ export function ComputerSettings({ botId }: { botId: string }): React.JSX.Elemen
     const value = key.trim()
     if (value === '') return
     setSaving(true)
-    await act(() => rpc.invoke('computers.settings.setKey', { provider: 'e2b', key: value }))
+    await act(() => rpc.invoke('computers.settings.setKey', { provider: 'boat', key: value }))
     setSaving(false)
     setKey('')
     setEditingKey(false)
@@ -89,8 +89,8 @@ export function ComputerSettings({ botId }: { botId: string }): React.JSX.Elemen
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-fg">Cloud computer</p>
             <p className="text-[13px] text-fg-subtle">
-              A Linux desktop on your own E2B account. It pauses when idle and keeps the bot&apos;s
-              files.
+              A Linux desktop on your own boat.dev account. It stops when idle and keeps the
+              bot&apos;s files.
             </p>
           </div>
           <Switch
@@ -105,7 +105,7 @@ export function ComputerSettings({ botId }: { botId: string }): React.JSX.Elemen
 
         {cloud && showKeyField ? (
           <form
-            aria-label="Connect E2B"
+            aria-label="Connect boat.dev"
             className="flex flex-col gap-2 px-4 py-3"
             onSubmit={(event) => {
               event.preventDefault()
@@ -113,9 +113,9 @@ export function ComputerSettings({ botId }: { botId: string }): React.JSX.Elemen
             }}
           >
             <div className="flex items-center justify-between gap-3">
-              <p className="text-[13px] font-medium text-fg">Connect E2B</p>
+              <p className="text-[13px] font-medium text-fg">Connect boat.dev</p>
               <a
-                href={E2B_KEYS}
+                href={BOAT_KEYS}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-[13px] text-fg-subtle hover:text-fg"
@@ -127,12 +127,12 @@ export function ComputerSettings({ botId }: { botId: string }): React.JSX.Elemen
             <div className="flex items-center gap-2">
               <input
                 type="password"
-                aria-label="E2B API key"
+                aria-label="boat.dev API key"
                 autoComplete="off"
                 spellCheck={false}
                 value={key}
                 onChange={(event) => setKey(event.target.value)}
-                placeholder={keySet ? 'Saved. Type to replace it.' : 'e2b_…'}
+                placeholder={keySet ? 'Saved. Type to replace it.' : 'boat_…'}
                 className={cx(SETTINGS_FIELD_CLASS, 'min-w-0 flex-1')}
               />
               <button
@@ -156,12 +156,12 @@ export function ComputerSettings({ botId }: { botId: string }): React.JSX.Elemen
               ) : null}
             </div>
             <p className="text-[12.5px] leading-5 text-fg-subtle">
-              Stored encrypted on this computer. Usage is billed to your E2B account.
+              Stored encrypted on this computer. Usage is billed to your boat.dev account.
             </p>
           </form>
         ) : cloud && keySet ? (
           <div className={cx(ROW, 'min-h-9 py-1.5')}>
-            <p className="min-w-0 flex-1 text-[13px] text-fg-subtle">E2B connected</p>
+            <p className="min-w-0 flex-1 text-[13px] text-fg-subtle">boat.dev connected</p>
             <button
               type="button"
               onClick={() => setEditingKey(true)}
@@ -173,7 +173,7 @@ export function ComputerSettings({ botId }: { botId: string }): React.JSX.Elemen
               type="button"
               onClick={() =>
                 void act(() =>
-                  rpc.invoke('computers.settings.setKey', { provider: 'e2b', key: '' }),
+                  rpc.invoke('computers.settings.setKey', { provider: 'boat', key: '' }),
                 )
               }
               className={cx(quietButton, 'h-[26px] px-2')}

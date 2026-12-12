@@ -27,31 +27,29 @@ import {
   type ComputerMcpHandle,
   type DesktopControls,
 } from './computer-mcp'
+import { boatDesktopSdk } from './boat'
 
 const log = createLogger('desktop:bot-computer')
 
-/** E2B's own timeout: if Ari is gone when it passes, E2B pauses the desktop itself. */
+/** boat's own auto-stop: if Ari is gone when it passes, boat stops the desktop itself. */
 const SANDBOX_TIMEOUT_MS = BOT_COMPUTER_IDLE_PAUSE_MS + 5 * 60_000
-/** A busy desktop's E2B timeout is pushed back at most this often. */
+/** A busy desktop's auto-stop is pushed back at most this often. */
 const EXTEND_EVERY_MS = 60_000
 /** How long quitting Ari waits for running desktops to pause. */
 const DISPOSE_WAIT_MS = 4000
 
-/** One cloud desktop, as the provider's SDK hands it back. */
+/** One cloud desktop, as the provider hands it back. */
 export interface CloudDesktop extends DesktopControls {
   readonly sandboxId: string
+  /** Stops it, keeping its disk, so it costs nothing until it resumes. */
   pause(): Promise<boolean>
   kill(): Promise<boolean>
   setTimeout(timeoutMs: number): Promise<void>
-  stream: {
-    start(opts?: { requireAuth?: boolean }): Promise<void>
-    stop(): Promise<void>
-    getAuthKey(): string
-    getUrl(opts?: { authKey?: string }): string
-  }
+  /** A fresh, secret-bearing URL that shows the desktop in a browser. */
+  desktopUrl(): Promise<string>
 }
 
-/** The provider SDK, narrowed to what Ari calls. Tests pass a fake. */
+/** The provider, narrowed to what Ari calls. Tests pass a fake. */
 export interface CloudDesktopSdk {
   create(opts: {
     apiKey: string
@@ -63,25 +61,6 @@ export interface CloudDesktopSdk {
   kill(sandboxId: string, opts: { apiKey: string }): Promise<boolean>
   /** The desktop no longer exists on the provider's side. */
   isNotFound(error: unknown): boolean
-}
-
-/** E2B through `@e2b/desktop`, loaded on first use. */
-export async function e2bDesktopSdk(): Promise<CloudDesktopSdk> {
-  const { Sandbox, NotFoundError } = await import('@e2b/desktop')
-  return {
-    create: ({ apiKey, timeoutMs, metadata }) =>
-      // On timeout E2B pauses rather than deletes it, so a bot never loses its
-      // desktop to Ari quitting; resuming is always an explicit connect.
-      Sandbox.create({
-        apiKey,
-        timeoutMs,
-        metadata,
-        lifecycle: { onTimeout: 'pause', autoResume: false },
-      }),
-    connect: (sandboxId, opts) => Sandbox.connect(sandboxId, opts),
-    kill: (sandboxId, opts) => Sandbox.kill(sandboxId, opts),
-    isNotFound: (error) => error instanceof NotFoundError,
-  }
 }
 
 /** The bits of the in-app browser a bot's computer uses. */
@@ -111,8 +90,6 @@ interface Live {
   lastUsedAt: number | null
   extendedAt: number
   timer: ReturnType<typeof setTimeout> | null
-  /** The take-over URL, once this connection started the stream. */
-  streamUrl: string | null
 }
 
 export interface ComputerServiceOptions {
@@ -137,7 +114,7 @@ function message(error: unknown): string {
 
 /**
  * Bots' computers. The local one is the bot's own tab in Ari's browser; the
- * cloud one is an E2B desktop that is created on first use, remembered by id
+ * cloud one is a boat.dev desktop that is created on first use, remembered by id
  * in the bot's folder, paused after it sits idle and resumed on the next use,
  * so the bot keeps its files and logins. Keys are kept encrypted and never
  * leave the main process.
@@ -237,8 +214,8 @@ export class ComputerService {
         lastUsedAt: live.lastUsedAt ?? config.lastUsedAt,
         error: live.error,
       }
-    // Not held by this run: a remembered desktop is paused, by Ari or by its
-    // own E2B timeout.
+    // Not held by this run: a remembered desktop is stopped, by Ari or by its
+    // own auto-stop.
     return {
       status: config.sandboxId === null ? 'off' : 'paused',
       sandboxId: config.sandboxId,
@@ -260,7 +237,7 @@ export class ComputerService {
     return {
       botId,
       config: { cloud: config.cloud },
-      provider: providers[0] ?? { provider: 'e2b', keySet: false },
+      provider: providers[0] ?? { provider: 'boat', keySet: false },
       local: { open: page !== null, url: page?.url ?? null, title: page?.title ?? null },
       cloud,
     }
@@ -303,8 +280,8 @@ export class ComputerService {
     const config = await this.#config(botId)
     if (!config.cloud)
       throw new Error("This bot has no cloud computer. Turn it on in the bot's profile.")
-    const apiKey = await this.#key('e2b')
-    if (apiKey === null) throw new Error("Connect an E2B account in the bot's profile first.")
+    const apiKey = await this.#key('boat')
+    if (apiKey === null) throw new Error("Connect a boat.dev account in the bot's profile first.")
     const live: Live = {
       status: 'starting',
       desktop: null,
@@ -313,11 +290,10 @@ export class ComputerService {
       lastUsedAt: this.#now(),
       extendedAt: this.#now(),
       timer: null,
-      streamUrl: null,
     }
     this.#live.set(botId, live)
     try {
-      this.#sdk ??= (this.#opts.sdk ?? e2bDesktopSdk)()
+      this.#sdk ??= (this.#opts.sdk ?? (() => Promise.resolve(boatDesktopSdk())))()
       const sdk = await this.#sdk.catch((error: unknown) => {
         this.#sdk = null
         throw error
@@ -402,7 +378,7 @@ export class ComputerService {
         await this.#writeConfig(botId, { lastUsedAt: live.lastUsedAt })
         log.info('cloud desktop paused', { botId })
       } catch (error: unknown) {
-        // E2B's own timeout pauses it anyway; say what happened meanwhile.
+        // boat's own auto-stop stops it anyway; say what happened meanwhile.
         log.warn('cloud desktop did not pause', { botId, error: message(error) })
         this.#live.set(botId, { ...live, status: 'error', error: message(error), timer: null })
       }
@@ -419,9 +395,9 @@ export class ComputerService {
       if (sandboxId === null) return
       if (live?.desktop) await live.desktop.kill()
       else {
-        const apiKey = await this.#key('e2b')
-        if (apiKey === null) throw new Error('Connect E2B again to delete this cloud desktop.')
-        this.#sdk ??= (this.#opts.sdk ?? e2bDesktopSdk)()
+        const apiKey = await this.#key('boat')
+        if (apiKey === null) throw new Error('Connect boat.dev again to delete this cloud desktop.')
+        this.#sdk ??= (this.#opts.sdk ?? (() => Promise.resolve(boatDesktopSdk())))()
         await (await this.#sdk).kill(sandboxId, { apiKey })
       }
       await this.#writeConfig(botId, { sandboxId: null })
@@ -466,7 +442,7 @@ export class ComputerService {
   /**
    * Shows the computer in Ari's browser so the user can drive it: the bot's
    * own tab, opened blank when it has none yet, or the cloud desktop's
-   * stream, password-protected, in a tab of its own.
+   * stream, behind a secret URL, in a tab of its own.
    */
   async takeOver(botId: string, source: ComputerSource): Promise<{ tabId: string }> {
     const browsers = this.#opts.browsers()
@@ -478,16 +454,8 @@ export class ComputerService {
       return { tabId }
     }
     const desktop = await this.desktop(botId)
-    const url = await this.#lock(botId).run(async () => {
-      const live = this.#live.get(botId)
-      if (live?.desktop !== desktop) throw new Error('The cloud desktop stopped.')
-      if (live.streamUrl !== null) return live.streamUrl
-      // A stream left by an earlier run of Ari has a password nobody knows.
-      await desktop.stream.stop()
-      await desktop.stream.start({ requireAuth: true })
-      live.streamUrl = desktop.stream.getUrl({ authKey: desktop.stream.getAuthKey() })
-      return live.streamUrl
-    })
+    // A new URL each time: boat's sign-in link only works for a few minutes.
+    const url = await desktop.desktopUrl()
     const tabId = botDesktopTabId(botId)
     await browsers.open(tabId, url)
     browsers.reveal(tabId)
@@ -521,7 +489,7 @@ export class ComputerService {
   }
 
   async #sessionServers(botId: string, driverKind: DriverKind): Promise<SessionMcpServer[]> {
-    if (!(await this.#config(botId)).cloud || (await this.#key('e2b')) === null) return []
+    if (!(await this.#config(botId)).cloud || (await this.#key('boat')) === null) return []
     const handle = await this.#server()
     const token = handle.tokenFor(botId)
     // Ari Core has no remote MCP client: it gets the browser's stdio proxy.

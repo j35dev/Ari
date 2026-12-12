@@ -8,9 +8,9 @@ import { botIdSchema } from './bots'
  * bot may also use a cloud Linux desktop that Ari starts on demand and pauses
  * when it is idle, so the bot keeps its files and logins between uses.
  *
- * Only E2B is implemented; the provider is named everywhere so others can join.
+ * Only boat.dev is implemented; the provider is named everywhere so others can join.
  */
-export const COMPUTER_PROVIDERS = ['e2b'] as const
+export const COMPUTER_PROVIDERS = ['boat'] as const
 export const computerProviderSchema = z.enum(COMPUTER_PROVIDERS)
 export type ComputerProvider = z.infer<typeof computerProviderSchema>
 

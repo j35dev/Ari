@@ -8,16 +8,16 @@ import { statusLine } from './computer-format'
 import { COMPUTER_IDLE_POLL_MS } from './use-bot-computer'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
-vi.mock('../../../lib/rpc', () => ({ rpc: { invoke } }))
+vi.mock('../../../lib/rpc', () => ({ rpc: { invoke, subscribe: () => () => undefined } }))
 
 const BOT = 'bot_ada0001'
-const KEY = 'e2b_typed-by-the-user'
+const KEY = 'boat_typed-by-the-user'
 
 function computerState(patch: Partial<BotComputerState> = {}): BotComputerState {
   return {
     botId: BOT,
     config: { cloud: false },
-    provider: { provider: 'e2b', keySet: false },
+    provider: { provider: 'boat', keySet: false },
     local: { open: true, url: 'https://github.com/ari/issues', title: 'Issues' },
     cloud: { status: 'off', sandboxId: null, startedAt: null, lastUsedAt: null, error: null },
     ...patch,
@@ -38,7 +38,7 @@ beforeEach(() => {
       return current
     }
     if (method === 'computers.settings.setKey') {
-      current = { ...current, provider: { provider: 'e2b', keySet: params['key'] !== '' } }
+      current = { ...current, provider: { provider: 'boat', keySet: params['key'] !== '' } }
       return current.provider
     }
     throw new Error(`unexpected ${method}`)
@@ -77,7 +77,7 @@ describe('BotComputer', () => {
   it('shows the running cloud desktop with quiet controls', async () => {
     current = computerState({
       config: { cloud: true },
-      provider: { provider: 'e2b', keySet: true },
+      provider: { provider: 'boat', keySet: true },
       cloud: {
         status: 'running',
         sandboxId: 'sbx',
@@ -122,25 +122,25 @@ describe('BotComputer', () => {
 })
 
 describe('ComputerSettings', () => {
-  it('turns the cloud computer on and connects E2B inline', async () => {
+  it('turns the cloud computer on and connects boat.dev inline', async () => {
     render(<ComputerSettings botId={BOT} />)
     const toggle = await screen.findByRole('switch', { name: 'Cloud computer' })
     await waitFor(() => expect(toggle).toBeEnabled())
-    expect(screen.queryByLabelText('E2B API key')).toBeNull()
+    expect(screen.queryByLabelText('boat.dev API key')).toBeNull()
 
     await userEvent.click(toggle)
     expect(invoke).toHaveBeenCalledWith('bots.computer.setCloud', { botId: BOT, cloud: true })
-    const field = await screen.findByLabelText('E2B API key')
+    const field = await screen.findByLabelText('boat.dev API key')
     expect(screen.getByRole('link', { name: /Get a key/ })).toHaveAttribute(
       'href',
-      'https://e2b.dev',
+      'https://boat.dev/dashboard?tab=api-keys',
     )
 
     await userEvent.type(field, KEY)
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(invoke).toHaveBeenCalledWith('computers.settings.setKey', { provider: 'e2b', key: KEY })
-    expect(await screen.findByText('E2B connected')).toBeInTheDocument()
-    expect(screen.queryByLabelText('E2B API key')).toBeNull()
+    expect(invoke).toHaveBeenCalledWith('computers.settings.setKey', { provider: 'boat', key: KEY })
+    expect(await screen.findByText('boat.dev connected')).toBeInTheDocument()
+    expect(screen.queryByLabelText('boat.dev API key')).toBeNull()
     expect(document.body.innerHTML).not.toContain(KEY)
   })
 })
