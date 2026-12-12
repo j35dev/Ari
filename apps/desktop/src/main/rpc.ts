@@ -2583,6 +2583,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     store: getSessionStore(),
     devices: () => remoteRef?.pushDevices() ?? [],
     ariaEnabled: () => getSettingsStore().current.experimental.ariaEnabled,
+    botsOpen: () => botsRef !== null,
   })
   const remotePush = remotePushRef
   const remote =
@@ -2637,6 +2638,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           open: () => ariaThread().open(),
           newChat: () => ariaThread().newChat(),
         },
+        bots: () => botsRef ?? null,
         push: remotePush,
         mintSessionId: () =>
           `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,

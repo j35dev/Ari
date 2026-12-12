@@ -200,6 +200,9 @@ function harness(
     sessions?: Session[]
     devices?: PushDevice[]
     aria?: boolean
+    bots?: boolean
+    /** The last assistant reply in each session, as its read model holds it. */
+    replies?: Record<string, string>
     status?: number
     saved?: string
   } = {},
@@ -231,10 +234,24 @@ function harness(
   const push = new RemotePush({
     storage,
     store: {
-      load: async (id: string) => ({ session: sessions.get(id) ?? null }),
+      load: async (id: string) => ({
+        session: sessions.get(id) ?? null,
+        messages:
+          options.replies?.[id] === undefined
+            ? []
+            : [
+                {
+                  id: 'm1',
+                  role: 'assistant',
+                  turnId: 't1',
+                  parts: [{ type: 'text', text: options.replies[id] }],
+                },
+              ],
+      }),
     } as never,
     devices: () => devices,
     ariaEnabled: () => options.aria ?? true,
+    botsOpen: () => options.bots ?? false,
     fetch: fetchFake as unknown as typeof fetch,
     now: () => NOW,
   })
@@ -342,7 +359,7 @@ describe('what a phone is told', () => {
 })
 
 describe('who is told', () => {
-  it('keeps bot notifications on the desktop even for all-project phones', async () => {
+  it('keeps bot notifications on the desktop while phones cannot open bots', async () => {
     const h = harness({
       sessions: [session('bot-chat', { projectId: 'bot_helper01' })],
       devices: [{ deviceId: 'dev_all', allProjects: true, projectIds: [] }],
@@ -350,6 +367,32 @@ describe('who is told', () => {
     h.subscribe('dev_all')
     await h.push.observe('bot-chat', question('bot-chat', 'Which project?'))
     expect(h.sent).toHaveLength(0)
+  })
+
+  it('tells an all-project phone what a bot said, but not a quiet routine run', async () => {
+    const devices = [
+      { deviceId: 'dev_all', allProjects: true, projectIds: [] },
+      { deviceId: 'dev_some', allProjects: false, projectIds: ['proj_1'] },
+    ]
+    const loud = harness({
+      sessions: [session('bot-chat', { projectId: 'bot_helper01' })],
+      devices,
+      bots: true,
+      replies: { 'bot-chat': 'Three drafts are ready.' },
+    })
+    loud.subscribe('dev_all')
+    loud.subscribe('dev_some', { allProjects: false, projectIds: ['proj_1'] })
+    await loud.push.observe('bot-chat', settled('bot-chat', 'completed'))
+    expect(loud.sent.map((entry) => entry.device)).toEqual(['dev_all'])
+    const quiet = harness({
+      sessions: [session('bot-chat', { projectId: 'bot_helper01' })],
+      devices,
+      bots: true,
+      replies: { 'bot-chat': '[quiet]' },
+    })
+    quiet.subscribe('dev_all')
+    await quiet.push.observe('bot-chat', settled('bot-chat', 'completed'))
+    expect(quiet.sent).toHaveLength(0)
   })
 
   it('tells only devices that can reach the session’s project', async () => {

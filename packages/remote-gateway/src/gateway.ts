@@ -17,6 +17,9 @@ import {
   remoteErrorCodeSchema,
   remoteQuerySchema,
   requiresAuthentication,
+  REMOTE_BOT_COMMANDS,
+  remoteBotOperationSchema,
+  type RemoteBotCommand,
   type RemoteCommand,
   type RemoteErrorCode,
   remoteOperationSchema, machinesExtensionOperationSchema,
@@ -132,12 +135,18 @@ const recordedOutcomeSchema = z
       outcome.account === true,
   )
 
+function isBotCommand(command: RemoteCommand): command is RemoteBotCommand {
+  return (REMOTE_BOT_COMMANDS as readonly string[]).includes(command.op)
+}
+
 /** What a finished command is filed under, which decides who may read its outcome back. */
 function scopeOf(command: RemoteCommand): Omit<RecordedOutcome, 'reply'> {
   if (command.op === 'session.create' || command.op === 'session.desktop.create') return { projectId: command.projectId }
   if (command.op === 'usage.redeem' || command.op === 'accounts.activate') return { account: true }
   // Aria's chat is the computer's, like an account: the host decides who may use it.
   if (command.op === 'aria.open' || command.op === 'aria.newChat') return { account: true }
+  // Bots, like Aria, belong to the computer; the host decides who may use them.
+  if (isBotCommand(command)) return { account: true }
   // A push subscription is the calling device's own, and so is its receipt.
   if (command.op === 'push.subscribe' || command.op === 'push.unsubscribe') return { account: true }
   return { sessionId: command.sessionId }
@@ -613,6 +622,10 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     const operations = host.capabilities().flatMap((operation) => {
       const parsed = machinesExtensionOperationSchema.safeParse(operation); return parsed.success ? [parsed.data] : []
     })
+    const botOperations = host.capabilities().flatMap((operation) => {
+      const parsed = remoteBotOperationSchema.safeParse(operation)
+      return parsed.success ? [parsed.data] : []
+    })
     return {
       ...(identity === undefined
         ? {}
@@ -622,6 +635,7 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       capabilities: [...new Set([...REMOTE_ANONYMOUS_OPERATIONS, ...host.capabilities()])]
         .flatMap((operation) => { const parsed = remoteOperationSchema.safeParse(operation); return parsed.success ? [parsed.data] : [] }),
       ...(operations.length ? { machinesExtensions: { version: 1 as const, operations } } : {}),
+      ...(botOperations.length ? { botsExtension: { version: 1 as const, operations: botOperations } } : {}),
     }
   }
 
