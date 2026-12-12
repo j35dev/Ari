@@ -67,7 +67,7 @@ export function BotPanel({
       <div
         role="tablist"
         aria-label="Bot panel"
-        className="flex h-11 shrink-0 items-center gap-0.5 border-b border-border px-2"
+        className="flex h-11 shrink-0 items-center gap-px overflow-x-auto border-b border-border px-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onKeyDown={(event) => {
           if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
           event.preventDefault()
@@ -85,7 +85,7 @@ export function BotPanel({
             aria-selected={entry.id === active}
             tabIndex={entry.id === active ? 0 : -1}
             onClick={() => setActive(entry.id)}
-            className={cx(tab, 'shrink-0', entry.id === active && tabSelected)}
+            className={cx(tab, 'shrink-0 px-2', entry.id === active && tabSelected)}
           >
             {entry.label}
             {entry.count ? (

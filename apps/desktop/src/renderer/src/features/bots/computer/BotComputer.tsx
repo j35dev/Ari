@@ -50,7 +50,7 @@ export function BotComputer({ botId }: { botId: string }): React.JSX.Element {
         <div className="flex min-h-9 items-center gap-2 px-4">
           <span className="bot-computer-light" data-state="on" aria-hidden />
           <p className="min-w-0 flex-1 truncate text-[13px] text-fg-muted">
-            You have the {SOURCE_LABEL[source].toLowerCase()}
+            You&apos;re driving · {SOURCE_LABEL[source]}
           </p>
           <button
             type="button"
