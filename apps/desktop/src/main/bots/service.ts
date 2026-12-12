@@ -68,6 +68,8 @@ export interface BotServiceDeps {
   ): Promise<{ accepted: boolean; reason?: string }>
   /** Deletes a session and everything delegated beneath it. */
   destroySession(sessionId: string): Promise<unknown>
+  /** Closes the bot's own browser tab and forgets its logins. */
+  closeBrowser?(botId: string): Promise<void>
   now?: () => number
 }
 
@@ -379,6 +381,11 @@ export class BotService {
         }),
       )
     }
+    await this.#deps
+      .closeBrowser?.(botId)
+      .catch((error: unknown) =>
+        log.warn('bot browser could not be cleared', { botId, error: String(error) }),
+      )
     await this.bots.delete(botId)
     this.#states.delete(botId)
     return { deleted: true }

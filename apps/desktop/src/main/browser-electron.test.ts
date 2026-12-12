@@ -6,11 +6,14 @@ import {
   AGENT_TAB_IDLE_MS,
   AGENT_TAB_WAKE_MS,
   agentLayout,
+  botBrowserPartition,
+  BROWSER_PARTITION,
   CAPTURE_ATTEMPTS,
   CAPTURE_RETRY_MS,
   createElectronBrowserGuest,
   guardBrowserSession,
   hostedBrowserGuestFactory,
+  partitionForTab,
 } from './browser-electron'
 
 const mocks = vi.hoisted(() => {
@@ -149,6 +152,21 @@ describe('createElectronBrowserGuest rendering', () => {
     )
     // Before any panel places it, an agent page is a desktop window.
     expect(view.setBounds).toHaveBeenCalledWith({ x: 0, y: 0, ...AGENT_DESKTOP_VIEWPORT })
+    expect(view.webPreferences['partition']).toBe(BROWSER_PARTITION)
+  })
+
+  it("runs a bot's tab as an agent tab in that bot's own partition", () => {
+    createElectronBrowserGuest(hostWindow(), 'bot:bot_abcdef', vi.fn())
+    const view = firstView()
+
+    expect(view.webPreferences).toMatchObject({
+      backgroundThrottling: false,
+      partition: 'persist:ari-bot-bot_abcdef',
+    })
+    expect(view.setBounds).toHaveBeenCalledWith({ x: 0, y: 0, ...AGENT_DESKTOP_VIEWPORT })
+    expect(view.webContents.beginFrameSubscription).toHaveBeenCalled()
+    expect(partitionForTab('inspector')).toBe(BROWSER_PARTITION)
+    expect(botBrowserPartition('bot_abcdef')).toBe('persist:ari-bot-bot_abcdef')
   })
 
   it('shows and hides the same live agent page without recreating its view', () => {

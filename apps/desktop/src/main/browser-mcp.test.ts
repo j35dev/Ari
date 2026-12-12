@@ -630,6 +630,50 @@ describe('startBrowserMcpServer', () => {
     }
   })
 
+  it("drives a bot's own tab from all its sessions without showing it to the user", async () => {
+    const onUpdated = vi.fn()
+    const guests = new Map<string, BrowserGuest>()
+    const service = new BrowserService((id) => {
+      const created = guest()
+      guests.set(id, created)
+      return created
+    }, onUpdated)
+    const handle = await startBrowserMcpServer(service)
+    try {
+      // A token minted before the session was known to be a bot's moves over.
+      const early = handle.tokenFor('chat-1')
+      await callTool(handle.url, early, 'browser_status')
+      handle.bindBot('chat-1', 'bot_abcdef')
+      handle.bindBot('chat-2', 'bot_abcdef')
+      expect(service.has('agent:chat-1')).toBe(false)
+      await callTool(handle.url, early, 'browser_navigate', { url: 'x.example' })
+      const other = await callTool(handle.url, handle.tokenFor('chat-2'), 'browser_status')
+      expect(other.content[0]?.text).toContain('x.example')
+      expect([...guests.keys()]).toEqual(['agent:chat-1', 'bot:bot_abcdef'])
+      expect(onUpdated).not.toHaveBeenCalledWith(expect.objectContaining({ reveal: true }))
+      // The shell can still show it and screenshot it by id.
+      service.reveal('bot:bot_abcdef')
+      expect(onUpdated).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: 'bot:bot_abcdef', reveal: true }),
+      )
+
+      // One chat ending leaves the bot's browser open; deleting the bot closes it.
+      handle.revoke('chat-1')
+      expect(service.has('bot:bot_abcdef')).toBe(true)
+      const chat2 = handle.tokenFor('chat-2')
+      handle.closeBot('bot_abcdef')
+      expect(service.has('bot:bot_abcdef')).toBe(false)
+      const revoked = await fetch(handle.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${chat2}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+      })
+      expect(revoked.status).toBe(401)
+    } finally {
+      handle.close()
+    }
+  })
+
   it('refuses a request whose token was revoked while its body was in flight', async () => {
     const opened: string[] = []
     const service = new BrowserService((id) => {

@@ -2,7 +2,7 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { BOT_ROUTINE_MAX_FAILURES } from '@ari/contracts/bots'
 import type { Command } from '@ari/contracts/commands'
 import type { JournalEvent } from '@ari/contracts/events'
@@ -425,6 +425,26 @@ it('deletes a bot: stops its work, removes its sessions and its home', async () 
   engine.now += 48 * 3_600_000
   await bots.sweep()
   expect(await bots.routineList()).toEqual([])
+})
+
+it('closes a deleted bot’s own browser, and deletes it even when that fails', async () => {
+  const closeBrowser = vi.fn(async () => {
+    throw new Error('partition busy')
+  })
+  const withBrowser = new BotService({
+    dir,
+    store: engine.store,
+    createSession: engine.createSession,
+    dispatch: engine.dispatch,
+    destroySession: engine.destroySession,
+    closeBrowser,
+    now: () => engine.now,
+  })
+  engine.service = withBrowser
+  const { bot } = await withBrowser.create(input)
+  expect(await withBrowser.delete(bot.id)).toEqual({ deleted: true })
+  expect(closeBrowser).toHaveBeenCalledWith(bot.id)
+  expect(await withBrowser.list()).toEqual([])
 })
 
 it('remembers a deleted bot’s sessions, so a late report for its work is dropped', async () => {
