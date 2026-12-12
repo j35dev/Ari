@@ -68,6 +68,8 @@ export interface BotServiceDeps {
   ): Promise<{ accepted: boolean; reason?: string }>
   /** Deletes a session and everything delegated beneath it. */
   destroySession(sessionId: string): Promise<unknown>
+  /** Lets what a bot owns outside its folder go with it, such as its cloud desktop. */
+  onDelete?(botId: string): Promise<void>
   now?: () => number
 }
 
@@ -379,6 +381,7 @@ export class BotService {
         }),
       )
     }
+    await this.#deps.onDelete?.(botId)
     await this.bots.delete(botId)
     this.#states.delete(botId)
     return { deleted: true }
