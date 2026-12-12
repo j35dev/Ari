@@ -34,7 +34,14 @@ import { RemoteService } from './remote'
 import { filePushStorage, RemotePush } from './remote-push'
 import { MachinesService } from './machines'
 import { registerMachinesRpc, subscribeMachineStream } from './machines-rpc'
-import { BotService, registerBotsRpc, registerTeamsRpc, TeamService } from './bots'
+import {
+  BotService,
+  ComputerService,
+  registerBotsRpc,
+  registerComputerRpc,
+  registerTeamsRpc,
+  TeamService,
+} from './bots'
 import {
   MarketplaceService,
   registerMarketplaceRpc,
@@ -1743,6 +1750,20 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         keyDir: join(app.getPath('userData'), 'secrets'),
       })),
   })
+  // Bots' computers: their own browser tab, and a cloud desktop when allowed.
+  let computerBrowsers: BrowserService | null = null
+  const computers = new ComputerService({
+    botsDir: botsRoot(),
+    dir: join(app.getPath('userData'), 'computers'),
+    secretBox: () =>
+      (marketplaceBox ??= resolveSecretBox({
+        storage: safeStorage,
+        keyDir: join(app.getPath('userData'), 'secrets'),
+      })),
+    browsers: () => computerBrowsers,
+    stdioProxy: () => writeBrowserMcpProxy(join(app.getPath('userData'), 'computers')),
+  })
+  shutdownTasks.push(() => computers.dispose())
   const engine = new Engine({
     store: getSessionStore(),
     registry: driverRegistry,
@@ -1777,7 +1798,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       }
     },
     botPersona: async (session) => (await botsRef?.persona(session)) ?? null,
-    sessionMcpServers: (session) => marketplace.sessionServers(session),
+    sessionMcpServers: async (session) => [
+      ...(await computers.sessionServers(session)),
+      ...(await marketplace.sessionServers(session)),
+    ],
     ariaEnabled: () => getSettingsStore().current.experimental.ariaEnabled,
     respondControlApproval: (id, decision) => runtime?.approvals.respond(id, decision) ?? false,
     canRespondControlApproval: (id) => runtime?.approvals.isPending(id) ?? false,
@@ -1910,6 +1934,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     },
     dispatch: (command, origin) => engine.dispatch(command, origin),
     destroySession: (sessionId) => destroySession(sessionId),
+    onDelete: (botId) => computers.forget(botId),
   })
   botsRef = bots
   // Work a deleted bot started must not report to Aria once its chat is gone.
@@ -2153,8 +2178,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   const terminals = new TerminalService(
     {
       onData: (id, data) => rpcRegistry.publish('terminal.data', { id, data }),
-      onExit: (id) =>
-        rpcRegistry.publish('terminal.data', { id, data: '', exited: true }),
+      onExit: (id) => rpcRegistry.publish('terminal.data', { id, data: '', exited: true }),
     },
     ptyFactory,
   )
@@ -2180,6 +2204,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     rpcRegistry.publish('browser.updated', state),
   )
   hideGuestsOnShellReset(contents, browsers)
+  computerBrowsers = browsers
   shutdownTasks.push(() => browsers.dispose())
   contents.once('destroyed', () => {
     browsers.dispose()
@@ -2637,6 +2662,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   registerBotsRpc(r, bots)
   registerTeamsRpc(r, teams)
   registerMarketplaceRpc(r, marketplace)
+  registerComputerRpc(r, computers)
   // Routines fire only once turns can run; the timer stops with the app.
   void controlReady
     .then(() => (stopping ? undefined : bots.start()))

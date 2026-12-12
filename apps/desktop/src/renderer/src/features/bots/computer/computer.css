@@ -1,0 +1,58 @@
+/*
+ * A bot's computer: a glanceable preview and a status light. Quiet on
+ * purpose; the computer is something to look at now and then, not to watch.
+ */
+.bot-computer-screen {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: var(--ari-radius-lg);
+  border: var(--ari-border-width, 1px) solid var(--ari-border);
+  background: color-mix(in oklab, var(--ari-fg) 4%, transparent);
+}
+.bot-computer-screen img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* The status light: on, coming up, paused, off, or wrong. */
+.bot-computer-light {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ari-fg-subtle);
+  opacity: 0.6;
+}
+.bot-computer-light[data-state='on'] {
+  background: var(--ari-success);
+  opacity: 1;
+}
+.bot-computer-light[data-state='starting'] {
+  background: var(--ari-warning);
+  opacity: 1;
+  animation: bot-computer-blink 1.2s steps(2) infinite;
+}
+.bot-computer-light[data-state='paused'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ari-fg-subtle);
+  opacity: 1;
+}
+.bot-computer-light[data-state='error'] {
+  background: var(--ari-danger);
+  opacity: 1;
+}
+@keyframes bot-computer-blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bot-computer-light[data-state='starting'] {
+    animation: none;
+  }
+}
