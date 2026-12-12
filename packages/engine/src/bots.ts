@@ -108,6 +108,7 @@ export function botPaths(dir: string, botId: string) {
     memory: join(root, 'memory.json'),
     routines: join(root, 'routines.json'),
     runs: join(root, 'runs.json'),
+    cards: join(root, 'cards.json'),
     state: join(root, 'state.json'),
     home: join(root, 'home'),
   }

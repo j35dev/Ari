@@ -54,7 +54,8 @@ describe('BotThread', () => {
     const groups = container.querySelectorAll('[data-from="bot"]')
     expect(groups).toHaveLength(1)
     expect(groups[0]?.querySelectorAll('svg.bot-face')).toHaveLength(0)
-    expect(within(groups[0] as HTMLElement).getByText('On it.')).toBeInTheDocument()
+    // "On it." announced the work that followed, so it folds away.
+    expect(within(groups[0] as HTMLElement).queryByText('On it.')).toBeNull()
     expect(within(groups[0] as HTMLElement).getByText('Fixed and pushed.')).toBeInTheDocument()
   })
 
@@ -156,11 +157,15 @@ describe('BotThread', () => {
       turns: new Map([['t1', { startedAt: 0, endedAt: 124_000 }]]),
     })
     render(<BotThread bot={bot} items={items} onOpenSession={() => undefined} />)
-    const line = screen.getByRole('button', { name: '2 steps, 2m 04s' })
+    const line = screen.getByRole('button', { name: '2 steps · 2m 04s' })
     expect(line).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText(/pnpm typecheck/)).toBeNull()
     await userEvent.click(line)
     expect(line).toHaveAttribute('aria-expanded', 'true')
+    // Its own account of the work first, the raw steps one more click away.
+    expect(screen.getByText('On it.')).toBeInTheDocument()
+    expect(screen.queryByText(/pnpm typecheck/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Show all 2 steps' }))
     expect(screen.getAllByText(/pnpm typecheck/).length).toBeGreaterThan(0)
   })
 

@@ -245,8 +245,8 @@ it('keeps a live status after drafts paint and between tools with steps collapse
     chat.appendParts([{ type: 'tool-call', callId: 'search', name: 'web_search', argsJson: '{}' }]),
   )
   advance(16)
-  const steps = screen.getByRole('button', { name: '1 step' })
-  expect(steps).toHaveAttribute('aria-expanded', 'false')
+  // While it works, its progress is the status line; the receipt waits for the end.
+  expect(screen.queryByRole('button', { name: /step/ })).toBeNull()
   expect(screen.getByRole('status', { name: 'Scout is searching the web' })).toBe(status)
   expect(screen.getByText('Searching the web')).toBeVisible()
 
@@ -263,7 +263,6 @@ it('keeps a live status after drafts paint and between tools with steps collapse
   act(() => chat.appendParts([result]))
   advance(16)
   expect(screen.getByRole('status', { name: 'Scout is working' })).toBe(status)
-  expect(steps).toHaveAttribute('aria-expanded', 'false')
 
   const next = 'Rollback also completed successfully.'
   act(() => chat.append(next))
@@ -277,6 +276,7 @@ it('keeps a live status after drafts paint and between tools with steps collapse
   act(chat.settle)
   expect(chat.answers().at(-1)).not.toHaveAttribute('data-live')
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /1 step/ })).toHaveAttribute('aria-expanded', 'false')
   expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
 })
 

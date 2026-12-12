@@ -4,8 +4,11 @@ import { cx, quietButton, sectionLabel, tab, tabSelected } from '../../../lib/re
 import { FileExplorer } from '../../files/FileExplorer'
 import type { BotDetails } from '../bot-details'
 import { FactList, RoutineDialog, RoutineList } from '../BotRoutines'
+import type { DatedCard } from './chat-items'
+import { InboxTab } from './InboxTab'
+import { useBotCards } from './use-bot-cards'
 
-type PanelTab = 'overview' | 'routines' | 'memory' | 'files'
+type PanelTab = 'overview' | 'inbox' | 'routines' | 'memory' | 'files'
 
 export interface NeedsYou {
   key: string
@@ -26,19 +29,25 @@ export function BotPanel({
   view,
   details,
   needsYou,
+  handed = [],
   projectNameOf,
   onOpenSession,
 }: {
   view: BotView
   details: BotDetails
   needsYou: readonly NeedsYou[]
+  /** Every card the bot handed over in the chat, newest first; the Inbox shows once there is one. */
+  handed?: readonly DatedCard[]
   projectNameOf: (projectId: string) => string | null
   onOpenSession: (sessionId: string) => void
 }) {
   const [active, setActive] = useState<PanelTab>('overview')
   const [editing, setEditing] = useState<BotRoutine | 'new' | null>(null)
+  const cards = useBotCards(view.bot.id)
+  const open = handed.filter((entry) => !cards.get(entry.card.id)?.status).length
   const tabs: { id: PanelTab; label: string; count?: number }[] = [
     { id: 'overview', label: 'Overview' },
+    ...(handed.length > 0 ? [{ id: 'inbox' as const, label: 'Inbox', count: open }] : []),
     { id: 'routines', label: 'Routines', count: details.routines.length },
     { id: 'memory', label: 'Memory' },
     { id: 'files', label: 'Files' },
@@ -145,6 +154,10 @@ export function BotPanel({
             <h3 className={GROUP}>Remembers</h3>
             <FactList facts={details.facts} />
           </section>
+        </div>
+      ) : active === 'inbox' ? (
+        <div role="tabpanel" aria-label="Inbox" className="flex min-h-0 flex-1 flex-col">
+          <InboxTab handed={handed} cards={cards} />
         </div>
       ) : active === 'routines' ? (
         <div

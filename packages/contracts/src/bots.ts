@@ -150,6 +150,27 @@ export const botFactSchema = z.object({
 })
 export type BotFact = z.infer<typeof botFactSchema>
 
+// ───────── cards: what a bot hands the user ─────────
+
+export const BOT_CARD_STATES_MAX = 1000
+
+/**
+ * What the user did with a card the bot handed them (a post, an email, a
+ * checklist…): an edit they made, the steps they ticked, and whether they
+ * finished or dismissed it. Keyed by the card's id, which the renderer
+ * derives from the bot's original content.
+ */
+export const botCardStateSchema = z.object({
+  id: z.string().regex(/^d[a-z0-9]{1,16}$/),
+  status: z.enum(['done', 'dismissed']).nullable(),
+  /** The user's edit; null keeps the bot's text. */
+  text: z.string().max(40_000).nullable(),
+  /** Checklist steps ticked, by position. */
+  checked: z.array(z.number().int().min(0).max(200)).max(200),
+  at: timestampSchema,
+})
+export type BotCardState = z.infer<typeof botCardStateSchema>
+
 // ───────── routines ─────────
 
 export const BOT_ROUTINE_MIN_EVERY_MS = 5 * 60_000
@@ -410,6 +431,16 @@ export const botsRpcParams = {
   /** Starts the bot's chat over: a new permanent session; memory and routines stay. */
   'bots.resetChat': z.strictObject(bot),
 
+  'bots.cards.list': z.strictObject(bot),
+  /** Saves what the user did with one card; omitted fields keep their value. */
+  'bots.cards.set': z.strictObject({
+    ...bot,
+    id: botCardStateSchema.shape.id,
+    status: botCardStateSchema.shape.status.optional(),
+    text: botCardStateSchema.shape.text.optional(),
+    checked: botCardStateSchema.shape.checked.optional(),
+  }),
+
   'bots.memory.list': z.strictObject(bot),
   'bots.memory.add': z.strictObject({ ...bot, text: botFactSchema.shape.text }),
   'bots.memory.remove': z.strictObject({ ...bot, factId: shortId }),
@@ -497,6 +528,9 @@ export interface BotsRpcResults {
   'bots.delete': { deleted: true }
   'bots.seen': { seen: true }
   'bots.resetChat': BotView
+
+  'bots.cards.list': BotCardState[]
+  'bots.cards.set': BotCardState[]
 
   'bots.memory.list': BotFact[]
   'bots.memory.add': BotFact[]

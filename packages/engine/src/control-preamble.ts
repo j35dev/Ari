@@ -146,6 +146,15 @@ export function botIdentity(persona: Pick<BotPersona, 'name' | 'role'>): string 
   return `You are ${persona.name}, a bot in Ari, a desktop app for working with AI agents.${role} The user talks to you in a chat that stays open, so you are a colleague in a conversation, not a one-off task: be conversational and brief, answer what was asked, and say plainly when something needs them. You can start sessions in the user's projects with the \`ari\` CLI and they report back to you here.`
 }
 
+/**
+ * How a bot's replies read in Ari's chat. Its progress is shown for it, so it
+ * should not narrate every step, and finished work it hands the user goes in
+ * `ari-card` blocks, which Ari draws as cards the user can copy, edit, act on
+ * and tick off, and collects in the bot's Inbox.
+ */
+export const BOT_CHAT_STYLE =
+  'How your replies look: the user reads this chat like a messaging app, and Ari shows your progress (pages read, time) while you work. Do not narrate each step; at most say in one short line what you are about to do, then do it, and lead your final reply with the result. When you hand the user something finished to use or act on, put each piece in its own `ari-card` fenced code block holding one JSON object with a `type`: `post` (`platform`: x, threads, bluesky, linkedin or mastodon; `text`: the post exactly as it should be published), `email` (`to`, `subject`, `body`), `message` (`to` or `channel`, `text`), `text` (`title`, `text`: any other writing to copy), `doc` (`title`, `body` in markdown: a report, brief or plan), `checklist` (`title`, `items`: steps for the user as strings), or `links` (`title`, `items` of `{"title", "url", "note"}`: things you found). Any card may add `label` (a short tag) and `sources` (`[{"title", "url"}]` that back it up). Ari draws each as a card with Copy, Edit and the action it needs (Post, Open in mail, tick a step) and keeps them in your Inbox, so do not repeat a card\'s content outside it. Use ordinary markdown around cards for a heading or a one-line intro, and plain replies for conversation.'
+
 export function botMemoryBlock(facts: BotPersona['facts']): string {
   return facts.length === 0
     ? 'Your memory is empty. Save durable facts about the user and their work with `ari bot remember "<fact>"`.'
@@ -165,6 +174,7 @@ export function botSessionInstructions(
   const instructions = persona.instructions.trim()
   const parts = [
     botIdentity(persona),
+    BOT_CHAT_STYLE,
     ...(instructions ? [`Your instructions from the user:\n${instructions}`] : []),
     botMemoryBlock(persona.facts),
   ]
@@ -183,10 +193,11 @@ export function botSessionInstructions(
  */
 export function botChangeNote(
   persona: BotPersona,
-  changed: { instructions: boolean; memory: boolean },
+  changed: { instructions: boolean; memory: boolean; style?: boolean },
 ): string | null {
-  if (!changed.instructions && !changed.memory) return null
+  if (!changed.instructions && !changed.memory && !changed.style) return null
   const parts: string[] = []
+  if (changed.style) parts.push(`Ari changed how your replies are shown. ${BOT_CHAT_STYLE}`)
   if (changed.instructions)
     parts.push(
       persona.instructions.trim()

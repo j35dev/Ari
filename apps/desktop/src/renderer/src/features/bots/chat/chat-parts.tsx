@@ -61,26 +61,39 @@ export function ChatPresence({
   bot,
   mood,
   activity,
+  detail = null,
   showName = false,
 }: {
   bot: Bot
   mood: 'think' | 'work'
+  /** What the bot is doing: its own words about the work, or a plain tool status. */
   activity?: string | null
+  /** A second, quieter line: pages read so far, elapsed time. */
+  detail?: string | null
   showName?: boolean
 }) {
   const state = activity ?? (mood === 'work' ? 'Working' : 'Thinking')
-  const label = `${bot.name} is ${state.toLowerCase()}`
+  // "Scout is reading a web page", or the bot's own words as they are.
+  const label = /^[A-Z][a-z]+ing\b/.test(state)
+    ? `${bot.name} is ${state.toLowerCase()}`
+    : `${bot.name}: ${state}`
   return (
     <div
       className="bot-chat-presence"
       data-typing={showName ? bot.id : undefined}
+      data-detail={detail ? '' : undefined}
       role="status"
       aria-live="polite"
       aria-label={label}
     >
       <BotAvatar look={bot.look} size={26} mood={mood} />
       <span className={showName ? undefined : 'sr-only'}>{label}</span>
-      {showName ? null : <span aria-hidden>{state}</span>}
+      {showName ? null : (
+        <span aria-hidden className="bot-chat-presence-text">
+          <span className="bot-chat-presence-state">{state}</span>
+          {detail ? <span className="bot-chat-presence-detail">{detail}</span> : null}
+        </span>
+      )}
     </div>
   )
 }
