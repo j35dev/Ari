@@ -434,8 +434,7 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
       target.steps.push(row)
       target.stepCount += row.calls.length
       const known = new Set(target.sources.map((source) => source.url))
-      for (const source of sourcesOf(row))
-        if (!known.has(source.url)) target.sources.push(source)
+      for (const source of sourcesOf(row)) if (!known.has(source.url)) target.sources.push(source)
       // What the bot said before going off to work was narrating that work,
       // unless it introduced a card it was handing over.
       target.pieces.forEach((piece, index) => {

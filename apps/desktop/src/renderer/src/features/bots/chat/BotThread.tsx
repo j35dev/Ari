@@ -92,7 +92,10 @@ function WorkReceipt({
               size={12}
               strokeWidth={1.8}
               aria-hidden
-              className={cx('transition-transform motion-reduce:transition-none', open && 'rotate-90')}
+              className={cx(
+                'transition-transform motion-reduce:transition-none',
+                open && 'rotate-90',
+              )}
             />
           </button>
         ) : null}
@@ -290,7 +293,8 @@ function BotReply({
               {piece.text}
             </ChatNotice>
           )
-        if (piece.kind === 'card') return <CardView key={piece.key} card={piece.card} cards={cards} />
+        if (piece.kind === 'card')
+          return <CardView key={piece.key} card={piece.card} cards={cards} />
         if (piece.narration || piece.text.length === 0) return null
         const live = piece === livePiece
         return (

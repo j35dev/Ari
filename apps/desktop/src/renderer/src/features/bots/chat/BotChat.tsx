@@ -152,10 +152,7 @@ function Conversation({
   )
 
   const routines = details.routines
-  const draftPlatform = useMemo(
-    () => platformHint(bot),
-    [bot],
-  )
+  const draftPlatform = useMemo(() => platformHint(bot), [bot])
   const items = useMemo(
     () =>
       chatItems(session.messages, {

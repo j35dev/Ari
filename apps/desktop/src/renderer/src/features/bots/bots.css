@@ -822,7 +822,9 @@
   border-radius: var(--ari-radius-md);
   color: var(--ari-fg-muted);
   font-size: var(--ari-text-xs);
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .bot-receipt:hover,
@@ -1003,7 +1005,11 @@
 }
 
 .bot-card-editor:focus {
-  border-color: color-mix(in oklab, var(--bot-tint, var(--ari-accent)) 55%, var(--ari-border-strong));
+  border-color: color-mix(
+    in oklab,
+    var(--bot-tint, var(--ari-accent)) 55%,
+    var(--ari-border-strong)
+  );
 }
 
 .bot-card-meter {
@@ -1089,7 +1095,9 @@
   font-size: var(--ari-text-xs);
   font-weight: 500;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .bot-card-action:hover {

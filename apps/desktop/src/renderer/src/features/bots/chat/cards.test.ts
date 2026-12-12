@@ -21,8 +21,18 @@ describe('splitCards', () => {
   it('reads each card type a bot can hand over', () => {
     const reply = [
       '## Today',
-      card('ari-card', { type: 'post', platform: 'twitter', text: 'Ari 0.4.6 adds file previews.', label: 'Ari' }),
-      card('ari-card', { type: 'email', to: 'sam@example.com', subject: 'Quote', body: 'Hi Sam, here it is.' }),
+      card('ari-card', {
+        type: 'post',
+        platform: 'twitter',
+        text: 'Ari 0.4.6 adds file previews.',
+        label: 'Ari',
+      }),
+      card('ari-card', {
+        type: 'email',
+        to: 'sam@example.com',
+        subject: 'Quote',
+        body: 'Hi Sam, here it is.',
+      }),
       card('ari-card', { type: 'doc', title: 'Weekly report', body: '## Wins\n\n- Shipped' }),
       card('ari-card', { type: 'checklist', title: 'Before launch', items: ['Back up', 'Tag'] }),
       card('ari-card', {
@@ -43,8 +53,18 @@ describe('splitCards', () => {
       'text',
     ])
     const [post, email, doc, checklist, links] = cards(segments)
-    expect(post).toMatchObject({ type: 'post', platform: 'x', text: 'Ari 0.4.6 adds file previews.', label: 'Ari' })
-    expect(email).toMatchObject({ type: 'email', to: 'sam@example.com', title: 'Quote', text: 'Hi Sam, here it is.' })
+    expect(post).toMatchObject({
+      type: 'post',
+      platform: 'x',
+      text: 'Ari 0.4.6 adds file previews.',
+      label: 'Ari',
+    })
+    expect(email).toMatchObject({
+      type: 'email',
+      to: 'sam@example.com',
+      title: 'Quote',
+      text: 'Hi Sam, here it is.',
+    })
     expect(doc).toMatchObject({ type: 'doc', title: 'Weekly report', text: '## Wins\n\n- Shipped' })
     expect(checklist?.items.map((item) => item.title)).toEqual(['Back up', 'Tag'])
     expect(links?.items).toEqual([
@@ -55,7 +75,9 @@ describe('splitCards', () => {
 
   it('reads ari-post as a post card, and keeps a card id stable for the same content', () => {
     const a = cards(splitCards(card('ari-post', { text: 'Same words.' })))[0]
-    const b = cards(splitCards(card('ari-card', { type: 'post', platform: 'x', text: 'Same words.' })))[0]
+    const b = cards(
+      splitCards(card('ari-card', { type: 'post', platform: 'x', text: 'Same words.' })),
+    )[0]
     expect(a?.type).toBe('post')
     expect(a?.id).toBe(b?.id)
   })
@@ -91,7 +113,9 @@ describe('splitCards', () => {
   it('leaves code, and plain fences that hold code, as markdown', () => {
     const code = fence('ts', 'const a = 1; console.log(a) and more words here')
     expect(splitCards(code)).toEqual([{ kind: 'text', text: code }])
-    expect(cards(splitCards(fence('text', '$ pnpm install --frozen-lockfile then the tests')))).toEqual([])
+    expect(
+      cards(splitCards(fence('text', '$ pnpm install --frozen-lockfile then the tests'))),
+    ).toEqual([])
     // A plain fence only becomes a card once it has closed.
     expect(cards(splitCards('```text\nThis is a sentence that keeps on going', true))).toEqual([])
   })
@@ -99,15 +123,21 @@ describe('splitCards', () => {
 
 describe('cards', () => {
   it('names and copies each kind the way a person would use it', () => {
-    const [email] = cards(splitCards(card('ari-card', { type: 'email', to: 'a@b.co', subject: 'Hi', body: 'Body' })))
+    const [email] = cards(
+      splitCards(card('ari-card', { type: 'email', to: 'a@b.co', subject: 'Hi', body: 'Body' })),
+    )
     expect(cardKind(email!)).toBe('Email')
     expect(copyText(email!, 'Body')).toBe('To: a@b.co\nSubject: Hi\n\nBody')
-    const [list] = cards(splitCards(card('ari-card', { type: 'checklist', title: 'Do', items: ['One'] })))
+    const [list] = cards(
+      splitCards(card('ari-card', { type: 'checklist', title: 'Do', items: ['One'] })),
+    )
     expect(copyText(list!, '')).toBe('Do\n- [ ] One')
   })
 
   it('turns an older plain draft into a post for a bot that writes for one platform', () => {
-    const [plain] = cards(splitCards(fence('text', 'Ship it today: three fixes and a faster chat.')))
+    const [plain] = cards(
+      splitCards(fence('text', 'Ship it today: three fixes and a faster chat.')),
+    )
     const post = asPost(plain!, 'x')
     expect(post).toMatchObject({ type: 'post', platform: 'x' })
     expect(post.id).not.toBe(plain?.id)

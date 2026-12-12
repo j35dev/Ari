@@ -17,15 +17,7 @@ import { rpc } from '../../../lib/rpc'
 import { cx } from '../../../lib/recipes'
 import { MarkdownBlock } from '../../transcript/MarkdownBlock'
 import { dayClock } from '../bot-format'
-import {
-  cardKind,
-  copyText,
-  doneVerb,
-  PLATFORM,
-  postLength,
-  siteOf,
-  type Card,
-} from './cards'
+import { cardKind, copyText, doneVerb, PLATFORM, postLength, siteOf, type Card } from './cards'
 import type { BotCards } from './use-bot-cards'
 
 const COPIED_RESET_MS = 1400
@@ -81,7 +73,11 @@ function LengthMeter({ used, limit }: { used: number; limit: number }) {
   const r = 7
   const c = 2 * Math.PI * r
   return (
-    <span className="bot-card-meter" data-state={state} title={`${String(used)} of ${String(limit)} characters`}>
+    <span
+      className="bot-card-meter"
+      data-state={state}
+      title={`${String(used)} of ${String(limit)} characters`}
+    >
       <svg viewBox="0 0 18 18" width="16" height="16" aria-hidden>
         <circle cx="9" cy="9" r={r} className="bot-card-meter-track" />
         <circle
@@ -378,7 +374,11 @@ export function CardView({
                     const all = next.size === card.items.length
                     cards.set(card.id, {
                       checked: [...next].sort((a, b) => a - b),
-                      ...(all ? { status: 'done' as const } : status === 'done' ? { status: null } : {}),
+                      ...(all
+                        ? { status: 'done' as const }
+                        : status === 'done'
+                          ? { status: null }
+                          : {}),
                     })
                   }}
                   data-done={done ? '' : undefined}

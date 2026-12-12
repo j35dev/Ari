@@ -159,7 +159,8 @@ function str(value: unknown): string | null {
 function readSources(record: Record<string, unknown>): CardSource[] {
   const out: CardSource[] = []
   const push = (entry: unknown): void => {
-    if (typeof entry === 'string' && /^https?:\/\//.test(entry)) out.push({ title: null, url: entry })
+    if (typeof entry === 'string' && /^https?:\/\//.test(entry))
+      out.push({ title: null, url: entry })
     else if (entry && typeof entry === 'object') {
       const value = entry as Record<string, unknown>
       const url = str(value['url']) ?? str(value['href']) ?? str(value['link'])
@@ -214,7 +215,11 @@ function finish(card: Omit<Card, 'id'>): Card {
  * Reads an `ari-card` (or `ari-post`) body. Null when it is not a card a person
  * could use; a body still streaming in is a pending card of its type.
  */
-export function parseCard(body: string, complete: boolean, fallbackType: CardType = 'text'): Card | null {
+export function parseCard(
+  body: string,
+  complete: boolean,
+  fallbackType: CardType = 'text',
+): Card | null {
   let value: unknown
   try {
     value = JSON.parse(body)
@@ -223,7 +228,9 @@ export function parseCard(body: string, complete: boolean, fallbackType: CardTyp
     const type = /"type"\s*:\s*"(\w+)"/.exec(body)?.[1]
     return finish({
       ...BLANK,
-      type: (CARD_TYPES as readonly string[]).includes(type ?? '') ? (type as CardType) : fallbackType,
+      type: (CARD_TYPES as readonly string[]).includes(type ?? '')
+        ? (type as CardType)
+        : fallbackType,
       complete: false,
     })
   }
@@ -248,7 +255,12 @@ export function parseCard(body: string, complete: boolean, fallbackType: CardTyp
     label: str(record['label']) ?? str(record['topic']) ?? str(record['section']),
     sources: readSources(record),
     title: str(record['title']) ?? str(record['subject']),
-    text: str(record['text']) ?? str(record['body']) ?? str(record['post']) ?? str(record['content']) ?? '',
+    text:
+      str(record['text']) ??
+      str(record['body']) ??
+      str(record['post']) ??
+      str(record['content']) ??
+      '',
     to: str(record['to']),
     channel: str(record['channel']) ?? str(record['app']),
     items: readItems(record['items'] ?? record['links'] ?? record['results'] ?? record['steps']),
@@ -389,7 +401,11 @@ export function siteOf(url: string): string {
  * it: a bot "for X" or one that writes tweets drafts X posts. Only a single
  * platform counts; a bot for several, or for none, gets plain text cards.
  */
-export function platformHint(bot: { name: string; role: string; instructions: string }): PostPlatform | null {
+export function platformHint(bot: {
+  name: string
+  role: string
+  instructions: string
+}): PostPlatform | null {
   const about = `${bot.name}\n${bot.role}\n${bot.instructions.slice(0, 2000)}`
   const found = new Set<PostPlatform>()
   if (/\b(X|Twitter)\b/.test(about) || /\btweets?\b/i.test(about)) found.add('x')
@@ -439,17 +455,28 @@ export function cardKind(card: Pick<Card, 'type' | 'platform' | 'channel'>): str
 export function copyText(card: Card, text: string): string {
   switch (card.type) {
     case 'email':
-      return [card.to ? `To: ${card.to}` : null, card.title ? `Subject: ${card.title}` : null, '', text]
+      return [
+        card.to ? `To: ${card.to}` : null,
+        card.title ? `Subject: ${card.title}` : null,
+        '',
+        text,
+      ]
         .filter((line) => line !== null)
         .join('\n')
         .trim()
     case 'checklist':
-      return [card.title, ...card.items.map((item) => `- [ ] ${item.title}`)].filter(Boolean).join('\n')
+      return [card.title, ...card.items.map((item) => `- [ ] ${item.title}`)]
+        .filter(Boolean)
+        .join('\n')
     case 'links':
       return [
         card.title,
         ...card.items.map((item) =>
-          [`- ${item.title}`, item.url ? ` ${item.url}` : '', item.note ? ` — ${item.note}` : ''].join(''),
+          [
+            `- ${item.title}`,
+            item.url ? ` ${item.url}` : '',
+            item.note ? ` — ${item.note}` : '',
+          ].join(''),
         ),
       ]
         .filter(Boolean)

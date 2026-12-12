@@ -2290,7 +2290,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       if (stopping) return
       webStarting = true
       pageSearch = createPageSearch()
-      const handle = await startWebMcpServer({ pageSearch: pageSearch.search })
+      const handle = await startWebMcpServer({
+        pageSearch: (query) => pageSearch?.search(query) ?? Promise.resolve([]),
+      })
       webMcpProxyPath = await writeBrowserMcpProxy(app.getPath('userData'), 'web-mcp-proxy.mjs')
       if (stopping) handle.close()
       else webMcpHandle = handle

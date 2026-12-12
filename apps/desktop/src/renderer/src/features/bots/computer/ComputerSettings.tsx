@@ -78,8 +78,8 @@ export function ComputerSettings({ botId }: { botId: string }): React.JSX.Elemen
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-fg">Own browser</p>
             <p className="truncate text-[13px] text-fg-subtle">
-              A browser just for this bot, with its own sign-ins. Take it over from the
-              bot&apos;s Computer tab.
+              A browser just for this bot, with its own sign-ins. Take it over from the bot&apos;s
+              Computer tab.
             </p>
           </div>
         </div>

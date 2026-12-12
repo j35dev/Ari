@@ -168,9 +168,14 @@ describe('chatItems', () => {
   it('folds a stopped run that said nothing into its one line', () => {
     const items = chatItems(
       [
-        message('user', 't1', [text('[Routine "CI watch": Ari sent this on its schedule.]\n\nGo')], {
-          origin: { kind: 'routine', routineId: 'r1' },
-        }),
+        message(
+          'user',
+          't1',
+          [text('[Routine "CI watch": Ari sent this on its schedule.]\n\nGo')],
+          {
+            origin: { kind: 'routine', routineId: 'r1' },
+          },
+        ),
         message('assistant', 't1', [text('Checking CI first.'), call('c1'), result('c1')]),
       ],
       { ...context, turns: new Map([['t1', { startedAt: 1, endedAt: 2, interrupted: true }]]) },
@@ -197,7 +202,9 @@ describe('chatItems', () => {
           text('I’ll check the releases first.'),
           fetch('c1'),
           result('c1'),
-          text('Here is one:\n\n```ari-card\n{"type":"post","text":"Ari ships file previews."}\n```'),
+          text(
+            'Here is one:\n\n```ari-card\n{"type":"post","text":"Ari ships file previews."}\n```',
+          ),
           call('c2'),
           result('c2'),
           text('That is the batch.'),
@@ -222,7 +229,11 @@ describe('chatItems', () => {
 
   it('reads a bot that writes for X as drafting X posts', () => {
     const items = chatItems(
-      [message('assistant', 't1', [text('```text\nShip it today: three fixes and a faster chat.\n```')])],
+      [
+        message('assistant', 't1', [
+          text('```text\nShip it today: three fixes and a faster chat.\n```'),
+        ]),
+      ],
       { ...context, draftPlatform: 'x' },
     )
     const piece = (items[0] as BotGroup).pieces[0]
