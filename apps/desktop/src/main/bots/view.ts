@@ -88,7 +88,8 @@ function lastSaid(model: SessionReadModel): string {
     if (message?.role !== 'assistant' || !message.turnId || turns.includes(message.turnId)) continue
     if (message.turnId === model.activeTurnId) continue
     turns.push(message.turnId)
-    const text = finalAssistantText(model, message.turnId, 2000).text
+    // Room for a reply of several cards, so the roster counts every one.
+    const text = finalAssistantText(model, message.turnId, 40_000).text
     if (text && !isQuietReply(text)) return text
   }
   return ''

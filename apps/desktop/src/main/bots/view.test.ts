@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 import type { Bot, BotRoutine } from '@ari/contracts/bots'
 import type { SessionListEntry } from '@ari/engine/session-store'
-import { deriveBotView, launchedRoots, subtreeIds, type ChatSnapshot } from './view'
+import { deriveBotView, launchedRoots, plainLine, subtreeIds, type ChatSnapshot } from './view'
 
 const bot: Bot = {
   id: 'bot_abcdef',
@@ -91,4 +91,13 @@ it('finds only top-level project sessions the bot started', () => {
   ]
   expect(launchedRoots(rows, new Set(['chat'])).map((entry) => entry.id)).toEqual(['work'])
   expect(subtreeIds(rows, 'work').sort()).toEqual(['child', 'grandchild', 'work'])
+})
+
+it('reads a reply as one plain line, counting the cards in it', () => {
+  expect(plainLine('## Done\n\n**Three** picks, see [the list](https://a.example).')).toBe(
+    'Done Three picks, see the list.',
+  )
+  const card = '```ari-card\n{"type":"text","text":"x"}\n```'
+  expect(plainLine(`Here you go.\n\n${card}\n\n${card}`)).toBe('2 items for you · Here you go.')
+  expect(plainLine('```ari-post\n{"text":"x"}\n```')).toBe('1 item for you')
 })
