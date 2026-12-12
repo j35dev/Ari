@@ -2,13 +2,14 @@ import { useState } from 'react'
 import type { BotRoutine, BotView } from '@ari/contracts/bots'
 import { cx, quietButton, sectionLabel, tab, tabSelected } from '../../../lib/recipes'
 import { FileExplorer } from '../../files/FileExplorer'
+import { BotComputer } from '../computer/BotComputer'
 import type { BotDetails } from '../bot-details'
 import { FactList, RoutineDialog, RoutineList } from '../BotRoutines'
 import type { DatedCard } from './chat-items'
 import { InboxTab } from './InboxTab'
 import { useBotCards } from './use-bot-cards'
 
-type PanelTab = 'overview' | 'inbox' | 'routines' | 'memory' | 'files'
+type PanelTab = 'overview' | 'inbox' | 'computer' | 'routines' | 'memory' | 'files'
 
 export interface NeedsYou {
   key: string
@@ -48,6 +49,7 @@ export function BotPanel({
   const tabs: { id: PanelTab; label: string; count?: number }[] = [
     { id: 'overview', label: 'Overview' },
     ...(handed.length > 0 ? [{ id: 'inbox' as const, label: 'Inbox', count: open }] : []),
+    { id: 'computer', label: 'Computer' },
     { id: 'routines', label: 'Routines', count: details.routines.length },
     { id: 'memory', label: 'Memory' },
     { id: 'files', label: 'Files' },
@@ -189,6 +191,10 @@ export function BotPanel({
             onAdd={details.addFact}
             onRemove={(fact) => void details.removeFact(fact.id)}
           />
+        </div>
+      ) : active === 'computer' ? (
+        <div role="tabpanel" aria-label="Computer" className="flex min-h-0 flex-1 flex-col">
+          <BotComputer botId={view.bot.id} />
         </div>
       ) : (
         <div role="tabpanel" aria-label="Files" className="min-h-0 flex-1">

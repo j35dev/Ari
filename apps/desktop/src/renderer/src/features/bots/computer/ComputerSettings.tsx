@@ -78,18 +78,10 @@ export function ComputerSettings({ botId }: { botId: string }): React.JSX.Elemen
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-fg">Own browser</p>
             <p className="truncate text-[13px] text-fg-subtle">
-              A browser just for this bot, with its own sign-ins.
+              A browser just for this bot, with its own sign-ins. Take it over from the
+              bot&apos;s Computer tab.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              void act(() => rpc.invoke('bots.computer.takeOver', { botId, source: 'local' }))
-            }
-            className={cx(quietButton, 'h-[26px] px-2')}
-          >
-            Open
-          </button>
         </div>
 
         <div className={ROW}>

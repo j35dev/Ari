@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { MousePointer2, Pause, Play, Square } from 'lucide-react'
+import { BrowserPanel } from '../../browser/BrowserPanel'
 import type { ComputerSource } from '@ari/contracts/bot-computer'
 import { cx, iconButton, quietButton, tab, tabSelected } from '../../../lib/recipes'
 import { rpc } from '../../../lib/rpc'
@@ -26,6 +27,8 @@ export function BotComputer({ botId }: { botId: string }): React.JSX.Element {
   })
   const [busy, setBusy] = useState(false)
   const [armedStop, setArmedStop] = useState(false)
+  // The tab the user is driving, shown live here: the Bots space has no side browser.
+  const [driving, setDriving] = useState<string | null>(null)
 
   const run = (work: () => Promise<unknown>): void => {
     setBusy(true)
@@ -37,6 +40,29 @@ export function BotComputer({ botId }: { botId: string }): React.JSX.Element {
     return (
       <section aria-label="Computer" className="px-4 py-3">
         <p className="text-[13px] text-fg-subtle">{error ?? 'Loading…'}</p>
+      </section>
+    )
+  }
+
+  if (driving !== null) {
+    return (
+      <section aria-label="Computer" className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-9 items-center gap-2 px-4">
+          <span className="bot-computer-light" data-state="on" aria-hidden />
+          <p className="min-w-0 flex-1 truncate text-[13px] text-fg-muted">
+            You have the {SOURCE_LABEL[source].toLowerCase()}
+          </p>
+          <button
+            type="button"
+            onClick={() => setDriving(null)}
+            className={cx(quietButton, 'h-[26px] shrink-0 px-2')}
+          >
+            Hand back
+          </button>
+        </div>
+        <div className="min-h-0 flex-1">
+          <BrowserPanel tabId={driving} />
+        </div>
       </section>
     )
   }
@@ -137,7 +163,12 @@ export function BotComputer({ botId }: { botId: string }): React.JSX.Element {
         <button
           type="button"
           disabled={busy}
-          onClick={() => run(() => rpc.invoke('bots.computer.takeOver', { botId, source }))}
+          onClick={() =>
+            run(async () => {
+              const { tabId } = await rpc.invoke('bots.computer.takeOver', { botId, source })
+              setDriving(tabId)
+            })
+          }
           className={cx(quietButton, 'h-[26px] shrink-0 px-2')}
         >
           <MousePointer2 size={13} strokeWidth={1.8} aria-hidden />
