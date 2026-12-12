@@ -10,6 +10,7 @@ import { z } from 'zod'
 import type { MachineView } from '@ari/contracts/machines'
 import { remoteQuery } from './remote-client'
 import { machineCan } from './use-machines'
+import { modeEntries, modeEntryKey } from '../session/permission-modes'
 
 export interface RemoteSelection {
   driverKind: DriverKind
@@ -141,19 +142,11 @@ export function RemoteConfiguration({
             onChange({ ...value, permissionMode: permissionModeSchema.parse(event.target.value) })
           }
         >
-          {provider?.modes?.length ? (
-            provider.modes.map((mode) => (
-              <option key={mode.id} value={mode.ariMode}>
-                {mode.label}
-              </option>
-            ))
-          ) : (
-            <>
-              <option value="ask">Ask</option>
-              <option value="allow-edits">Allow edits</option>
-              <option value="full">Full access</option>
-            </>
-          )}
+          {modeEntries(provider?.modes ?? []).map((mode) => (
+            <option key={modeEntryKey(mode)} value={mode.value}>
+              {mode.label}
+            </option>
+          ))}
         </select>
       </label>
       <label className="text-xs text-fg-muted">

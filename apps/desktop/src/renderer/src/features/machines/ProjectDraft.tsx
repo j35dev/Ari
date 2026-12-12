@@ -22,6 +22,7 @@ import { X } from 'lucide-react'
 import { iconButton, outlineButton } from '../../lib/recipes'
 import { TextPicker, sentenceCase } from '../session/TextPicker'
 import { ModeMark } from '../session/mode-mark'
+import { modeEntries, modeEntryKey, selectedModeEntry } from '../session/permission-modes'
 import { EffortGlyph, effortLevels } from '../session/effort-level'
 import { checkoutChoices, type RepositoryGroup } from './repository-groups'
 import {
@@ -93,14 +94,7 @@ const choiceSchema = z.object({
   pick: projectAgentSchema.nullable(),
   modelSelected: z.boolean().optional(),
 })
-/** Ari's own modes, offered when the agent names none of its own. */
-const DEFAULT_MODES = (
-  [
-    ['ask', 'Ask', 'Confirm every edit and command'],
-    ['allow-edits', 'Edits', 'Auto-approve edits; ask before commands'],
-    ['full', 'Full auto', 'Approve everything automatically'],
-  ] as const
-).map(([value, label, hint]) => ({ value, label, hint, mark: <ModeMark mode={value} /> }))
+
 export function ProjectDraft({
   draftId,
   group,
@@ -291,6 +285,7 @@ export function ProjectDraft({
   )
   const efforts = model?.efforts ?? provider?.efforts ?? []
   const modes = provider?.modes ?? []
+  const permissionEntries = useMemo(() => modeEntries(modes), [modes])
   const pickReason = !pick
     ? 'Choose an agent and model on this machine.'
     : !provider || !readyProjectProvider(provider)
@@ -299,9 +294,7 @@ export function ProjectDraft({
         ? 'The saved model is unavailable. Choose a model from this host.'
         : pick.effort !== null && !efforts.some((effort) => effort.id === pick.effort)
           ? 'The saved effort is unavailable on this host.'
-          : modes.length > 0 && !modes.some((mode) => mode.ariMode === pick.permissionMode)
-            ? 'The saved permission mode is unavailable on this host.'
-            : null
+          : null
 
   const chooseAuto = useCallback(() => {
     const generation = ++autoGeneration.current
@@ -724,41 +717,25 @@ export function ProjectDraft({
                 <TextPicker
                   label="Permission mode"
                   disabled={attempt !== null || pending}
-                  value={
-                    modes.length > 0
-                      ? ((
-                          modes.find(
-                            (mode) =>
-                              mode.id === nativeModeId && mode.ariMode === pick.permissionMode,
-                          ) ??
-                          modes.find(
-                            (mode) => mode.ariMode === pick.permissionMode && mode.current === true,
-                          ) ??
-                          modes.find((mode) => mode.ariMode === pick.permissionMode)
-                        )?.id ?? '')
-                      : pick.permissionMode
-                  }
+                  value={modeEntryKey(
+                    selectedModeEntry(permissionEntries, pick.permissionMode, nativeModeId),
+                  )}
                   onChange={(value) => {
-                    const native = modes.find((mode) => mode.id === value)
-                    setNativeModeId(native?.id ?? null)
+                    const entry = permissionEntries.find((item) => modeEntryKey(item) === value)
+                    if (!entry) return
+                    setNativeModeId(entry.nativeId ?? null)
                     setChosenPick({
                       ...pick,
-                      permissionMode: native
-                        ? native.ariMode
-                        : (value as ProjectAgent['permissionMode']),
+                      permissionMode: entry.value,
                     })
                   }}
                   mark={<ModeMark mode={pick.permissionMode} />}
-                  options={
-                    modes.length > 0
-                      ? modes.map((mode) => ({
-                          value: mode.id,
-                          label: sentenceCase(mode.label),
-                          hint: mode.description,
-                          mark: <ModeMark mode={mode.ariMode} />,
-                        }))
-                      : DEFAULT_MODES
-                  }
+                  options={permissionEntries.map((entry) => ({
+                    value: modeEntryKey(entry),
+                    label: entry.label,
+                    hint: entry.hint,
+                    mark: <ModeMark mode={entry.value} />,
+                  }))}
                 />
               )}
             </>

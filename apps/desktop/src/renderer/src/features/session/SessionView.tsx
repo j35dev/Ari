@@ -21,6 +21,11 @@ import { delegatedChildren, type SpawnRecord } from './delegation-view'
 import { EffortGlyph, effortLevels } from './effort-level'
 import { PICKER, PickerOption, sentenceCase } from './TextPicker'
 import { ModeMark } from './mode-mark'
+import {
+  modeEntries,
+  selectedModeEntry,
+  type DiscoveredModeOption,
+} from './permission-modes'
 import { driverLabel } from '../composer/agent-mark'
 import { useTurnResume } from './use-turn-resume'
 import type { SessionActivity } from './session-activity'
@@ -2794,62 +2799,6 @@ export function EffortChip({
   )
 }
 
-const PERMISSION_MODES: { value: PermissionMode; label: string; hint: string }[] = [
-  { value: 'ask', label: 'Ask', hint: 'Confirm every edit and command' },
-  { value: 'allow-edits', label: 'Edits', hint: 'Auto-approve edits; ask before commands' },
-  { value: 'full', label: 'Full auto', hint: 'Approve everything automatically' },
-]
-
-const DEFAULT_MODE = PERMISSION_MODES[0] as (typeof PERMISSION_MODES)[number]
-
-/** A permission mode the harness advertised over ACP, mapped to Ari's enum. */
-interface DiscoveredModeOption {
-  id: string
-  label: string
-  description?: string
-  ariMode: PermissionMode
-  current?: boolean
-}
-
-/** One picker row: an Ari mode, labeled by the harness's native mode when known. */
-interface ModeEntry {
-  value: PermissionMode
-  label: string
-  hint: string
-  /** Advertised mode id this row represents; absent for Ari's own vocabulary. */
-  nativeId?: string
-  /** True when the harness reported this native mode as its current one. */
-  nativeCurrent?: boolean
-}
-
-/**
- * Picker rows for the session's mode: per Ari mode, the harness's own modes
- * (codex `yolo`, claude `bypassPermissions`) when the probe classified any,
- * otherwise Ari's generic label. Native ids are display-only — the choice
- * still stores the Ari mode, which the driver maps back onto the agent's
- * vocabulary at turn start.
- */
-function modeEntries(discovered: DiscoveredModeOption[]): ModeEntry[] {
-  const entries: ModeEntry[] = []
-  for (const fallback of PERMISSION_MODES) {
-    const native = discovered.filter((o) => o.ariMode === fallback.value)
-    if (native.length === 0) {
-      entries.push(fallback)
-      continue
-    }
-    for (const option of native) {
-      entries.push({
-        value: fallback.value,
-        label: sentenceCase(option.label),
-        hint: option.description ?? fallback.hint,
-        nativeId: option.id,
-        nativeCurrent: option.current === true,
-      })
-    }
-  }
-  return entries
-}
-
 /** Permission-mode chip in the composer foot. */
 export function PermissionModeChip({
   driverKind,
@@ -2893,22 +2842,13 @@ export function PermissionModeChip({
     }
   }, [driverKind, rpc, rpc.availability])
 
-  const entries =
-    rpc.scope.kind === 'remote'
-      ? modeEntries(discovered).filter((entry) =>
-          discovered.some((option) => option.ariMode === entry.value),
-        )
-      : modeEntries(discovered)
+  const entries = modeEntries(discovered)
   const reason =
     disabledReason ??
     (rpc.scope.kind === 'remote' && discovered.length === 0
       ? 'The host has not reported permission choices.'
       : null)
-  const current =
-    entries.find((e) => e.value === mode && e.nativeCurrent === true) ??
-    entries.find((e) => e.value === mode) ??
-    PERMISSION_MODES.find((entry) => entry.value === mode) ??
-    DEFAULT_MODE
+  const current = selectedModeEntry(entries, mode)
 
   useEffect(() => {
     if (!open) return
