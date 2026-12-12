@@ -1,17 +1,20 @@
-export type Destination = 'home' | 'settings' | 'new' | 'aria'
+export type Destination = 'home' | 'settings' | 'new' | 'aria' | 'bots'
 export interface MobileRoute {
   destination: Destination
   sessionId: string | null
+  /** A bot's own screen, over the Bots list. */
+  botId?: string | null
 }
+
+const DESTINATIONS: readonly Destination[] = ['settings', 'new', 'aria', 'bots']
 
 /** Routes use the query string so invitation fragments remain private and disposable. */
 export function readRoute(href: string): MobileRoute {
   const params = new URL(href).searchParams
   const view = params.get('view')
-  return {
-    destination: view === 'settings' || view === 'new' || view === 'aria' ? view : 'home',
-    sessionId: params.get('session'),
-  }
+  const destination = DESTINATIONS.find((entry) => entry === view) ?? 'home'
+  const botId = destination === 'bots' ? params.get('bot') : null
+  return { destination, sessionId: params.get('session'), ...(botId ? { botId } : {}) }
 }
 
 /** Preserve the serving path: a private gateway and the hosted PWA share this router. */
@@ -19,7 +22,9 @@ export function routeUrl(route: MobileRoute, href: string): string {
   const url = new URL(href)
   url.searchParams.delete('view')
   url.searchParams.delete('session')
+  url.searchParams.delete('bot')
   if (route.destination !== 'home') url.searchParams.set('view', route.destination)
   if (route.sessionId !== null) url.searchParams.set('session', route.sessionId)
+  if (route.destination === 'bots' && route.botId) url.searchParams.set('bot', route.botId)
   return url.pathname + url.search + url.hash
 }

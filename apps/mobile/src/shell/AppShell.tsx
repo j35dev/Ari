@@ -18,6 +18,14 @@ const AriaScreen = lazy(async () => {
   const module = await import('../features/aria/AriaScreen')
   return { default: module.AriaScreen }
 })
+const BotsScreen = lazy(async () => {
+  const module = await import('../features/bots/BotsScreen')
+  return { default: module.BotsScreen }
+})
+const BotScreen = lazy(async () => {
+  const module = await import('../features/bots/BotScreen')
+  return { default: module.BotScreen }
+})
 
 /**
  * One list, and screens pushed over it. Every push is a history entry, so the
@@ -55,6 +63,7 @@ export function AppShell(): ReactNode {
       void import('../features/session/SessionScreen')
       void import('../features/new/NewChatScreen')
       void import('../features/aria/AriaScreen')
+      void import('../features/bots/BotScreen')
     }, 1500)
     return () => {
       clearTimeout(warm)
@@ -84,6 +93,20 @@ export function AppShell(): ReactNode {
       setRoute(home)
     }
   }
+  // A bot's chat opens as the bot, whether a notification or a link named its session.
+  const botForSession =
+    route.sessionId === null
+      ? null
+      : (app.bots.find((bot) => bot.sessionId === route.sessionId) ?? null)
+  const botId = route.destination === 'bots' ? (route.botId ?? null) : null
+  if (botForSession !== null || (botId !== null && route.sessionId === null))
+    return (
+      <Suspense fallback={null}>
+        <div key={`${scope}:bot:${botForSession?.id ?? botId}`} className="screen-push h-full">
+          <BotScreen botId={(botForSession?.id ?? botId)!} onBack={back} onOpenSession={onOpen} />
+        </div>
+      </Suspense>
+    )
   if (route.sessionId !== null)
     return (
       <Suspense
@@ -106,6 +129,17 @@ export function AppShell(): ReactNode {
       <Suspense fallback={null}>
         <div className="screen-push h-full">
           <AriaScreen onBack={back} onOpenSession={onOpen} />
+        </div>
+      </Suspense>
+    )
+  if (route.destination === 'bots')
+    return (
+      <Suspense fallback={null}>
+        <div className="screen-push h-full">
+          <BotsScreen
+            onBack={back}
+            onOpen={(id) => navigate({ destination: 'bots', sessionId: null, botId: id })}
+          />
         </div>
       </Suspense>
     )
@@ -139,6 +173,7 @@ export function AppShell(): ReactNode {
           onNewSession={() => navigate({ destination: 'new', sessionId: null })}
           onSettings={() => navigate({ destination: 'settings', sessionId: null })}
           onAria={() => navigate({ destination: 'aria', sessionId: null })}
+          onBots={() => navigate({ destination: 'bots', sessionId: null })}
         />
       </main>
       {updateReady && !updateDismissed && (

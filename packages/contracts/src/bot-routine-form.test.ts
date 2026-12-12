@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { emptyRoutineForm, routineFormOf, validateRoutine } from './routine-form'
-import { routineFixture } from './test-fixtures'
+import { emptyRoutineForm, routineFormOf, validateRoutine } from './bot-routine-form'
+import type { BotRoutine } from './bots'
 
 const NOW = new Date(2026, 11, 9, 12, 0).getTime()
 const base = { ...emptyRoutineForm(NOW), name: 'Sweep', prompt: 'Sweep the pull requests.' }
@@ -89,3 +89,20 @@ describe('routineFormOf', () => {
     }
   })
 })
+
+function routineFixture(patch: Partial<BotRoutine> = {}): BotRoutine {
+  return {
+    id: 'rt_morning',
+    botId: 'bot_scout01',
+    name: 'Morning PR sweep',
+    prompt: 'Sweep the pull requests.',
+    schedule: { kind: 'daily', time: '09:00', days: [1, 2, 3, 4, 5] },
+    enabled: true,
+    quiet: false,
+    nextAt: null,
+    consecutiveFailures: 0,
+    disabledReason: null,
+    createdAt: 1,
+    ...patch,
+  }
+}

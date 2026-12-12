@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@ari/contracts/rpc'
+import type { RemoteBot } from '@ari/contracts/remote'
 import { HomeScreen } from './HomeScreen'
 
 function summary(id: string, fields: Partial<SessionSummary> = {}): SessionSummary {
@@ -15,6 +16,8 @@ const app = vi.hoisted(() => ({
     { id: 'site', name: 'Website', sessionCount: 1 },
   ],
   sessions: [] as SessionSummary[],
+  bots: [] as RemoteBot[],
+  botsOffered: false,
   error: null as string | null,
   refreshing: false,
   refresh: vi.fn(async () => {}),
@@ -32,6 +35,8 @@ const handlers = { onOpen: vi.fn(), onNewSession: vi.fn(), onSettings: vi.fn() }
 beforeEach(() => {
   app.connection = 'connected'
   app.error = null
+  app.bots = []
+  app.botsOffered = false
   app.sessions = [
     summary('Fix pairing', { status: 'waiting-approval' }),
     summary('Refactor shell', { status: 'running' }),
@@ -305,4 +310,37 @@ describe('home', () => {
     expect(within(shelf('Running')).getByText(/Was working/)).toBeTruthy()
     expect(shelf('Running').querySelector('.status-pulse')).toBeNull()
   })
+
+  it('leads to the bots, naming the one that needs the user', () => {
+    const onBots = vi.fn()
+    render(<HomeScreen {...handlers} onBots={onBots} />)
+    expect(screen.queryByRole('button', { name: /Open Bots/ })).toBeNull()
+    cleanup()
+    app.botsOffered = true
+    app.bots = [bot('Scout', 'idle'), bot('Writer', 'needs-you')]
+    render(<HomeScreen {...handlers} onBots={onBots} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Bots: Writer needs you' }))
+    expect(onBots).toHaveBeenCalledOnce()
+  })
 })
+
+function bot(name: string, status: RemoteBot['status']): RemoteBot {
+  return {
+    id: `bot_${name.toLowerCase()}00`,
+    name,
+    role: '',
+    look: { shape: 'round', style: 'flat', colour: 0 },
+    driverKind: 'claude',
+    modelId: null,
+    effort: null,
+    permissionMode: 'full',
+    sessionId: `chat-${name}`,
+    status,
+    line: null,
+    lineAt: null,
+    unread: false,
+    nextRunAt: null,
+    routineCount: 0,
+    working: 0,
+  }
+}

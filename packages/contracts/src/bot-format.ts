@@ -1,7 +1,10 @@
-import type { BotMood, BotRoutine, BotRun, BotSchedule, BotView } from '@ari/contracts/bots'
+import type { BotMood, BotRoutine, BotRun, BotSchedule, BotView } from './bots'
+
+/** What a bot's face and dot are read from, on the desktop or a phone. */
+type BotState = Pick<BotView, 'status' | 'unread' | 'line' | 'nextRunAt'>
 
 /** The face a roster row wears: status first, then whether it is resting or has news. */
-export function moodOf(view: BotView): BotMood {
+export function moodOf(view: BotState): BotMood {
   switch (view.status) {
     case 'needs-you':
       return 'need'
@@ -16,7 +19,7 @@ export function moodOf(view: BotView): BotMood {
 }
 
 /** The `.ari-status` dot for a bot, or null when it is simply idle. */
-export function statusDot(view: BotView): 'attention' | 'working' | 'error' | 'done' | null {
+export function statusDot(view: BotState): 'attention' | 'working' | 'error' | 'done' | null {
   if (view.status === 'needs-you') return 'attention'
   if (view.status === 'working') return 'working'
   if (view.status === 'error') return 'error'

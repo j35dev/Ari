@@ -14,7 +14,7 @@ import {
   plural,
   runDetail,
   statusDot,
-} from './bot-format'
+} from '@ari/contracts/bot-format'
 import { BOTS_POLL_MS, errorText, refreshBots, setBotsRoute } from './bots-store'
 import { BotWash } from './BotWash'
 import { MarketplaceDialog } from './extensions/MarketplaceDialog'

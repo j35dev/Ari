@@ -4,7 +4,7 @@ import type { Bot } from '@ari/contracts/bots'
 import { roundButton } from '../../composer/round-button'
 import { BotAvatar } from '@ari/ui/bot-avatar'
 import { BotWash } from '../BotWash'
-import { dayClock } from '../bot-format'
+import { dayClock } from '@ari/contracts/bot-format'
 
 export function ChatHeader({
   name,

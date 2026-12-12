@@ -15,11 +15,14 @@ import {
   Gauge,
   MessageSquarePlus,
   MoreHorizontal,
+  PenLine,
   SlidersHorizontal,
   TerminalSquare,
 } from 'lucide-react'
 import { isHelmSession } from '@ari/contracts/helm'
 import { AriaMark } from '@ari/ui/aria-mark'
+import { BotAvatar } from '@ari/ui/bot-avatar'
+import { moodOf } from '@ari/contracts/bot-format'
 import type { PermissionMode } from '@ari/contracts/common'
 import type { ChildTask } from '@ari/contracts/agent-control'
 import { useApp } from '../../lib/app-state'
@@ -43,18 +46,26 @@ import { EmptyState } from '../../components/EmptyState'
 import { computerName } from '../../lib/computers'
 import { Changes } from './Changes'
 import { AriaDesk } from '../aria/AriaDesk'
+import type { BotMode } from '../bots/BotScreen'
+import { BotInbox, BotMemory, BotRoutines } from '../bots/BotPanels'
+import { BotSettingsSheet } from '../bots/BotSettingsSheet'
+import { botStatusText } from '../../lib/bots'
 const Terminal = lazy(async () => {
   const module = await import('./Terminal')
   return { default: module.Terminal }
 })
 
 const NO_TASKS: ChildTask[] = []
-type View = 'conversation' | 'changes' | 'files' | 'terminal' | 'desk'
+type View =
+  'conversation' | 'changes' | 'files' | 'terminal' | 'desk' | 'inbox' | 'routines' | 'memory'
 const VIEW_TITLE: Record<Exclude<View, 'conversation'>, string> = {
   changes: 'Changes',
   files: 'Files',
   terminal: 'Terminal',
   desk: 'Aria’s desk',
+  inbox: 'Inbox',
+  routines: 'Routines',
+  memory: 'Memory',
 }
 
 /** Things to ask Aria first; each fills the composer rather than sending itself. */
@@ -73,6 +84,8 @@ interface SessionScreenProps {
   aria?: boolean
   /** Aria's chat was replaced by a new one with this id. */
   onAriaReplaced?: (sessionId: string) => void
+  /** This is a bot's chat: its face and name, its Inbox, Routines and Memory. */
+  bot?: BotMode
 }
 
 /** A phone-sized workspace with resumable activity, explicit approvals, and durable drafts. */
@@ -94,6 +107,7 @@ function SessionWorkspace({
   onOpenSession = onForked,
   aria: openedAsAria = false,
   onAriaReplaced,
+  bot,
 }: SessionScreenProps): ReactNode {
   const app = useApp()
   const {
@@ -111,6 +125,7 @@ function SessionWorkspace({
   const [archiveConfirm, setArchiveConfirm] = useState(false)
   const [newChatConfirm, setNewChatConfirm] = useState(false)
   const [replacing, setReplacing] = useState(false)
+  const [botSettings, setBotSettings] = useState(false)
   const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null)
   // A notification or a link can land on Aria's chat by its id alone.
   const aria = openedAsAria || isHelmSession(snapshot?.session)
@@ -250,6 +265,14 @@ function SessionWorkspace({
         >
           <ChevronLeft size={22} />
         </button>
+        {bot !== undefined && (
+          <BotAvatar
+            look={bot.bot.look}
+            size={24}
+            mood={moodOf(bot.bot)}
+            className="mr-1.5 shrink-0"
+          />
+        )}
         {aria && (
           <AriaMark
             size={22}
@@ -267,28 +290,32 @@ function SessionWorkspace({
           <h1 className="truncate text-[15px] font-semibold leading-5 tracking-tight">
             {view !== 'conversation'
               ? VIEW_TITLE[view]
-              : aria
-                ? 'Aria'
-                : snapshot?.summary.title || 'Session'}
+              : bot !== undefined
+                ? bot.bot.name
+                : aria
+                  ? 'Aria'
+                  : snapshot?.summary.title || 'Session'}
           </h1>
           <p className="flex items-center gap-1.5 text-[11px] text-fg-muted">
             <span
               className={`size-1.5 shrink-0 rounded-full ${app.connection !== 'connected' ? 'bg-fg-subtle' : stalled ? 'bg-warning' : snapshot?.session.status === 'running' ? 'status-pulse bg-success' : waiting || delegated?.endsWith('you') === true ? 'bg-warning' : snapshot?.session.status === 'error' ? 'bg-danger' : 'bg-fg-subtle'}`}
             />
             <span className="truncate">
-              {`${app.activeComputer?.name ?? (app.origin === null ? 'Computer' : computerName(app.origin))} · ${aria ? 'every project' : projectName}, ${
-                app.connection !== 'connected'
-                  ? 'last known state'
-                  : stalled
-                    ? 'not responding'
-                    : snapshot?.session.status === 'running'
-                      ? 'working'
-                      : waiting
-                        ? 'waiting for you'
-                        : snapshot?.session.status === 'error'
-                          ? 'stopped with an error'
-                          : (delegated ?? 'ready')
-              }`}
+              {bot !== undefined
+                ? `${bot.bot.role || 'Bot'}, ${app.connection !== 'connected' ? 'last known state' : botStatusText(bot.bot)}`
+                : `${app.activeComputer?.name ?? (app.origin === null ? 'Computer' : computerName(app.origin))} · ${aria ? 'every project' : projectName}, ${
+                    app.connection !== 'connected'
+                      ? 'last known state'
+                      : stalled
+                        ? 'not responding'
+                        : snapshot?.session.status === 'running'
+                          ? 'working'
+                          : waiting
+                            ? 'waiting for you'
+                            : snapshot?.session.status === 'error'
+                              ? 'stopped with an error'
+                              : (delegated ?? 'ready')
+                  }`}
             </span>
           </p>
         </div>
@@ -303,29 +330,36 @@ function SessionWorkspace({
       </header>
       <nav aria-label="Session views" className="shrink-0 border-b border-border px-5">
         <div className="flex gap-6">
-          {(aria
+          {(bot !== undefined
             ? ([
                 { id: 'conversation', label: 'Chat', available: true },
-                { id: 'desk', label: 'Desk', available: true },
+                { id: 'inbox', label: 'Inbox', available: true },
+                { id: 'routines', label: 'Routines', available: true },
+                { id: 'memory', label: 'Memory', available: true },
               ] as const)
-            : ([
-                { id: 'conversation', label: 'Chat', available: true },
-                {
-                  id: 'changes',
-                  label: 'Changes',
-                  available: app.session?.supports('changes.files') === true,
-                },
-                {
-                  id: 'files',
-                  label: 'Files',
-                  available: app.session?.supports('files.list') === true,
-                },
-                {
-                  id: 'terminal',
-                  label: 'Terminal',
-                  available: app.session?.supports('terminal.create') === true,
-                },
-              ] as const)
+            : aria
+              ? ([
+                  { id: 'conversation', label: 'Chat', available: true },
+                  { id: 'desk', label: 'Desk', available: true },
+                ] as const)
+              : ([
+                  { id: 'conversation', label: 'Chat', available: true },
+                  {
+                    id: 'changes',
+                    label: 'Changes',
+                    available: app.session?.supports('changes.files') === true,
+                  },
+                  {
+                    id: 'files',
+                    label: 'Files',
+                    available: app.session?.supports('files.list') === true,
+                  },
+                  {
+                    id: 'terminal',
+                    label: 'Terminal',
+                    available: app.session?.supports('terminal.create') === true,
+                  },
+                ] as const)
           )
             .filter((entry) => entry.available)
             .map((entry) => (
@@ -334,10 +368,11 @@ function SessionWorkspace({
                 type="button"
                 aria-pressed={view === entry.id}
                 className="workspace-tab"
-                // Her desk is drawn from the list already on the phone.
+                // Her desk and a bot's panels are drawn from what the phone already read.
                 disabled={
                   entry.id !== 'conversation' &&
                   entry.id !== 'desk' &&
+                  bot === undefined &&
                   app.connection !== 'connected'
                 }
                 onClick={() => open(entry.id)}
@@ -375,10 +410,26 @@ function SessionWorkspace({
       )}
       {toolsOpen && (
         <BottomSheet
-          title={aria ? 'Aria' : snapshot?.summary.title || 'Session'}
+          title={bot?.bot.name ?? (aria ? 'Aria' : snapshot?.summary.title || 'Session')}
           onClose={() => setToolsOpen(false)}
         >
           <ul className="pb-2">
+            {bot !== undefined && (
+              <li>
+                <button
+                  type="button"
+                  className="flex min-h-14 w-full items-center gap-3 text-left text-[15px]"
+                  disabled={!can('bots.update')}
+                  onClick={() => {
+                    setToolsOpen(false)
+                    setBotSettings(true)
+                  }}
+                >
+                  <PenLine size={18} className="text-fg-muted" />
+                  Edit bot
+                </button>
+              </li>
+            )}
             {aria && can('aria.newChat') && (
               <li>
                 <button
@@ -400,7 +451,7 @@ function SessionWorkspace({
                   id: 'terminal',
                   label: 'Terminal',
                   icon: TerminalSquare,
-                  enabled: !aria && can('terminal.create'),
+                  enabled: !aria && bot === undefined && can('terminal.create'),
                 },
               ] as const
             )
@@ -432,8 +483,8 @@ function SessionWorkspace({
                 </button>
               </li>
             )}
-            {/* Forking, renaming and archiving do not apply to her one chat. */}
-            {!aria && (
+            {/* Forking, renaming and archiving do not apply to her one chat, nor a bot's. */}
+            {!aria && bot === undefined && (
               <li>
                 <button
                   type="button"
@@ -522,7 +573,17 @@ function SessionWorkspace({
                   : `Show ${snapshot.earlier} earlier messages`}
               </button>
             )}
-            {aria && snapshot.messages.length === 0 && outbox === null ? (
+            {bot !== undefined && snapshot.messages.length === 0 && outbox === null ? (
+              <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
+                <BotAvatar look={bot.bot.look} size={56} mood="idle" />
+                <h2 className="mt-5 text-[22px] font-semibold tracking-tight">{bot.bot.name}</h2>
+                {bot.bot.role !== '' && (
+                  <p className="mt-2 max-w-72 text-sm leading-relaxed text-fg-muted">
+                    {bot.bot.role}
+                  </p>
+                )}
+              </div>
+            ) : aria && snapshot.messages.length === 0 && outbox === null ? (
               <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
                 <AriaMark size={48} />
                 <h2 className="mt-5 text-[22px] font-semibold tracking-tight">Ask Aria</h2>
@@ -557,6 +618,19 @@ function SessionWorkspace({
           </div>
         )}
         {view === 'desk' && <AriaDesk onOpen={onOpenSession} />}
+        {bot !== undefined && view === 'inbox' && (
+          <BotInbox
+            messages={snapshot?.messages ?? []}
+            cards={bot.cards}
+            earlier={snapshot?.earlier ?? 0}
+          />
+        )}
+        {bot !== undefined && view === 'routines' && (
+          <BotRoutines details={bot.details} send={bot.send} disabled={!can('bots.routine.add')} />
+        )}
+        {bot !== undefined && view === 'memory' && (
+          <BotMemory details={bot.details} send={bot.send} disabled={!can('bots.memory.add')} />
+        )}
         {view === 'changes' && (
           <>
             {snapshot?.session.parentSessionId != null && (
@@ -624,11 +698,15 @@ function SessionWorkspace({
           // A dead turn is not work in progress; the banner above offers to stop it.
           status={stalled ? 'idle' : (snapshot?.session.status ?? 'idle')}
           disabled={!can('session.prompt') || snapshot === null}
-          placeholder={aria ? 'Ask Aria' : 'Message'}
+          placeholder={
+            bot !== undefined ? `Message ${bot.bot.name}` : aria ? 'Ask Aria' : 'Message'
+          }
           {...(prefill === null ? {} : { prefill })}
           {...(workingSince === undefined ? {} : { workingSince })}
           controls={
-            snapshot !== null && (
+            // A bot's brain is its own setting, changed from Edit bot.
+            snapshot !== null &&
+            bot === undefined && (
               <SessionControls
                 driverKind={snapshot.session.driverKind}
                 modelId={snapshot.session.modelId ?? ''}
@@ -725,6 +803,9 @@ function SessionWorkspace({
             </button>
           </div>
         </BottomSheet>
+      )}
+      {botSettings && bot !== undefined && (
+        <BotSettingsSheet bot={bot} onClose={() => setBotSettings(false)} />
       )}
       {archiveConfirm && (
         <BottomSheet title="Archive session?" onClose={() => setArchiveConfirm(false)}>

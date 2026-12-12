@@ -6,7 +6,7 @@ import { Dialog } from '@ari/ui/dialog'
 import { Switch } from '@ari/ui/switch'
 import { cx, outlineButton, primaryButton, quietButton, rowAction } from '../../lib/recipes'
 import { SETTINGS_FIELD_CLASS } from '../settings/SettingsSection'
-import { dayClock, routineLine, runDetail, runDot } from './bot-format'
+import { dayClock, routineLine, runDetail, runDot } from '@ari/contracts/bot-format'
 import {
   emptyRoutineForm,
   routineFormOf,
@@ -14,7 +14,7 @@ import {
   type EveryUnit,
   type RoutineErrors,
   type RoutineForm,
-} from './routine-form'
+} from '@ari/contracts/bot-routine-form'
 
 const DAYS = [
   [1, 'Mon'],

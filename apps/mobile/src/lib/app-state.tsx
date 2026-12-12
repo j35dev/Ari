@@ -8,7 +8,12 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import type { RemoteModelCatalog, RemoteProject, RemoteSessionSummary } from '@ari/contracts/remote'
+import type {
+  RemoteBot,
+  RemoteModelCatalog,
+  RemoteProject,
+  RemoteSessionSummary,
+} from '@ari/contracts/remote'
 import { DeviceKeyring, type DeviceStore } from './device-key'
 import { LifecycleDeviceStore } from './lifecycle-device-store'
 import { GatewayClient, RemoteError } from './gateway-client'
@@ -81,6 +86,13 @@ export interface AppValue {
   openAria: () => Promise<string>
   /** Replaces Aria's chat with an empty one and returns its id. */
   newAriaChat: () => Promise<string>
+  /**
+   * The user's bots, when this computer offers them to this phone. Each one's
+   * chat is reached from the Bots screen, never listed among the sessions.
+   */
+  bots: RemoteBot[]
+  /** Whether this computer lets this phone reach its bots at all. */
+  botsOffered: boolean
   catalog: RemoteModelCatalog | null
   /**
    * Bumped each time the app returns to the foreground or the network comes
@@ -150,6 +162,7 @@ export function AppProvider({
   const [projects, setProjects] = useState<RemoteProject[]>([])
   const [sessions, setSessions] = useState<RemoteSessionSummary[]>([])
   const [aria, setAria] = useState<RemoteSessionSummary | null>(null)
+  const [bots, setBots] = useState<RemoteBot[]>([])
   const [wake, setWake] = useState(0)
   const [catalog, setCatalog] = useState<RemoteModelCatalog | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -195,7 +208,7 @@ export function AppProvider({
     refreshingSession.current = session
     setRefreshing(true)
     try {
-      const [nextProjects, nextSessions, nextCatalog] = await Promise.all([
+      const [nextProjects, nextSessions, nextCatalog, nextBots] = await Promise.all([
         session.query<RemoteProject[]>('project.list'),
         session.query<RemoteSessionSummary[]>('session.list'),
         // The catalog rarely changes and is the largest of the three; it is
@@ -203,11 +216,15 @@ export function AppProvider({
         session.supports('models.list') && catalogFor.current !== session
           ? session.query<RemoteModelCatalog>('models.list')
           : Promise.resolve(undefined),
+        session.supports('bots.list')
+          ? session.query<RemoteBot[]>('bots.list')
+          : Promise.resolve([] as RemoteBot[]),
       ])
       if (live.current !== session || !session.usable) return
       setProjects((previous) => same(previous, visibleProjects(nextProjects)))
       setSessions((previous) => same(previous, visibleSessions(nextSessions)))
       setAria((previous) => same(previous, ariaThread(nextSessions)))
+      setBots((previous) => same(previous, nextBots))
       if (nextCatalog !== undefined) {
         catalogFor.current = session
         setCatalog(nextCatalog)
@@ -238,6 +255,7 @@ export function AppProvider({
     setProjects([])
     setSessions([])
     setAria(null)
+    setBots([])
     setCatalog(null)
     setLastSyncedAt(null)
     setPairingCode(null)
@@ -293,6 +311,7 @@ export function AppProvider({
           setProjects([])
           setSessions([])
           setAria(null)
+          setBots([])
           setCatalog(null)
           setLastSyncedAt(null)
           setError(null)
@@ -494,6 +513,7 @@ export function AppProvider({
       setProjects([])
       setSessions([])
       setAria(null)
+      setBots([])
       setCapabilities([])
       setCatalog(null)
       setPairingCode(null)
@@ -520,6 +540,7 @@ export function AppProvider({
     setProjects([])
     setSessions([])
     setAria(null)
+    setBots([])
     setCatalog(null)
     setCapabilities([])
     setError(null)
@@ -617,6 +638,8 @@ export function AppProvider({
         sessions,
         aria,
         openAria,
+        bots,
+        botsOffered: capabilities.includes('bots.list'),
         newAriaChat,
         catalog,
         wake,

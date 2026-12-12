@@ -3,7 +3,7 @@ import {
   type BotRoutine,
   type BotRoutineInput,
   type BotSchedule,
-} from '@ari/contracts/bots'
+} from './bots'
 
 export type EveryUnit = 'minutes' | 'hours' | 'days'
 
