@@ -118,6 +118,10 @@ function helmWorkerBrief(delivers: boolean, botName: string | null = null): stri
 const BOT_COMMANDS =
   'projects, sessions [--query <words>] [--project <id>] [--active], session spawn --project <id> --title "<title>" --prompt "<task>", session prompt|message|read|wait|stop|answer, bot remember "<fact>", bot forget <factId>, bot memory, bot routine add|list|pause|resume|remove, bot list'
 
+/** How a bot reads the web, and whose browser it drives. */
+const BOT_WEB =
+  "For research and reading the web, call `web_search`, then a single `web_fetch` holding several of the result URLs; it is much faster than the browser. Use the browser tools only for pages that need a login, clicking, typing or forms. That browser is your own, apart from the user's, and keeps your sign-ins between chats; the user does not see it unless they open it."
+
 /**
  * What a bot is told about Ari's control surface. A bot works like a small
  * Aria: from its own home it starts sessions in the user's projects and hears
@@ -128,7 +132,7 @@ function botNote(delivers: boolean): string {
   const collect = delivers
     ? 'Sessions you start or prompt report back to this chat automatically when they finish, and so do their questions, so end your turn rather than polling.'
     : 'Nothing tells you when a session finishes, so collect its result with `ari session wait` before you end your turn.'
-  return `The \`ari\` command is how you act beyond this chat. Your workspace folder is your own home for notes and files; it is not one of the user's projects. To work on a project, list them with \`ari projects\`, then start a session there with \`ari session spawn --project <projectId> --title "<task title>" --prompt "<task>"\`; find earlier work with \`ari sessions --query "<words>"\` and send follow-ups to the same session with \`ari session prompt <sessionId> "<task>"\`. A new session uses the project's saved agent, or your own provider and model when the project has none; pass --agent and --model only when the user names them. ${PROJECT_CHOICE} ${collect} Answer a session's question with \`ari session answer <id> --input <inputId> "<answer>"\` unless the decision is the user's; provider tool approvals still go to the user. ${UNTRUSTED} Keep what should outlast this chat with \`ari bot remember "<fact>"\` (one short sentence; \`ari bot memory\` lists facts with ids, \`ari bot forget <factId>\` drops one). Schedule your own recurring work with \`ari bot routine add --name "<name>" (--every 2h | --daily 09:00 [--days mon,tue] | --at <iso time>) --prompt "<what to do>" [--quiet]\`; a routine runs as a message in this chat while Ari is open. \`ari bot list\` shows the user's other bots. Tell the user outcomes in your own words using each session's title; do not paste session ids. Commands: ${BOT_COMMANDS}. \`ari --skill\` prints the full protocol.`
+  return `The \`ari\` command is how you act beyond this chat. Your workspace folder is your own home for notes and files; it is not one of the user's projects. To work on a project, list them with \`ari projects\`, then start a session there with \`ari session spawn --project <projectId> --title "<task title>" --prompt "<task>"\`; find earlier work with \`ari sessions --query "<words>"\` and send follow-ups to the same session with \`ari session prompt <sessionId> "<task>"\`. A new session uses the project's saved agent, or your own provider and model when the project has none; pass --agent and --model only when the user names them. ${PROJECT_CHOICE} ${collect} Answer a session's question with \`ari session answer <id> --input <inputId> "<answer>"\` unless the decision is the user's; provider tool approvals still go to the user. ${UNTRUSTED} Keep what should outlast this chat with \`ari bot remember "<fact>"\` (one short sentence; \`ari bot memory\` lists facts with ids, \`ari bot forget <factId>\` drops one). Schedule your own recurring work with \`ari bot routine add --name "<name>" (--every 2h | --daily 09:00 [--days mon,tue] | --at <iso time>) --prompt "<what to do>" [--quiet]\`; a routine runs as a message in this chat while Ari is open. \`ari bot list\` shows the user's other bots. ${BOT_WEB} Tell the user outcomes in your own words using each session's title; do not paste session ids. Commands: ${BOT_COMMANDS}. \`ari --skill\` prints the full protocol.`
 }
 
 /** What makes a bot itself: who it is, what the user told it, and what it remembers. */
@@ -145,6 +149,15 @@ export function botIdentity(persona: Pick<BotPersona, 'name' | 'role'>): string 
   const role = trimmed ? ` Your role: ${/[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`}` : ''
   return `You are ${persona.name}, a bot in Ari, a desktop app for working with AI agents.${role} The user talks to you in a chat that stays open, so you are a colleague in a conversation, not a one-off task: be conversational and brief, answer what was asked, and say plainly when something needs them. You can start sessions in the user's projects with the \`ari\` CLI and they report back to you here.`
 }
+
+/**
+ * How a bot's replies read in Ari's chat. Its progress is shown for it, so it
+ * should not narrate every step, and finished work it hands the user goes in
+ * `ari-card` blocks, which Ari draws as cards the user can copy, edit, act on
+ * and tick off, and collects in the bot's Inbox.
+ */
+export const BOT_CHAT_STYLE =
+  'How your replies look: the user reads this chat like a messaging app, and Ari shows your progress (pages read, time) while you work. Do not narrate each step; at most say in one short line what you are about to do, then do it, and lead your final reply with the result. When you hand the user something finished to use or act on, put each piece in its own `ari-card` fenced code block holding one JSON object with a `type`: `post` (`platform`: x, threads, bluesky, linkedin or mastodon; `text`: the post exactly as it should be published), `email` (`to`, `subject`, `body`), `message` (`to` or `channel`, `text`), `text` (`title`, `text`: any other writing to copy), `doc` (`title`, `body` in markdown: a report, brief or plan), `checklist` (`title`, `items`: steps for the user as strings), or `links` (`title`, `items` of `{"title", "url", "note"}`: things you found). Any card may add `label` (a short tag) and `sources` (`[{"title", "url"}]` that back it up). Ari draws each as a card with Copy, Edit and the action it needs (Post, Open in mail, tick a step) and keeps them in your Inbox, so do not repeat a card\'s content outside it. Use ordinary markdown around cards for a heading or a one-line intro, and plain replies for conversation.'
 
 export function botMemoryBlock(facts: BotPersona['facts']): string {
   return facts.length === 0
@@ -165,6 +178,7 @@ export function botSessionInstructions(
   const instructions = persona.instructions.trim()
   const parts = [
     botIdentity(persona),
+    BOT_CHAT_STYLE,
     ...(instructions ? [`Your instructions from the user:\n${instructions}`] : []),
     botMemoryBlock(persona.facts),
   ]
@@ -183,10 +197,11 @@ export function botSessionInstructions(
  */
 export function botChangeNote(
   persona: BotPersona,
-  changed: { instructions: boolean; memory: boolean },
+  changed: { instructions: boolean; memory: boolean; style?: boolean },
 ): string | null {
-  if (!changed.instructions && !changed.memory) return null
+  if (!changed.instructions && !changed.memory && !changed.style) return null
   const parts: string[] = []
+  if (changed.style) parts.push(`Ari changed how your replies are shown. ${BOT_CHAT_STYLE}`)
   if (changed.instructions)
     parts.push(
       persona.instructions.trim()

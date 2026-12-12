@@ -34,7 +34,21 @@ import { RemoteService } from './remote'
 import { filePushStorage, RemotePush } from './remote-push'
 import { MachinesService } from './machines'
 import { registerMachinesRpc, subscribeMachineStream } from './machines-rpc'
-import { BotService, registerBotsRpc, registerTeamsRpc, TeamService } from './bots'
+import {
+  BotService,
+  ComputerService,
+  registerBotsRpc,
+  registerComputerRpc,
+  registerTeamsRpc,
+  TeamService,
+} from './bots'
+import {
+  startWebMcpServer,
+  webSessionServer,
+  webStdioServers,
+  type WebMcpHandle,
+} from './bots/web-mcp'
+import { createPageSearch } from './bots/web-page-search'
 import {
   MarketplaceService,
   registerMarketplaceRpc,
@@ -128,7 +142,7 @@ import {
   type PtyLike,
 } from './terminal-service'
 import { BrowserService, hideGuestsOnShellReset } from './browser-service'
-import { hostedBrowserGuestFactory } from './browser-electron'
+import { clearBotBrowser, hostedBrowserGuestFactory } from './browser-electron'
 import { startBrowserMcpServer, writeBrowserMcpProxy, type BrowserMcpHandle } from './browser-mcp'
 import { buildExtensionInventory, readInventoriedSkill } from './extension-inventory'
 import {
@@ -228,7 +242,7 @@ import {
 } from './provider-config'
 import { importPiSessionCandidate, listImportableSessions } from './session-import'
 import type { SessionImportDeps } from './session-import'
-import type { AdapterSession, Driver } from '@ari/providers/driver'
+import type { AdapterSession, Driver, SessionMcpServer } from '@ari/providers/driver'
 import { AriCoreDriver } from '@ari/ari-core/driver'
 import { McpServerStore, mergeCoreMcp, publicMcpServer } from '@ari/ari-core/mcp-servers'
 import { sanitizeMcpSegment } from '@ari/ari-core/mcp-tools'
@@ -1080,9 +1094,30 @@ function browserAcpServers(session: { sessionId: string }): AcpMcpServer[] {
   ]
 }
 
+let webMcpHandle: WebMcpHandle | null = null
+let webMcpProxyPath: string | null = null
+
+/** A bot's fast web tools (`ari-web`), ahead of its own connections. */
+function botWebServers(session: { id: string; projectId: string }): SessionMcpServer[] {
+  return webMcpHandle !== null && isBotSession(session)
+    ? [webSessionServer(webMcpHandle, session.id)]
+    : []
+}
+
+/** `ari-web` over stdio too, for a transport that cannot take it over HTTP. */
+function webStdioTwins(servers: readonly SessionMcpServer[] | undefined): SessionMcpServer[] {
+  return webMcpProxyPath === null
+    ? []
+    : webStdioServers(servers, { path: webMcpProxyPath, execPath: process.execPath })
+}
+
 /** Ari's browser plus the session's own servers: a bot's connections. */
 function sessionAcpServers(session: AdapterSession): AcpMcpServer[] {
-  return [...browserAcpServers(session), ...toAcpMcpServers(session.mcpServers)]
+  return [
+    ...browserAcpServers(session),
+    ...toAcpMcpServers(session.mcpServers),
+    ...toAcpMcpServers(webStdioTwins(session.mcpServers)),
+  ]
 }
 
 /** Ari Core gets the same per-session stdio entry. */
@@ -1527,6 +1562,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       return mergeCoreMcp(mcpStore.list(), [
         ...browserCoreServers(session),
         ...toCoreMcpServers(session.mcpServers),
+        ...toCoreMcpServers(webStdioTwins(session.mcpServers)),
       ])
     },
   })
@@ -1743,6 +1779,20 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         keyDir: join(app.getPath('userData'), 'secrets'),
       })),
   })
+  // Bots' computers: their own browser tab, and a cloud desktop when allowed.
+  let computerBrowsers: BrowserService | null = null
+  const computers = new ComputerService({
+    botsDir: botsRoot(),
+    dir: join(app.getPath('userData'), 'computers'),
+    secretBox: () =>
+      (marketplaceBox ??= resolveSecretBox({
+        storage: safeStorage,
+        keyDir: join(app.getPath('userData'), 'secrets'),
+      })),
+    browsers: () => computerBrowsers,
+    stdioProxy: () => writeBrowserMcpProxy(join(app.getPath('userData'), 'computers')),
+  })
+  shutdownTasks.push(() => computers.dispose())
   const engine = new Engine({
     store: getSessionStore(),
     registry: driverRegistry,
@@ -1777,7 +1827,16 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       }
     },
     botPersona: async (session) => (await botsRef?.persona(session)) ?? null,
-    sessionMcpServers: (session) => marketplace.sessionServers(session),
+    sessionMcpServers: async (session) => {
+      if (!isBotSession(session)) return marketplace.sessionServers(session)
+      // Every chat of a bot drives that bot's own browser tab.
+      browserMcpHandle?.bindBot(session.id, session.projectId)
+      return [
+        ...botWebServers(session),
+        ...(await computers.sessionServers(session)),
+        ...(await marketplace.sessionServers(session)),
+      ]
+    },
     ariaEnabled: () => getSettingsStore().current.experimental.ariaEnabled,
     respondControlApproval: (id, decision) => runtime?.approvals.respond(id, decision) ?? false,
     canRespondControlApproval: (id) => runtime?.approvals.isPending(id) ?? false,
@@ -1910,6 +1969,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     },
     dispatch: (command, origin) => engine.dispatch(command, origin),
     destroySession: (sessionId) => destroySession(sessionId),
+    onDelete: (botId) => computers.forget(botId),
+    closeBrowser: async (botId) => {
+      browserMcpHandle?.closeBot(botId)
+      await clearBotBrowser(botId)
+    },
   })
   botsRef = bots
   // Work a deleted bot started must not report to Aria once its chat is gone.
@@ -1964,7 +2028,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     if (archived) {
       await revokeArchivedSessions(parents, async (id) => {
         if (runtime) await runtime.revoke(id)
-        else browserMcpHandle?.revoke(id)
+        else {
+          browserMcpHandle?.revoke(id)
+          webMcpHandle?.revoke(id)
+        }
         if (!runtime) await releaseProviderConnections(id)
       })
     }
@@ -2009,6 +2076,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         recover: firstRuntime,
         onDrop: async (id, reason) => {
           browserMcpHandle?.revoke(id)
+          webMcpHandle?.revoke(id)
           await dropSessionResources(id, reason, releaseProviderConnections, async (id) => {
             const session =
               reason === 'destroy' ? (await getSessionStore().loadExisting(id))?.session : null
@@ -2153,8 +2221,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   const terminals = new TerminalService(
     {
       onData: (id, data) => rpcRegistry.publish('terminal.data', { id, data }),
-      onExit: (id) =>
-        rpcRegistry.publish('terminal.data', { id, data: '', exited: true }),
+      onExit: (id) => rpcRegistry.publish('terminal.data', { id, data: '', exited: true }),
     },
     ptyFactory,
   )
@@ -2180,6 +2247,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     rpcRegistry.publish('browser.updated', state),
   )
   hideGuestsOnShellReset(contents, browsers)
+  computerBrowsers = browsers
   shutdownTasks.push(() => browsers.dispose())
   contents.once('destroyed', () => {
     browsers.dispose()
@@ -2213,6 +2281,28 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   shutdownTasks.push(async () => {
     browserMcpHandle?.close()
     if (browserStarting) await browserReady
+  })
+  // Bots read the web through ari-web: keyless search and parallel page reads.
+  let pageSearch: ReturnType<typeof createPageSearch> | null = null
+  let webStarting = false
+  const webReady = backgroundReady
+    .then(async () => {
+      if (stopping) return
+      webStarting = true
+      pageSearch = createPageSearch()
+      const handle = await startWebMcpServer({
+        pageSearch: (query) => pageSearch?.search(query) ?? Promise.resolve([]),
+      })
+      webMcpProxyPath = await writeBrowserMcpProxy(app.getPath('userData'), 'web-mcp-proxy.mjs')
+      if (stopping) handle.close()
+      else webMcpHandle = handle
+    })
+    .catch((error: unknown) => log.warn('web mcp failed to start', { error: String(error) }))
+  shutdownTasks.push(async () => {
+    if (webStarting) await webReady
+    webMcpHandle?.close()
+    webMcpHandle = null
+    pageSearch?.close()
   })
 
   const r = rpcRegistry
@@ -2637,6 +2727,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   registerBotsRpc(r, bots)
   registerTeamsRpc(r, teams)
   registerMarketplaceRpc(r, marketplace)
+  registerComputerRpc(r, computers)
   // Routines fire only once turns can run; the timer stops with the app.
   void controlReady
     .then(() => (stopping ? undefined : bots.start()))

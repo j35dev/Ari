@@ -54,14 +54,15 @@ describe('BotThread', () => {
     const groups = container.querySelectorAll('[data-from="bot"]')
     expect(groups).toHaveLength(1)
     expect(groups[0]?.querySelectorAll('svg.bot-face')).toHaveLength(0)
-    expect(within(groups[0] as HTMLElement).getByText('On it.')).toBeInTheDocument()
+    // "On it." announced the work that followed, so it folds away.
+    expect(within(groups[0] as HTMLElement).queryByText('On it.')).toBeNull()
     expect(within(groups[0] as HTMLElement).getByText('Fixed and pushed.')).toBeInTheDocument()
   })
 
   it.each([
-    { phase: 'while the turn streams', settles: false },
-    { phase: 'when the turn settles before the first word', settles: true },
-  ])('keeps one face until the first visible words $phase under StrictMode', ({ settles }) => {
+    { phase: 'during a live turn', settles: false },
+    { phase: 'after an immediate settle', settles: true },
+  ])('keeps the first words paced $phase under StrictMode', ({ settles }) => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] })
     vi.stubGlobal('matchMedia', () => ({ matches: false }))
     try {
@@ -82,14 +83,13 @@ describe('BotThread', () => {
       expect(presence.querySelector('svg.bot-face')).toHaveAttribute('data-mood', 'think')
 
       rerender(renderThread([sent, reply]))
-      expect(screen.getByRole('status', { name: 'Scout is working' })).toBe(presence)
+      expect(screen.getByRole('status', { name: 'Scout is reading a file' })).toBe(presence)
       expect(presence.querySelector('svg.bot-face')).toHaveAttribute('data-mood', 'work')
 
       const answer = 'All checks passed. The build and the migration are ready for review.'
-      const received = [sent, { ...reply, parts: [...reply.parts, text(answer)] }]
+      const received = [sent, { ...reply, parts: [...reply.parts, result('read'), text(answer)] }]
       rerender(renderThread(received))
       if (settles) rerender(renderThread(received, false))
-      expect(screen.getByRole('status')).toBe(presence)
       expect(container.querySelector('[data-bot-answer]')).not.toBeInTheDocument()
 
       act(() => vi.advanceTimersByTime(32))
@@ -97,8 +97,8 @@ describe('BotThread', () => {
       expect(rendered).toBeVisible()
       expect(rendered).toHaveTextContent(/^All/)
       expect(rendered).not.toHaveTextContent(answer)
-      expect(screen.queryByRole('status')).not.toBeInTheDocument()
-      expect(container.querySelector('svg.bot-face')).toBeNull()
+      if (settles) expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      else expect(screen.getByRole('status', { name: 'Scout is working' })).toBe(presence)
 
       act(() => vi.advanceTimersByTime(600))
       expect(rendered).toHaveTextContent(answer)
@@ -157,11 +157,15 @@ describe('BotThread', () => {
       turns: new Map([['t1', { startedAt: 0, endedAt: 124_000 }]]),
     })
     render(<BotThread bot={bot} items={items} onOpenSession={() => undefined} />)
-    const line = screen.getByRole('button', { name: '2 steps, 2m 04s' })
+    const line = screen.getByRole('button', { name: '2 steps · 2m 04s' })
     expect(line).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText(/pnpm typecheck/)).toBeNull()
     await userEvent.click(line)
     expect(line).toHaveAttribute('aria-expanded', 'true')
+    // Its own account of the work first, the raw steps one more click away.
+    expect(screen.getByText('On it.')).toBeInTheDocument()
+    expect(screen.queryByText(/pnpm typecheck/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Show all 2 steps' }))
     expect(screen.getAllByText(/pnpm typecheck/).length).toBeGreaterThan(0)
   })
 
@@ -209,10 +213,11 @@ describe('BotThread', () => {
 
   it('puts an approval request in the flow as a card', async () => {
     const onRespond = vi.fn()
+    const items = chatItems(messages, { botName: 'Scout', running: true })
     render(
       <BotThread
         bot={bot}
-        items={[]}
+        items={items}
         approvals={[
           {
             approvalId: 'a1',
@@ -228,6 +233,7 @@ describe('BotThread', () => {
     // The approval card keeps its content in a shadow root, out of reach of theme CSS.
     const root = document.querySelector('[data-approval-id] [data-ari-shield]')?.shadowRoot
     const card = within(root as unknown as HTMLElement)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(card.getAllByText(/git push --force/).length).toBeGreaterThan(0)
     await userEvent.click(card.getByRole('button', { name: /^Allow$/ }))
     expect(onRespond).toHaveBeenCalledWith('a1', { decision: 'allow' })

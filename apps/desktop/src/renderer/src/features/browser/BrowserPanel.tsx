@@ -65,9 +65,17 @@ const EMPTY: BrowserTabState = {
  * the docked panel's tab row, drawn by the host, so `onClose` is accepted for
  * the host's sake and never drawn here.
  */
-export function BrowserPanel({ sessionId }: { onClose?: () => void; sessionId?: string }) {
+export function BrowserPanel({
+  sessionId,
+  tabId: fixedTab,
+}: {
+  onClose?: () => void
+  sessionId?: string
+  /** A page other than the session's, such as a bot's own browser. */
+  tabId?: string
+}) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const tabId = browserTabFor(sessionId)
+  const tabId = fixedTab ?? browserTabFor(sessionId)
   const [tab, setTab] = useState<BrowserTabState>(EMPTY)
   const [draft, setDraft] = useState('')
   const [picking, setPicking] = useState(false)

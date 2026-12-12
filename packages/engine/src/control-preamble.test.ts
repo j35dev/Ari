@@ -383,6 +383,10 @@ it('tells a bot who it is, then its instructions, its memory, then the control n
   expect(control).not.toContain('aria:speak')
   expect(control).not.toContain('app open')
   expect(control).not.toContain('You are Aria')
+  // Research goes through the fast web tools; the browser is the bot's own.
+  expect(control).toContain('call `web_search`, then a single `web_fetch`')
+  expect(control).toContain('That browser is your own')
+  expect(controlPreamble(root, null, 'system')).not.toContain('web_fetch')
 
   const text = botSessionInstructions(persona, control, 'system')
   const order = [

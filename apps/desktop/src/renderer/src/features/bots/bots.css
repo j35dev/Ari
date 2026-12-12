@@ -345,7 +345,7 @@
   display: none;
 }
 
-/* Word reveal is already paced. The first painted line takes the status row's place at full opacity. */
+/* Word reveal is already paced, so the text paints at full opacity. */
 .bot-chat-answer .ari-md[data-streaming] > * {
   transition: none;
 }
@@ -784,4 +784,569 @@
   width: min(16rem, 100%);
   max-height: min(15rem, 45vh);
   overflow: auto;
+}
+
+/* ───────── live status: the bot's own words, then pages read and time ───────── */
+
+.bot-chat-presence-text {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.bot-chat-presence-state {
+  color: var(--ari-fg-muted);
+}
+
+.bot-chat-presence-detail {
+  color: var(--ari-fg-subtle);
+  font-size: var(--ari-text-xs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.bot-chat-direct .bot-chat-presence[data-detail] {
+  border-radius: var(--ari-radius-lg);
+  padding-block: 6px;
+}
+
+/* ───────── the work receipt that replaced "53 steps" ───────── */
+
+.bot-receipt {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 24px;
+  margin-inline-start: -6px;
+  padding-inline: 6px;
+  border-radius: var(--ari-radius-md);
+  color: var(--ari-fg-muted);
+  font-size: var(--ari-text-xs);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.bot-receipt:hover,
+.bot-receipt[aria-expanded='true'] {
+  background: color-mix(in oklab, var(--ari-fg) 6%, transparent);
+  color: var(--ari-fg);
+}
+
+.bot-receipt-sites {
+  display: inline-flex;
+}
+
+.bot-receipt-sites > .bot-site-mark + .bot-site-mark {
+  margin-inline-start: -5px;
+}
+
+.bot-site-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  box-shadow: 0 0 0 1.5px var(--ari-bg);
+  background: oklch(0.62 0.09 var(--site-hue, 250));
+  color: oklch(0.99 0 0);
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.bot-receipt-body {
+  display: grid;
+  gap: 10px;
+  margin-block: 6px 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--ari-border);
+  border-radius: var(--ari-radius-lg);
+  max-width: 62ch;
+}
+
+.bot-receipt-story {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ari-fg-muted);
+  font-size: var(--ari-text-sm);
+  line-height: 1.45;
+}
+
+.bot-receipt-story > li {
+  position: relative;
+  padding-inline-start: 14px;
+}
+
+.bot-receipt-story > li::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 2px;
+  inset-block-start: 0.6em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ari-border-strong);
+}
+
+.bot-receipt-sources {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bot-receipt-sources button {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 26px;
+  padding-inline: 4px;
+  border-radius: var(--ari-radius-sm);
+  color: var(--ari-fg);
+  font-size: var(--ari-text-sm);
+  text-align: start;
+}
+
+.bot-receipt-sources button:hover {
+  background: color-mix(in oklab, var(--ari-fg) 6%, transparent);
+}
+
+.bot-receipt-site {
+  color: var(--ari-fg-subtle);
+  font-size: var(--ari-text-xs);
+}
+
+/* ───────── drafts: posts the bot wrote for the user to publish ───────── */
+
+.bot-card {
+  display: grid;
+  gap: 8px;
+  max-width: min(100%, 560px);
+  padding: 11px 14px 8px;
+  border: 1px solid var(--ari-border);
+  border-radius: var(--ari-radius-xl);
+  background: var(--ari-surface-1);
+  transition: opacity 160ms ease;
+}
+
+.bot-chat-direct .bot-card {
+  background: color-mix(in oklab, var(--ari-fg) 2.5%, var(--ari-surface-1));
+}
+
+.bot-card + .bot-card {
+  margin-block-start: 2px;
+}
+
+.bot-card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--ari-fg-muted);
+  font-size: var(--ari-text-xs);
+  line-height: 1.3;
+}
+
+.bot-card-mark {
+  flex: none;
+  color: var(--ari-fg);
+}
+
+.bot-card-monogram {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--ari-fg);
+  color: var(--ari-bg);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.bot-card-kind {
+  color: var(--ari-fg);
+  font-weight: 550;
+}
+
+.bot-card-label::before {
+  content: '·';
+  margin-inline-end: 7px;
+  color: var(--ari-fg-subtle);
+}
+
+.bot-card-text {
+  margin: 0;
+  color: var(--ari-fg);
+  font-family: inherit;
+  font-size: var(--bot-chat-text, var(--ari-text-md));
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bot-card-editor {
+  width: 100%;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border: 1px solid var(--ari-border-strong);
+  border-radius: var(--ari-radius-md);
+  background: var(--ari-bg);
+  resize: vertical;
+  outline: none;
+}
+
+.bot-card-editor:focus {
+  border-color: color-mix(
+    in oklab,
+    var(--bot-tint, var(--ari-accent)) 55%,
+    var(--ari-border-strong)
+  );
+}
+
+.bot-card-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ari-fg-subtle);
+  font-size: var(--ari-text-xs);
+}
+
+.bot-card-meter-track,
+.bot-card-meter-fill {
+  fill: none;
+  stroke-width: 2.2;
+}
+
+.bot-card-meter-track {
+  stroke: color-mix(in oklab, var(--ari-fg) 12%, transparent);
+}
+
+.bot-card-meter-fill {
+  stroke: color-mix(in oklab, var(--bot-tint, var(--ari-accent)) 70%, var(--ari-fg));
+  stroke-linecap: round;
+}
+
+.bot-card-meter[data-state='near'] {
+  color: oklch(0.68 0.15 70);
+}
+
+.bot-card-meter[data-state='near'] .bot-card-meter-fill {
+  stroke: oklch(0.72 0.15 70);
+}
+
+.bot-card-meter[data-state='over'] {
+  color: oklch(0.6 0.2 25);
+}
+
+.bot-card-meter[data-state='over'] .bot-card-meter-fill {
+  stroke: oklch(0.6 0.2 25);
+}
+
+.bot-card-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.bot-card-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  height: 22px;
+  padding-inline: 7px 5px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ari-fg) 5.5%, transparent);
+  color: var(--ari-fg-muted);
+  font-size: var(--ari-text-xs);
+}
+
+.bot-card-source:hover {
+  background: color-mix(in oklab, var(--ari-fg) 9%, transparent);
+  color: var(--ari-fg);
+}
+
+.bot-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline: -6px;
+  padding-block-start: 6px;
+  border-block-start: 1px solid color-mix(in oklab, var(--ari-border) 70%, transparent);
+}
+
+.bot-card-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding-inline: 7px;
+  border-radius: var(--ari-radius-md);
+  color: var(--ari-fg-muted);
+  font-size: var(--ari-text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.bot-card-action:hover {
+  background: color-mix(in oklab, var(--ari-fg) 7%, transparent);
+  color: var(--ari-fg);
+}
+
+.bot-card-action[data-primary] {
+  color: var(--ari-fg);
+}
+
+.bot-card-action[data-copied] {
+  color: oklch(0.6 0.12 155);
+}
+
+.bot-card-quiet {
+  color: var(--ari-fg-subtle);
+}
+
+.bot-card-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ari-fg-muted);
+}
+
+.bot-card[data-status] .bot-card-text {
+  color: var(--ari-fg-muted);
+}
+
+.bot-card[data-status='skipped'] .bot-card-text {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in oklab, var(--ari-fg) 30%, transparent);
+}
+
+.bot-card[data-status='posted'] .bot-card-status {
+  color: oklch(0.58 0.12 155);
+}
+
+.bot-card[data-pending] {
+  gap: 10px;
+  padding-block-end: 13px;
+}
+
+.bot-card-skeleton {
+  display: grid;
+  gap: 7px;
+}
+
+.bot-card-skeleton > span {
+  height: 9px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ari-fg) 8%, transparent);
+}
+
+.bot-card-skeleton > span:nth-child(2) {
+  width: 86%;
+}
+
+.bot-card-skeleton > span:nth-child(3) {
+  width: 54%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-ari-reduced-motion]) .bot-card-skeleton > span {
+    animation: bot-draft-shimmer 1.4s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes bot-draft-shimmer {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* In the bot chat, a plain code fence wraps instead of scrolling sideways. */
+.bot-chat .bot-bubble .ari-md pre:has(> code.language-text),
+.bot-chat .bot-bubble .ari-md pre:has(> code:not([class*='language-'])) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bot-cards-empty {
+  display: grid;
+  gap: 4px;
+  padding: 18px 16px;
+}
+
+.bot-card[data-compact] {
+  padding: 9px 12px 6px;
+  border-radius: var(--ari-radius-lg);
+}
+
+.bot-card[data-compact] .bot-card-text {
+  font-size: var(--ari-text-sm);
+  line-height: 1.5;
+}
+
+/* ───────── card bodies beyond plain writing ───────── */
+
+.bot-card-title {
+  margin: 0;
+  color: var(--ari-fg);
+  font-size: var(--ari-text-md);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.bot-card-to {
+  margin: 0;
+  color: var(--ari-fg-muted);
+  font-size: var(--ari-text-xs);
+}
+
+.bot-card-fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  margin: 0;
+  padding-block-end: 6px;
+  border-block-end: 1px solid color-mix(in oklab, var(--ari-border) 70%, transparent);
+  font-size: var(--ari-text-sm);
+}
+
+.bot-card-fields dt {
+  color: var(--ari-fg-subtle);
+}
+
+.bot-card-fields dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--ari-fg);
+  overflow-wrap: anywhere;
+}
+
+.bot-card-doc {
+  position: relative;
+  min-width: 0;
+  font-size: var(--ari-text-sm);
+}
+
+.bot-card-doc[data-clamped] > .ari-md,
+.bot-card-doc[data-clamped] > .ari-visual-reply {
+  max-height: 220px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+
+.bot-card-more {
+  margin-block-start: 4px;
+  color: var(--ari-fg-muted);
+  font-size: var(--ari-text-xs);
+}
+
+.bot-card-more:hover {
+  color: var(--ari-fg);
+}
+
+.bot-card-checklist,
+.bot-card-links {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bot-card-checklist button {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 4px;
+  margin-inline: -4px;
+  border-radius: var(--ari-radius-sm);
+  color: var(--ari-fg);
+  font-size: var(--ari-text-sm);
+  line-height: 1.45;
+  text-align: start;
+}
+
+.bot-card-checklist button > svg {
+  flex: none;
+  margin-block-start: 2px;
+  color: var(--ari-fg-subtle);
+}
+
+.bot-card-checklist button:hover {
+  background: color-mix(in oklab, var(--ari-fg) 5%, transparent);
+}
+
+.bot-card-checklist button[data-done] {
+  color: var(--ari-fg-muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in oklab, var(--ari-fg) 30%, transparent);
+}
+
+.bot-card-checklist button[data-done] > svg {
+  color: oklch(0.58 0.12 155);
+}
+
+.bot-card-links > li {
+  padding-block: 4px;
+}
+
+.bot-card-links > li + li {
+  border-block-start: 1px solid color-mix(in oklab, var(--ari-border) 60%, transparent);
+}
+
+.bot-card-links button {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+}
+
+.bot-card-link-title {
+  min-width: 0;
+  color: var(--ari-fg);
+  font-size: var(--ari-text-sm);
+  font-weight: 500;
+}
+
+.bot-card-links button:hover .bot-card-link-title {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.bot-card-link-site {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--ari-fg-subtle);
+  font-size: var(--ari-text-xs);
+}
+
+.bot-card-note {
+  margin: 1px 0 0;
+  color: var(--ari-fg-muted);
+  font-size: var(--ari-text-xs);
+  line-height: 1.45;
+}
+
+.bot-card[data-type='doc'],
+.bot-card[data-type='links'],
+.bot-card[data-type='checklist'] {
+  max-width: min(100%, 640px);
 }

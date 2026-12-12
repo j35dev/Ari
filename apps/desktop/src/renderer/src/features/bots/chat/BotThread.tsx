@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { ChevronRight, Clock, Folder, Image as ImageIcon, Square, Workflow } from 'lucide-react'
 import { writtenReply } from '@ari/contracts/aria-voice'
 import type { Bot } from '@ari/contracts/bots'
 import { encodeAnswers, optionValue, parseQuestionPayload } from '@ari/contracts/questions'
+import { rpc } from '../../../lib/rpc'
 import { cx, outlineButton, textButton } from '../../../lib/recipes'
 import { ApprovalCard, type ApprovalAnswer } from '../../approvals/ApprovalCard'
 import { QuestionPanel } from '../../approvals/QuestionPanel'
@@ -13,13 +14,31 @@ import { useSmoothText } from '../../transcript/use-smooth-text'
 import { duration, plural } from '../bot-format'
 import { ChatEvent, ChatNotice, ChatPresence, ChatRequestHeading, ChatTime } from './chat-parts'
 import { replyHasWork, type BotGroup, type BotPiece, type ChatItem } from './chat-items'
+import { CardView } from './CardView'
+import { useBotCards, type BotCards } from './use-bot-cards'
 import type { PendingApproval, PendingQuestion } from './use-bot-session'
 
 export interface WorkingSession {
   projectName: string | null
 }
 
-function ReplyDetails({
+/** A site's monogram, so sources read at a glance without fetching any icon. */
+function SiteMark({ site }: { site: string }) {
+  let hue = 0
+  for (let i = 0; i < site.length; i++) hue = (hue * 31 + site.charCodeAt(i)) % 360
+  return (
+    <span className="bot-site-mark" style={{ '--site-hue': hue } as CSSProperties} aria-hidden>
+      {site.replace(/^(api|docs|blog|developers|code|learn)\./, '')[0]?.toUpperCase() ?? '·'}
+    </span>
+  )
+}
+
+/**
+ * What the bot did for a reply, folded to one quiet line: the sites it read
+ * and how long it took. Opening it shows its own account of the work and the
+ * pages, and only past that the raw steps.
+ */
+function WorkReceipt({
   group,
   settled,
   text,
@@ -29,32 +48,48 @@ function ReplyDetails({
   text: string
 }) {
   const [open, setOpen] = useState(false)
+  const [raw, setRaw] = useState(false)
   const at = settled ? group.at : null
   const reply = settled ? writtenReply(text).trim() : ''
-  if (group.stepCount === 0 && at === null && !reply) return null
+  const narration = group.pieces.flatMap((piece) =>
+    piece.kind === 'bubble' && piece.narration ? [piece.text] : [],
+  )
+  const worked = group.stepCount > 0 || group.sources.length > 0
+  if (!worked && at === null && !reply) return null
+  if (!settled && !reply) return null
 
+  const sites = [...new Set(group.sources.map((source) => source.site))]
   const label = [
-    plural(group.stepCount, 'step'),
-    group.durationMs !== null ? duration(group.durationMs) : null,
+    group.sources.length > 0
+      ? `Read ${plural(group.sources.length, 'page')}`
+      : group.stepCount > 0
+        ? plural(group.stepCount, 'step')
+        : null,
+    group.durationMs !== null && group.durationMs >= 1000 ? duration(group.durationMs) : null,
   ]
     .filter(Boolean)
-    .join(', ')
+    .join(' · ')
 
   return (
-    <div
-      className="bot-chat-details"
-      data-floating={reply && group.stepCount === 0 ? '' : undefined}
-    >
+    <div className="bot-chat-details" data-floating={reply && !worked ? '' : undefined}>
       <div className="bot-chat-details-row">
-        {group.steps.length > 0 ? (
+        {worked ? (
           <button
             type="button"
             aria-expanded={open}
             onClick={() => setOpen((next) => !next)}
-            className={cx(textButton, '-ml-1.5 h-6 gap-1 px-1.5 text-xs')}
+            className="bot-receipt"
           >
+            {sites.length > 0 ? (
+              <span className="bot-receipt-sites">
+                {sites.slice(0, 5).map((site) => (
+                  <SiteMark key={site} site={site} />
+                ))}
+              </span>
+            ) : null}
+            <span>{label}</span>
             <ChevronRight
-              size={13}
+              size={12}
               strokeWidth={1.8}
               aria-hidden
               className={cx(
@@ -62,10 +97,7 @@ function ReplyDetails({
                 open && 'rotate-90',
               )}
             />
-            {label}
           </button>
-        ) : group.stepCount > 0 ? (
-          <span>{label}</span>
         ) : null}
         {reply ? (
           <span className="bot-chat-reply-actions">
@@ -77,14 +109,54 @@ function ReplyDetails({
         )}
       </div>
       {open ? (
-        <div className="mt-1.5 flex flex-col gap-1">
-          {group.steps.map((row, index) => (
-            <ActivityBurst
-              key={row.key}
-              row={row}
-              active={group.live && index === group.steps.length - 1}
-            />
-          ))}
+        <div className="bot-receipt-body">
+          {narration.length > 0 ? (
+            <ol className="bot-receipt-story">
+              {narration.map((line, index) => (
+                <li key={index}>{line}</li>
+              ))}
+            </ol>
+          ) : null}
+          {group.sources.length > 0 ? (
+            <ul className="bot-receipt-sources">
+              {group.sources.map((source) => (
+                <li key={source.url}>
+                  <button
+                    type="button"
+                    title={source.url}
+                    onClick={() =>
+                      void rpc.invoke('shell.openUrl', { url: source.url }).catch(() => undefined)
+                    }
+                  >
+                    <SiteMark site={source.site} />
+                    <span className="truncate">{source.title ?? source.url}</span>
+                    <span className="bot-receipt-site">{source.site}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {group.steps.length > 0 ? (
+            raw ? (
+              <div className="mt-1.5 flex flex-col gap-1">
+                {group.steps.map((row, index) => (
+                  <ActivityBurst
+                    key={row.key}
+                    row={row}
+                    active={group.live && index === group.steps.length - 1}
+                  />
+                ))}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setRaw(true)}
+                className={cx(textButton, '-ml-1.5 h-6 px-1.5 text-xs')}
+              >
+                Show all {plural(group.stepCount, 'step')}
+              </button>
+            )
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -126,12 +198,26 @@ function SessionLink({
   )
 }
 
+/** Minutes and seconds since `since`, ticking once a second while shown. */
+function useElapsed(since: number | null, live: boolean): string | null {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!live || since === null) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [live, since])
+  if (!live || since === null) return null
+  const seconds = Math.max(0, Math.floor((now - since) / 1000))
+  return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`
+}
+
 function BotReply({
   group,
   bot,
   asking,
   latest,
   working,
+  cards,
   onOpenSession,
 }: {
   group: BotGroup
@@ -139,15 +225,16 @@ function BotReply({
   asking: boolean
   latest: boolean
   working: ReadonlyMap<string, WorkingSession>
+  cards: BotCards
   onOpenSession: (sessionId: string) => void
 }) {
   const [initiallyLive] = useState(group.live)
   const [hasContent, setHasContent] = useState(false)
   const acknowledgeContent = useCallback(() => setHasContent(true), [])
+  const said = (piece: BotPiece): piece is Extract<BotPiece, { kind: 'bubble' }> =>
+    piece.kind === 'bubble' && !piece.narration
   // Pace the turn as one prefix so later bubbles cannot overtake earlier ones.
-  const text = group.pieces
-    .flatMap((piece) => (piece.kind === 'bubble' ? [piece.text] : []))
-    .join('\n\n')
+  const text = group.pieces.flatMap((piece) => (said(piece) ? [piece.text] : [])).join('\n\n')
   const visibleText = useSmoothText(
     text,
     group.live,
@@ -155,28 +242,41 @@ function BotReply({
     { initiallyVisible: group.startedLive ? 0 : text.length, skipLargeBacklogs: false },
   )
   const streaming = group.live || visibleText.length < text.length
-  const waiting = !hasContent && streaming
+  const hasCard = group.pieces.some((piece) => piece.kind === 'card')
+  const waiting = !hasContent && !hasCard && streaming
   let offset = 0
   const pieces =
     visibleText === text
       ? group.pieces
       : group.pieces.map((piece) => {
-          if (piece.kind !== 'bubble') return piece
+          if (!said(piece)) return piece
           const end = offset + piece.text.length
           const partial = { ...piece, text: visibleText.slice(offset, end) }
           offset = end + 2
           return partial
         })
   const livePiece = streaming
-    ? pieces.findLast((piece) => piece.kind === 'bubble' && piece.text.length > 0)
+    ? pieces.findLast((piece) => said(piece) && piece.text.length > 0)
     : undefined
   const terminal = group.pieces.some((piece) => piece.kind === 'note' && piece.tone !== 'notice')
+  // While it works, the bot's own latest words about what it is doing are its status.
+  const lastSaid = group.pieces.findLastIndex((piece) => said(piece) || piece.kind === 'card')
+  const lastNarration = group.pieces.findLastIndex(
+    (piece) => piece.kind === 'bubble' && piece.narration,
+  )
+  const narrating =
+    lastNarration > lastSaid ? (group.pieces[lastNarration] as { text: string }).text : null
+  const elapsed = useElapsed(group.startedAt, group.live)
+  const detail = [
+    narrating ? group.toolStatus : null,
+    group.sources.length > 0 ? `${plural(group.sources.length, 'page')} read` : null,
+    elapsed,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
     <div data-from="bot" className="bot-chat-reply" data-latest={latest ? '' : undefined}>
-      {waiting && !asking && !terminal ? (
-        <ChatPresence bot={bot} mood={replyHasWork(group) ? 'work' : 'think'} />
-      ) : null}
       {pieces.map((piece) => {
         if (piece.kind === 'session')
           return (
@@ -193,7 +293,9 @@ function BotReply({
               {piece.text}
             </ChatNotice>
           )
-        if (piece.text.length === 0) return null
+        if (piece.kind === 'card')
+          return <CardView key={piece.key} card={piece.card} cards={cards} />
+        if (piece.narration || piece.text.length === 0) return null
         const live = piece === livePiece
         return (
           <div
@@ -211,7 +313,15 @@ function BotReply({
           </div>
         )
       })}
-      <ReplyDetails group={group} settled={!streaming} text={text} />
+      <WorkReceipt group={group} settled={!streaming} text={text} />
+      {group.live && !asking && !terminal ? (
+        <ChatPresence
+          bot={bot}
+          mood={hasContent || replyHasWork(group) ? 'work' : 'think'}
+          activity={narrating ?? group.toolStatus}
+          detail={detail || null}
+        />
+      ) : null}
     </div>
   )
 }
@@ -313,6 +423,7 @@ export function BotThread({
 }) {
   const asking = approvals.length > 0 || question !== null
   const latest = items.findLast((item) => item.kind === 'bot')?.key
+  const cards = useBotCards(bot.id)
   return (
     <div className="bot-chat-thread" data-awaiting-input={asking ? '' : undefined}>
       {items.map((item) => {
@@ -363,6 +474,7 @@ export function BotThread({
             asking={asking}
             latest={item.key === latest}
             working={working}
+            cards={cards}
             onOpenSession={onOpenSession}
           />
         )
