@@ -25,4 +25,21 @@ describe('workspace routes', () => {
       '/app?computer=computer_1#pair=private',
     )
   })
+  it('opens a bot over the Bots list, and drops a bot id anywhere else', () => {
+    const url = routeUrl(
+      { destination: 'bots', sessionId: null, botId: 'bot_scout1' },
+      'https://c/',
+    )
+    expect(url).toBe('/?view=bots&bot=bot_scout1')
+    expect(readRoute(`https://c${url}`)).toEqual({
+      destination: 'bots',
+      sessionId: null,
+      botId: 'bot_scout1',
+    })
+    expect(readRoute('https://c/?view=bots')).toEqual({ destination: 'bots', sessionId: null })
+    expect(readRoute('https://c/?view=aria&bot=bot_scout1')).toEqual({
+      destination: 'aria',
+      sessionId: null,
+    })
+  })
 })

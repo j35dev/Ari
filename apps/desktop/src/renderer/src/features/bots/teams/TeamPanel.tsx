@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import type { BotMood, BotView, Team } from '@ari/contracts/bots'
 import { cx, sectionLabel, tab, tabSelected } from '../../../lib/recipes'
-import { BotAvatar } from '../BotAvatar'
-import { botLine, moodOf, statusDot } from '../bot-format'
+import { BotAvatar } from '@ari/ui/bot-avatar'
+import { botLine, moodOf, statusDot } from '@ari/contracts/bot-format'
 
 type PanelTab = 'team' | 'work'
 

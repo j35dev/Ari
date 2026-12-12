@@ -1,6 +1,7 @@
 // Capture-only adapter. No production entry imports this module.
 /* eslint-disable @typescript-eslint/require-await -- Local synthetic responses. */
 import { RemoteError } from '../../src/lib/gateway-client'
+import { bots, heraldDetails, heraldMessages } from './bots'
 const params = new URLSearchParams(location.search)
 export const view = params.get('view') ?? 'home'
 const review = { commandCalls: 0, receiptQueries: 0 }
@@ -159,6 +160,24 @@ const capabilities = [
   'push.subscribe',
   'push.unsubscribe',
   ...(view === 'home-plain' ? [] : ['aria.open', 'aria.newChat']),
+  ...(view === 'home-plain'
+    ? []
+    : [
+        'bots.list',
+        'bots.get',
+        'bots.create',
+        'bots.update',
+        'bots.delete',
+        'bots.seen',
+        'bots.resetChat',
+        'bots.routine.add',
+        'bots.routine.update',
+        'bots.routine.remove',
+        'bots.routine.run',
+        'bots.memory.add',
+        'bots.memory.remove',
+        'bots.cards.set',
+      ]),
   ...(view === 'fork-uncertain' ? ['session.fork'] : []),
   ...(view === 'integration-uncertain' ? ['changes.preview', 'changes.integrate'] : []),
 ]
@@ -176,6 +195,9 @@ export const app = {
         ],
   sessions: view === 'empty' ? [] : summaries,
   aria: view === 'aria-empty' ? { ...ariaSummary, status: 'idle' } : ariaSummary,
+  bots: view === 'bots-empty' ? [] : bots,
+  botsOffered: view !== 'home-plain',
+  wake: 0,
   openAria: async () => 'review-aria',
   newAriaChat: async () => 'review-aria',
   catalog: {
@@ -278,6 +300,29 @@ export const app = {
           ],
           error: null,
           nextCursor: null,
+        }
+      if (op === 'bots.get') return heraldDetails
+      if (op === 'session.get' && args.sessionId === 'bot-herald')
+        return {
+          summary: { id: 'bot-herald', projectId: 'bot_herald01', title: 'Herald', status: 'idle', updatedAt: now },
+          session: {
+            id: 'bot-herald',
+            projectId: 'bot_herald01',
+            title: 'Herald',
+            status: 'idle',
+            driverKind: 'codex',
+            modelId: 'gpt-6.1-sol',
+            effort: null,
+            permissionMode: 'full',
+            createdAt: now - 900_000,
+            updatedAt: now,
+          },
+          seq: 2,
+          messages: view === 'bot-empty' ? [] : heraldMessages,
+          earlier: 0,
+          pendingApprovals: [],
+          pendingInputs: [],
+          tasks: [],
         }
       if (op === 'session.get' && args.sessionId === 'review-aria')
         return {

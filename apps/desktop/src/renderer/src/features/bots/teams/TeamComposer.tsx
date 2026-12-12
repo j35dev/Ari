@@ -4,7 +4,7 @@ import type { Bot } from '@ari/contracts/bots'
 import { cx, iconButton, menu, menuItem } from '../../../lib/recipes'
 import { SpeechButton } from '../../composer/SpeechButton'
 import { captureTextTarget } from '../../speech/target'
-import { BotAvatar } from '../BotAvatar'
+import { BotAvatar } from '@ari/ui/bot-avatar'
 import {
   ChatAttachButton,
   ChatAttachmentPreview,

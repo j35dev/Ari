@@ -98,6 +98,16 @@ function projectAgentError(
 }
 const PROJECT_HUMAN_WAIT_MS = 3 * 60_000
 
+/** Aria reads, waits on, asks and stops the user's bots; bots never reach each other. */
+function ariaReachesBot(caller: Session, target: Session): boolean {
+  return isHelmSession(caller) && isBotSession(target)
+}
+
+/** Says who is asking, since the bot's chat is otherwise the user's. */
+function botAskText(text: string): string {
+  return `[Aria, the user's coordinator in Ari, sends this on the user's behalf. Your final reply goes back to Aria.]\n\n${text}`
+}
+
 const projectRecoveryReceiptSchema = z.object({
   recovery: projectCreationFailureDetailsSchema.partial({ failureCode: true }),
 })
@@ -350,7 +360,7 @@ export class AgentControlService {
     await this.#appNavigationCaller(caller)
     if (target.view === 'settings') return
     if (target.view === 'session' || target.view === 'aria' || target.sessionId !== undefined) {
-      const session = await this.#reach(caller, target.sessionId!, false, true)
+      const session = await this.#reachView(caller, target.sessionId!)
       if (session.archived)
         throw new ControlFailure('scope_denied', 'Restore the target chat before opening it.')
       if (target.view === 'aria' && (await this.host.store.currentHelmSession()) !== session.id)
@@ -372,6 +382,121 @@ export class AgentControlService {
     }
     // Store and project reads may yield; stale callers cannot take over navigation.
     await this.#appNavigationCaller(await this.#get(callerId))
+  }
+
+  /**
+   * `ari bot …`. Inside a bot's sessions the commands act on that bot only.
+   * Aria names a bot for memory and routines, and alone creates, changes,
+   * asks and deletes bots, on brains and permissions checked like a launch.
+   */
+  async #bot(caller: Session, method: BotControlMethod, raw: unknown): Promise<unknown> {
+    if (!this.host.bots)
+      throw new ControlFailure('unsupported', 'Bots are unavailable in this runtime.')
+    const named = (raw as { botId?: string }).botId
+    if (isHelmSession(caller)) {
+      if (caller.archived)
+        throw new ControlFailure('scope_denied', 'Restore Aria before managing bots.')
+      if (method !== 'bot.list' && method !== 'bot.create' && named === undefined)
+        throw new ControlFailure(
+          'invalid_request',
+          'Name the bot with --bot <botId>; `ari bot list` shows them.',
+        )
+    } else {
+      if (!isBotSession(caller) || caller.archived)
+        throw new ControlFailure(
+          'scope_denied',
+          'Bot commands work only inside a bot’s own chat, or from Aria.',
+        )
+      if (['bot.create', 'bot.update', 'bot.ask', 'bot.delete'].includes(method))
+        throw new ControlFailure(
+          'scope_denied',
+          'Only Aria creates, changes, asks or deletes bots.',
+        )
+      if (named !== undefined && named !== caller.projectId)
+        throw new ControlFailure('scope_denied', 'A bot changes only its own memory and routines.')
+    }
+    const call = async (params: unknown): Promise<unknown> => {
+      try {
+        if (!this.host.bots) throw new ControlFailure('unsupported', 'Bots are unavailable.')
+        return await this.host.bots(caller.id, method, params)
+      } catch (error) {
+        if (error instanceof ControlFailure) throw error
+        // Limits and missing ids are worded for the agent to read and act on.
+        throw new ControlFailure(
+          'invalid_request',
+          error instanceof Error ? error.message : 'The bot command failed.',
+        )
+      }
+    }
+    switch (method) {
+      case 'bot.create': {
+        const p = raw as ControlParams<'bot.create'>
+        // Like a launch: Aria's own permissions unless the user chose lower.
+        const permissionMode = p.permissionMode ?? caller.permissionMode
+        return call({ ...p, permissionMode, ...(await this.#botBrain(caller, p)) })
+      }
+      case 'bot.update': {
+        const p = raw as ControlParams<'bot.update'>
+        return call({ ...p, ...(await this.#botBrain(caller, p)) })
+      }
+      case 'bot.ask': {
+        const p = raw as ControlParams<'bot.ask'>
+        // The service finds (or opens) the bot's chat; the ask itself is a
+        // prompt from Aria, so the bot's reply reports back like any session's.
+        const chat = (await call(p)) as { botId: string; name: string; sessionId: string }
+        const target = await this.#get(chat.sessionId)
+        this.#checkReachPermission(caller, target)
+        const receipt = await this.#prompt(caller, target, botAskText(p.text))
+        return { botId: chat.botId, name: chat.name, ...receipt }
+      }
+      default:
+        return call(raw)
+    }
+  }
+
+  /** A bot's provider, model, effort and permissions, checked against the catalog and Aria's cap. */
+  async #botBrain(
+    caller: Session,
+    p: Pick<ControlParams<'bot.update'>, 'driverKind' | 'modelId' | 'effort' | 'permissionMode'>,
+  ): Promise<Partial<Pick<Session, 'driverKind' | 'modelId' | 'effort' | 'permissionMode'>>> {
+    if (
+      p.permissionMode !== undefined &&
+      exceedsPermission(p.permissionMode, caller.permissionMode)
+    )
+      throw new ControlFailure(
+        'scope_denied',
+        'Bot permissions cannot exceed Aria permissions. Ask the user to raise Aria permissions.',
+      )
+    if (!p.driverKind || !p.modelId) return {}
+    const providers = await this.host.providers()
+    const provider = providers.find((entry) => entry.driverKind === p.driverKind && entry.available)
+    if (!provider)
+      throw new ControlFailure(
+        'provider_unavailable',
+        'That provider is unavailable. Run `ari agents` and ask the user which provider and model to use.',
+      )
+    const selected = p.modelId
+    const model = provider.models.find(
+      (entry) => entry.id === selected || entry.aliases?.includes(selected),
+    )
+    if (!model)
+      throw new ControlFailure(
+        'model_unavailable',
+        'That model is not in the provider catalog. Run `ari agents` and ask the user which model to use.',
+      )
+    const effort =
+      p.effort == null || p.effort === 'auto'
+        ? null
+        : (
+            await this.#effort(
+              { driverKind: p.driverKind, modelId: model.id, effort: null },
+              p.effort,
+              undefined,
+              'project',
+              providers,
+            )
+          ).resolved
+    return { driverKind: p.driverKind, modelId: model.id, effort }
   }
 
   async #appNavigationCaller(caller: Session): Promise<void> {
@@ -406,11 +531,11 @@ export class AgentControlService {
     } else if (params.view === 'session') {
       target = {
         view: 'session',
-        sessionId: (await this.#reach(caller, params.sessionId, false, true)).id,
+        sessionId: (await this.#reachView(caller, params.sessionId)).id,
       }
     } else if (params.view === 'changes') {
       if (params.sessionId !== undefined) {
-        const session = await this.#reach(caller, params.sessionId, false, true)
+        const session = await this.#reachView(caller, params.sessionId)
         target = { view: 'changes', sessionId: session.id, projectId: session.projectId }
       } else target = { view: 'changes', projectId: params.projectId! }
     } else target = { view: 'settings' }
@@ -522,17 +647,29 @@ export class AgentControlService {
     if (!isCoordinatorSession(caller) || id === 'self' || id === caller.id || id === 'parent')
       return this.#target(caller, id, ancestors)
     const target = await this.#get(id)
-    if (isCoordinatorSession(target)) return this.#target(caller, id, ancestors)
+    if (isCoordinatorSession(target) && !ariaReachesBot(caller, target))
+      return this.#target(caller, id, ancestors)
     if (steering) this.#checkReachPermission(caller, target)
     return target
   }
 
+  /** `#reach` for opening a view: a bot's chat opens in the Bots space, not as a session. */
+  async #reachView(caller: Session, id: string): Promise<Session> {
+    const session = await this.#reach(caller, id, false, true)
+    if (isBotSession(session))
+      throw new ControlFailure('scope_denied', 'Bot chats open from the Bots space.')
+    return session
+  }
+
   #checkReachPermission(caller: Session, target: Session): void {
-    if (!isCoordinatorSession(caller) || isCoordinatorSession(target)) return
+    if (!isCoordinatorSession(caller)) return
+    if (isCoordinatorSession(target) && !ariaReachesBot(caller, target)) return
     if (exceedsPermission(target.permissionMode, caller.permissionMode))
       throw new ControlFailure(
         'scope_denied',
-        'This session has higher permissions than Aria. Ask the user to send the instruction or raise Aria permissions.',
+        isBotSession(target)
+          ? 'This bot has higher permissions than Aria. Ask the user to message the bot or raise Aria permissions.'
+          : 'This session has higher permissions than Aria. Ask the user to send the instruction or raise Aria permissions.',
       )
   }
 
@@ -640,8 +777,13 @@ export class AgentControlService {
       if (!parsed.success)
         throw new ControlFailure(
           'invalid_request',
-          ['projects.setDefault', 'projects.lead', 'session.switch'].includes(method) &&
-            parsed.error.issues.some((issue) => issue.path[0] === 'modelId')
+          [
+            'projects.setDefault',
+            'projects.lead',
+            'session.switch',
+            'bot.create',
+            'bot.update',
+          ].includes(method) && parsed.error.issues.some((issue) => issue.path[0] === 'modelId')
             ? 'This command requires --model. Ask the user which model to use.'
             : method.startsWith('theme.') || method.startsWith('widget.')
               ? parsed.error.issues
@@ -952,25 +1094,12 @@ export class AgentControlService {
       case 'bot.routine.list':
       case 'bot.routine.add':
       case 'bot.routine.setEnabled':
-      case 'bot.routine.remove': {
-        if (!this.host.bots)
-          throw new ControlFailure('unsupported', 'Bots are unavailable in this runtime.')
-        if (!isBotSession(caller) || caller.archived)
-          throw new ControlFailure(
-            'scope_denied',
-            'Bot commands work only inside a bot’s own chat.',
-          )
-        try {
-          return await this.host.bots(caller.id, method, raw)
-        } catch (error) {
-          if (error instanceof ControlFailure) throw error
-          // Limits and missing ids are worded for the bot to read and act on.
-          throw new ControlFailure(
-            'invalid_request',
-            error instanceof Error ? error.message : 'The bot command failed.',
-          )
-        }
-      }
+      case 'bot.routine.remove':
+      case 'bot.create':
+      case 'bot.update':
+      case 'bot.ask':
+      case 'bot.delete':
+        return this.#bot(caller, method, raw)
       case 'image.show': {
         if (!this.host.showImages)
           throw new ControlFailure('unsupported', 'Chat images are unavailable in this runtime.')
@@ -2434,7 +2563,11 @@ export class AgentControlService {
           ? (aria ?? asker ?? caller.parentSessionId ?? launcher ?? '')
           : id,
     )
-    if (isCoordinatorSession(caller) && !isCoordinatorSession(target)) return target
+    if (
+      isCoordinatorSession(caller) &&
+      (!isCoordinatorSession(target) || ariaReachesBot(caller, target))
+    )
+      return target
     if (
       (target.id === launcher || target.id === asker || target.id === aria) &&
       isCoordinatorSession(target)

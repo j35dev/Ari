@@ -37,6 +37,8 @@ beforeEach(() => {
     aria: null,
     openAria: vi.fn(async () => 'aria'),
     newAriaChat: vi.fn(async () => 'aria'),
+    bots: [],
+    botsOffered: false,
     catalog: null,
     wake: 0,
     error: null,

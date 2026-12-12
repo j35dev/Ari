@@ -10,12 +10,25 @@ import { attachmentRefSchema, MAX_ATTACHMENTS } from './attachments'
 import { delegationRoleSchema, sessionSchema, sessionSummarySchema } from './session'
 import { messageSchema } from './message'
 import {
-  remoteDesktopCommandSchema, remoteDesktopQuerySchema, machinesExtensionsSchema,
-  remoteDesktopClientMessageSchema, remoteDesktopFrameSchema,
+  remoteDesktopCommandSchema,
+  remoteDesktopQuerySchema,
+  machinesExtensionsSchema,
+  remoteDesktopClientMessageSchema,
+  remoteDesktopFrameSchema,
   type MachinesExtensionOperation,
-  localHostIdentitySchema, remoteProjectCatalogSchema, remoteHostResourcesSchema, remoteHostVersionSchema,
+  localHostIdentitySchema,
+  remoteProjectCatalogSchema,
+  remoteHostResourcesSchema,
+  remoteHostVersionSchema,
 } from './remote-desktop'
 export * from './remote-desktop'
+import {
+  remoteBotCommandSchema,
+  remoteBotOperationSchema,
+  remoteBotQuerySchema,
+  type RemoteBotOperation,
+} from './remote-bots'
+export * from './remote-bots'
 
 /**
  * The remote surface is an allowlist, not a filter.
@@ -120,7 +133,8 @@ export const remoteOperationSchema = z.enum([
   'command.status',
 ])
 export type LegacyRemoteOperation = z.infer<typeof remoteOperationSchema>
-export type RemoteOperation = LegacyRemoteOperation | MachinesExtensionOperation
+export type RemoteOperation =
+  LegacyRemoteOperation | MachinesExtensionOperation | RemoteBotOperation
 
 export const REMOTE_OPERATIONS = remoteOperationSchema.options
 
@@ -301,6 +315,7 @@ export type RemotePushPayload = z.infer<typeof remotePushPayloadSchema>
 
 export const remoteCommandEnvelopeSchema = z.discriminatedUnion('op', [
   ...remoteDesktopCommandSchema.options,
+  ...remoteBotCommandSchema.options,
   // A paired phone chooses effort and permission mode as the desktop composer
   // does; left out, the session takes the desktop's defaults.
   envelope({
@@ -424,6 +439,7 @@ export const remoteForkNativeResultSchema = z.object({ child: z.object({ id: ses
 /** Reads carry no idempotency key: they change nothing and may repeat freely. */
 export const remoteQuerySchema = z.discriminatedUnion('op', [
   ...remoteDesktopQuerySchema.options,
+  ...remoteBotQuerySchema.options,
   z.object({ op: z.literal('gateway.info') }),
   z.object({ op: z.literal('session.list') }),
   z.object({
@@ -607,11 +623,15 @@ export const remoteModelCatalogSchema = z.object({
 export type RemoteModelCatalog = z.infer<typeof remoteModelCatalogSchema>
 
 /** This PC uses the same safe catalog/readers as authenticated remote hosts. */
-export const machinesLocalSnapshotSchema = z.object({
-  identity: localHostIdentitySchema,
-  catalog: remoteProjectCatalogSchema, resources: remoteHostResourcesSchema, version: remoteHostVersionSchema,
-  models: remoteModelCatalogSchema,
-}).strict()
+export const machinesLocalSnapshotSchema = z
+  .object({
+    identity: localHostIdentitySchema,
+    catalog: remoteProjectCatalogSchema,
+    resources: remoteHostResourcesSchema,
+    version: remoteHostVersionSchema,
+    models: remoteModelCatalogSchema,
+  })
+  .strict()
 export type MachinesLocalSnapshot = z.infer<typeof machinesLocalSnapshotSchema>
 
 /**
@@ -677,7 +697,15 @@ export const gatewayInfoSchema = z.object({
   protocolVersion: z.number().int().positive(),
   capabilities: z.array(remoteOperationSchema),
   machinesExtensions: machinesExtensionsSchema.optional(),
-  routeIdentity: z.object({ version: z.literal(1) }).strict().optional(),
+  /** Bot operations, kept apart so a client of the original list still parses this. */
+  botsExtension: z
+    .object({ version: z.literal(1), operations: z.array(remoteBotOperationSchema).max(50) })
+    .strict()
+    .optional(),
+  routeIdentity: z
+    .object({ version: z.literal(1) })
+    .strict()
+    .optional(),
 })
 export type GatewayInfo = z.infer<typeof gatewayInfoSchema>
 
@@ -1024,14 +1052,28 @@ export type RemoteSessionResult = z.infer<typeof remoteSessionResultSchema>
 export type RemoteSessionSummary = z.infer<typeof sessionSummarySchema> & { live?: boolean }
 
 /** Normal metadata without replaying transcript or exposing native provider identifiers. */
-export const remoteDesktopSessionResultSchema = remoteSessionResultSchema.omit({ messages: true }).extend({
-  seq: z.number().int().min(-1),
-  context: z.object({ hasMessages: z.boolean(), hasTurns: z.boolean(), hasProviderContext: z.boolean() }).strict(),
-  lastTurn: z.object({ turnId: sessionIdSchema, stopReason: z.enum(['completed', 'interrupted', 'error']),
-    settledAt: timestampSchema, errorMessage: z.string().max(8000).nullable().optional() }).strict().nullable(),
-  liveTurnId: sessionIdSchema.nullable(),
-  liveCapabilities: z.object({ approval: z.boolean(), question: z.boolean(), steer: z.boolean() }).strict(),
-}).strict()
+export const remoteDesktopSessionResultSchema = remoteSessionResultSchema
+  .omit({ messages: true })
+  .extend({
+    seq: z.number().int().min(-1),
+    context: z
+      .object({ hasMessages: z.boolean(), hasTurns: z.boolean(), hasProviderContext: z.boolean() })
+      .strict(),
+    lastTurn: z
+      .object({
+        turnId: sessionIdSchema,
+        stopReason: z.enum(['completed', 'interrupted', 'error']),
+        settledAt: timestampSchema,
+        errorMessage: z.string().max(8000).nullable().optional(),
+      })
+      .strict()
+      .nullable(),
+    liveTurnId: sessionIdSchema.nullable(),
+    liveCapabilities: z
+      .object({ approval: z.boolean(), question: z.boolean(), steer: z.boolean() })
+      .strict(),
+  })
+  .strict()
 export type RemoteDesktopSessionResult = z.infer<typeof remoteDesktopSessionResultSchema>
 
 export const remoteJournalEventSchema = z.object({

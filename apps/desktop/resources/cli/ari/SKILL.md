@@ -574,6 +574,13 @@ original provider/model/effort. A same-key retry returns the original timing,
 including after reload; it is not a fresh status query. Ready means the choice
 is configured, not that a turn has started.
 
+Aria also manages the user's bots (see Bots below for the commands). The
+`[Ari now]` block lists them by name, id, role and status. Hand a bot work with
+`ari bot ask`, create one only when the user asks, and choose its provider and
+model exactly as for project sessions: the one the user named, otherwise ask
+the user once, suggesting your current model. Delete a bot only when the user
+explicitly asks to delete it.
+
 ## Getting results
 
 **You are told when children finish.** When a child's turn ends and you are not
@@ -692,8 +699,9 @@ minutes apart; missed windows are skipped, not replayed in a burst.
 ## Bots
 
 A bot is a named agent with its own permanent chat, instructions, memory and
-routines. These commands work only inside a bot's own chat and always act on
-that bot; they take no bot id.
+routines. Inside a bot's own chat these commands act on that bot and need no
+bot id; `--bot` may name only that bot. Aria names the bot with `--bot BOT_ID`
+and has more commands (below).
 
 ```sh
 ari bot list --json                      # every bot: name, role, status; `you` marks yourself
@@ -725,8 +733,40 @@ A bot starts and follows work in the user's projects the way Aria does:
 --title ... --prompt ...`, then `ari session prompt|read|wait|stop|answer`.
 Finished sessions report back to the bot's chat. A session started in a
 project without a saved agent runs on the bot's own provider and model.
-Creating projects, project leads, switching providers, destroying sessions
-and `ari app open` remain Aria's.
+Creating projects, project leads, switching providers, destroying sessions,
+managing other bots and `ari app open` remain Aria's.
+
+### Bots, from Aria
+
+```sh
+ari bot list --json        # every bot: botId, name, role, status, sessionId, driverKind, modelId, effort, permissionMode
+ari bot create --name "Scout" --role "Finds and summarises news" --instructions "Keep it short." --agent claude --model MODEL_ID [--effort high] [--permission allow-edits] --key scout-1 --json
+ari bot update BOT_ID [--name ...] [--role ...] [--instructions ...] [--permission ...] [--agent codex --model MODEL_ID [--effort ...]] --key scout-2 --json
+ari bot ask BOT_ID "Find this week's release notes for the SDK." [--wait] --key ask-1 --json
+ari bot remember --bot BOT_ID "The user prefers weekly digests." --json
+ari bot routine add --bot BOT_ID --name "Digest" --daily 09:00 --prompt "Send the digest." --json
+ari bot delete BOT_ID --key delete-1 --json   # only when the user explicitly asks
+```
+
+`bot create` returns `{ botId, name, role, sessionId, agent }`. Use the
+provider and model the user named; if they did not name one, ask which to use
+(suggest your own model) and never pick one yourself. `--agent` and `--model`
+are required and checked against `ari agents`; an unsupported `--effort` is
+refused. Permissions default to Aria's own and cannot exceed them. `bot update`
+changes the brain only with `--agent` and `--model` together; a running turn
+finishes on the old one.
+
+`bot ask` queues a message in the bot's chat, marked as coming from Aria, and
+returns `{ botId, name, sessionId, queued, observedActiveTurnId, ... }` like
+`session prompt`: an idle bot starts at once, a busy one answers after its
+current turn. The bot's final reply reports back to Aria like a session Aria
+prompted; `ari session read|wait SESSION_ID` follows it, and `session stop`
+interrupts it. Aria cannot ask, change, or add memory or routines to a bot
+with higher permissions than its own. Bot chats are not opened with
+`app open`, and `session destroy` does not reach them: `bot delete` removes
+the bot, its chat, memory and routines, and stops the work it started. It
+cannot be undone, so unlike the other `ari bot` commands it keeps the usual
+shell permission prompt.
 
 ## Integrating changes
 

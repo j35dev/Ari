@@ -4,12 +4,15 @@ import { isHelmSession } from '@ari/contracts/helm'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import type { RemoteApproval } from '@ari/contracts/remote'
 import { AriaMark } from '@ari/ui/aria-mark'
+import { BotAvatar } from '@ari/ui/bot-avatar'
+import { moodOf } from '@ari/contracts/bot-format'
 import { parseToolArgs, stringArg } from '@ari/ui/tool-labels'
 import { AriWordmark } from '../../components/AriMark'
 import { ConnectionStrip } from '../../components/ConnectionStrip'
 import { EmptyState } from '../../components/EmptyState'
 import { useApp } from '../../lib/app-state'
 import { ariaLine, ariaStatus } from '../../lib/aria'
+import { botsLine, sortBots } from '../../lib/bots'
 import { tapFeedback, useAttentionSignals } from '../../lib/attention-signals'
 import { connectionLabel, relativeTime } from '../../lib/format'
 import { usePullToRefresh } from '../../lib/pull-to-refresh'
@@ -28,12 +31,15 @@ export function HomeScreen({
   onNewSession,
   onSettings,
   onAria,
+  onBots,
 }: {
   onOpen: (sessionId: string) => void
   onNewSession: () => void
   onSettings: () => void
   /** Opens Aria's chat. Her row is absent when this computer does not offer her. */
   onAria?: () => void
+  /** Opens the user's bots, when this computer lets this phone reach them. */
+  onBots?: () => void
 }): ReactNode {
   const app = useApp()
   const attention = useAttention()
@@ -57,7 +63,12 @@ export function HomeScreen({
   )
   const shelves = useMemo(
     () =>
-      shelve(app.sessions, projectAttention, { projectId, query, projects: app.projects, archived }),
+      shelve(app.sessions, projectAttention, {
+        projectId,
+        query,
+        projects: app.projects,
+        archived,
+      }),
     [app.sessions, app.projects, projectAttention, projectId, query, archived],
   )
   // Most recently active first, so the project in hand is the nearest chip.
@@ -80,6 +91,9 @@ export function HomeScreen({
   const hasArchived = app.sessions.some((session) => session.archived === true)
   const filtered = projectId !== null || query.trim() !== ''
   const ariaOffered = onAria !== undefined && app.session?.supports('aria.open') === true
+  const botsOffered = onBots !== undefined && app.botsOffered
+  const faces = sortBots(app.bots).slice(0, 3)
+  const botsAttention = app.bots.some((bot) => bot.status === 'needs-you')
   const aria = useMemo(
     () => ariaStatus(app.aria ?? null, app.sessions, attention.items),
     [app.aria, app.sessions, attention.items],
@@ -142,7 +156,11 @@ export function HomeScreen({
             }}
           />
         </div>
-        <span role="status" aria-label={`${host}, ${connectionLabel(app.connection)}`} className="sr-only">
+        <span
+          role="status"
+          aria-label={`${host}, ${connectionLabel(app.connection)}`}
+          className="sr-only"
+        >
           {summaryLine(shelves) ?? connectionLabel(app.connection)}
         </span>
         <div className="flex items-center gap-2 px-4 pt-2">
@@ -191,6 +209,40 @@ export function HomeScreen({
                 className={`mt-0.5 block truncate text-[13px] leading-[18px] ${aria.attention > 0 ? 'text-warning' : 'text-fg-muted'}`}
               >
                 {ariaLine(aria)}
+              </span>
+            </span>
+            <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-subtle" />
+          </button>
+        )}
+        {botsOffered && (
+          <button
+            type="button"
+            aria-label={`Open Bots: ${botsLine(app.bots)}`}
+            onClick={onBots}
+            className={`flex min-h-14 w-full items-center gap-3 border-b border-border px-5 py-2.5 text-left ${ariaOffered ? '' : 'mt-3 border-t'}`}
+          >
+            <span aria-hidden className="flex w-6 shrink-0 justify-center">
+              {faces.length === 0 ? (
+                <span className="size-5 rounded-md border border-dashed border-fg-subtle" />
+              ) : (
+                <span className="flex -space-x-2.5">
+                  {faces.map((bot) => (
+                    <BotAvatar
+                      key={bot.id}
+                      look={bot.look}
+                      size={faces.length > 1 ? 18 : 24}
+                      mood={moodOf(bot)}
+                    />
+                  ))}
+                </span>
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] font-medium leading-5 tracking-tight">Bots</span>
+              <span
+                className={`mt-0.5 block truncate text-[13px] leading-[18px] ${botsAttention ? 'text-warning' : 'text-fg-muted'}`}
+              >
+                {botsLine(app.bots)}
               </span>
             </span>
             <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-subtle" />
@@ -330,14 +382,14 @@ const Row = memo(function Row({
   // The state is a word where the time would be; the line beneath says where and who.
   const word =
     state === 'stalled'
-        ? 'Not responding'
-        : state === 'failed'
-          ? 'Failed'
-          : selfRunning
-            ? stale
-              ? 'Was working'
-              : 'Working'
-            : null
+      ? 'Not responding'
+      : state === 'failed'
+        ? 'Failed'
+        : selfRunning
+          ? stale
+            ? 'Was working'
+            : 'Working'
+          : null
   const wordTone =
     stale || word === null
       ? 'text-fg-subtle'

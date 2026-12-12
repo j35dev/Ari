@@ -318,6 +318,7 @@ function line(entry: HelmSessionRow, titles: ReadonlyMap<string, string>): strin
 
 const MAX_ACTIVE = 25
 const MAX_FINISHED = 8
+const MAX_BOTS = 12
 const DAY_MS = 24 * 3_600_000
 
 function compact(text: string, max: number): string {
@@ -359,6 +360,19 @@ function projectLine(
       : []),
   ]
   return `- ${compact(p.name, 80)} (${p.projectId}${agent}${p.available ? '' : ', folder missing'})${clues.length ? ` — ${clues.join('; ')}` : ''}`
+}
+
+/** The user's bots for Aria's snapshot, one short line each; null when there are none. */
+export function helmBotsBlock(
+  bots: readonly { botId: string; name: string; role: string; status: string }[],
+): string | null {
+  if (bots.length === 0) return null
+  const lines = bots.slice(0, MAX_BOTS).map((bot) => {
+    const role = compact(bot.role, 80)
+    return `- ${compact(bot.name, 40)} (${bot.botId})${role ? ` — ${role}` : ''}: ${bot.status}`
+  })
+  const more = bots.length > MAX_BOTS ? `\n(${bots.length - MAX_BOTS} more; use ari bot list.)` : ''
+  return `Bots (message one with \`ari bot ask <botId> "<message>"\`):\n${lines.join('\n')}${more}`
 }
 
 /**

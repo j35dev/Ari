@@ -11,6 +11,9 @@ import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import type { JournalEvent } from '@ari/contracts/events'
 import { HELM_NAME, HELM_PROJECT_ID } from '@ari/contracts/helm'
+import { isBotProjectId } from '@ari/contracts/bots'
+import { isQuietReply } from '@ari/engine/bot-routines'
+import { finalAssistantText } from '@ari/engine/delegation-state'
 import {
   remotePushSubscriptionSchema,
   type RemotePushPayload,
@@ -232,6 +235,8 @@ export interface RemotePushDeps {
   devices: () => readonly PushDevice[]
   /** Whether Aria is on; her sessions are announced only while she is. */
   ariaEnabled: () => boolean
+  /** Whether phones can open bots; a bot's chat is announced only then. */
+  botsOpen?: () => boolean
   fetch?: typeof fetch
   now?: () => number
 }
@@ -386,19 +391,28 @@ export class RemotePush {
   }
 
   async #notify(sessionId: string, event: JournalEvent): Promise<void> {
-    const { session } = await this.#deps.store.load(sessionId)
+    const model = await this.#deps.store.load(sessionId)
+    const { session } = model
     if (!session) return
     const payload = pushPayloadFor(event, session)
     if (payload === null) return
     const ariaEnabled = this.#deps.ariaEnabled()
+    const botsOpen = this.#deps.botsOpen?.() === true
+    // A routine run that found nothing ends in a quiet reply: nothing to tell.
+    if (
+      isBotProjectId(session.projectId) &&
+      event.type === 'turn.settled' &&
+      isQuietReply(finalAssistantText(model, event.turnId, 2000).text)
+    )
+      return
     const body = Buffer.from(JSON.stringify(payload))
     const sends: Promise<void>[] = []
     for (const device of this.#deps.devices()) {
       const stored = this.#subscriptions.get(device.deviceId)
       if (
         stored === undefined ||
-        !remoteReaches(device, session.projectId, ariaEnabled) ||
-        !remoteReaches(stored.scope, session.projectId, ariaEnabled)
+        !remoteReaches(device, session.projectId, ariaEnabled, botsOpen) ||
+        !remoteReaches(stored.scope, session.projectId, ariaEnabled, botsOpen)
       )
         continue
       sends.push(this.#send(device.deviceId, stored.subscription, payload.kind, body))

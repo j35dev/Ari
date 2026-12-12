@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { ditherThreshold } from '../scene/dither'
-import { botTint } from './BotAvatar'
+import { botTint } from '@ari/ui/bot-avatar'
 
 /** CSS pixels per dither cell. */
 const CELL = 3

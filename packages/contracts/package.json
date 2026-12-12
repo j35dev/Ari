@@ -33,6 +33,9 @@
     "./remote": "./src/remote.ts",
     "./machines": "./src/machines.ts",
     "./bots": "./src/bots.ts",
+    "./bot-cards": "./src/bot-cards.ts",
+    "./bot-format": "./src/bot-format.ts",
+    "./bot-routine-form": "./src/bot-routine-form.ts",
     "./bot-computer": "./src/bot-computer.ts",
     "./route-auth": "./src/route-auth.ts",
     "./aria-voice": "./src/aria-voice.ts"

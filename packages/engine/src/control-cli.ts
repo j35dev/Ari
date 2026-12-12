@@ -28,8 +28,12 @@ const SESSION = new Set([
   'delete',
 ])
 const ROUTINE = new Set(['add', 'list', 'ls', 'rm', 'remove'])
-/** A bot editing its own memory and routines; the service holds it to its own bot. */
-const BOT = new Set(['list', 'memory', 'remember', 'forget'])
+/**
+ * A bot editing its own memory and routines, or Aria managing bots; the
+ * service holds a bot to itself and keeps the rest to Aria. Deleting a bot
+ * cannot be undone, so it keeps the usual prompt.
+ */
+const BOT = new Set(['list', 'memory', 'remember', 'forget', 'create', 'update', 'ask'])
 const BOT_ROUTINE = new Set(['add', 'list', 'ls', 'pause', 'resume', 'rm', 'remove'])
 const COMMAND_WORDS = new Set(['ari', 'ari.cmd', '$ARI_CLI', '"$ARI_CLI"'])
 const ORCHESTRATION = new Set([

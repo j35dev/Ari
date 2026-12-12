@@ -2,6 +2,8 @@ import { createRoot } from 'react-dom/client'
 import '@ari/ui/fonts'
 import { ThemeProvider } from '@ari/ui/theme-provider'
 import { AriaScreen } from '../../src/features/aria/AriaScreen'
+import { BotScreen } from '../../src/features/bots/BotScreen'
+import { BotsScreen } from '../../src/features/bots/BotsScreen'
 import { HomeScreen } from '../../src/features/home/HomeScreen'
 import { SessionScreen } from '../../src/features/session/SessionScreen'
 import { SettingsScreen } from '../../src/features/settings/SettingsScreen'
@@ -106,6 +108,10 @@ const content =
     </div>
   ) : view === 'pair' ? (
     <PairScreen invitationId={null} onInvitation={noAction} />
+  ) : view === 'bots' || view === 'bots-empty' ? (
+    <BotsScreen onBack={noAction} onOpen={noAction} />
+  ) : view === 'bot' || view === 'bot-empty' ? (
+    <BotScreen botId="bot_herald01" onBack={noAction} onOpenSession={noAction} />
   ) : view === 'aria' || view === 'aria-empty' ? (
     <AriaScreen onBack={noAction} onOpenSession={noAction} />
   ) : ['session', 'session-uncertain', 'approval', 'files', 'changes', 'offline'].includes(view) ? (
@@ -115,7 +121,13 @@ const content =
       onForked={noAction}
     />
   ) : (
-    <HomeScreen onOpen={noAction} onNewSession={noAction} onSettings={noAction} onAria={noAction} />
+    <HomeScreen
+      onOpen={noAction}
+      onNewSession={noAction}
+      onSettings={noAction}
+      onAria={noAction}
+      onBots={noAction}
+    />
   )
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>

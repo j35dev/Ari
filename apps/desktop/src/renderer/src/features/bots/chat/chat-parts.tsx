@@ -2,9 +2,9 @@ import type { ReactNode } from 'react'
 import { ArrowUp, CircleAlert, Info, MessageSquare, Square, type LucideIcon } from 'lucide-react'
 import type { Bot } from '@ari/contracts/bots'
 import { roundButton } from '../../composer/round-button'
-import { BotAvatar } from '../BotAvatar'
+import { BotAvatar } from '@ari/ui/bot-avatar'
 import { BotWash } from '../BotWash'
-import { dayClock } from '../bot-format'
+import { dayClock } from '@ari/contracts/bot-format'
 
 export function ChatHeader({
   name,

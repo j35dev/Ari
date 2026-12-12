@@ -3,8 +3,10 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { BotControlMethod } from '@ari/contracts/agent-control'
-import { controlParams } from '@ari/contracts/agent-control'
+import { ControlFailure, controlParams } from '@ari/contracts/agent-control'
 import type { AttachmentRef } from '@ari/contracts/attachments'
+import { exceedsPermission } from '@ari/contracts/common'
+import { isHelmSession } from '@ari/contracts/helm'
 import {
   BOT_CARD_STATES_MAX,
   BOT_RUN_HISTORY,
@@ -111,6 +113,22 @@ export interface BotTurnResult {
 
 function digest(value: string): string {
   return createHash('sha256').update(value).digest('hex').slice(0, 16)
+}
+
+/** What Aria is told about a bot it made or changed. */
+function agentReceipt(bot: Bot) {
+  return {
+    botId: bot.id,
+    name: bot.name,
+    role: bot.role,
+    sessionId: bot.sessionId,
+    agent: {
+      driverKind: bot.driverKind,
+      modelId: bot.modelId,
+      effort: bot.effort,
+      permissionMode: bot.permissionMode,
+    },
+  }
 }
 
 function newSessionId(now: number): string {
@@ -586,27 +604,91 @@ export class BotService {
 
   // ───────── the bot's own CLI ─────────
 
-  /** Answers `ari bot …` for the bot whose session is calling. */
+  /**
+   * Answers `ari bot …`. From a bot's session it acts on that bot. From Aria
+   * it acts on the bot the command names, and also creates, changes, asks and
+   * deletes bots; the engine has already checked the brain and who may call.
+   */
   async agentControl(callerId: string, method: BotControlMethod, raw: unknown): Promise<unknown> {
     const session = (await this.#deps.store.loadExisting(callerId))?.session
-    const bot = await this.botForSession(session)
-    if (!bot) throw new Error('Bot commands work only inside a bot’s own chat.')
+    const own = await this.botForSession(session)
+    if (!own && !(session && isHelmSession(session)))
+      throw new Error('Bot commands work only inside a bot’s own chat, or from Aria.')
+    const aria = own ? null : (session as Session)
+    const named = (raw as { botId?: unknown } | null)?.botId
+    if (own && named !== undefined && named !== own.id)
+      throw new ControlFailure('scope_denied', 'A bot changes only its own memory and routines.')
+    if (method === 'bot.list')
+      return {
+        bots: (await this.list()).map((view) => ({
+          botId: view.bot.id,
+          name: view.bot.name,
+          role: view.bot.role,
+          status: view.status,
+          ...(own
+            ? { you: view.bot.id === own.id }
+            : {
+                sessionId: view.bot.sessionId,
+                driverKind: view.bot.driverKind,
+                modelId: view.bot.modelId,
+                effort: view.bot.effort,
+                permissionMode: view.bot.permissionMode,
+              }),
+        })),
+      }
+    if (method === 'bot.create') {
+      if (!aria) throw new ControlFailure('scope_denied', 'Only Aria creates bots.')
+      const p = controlParams['bot.create'].parse(raw)
+      const view = await this.create({
+        name: p.name,
+        role: p.role ?? '',
+        instructions: p.instructions ?? '',
+        driverKind: p.driverKind,
+        modelId: p.modelId,
+        effort: p.effort === 'auto' ? null : (p.effort ?? null),
+        ...(p.permissionMode === undefined ? {} : { permissionMode: p.permissionMode }),
+      })
+      return agentReceipt(view.bot)
+    }
+    const bot = own ?? (await this.#require(typeof named === 'string' ? named : ''))
+    // Aria does not steer a bot that may do more than Aria itself may.
+    const steers =
+      method === 'bot.update' ||
+      method === 'bot.memory.add' ||
+      method === 'bot.routine.add' ||
+      (method === 'bot.routine.setEnabled' &&
+        controlParams['bot.routine.setEnabled'].parse(raw).enabled)
+    if (aria && steers && exceedsPermission(bot.permissionMode, aria.permissionMode))
+      throw new ControlFailure(
+        'scope_denied',
+        'This bot has higher permissions than Aria. Ask the user to change it or raise Aria permissions.',
+      )
     switch (method) {
-      case 'bot.list':
-        return {
-          bots: (await this.list()).map((view) => ({
-            botId: view.bot.id,
-            name: view.bot.name,
-            role: view.bot.role,
-            status: view.status,
-            you: view.bot.id === bot.id,
-          })),
-        }
+      case 'bot.update': {
+        if (!aria) throw new ControlFailure('scope_denied', 'Only Aria changes bots.')
+        const { botId, idempotencyKey: _key, ...patch } = controlParams['bot.update'].parse(raw)
+        const view = await this.update(botId, {
+          ...patch,
+          ...(patch.effort === undefined
+            ? {}
+            : { effort: patch.effort === 'auto' ? null : patch.effort }),
+        })
+        return agentReceipt(view.bot)
+      }
+      case 'bot.ask': {
+        if (!aria) throw new ControlFailure('scope_denied', 'Only Aria asks bots.')
+        return { botId: bot.id, name: bot.name, sessionId: await this.#chatFor(bot) }
+      }
+      case 'bot.delete':
+        if (!aria) throw new ControlFailure('scope_denied', 'Only Aria deletes bots.')
+        await this.delete(bot.id)
+        return { botId: bot.id, name: bot.name, deleted: true }
       case 'bot.memory.list':
         return { facts: await this.memory(bot.id).list() }
       case 'bot.memory.add': {
         const { text } = controlParams['bot.memory.add'].parse(raw)
-        const { fact, added, facts } = await this.memory(bot.id).add(text, 'bot')
+        // Aria saves facts on the user's word, not the bot's.
+        const { fact, added, facts } = await this.memory(bot.id).add(text, aria ? 'user' : 'bot')
         return { fact, added, count: facts.length }
       }
       case 'bot.memory.remove': {
@@ -632,6 +714,17 @@ export class BotService {
         return { removed: true }
       }
     }
+    throw new Error('Unknown bot command.')
+  }
+
+  /** The bot's chat, opened now when it has none. */
+  async #chatFor(bot: Bot): Promise<string> {
+    if (bot.sessionId && (await this.#deps.store.loadExisting(bot.sessionId))?.session)
+      return bot.sessionId
+    const session = this.#session(bot, bot.name)
+    await this.#deps.createSession(session)
+    await this.bots.update(bot.id, { sessionId: session.id })
+    return session.id
   }
 
   // ───────── routines ─────────

@@ -1,0 +1,51 @@
+/* A bot's face. Hue comes from the bot; lightness and chroma from the scheme. */
+:root {
+  --bot-l-dark: 0.8;
+  --bot-c-dark: 0.11;
+  --bot-l-light: 0.72;
+  --bot-c-light: 0.13;
+}
+
+/* Anything tinted by a bot sets `--bot-h` and reads `--bot-tint`. */
+.bot-tint {
+  --bot-tint: light-dark(
+    oklch(var(--bot-l-light) var(--bot-c-light) var(--bot-h, 250)),
+    oklch(var(--bot-l-dark) var(--bot-c-dark) var(--bot-h, 250))
+  );
+}
+
+/* ───────── faces ───────── */
+.bot-face {
+  display: block;
+  flex: none;
+}
+.bot-face .bot-body {
+  fill: var(--bot-tint);
+  stroke: var(--bot-tint);
+}
+.bot-face .bot-eye {
+  fill: oklch(0.2 0.03 var(--bot-h, 250));
+}
+.bot-face .bot-eye-line {
+  fill: none;
+  stroke: oklch(0.2 0.03 var(--bot-h, 250));
+}
+/* Soft is the only style with a shade: lighter at the top, deeper at the foot. */
+.bot-face .bot-stop-top {
+  stop-color: light-dark(
+    oklch(calc(var(--bot-l-light) + 0.06) var(--bot-c-light) var(--bot-h, 250)),
+    oklch(calc(var(--bot-l-dark) + 0.06) var(--bot-c-dark) var(--bot-h, 250))
+  );
+}
+.bot-face .bot-stop-foot {
+  stop-color: light-dark(
+    oklch(calc(var(--bot-l-light) - 0.1) calc(var(--bot-c-light) + 0.02) var(--bot-h, 250)),
+    oklch(calc(var(--bot-l-dark) - 0.1) calc(var(--bot-c-dark) + 0.02) var(--bot-h, 250))
+  );
+}
+.bot-team-mark .bot-team-tile {
+  fill: var(--ari-surface-2);
+}
+.bot-team-mark .bot-team-dot {
+  fill: var(--bot-tint);
+}

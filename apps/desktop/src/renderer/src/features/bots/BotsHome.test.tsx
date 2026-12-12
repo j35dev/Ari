@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BotRun } from '@ari/contracts/bots'
 import { BotsHome, todayTimeline } from './BotsHome'
-import { homeStatus, scheduleText } from './bot-format'
+import { homeStatus, scheduleText } from '@ari/contracts/bot-format'
 import { routineFixture, teamFixture, viewFixture } from './test-fixtures'
 
 const invoke = vi.hoisted(() => vi.fn())

@@ -263,6 +263,131 @@ describe('Aria from a paired device', () => {
   })
 })
 
+describe('bots from a paired device', () => {
+  const everything: RemoteCaller = { deviceId: 'dev_all', allProjects: true, projectIds: [] }
+  const some: RemoteCaller = { deviceId: 'dev_some', allProjects: false, projectIds: ['proj_1'] }
+  const BOT = 'bot_abcdef123456'
+  const botRecord = {
+    id: BOT,
+    name: 'Scout',
+    role: 'Finds things',
+    look: { shape: 'pebble', style: 'dither', colour: 0 },
+    instructions: 'Be brief.',
+    driverKind: 'claude',
+    modelId: 'model-a',
+    effort: null,
+    permissionMode: 'full',
+    accountId: null,
+    sessionId: 'botchat',
+    createdAt: 1,
+    updatedAt: 1,
+  } as const
+  const view = {
+    bot: botRecord,
+    status: 'idle',
+    line: 'Done',
+    lineAt: 2,
+    unread: true,
+    nextRunAt: null,
+    routineCount: 0,
+    working: [],
+  } as const
+  function botsHost() {
+    const calls: unknown[][] = []
+    const record =
+      (name: string, result: unknown) =>
+      async (...args: unknown[]) => {
+        calls.push([name, ...args])
+        return result
+      }
+    const bots = {
+      list: record('list', [view]),
+      get: record('get', view),
+      create: record('create', view),
+      update: record('update', view),
+      delete: record('delete', { deleted: true }),
+      seen: record('seen', { seen: true }),
+      resetChat: record('resetChat', view),
+      routineList: record('routineList', []),
+      routineAdd: record('routineAdd', {}),
+      routineUpdate: record('routineUpdate', {}),
+      routineRemove: record('routineRemove', { removed: true }),
+      runNow: record('runNow', {}),
+      runList: record('runList', []),
+      memoryList: record('memoryList', []),
+      memoryAdd: record('memoryAdd', []),
+      memoryRemove: record('memoryRemove', []),
+      cardList: record('cardList', []),
+      cardSet: record('cardSet', []),
+    }
+    return {
+      bots: bots as unknown as NonNullable<ReturnType<NonNullable<RemoteHostDeps['bots']>>>,
+      calls,
+    }
+  }
+
+  it('lists bots and opens their chats only for a device approved for every project', async () => {
+    const store = await tempStore()
+    await store.append('botchat', sessionCreated('botchat', BOT))
+    await store.append('ordinary', sessionCreated('ordinary'))
+    const { bots, calls } = botsHost()
+    const host = hostFor(store, fakeEngine(), { bots: () => bots })
+    expect(host.capabilities()).toEqual(expect.arrayContaining(['bots.list', 'bots.cards.set']))
+    expect(await host.query(everything, 'bots.list', {})).toEqual([
+      expect.objectContaining({ id: BOT, name: 'Scout', sessionId: 'botchat', unread: true }),
+    ])
+    expect(await host.query(everything, 'bots.get', { botId: BOT })).toMatchObject({
+      bot: { id: BOT },
+      instructions: 'Be brief.',
+    })
+    // The chat is read and prompted like any session, but never browsed as one.
+    expect(await host.getSession(everything, 'botchat')).toBeDefined()
+    expect((await host.query(everything, 'session.list', {})) as { id: string }[]).toEqual([
+      expect.objectContaining({ id: 'ordinary' }),
+    ])
+    expect(
+      await host.execute(
+        everything,
+        command('session.prompt', { sessionId: 'botchat', text: 'Hi' }),
+      ),
+    ).toMatchObject({ ok: true })
+    expect(
+      await host.execute(
+        everything,
+        command('bots.cards.set', { botId: BOT, id: 'dabc123', status: 'done' }),
+      ),
+    ).toEqual({ ok: true, result: { cards: [] } })
+    expect(calls.at(-1)).toEqual(['cardSet', BOT, { id: 'dabc123', status: 'done' }])
+    expect(
+      await host.execute(
+        everything,
+        command('bots.create', { bot: { name: 'Planner', driverKind: 'claude', modelId: null } }),
+      ),
+    ).toMatchObject({ ok: true, result: { bot: { id: BOT } } })
+    expect(calls.at(-1)).toEqual([
+      'create',
+      { name: 'Planner', role: '', instructions: '', driverKind: 'claude', modelId: null },
+    ])
+    // A device limited to some projects sees no bots and cannot reach their chats.
+    calls.length = 0
+    expect(await host.query(some, 'bots.list', {})).toEqual([])
+    expect(await host.getSession(some, 'botchat')).toBeUndefined()
+    expect(await host.execute(some, command('bots.seen', { botId: BOT }))).toMatchObject({
+      ok: false,
+      code: 'unsupported_capability',
+    })
+    expect(calls).toEqual([])
+  })
+
+  it('does not reach bot chats on a desktop without bots', async () => {
+    const store = await tempStore()
+    await store.append('botchat', sessionCreated('botchat', BOT))
+    const host = hostFor(store, fakeEngine())
+    expect(host.capabilities()).not.toContain('bots.list')
+    expect(await host.getSession(everything, 'botchat')).toBeUndefined()
+  })
+})
+
 describe('remote host capabilities', () => {
   it('exposes future projects locally while a managed caller stays within signed IDs', async () => {
     const store = await tempStore()

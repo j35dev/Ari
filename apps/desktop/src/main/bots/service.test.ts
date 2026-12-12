@@ -379,6 +379,109 @@ it('edits memory for the user and the bot, and tells a running chat once', async
   expect(await bots.memoryList(second.bot.id)).toEqual([])
 })
 
+it('lets Aria create, list, change, ask and delete bots, within its permissions', async () => {
+  await engine.createSession({
+    id: 'aria',
+    projectId: 'helm',
+    title: 'Aria',
+    driverKind: 'claude',
+    modelId: 'opus',
+    permissionMode: 'allow-edits',
+    status: 'idle',
+    createdAt: 1,
+    updatedAt: 1,
+  })
+  const made = (await bots.agentControl('aria', 'bot.create', {
+    name: 'Quill',
+    role: 'Writes posts',
+    driverKind: 'claude',
+    modelId: 'opus',
+    effort: null,
+    permissionMode: 'allow-edits',
+    idempotencyKey: 'quill-1',
+  })) as { botId: string; sessionId: string; agent: { permissionMode: string } }
+  expect(made).toMatchObject({
+    name: 'Quill',
+    role: 'Writes posts',
+    agent: { permissionMode: 'allow-edits' },
+  })
+  expect(engine.models.get(made.sessionId)?.session?.projectId).toBe(made.botId)
+  const full = (await bots.create(input)).bot
+
+  const listed = (await bots.agentControl('aria', 'bot.list', {})) as {
+    bots: Record<string, unknown>[]
+  }
+  expect(listed.bots).toContainEqual({
+    botId: made.botId,
+    name: 'Quill',
+    role: 'Writes posts',
+    status: 'idle',
+    sessionId: made.sessionId,
+    driverKind: 'claude',
+    modelId: 'opus',
+    effort: null,
+    permissionMode: 'allow-edits',
+  })
+  expect(listed.bots.every((row) => !('you' in row))).toBe(true)
+
+  // Aria names the bot; what it saves is the user's word.
+  await bots.agentControl('aria', 'bot.memory.add', { botId: made.botId, text: 'Posts on Mondays' })
+  expect((await bots.memoryList(made.botId)).map((fact) => fact.by)).toEqual(['user'])
+  // A bot that may do more than Aria is read, not steered.
+  expect(await bots.agentControl('aria', 'bot.memory.list', { botId: full.id })).toEqual({
+    facts: [],
+  })
+  for (const [method, params] of [
+    ['bot.memory.add', { botId: full.id, text: 'x' }],
+    ['bot.update', { botId: full.id, role: 'x', idempotencyKey: 'u0' }],
+  ] as const)
+    await expect(bots.agentControl('aria', method, params)).rejects.toThrow(/higher permissions/)
+
+  const updated = await bots.agentControl('aria', 'bot.update', {
+    botId: made.botId,
+    name: 'Quill Two',
+    driverKind: 'claude',
+    modelId: 'opus',
+    effort: 'high',
+    idempotencyKey: 'u1',
+  })
+  expect(updated).toMatchObject({ name: 'Quill Two', agent: { effort: 'high' } })
+  expect(engine.models.get(made.sessionId)?.session?.title).toBe('Quill Two')
+
+  // An ask resolves the bot's chat, opening a new one if it is gone.
+  expect(
+    await bots.agentControl('aria', 'bot.ask', {
+      botId: made.botId,
+      text: 'Hi',
+      idempotencyKey: 'a1',
+    }),
+  ).toEqual({ botId: made.botId, name: 'Quill Two', sessionId: made.sessionId })
+  engine.models.delete(made.sessionId)
+  const reopened = (await bots.agentControl('aria', 'bot.ask', {
+    botId: made.botId,
+    text: 'Hi',
+    idempotencyKey: 'a2',
+  })) as { sessionId: string }
+  expect(reopened.sessionId).not.toBe(made.sessionId)
+  expect((await bots.getBot(made.botId))?.sessionId).toBe(reopened.sessionId)
+
+  // A bot never manages bots or touches another bot.
+  await expect(
+    bots.agentControl(full.sessionId!, 'bot.memory.list', { botId: made.botId }),
+  ).rejects.toThrow(/only its own/)
+  await expect(
+    bots.agentControl(full.sessionId!, 'bot.delete', { botId: full.id, idempotencyKey: 'd0' }),
+  ).rejects.toThrow(/Only Aria/)
+
+  expect(
+    await bots.agentControl('aria', 'bot.delete', { botId: made.botId, idempotencyKey: 'd1' }),
+  ).toEqual({ botId: made.botId, name: 'Quill Two', deleted: true })
+  expect(await bots.getBot(made.botId)).toBeNull()
+  await expect(bots.agentControl('aria', 'bot.memory.list', { botId: made.botId })).rejects.toThrow(
+    /no longer exists/,
+  )
+})
+
 it('lets a bot manage its own routines through the CLI methods', async () => {
   const { bot } = await bots.create(input)
   const chat = bot.sessionId!

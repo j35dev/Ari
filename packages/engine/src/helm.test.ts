@@ -11,6 +11,7 @@ import { decideCommand } from './dispatcher'
 import { providerTurnContext } from './provider-context'
 import {
   findSessions,
+  helmBotsBlock,
   helmRow,
   helmSnapshot,
   helmReportRecipient,
@@ -1462,6 +1463,26 @@ it('caps projects, descriptions and recent titles, with open projects first', as
   expect(text).not.toContain('Fourth')
   expect(text).not.toContain('You were last in Aria')
   expect(text).not.toContain('- Aria')
+})
+
+it('lists the user’s bots in one short line each, and nothing when there are none', () => {
+  expect(helmBotsBlock([])).toBeNull()
+  const text = helmBotsBlock([
+    { botId: 'bot_abc123', name: 'Scout', role: 'Finds\nnews', status: 'working' },
+    { botId: 'bot_def456', name: 'Quill', role: '', status: 'idle' },
+    ...Array.from({ length: 12 }, (_, i) => ({
+      botId: `bot_more${String(i).padStart(2, '0')}`,
+      name: `Bot ${i}`,
+      role: 'r'.repeat(200),
+      status: 'idle',
+    })),
+  ])
+  expect(text).toContain('ari bot ask <botId> "<message>"')
+  expect(text).toContain('- Scout (bot_abc123) — Finds news: working')
+  expect(text).toContain('- Quill (bot_def456): idle')
+  expect(text).toContain(`${'r'.repeat(79)}…`)
+  expect(text?.split('\n').filter((line) => line.startsWith('- '))).toHaveLength(12)
+  expect(text).toContain('(2 more; use ari bot list.)')
 })
 
 it('keeps the empty-project snapshot actionable', async () => {

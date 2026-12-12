@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Message, MessagePart } from '@ari/contracts/message'
 import { Conversation } from './Conversation'
+import { BotCardsProvider } from '../bots/BotCard'
 
 afterEach(() => {
   cleanup()
@@ -202,4 +203,43 @@ it('renders a sent slash command as a chip and a command’s report as a folded 
   expect(note.textContent).not.toContain('line 11')
   fireEvent.click(within(note).getByRole('button', { name: 'Show all' }))
   expect(note.textContent).toContain('line 11')
+})
+
+it('draws the work a bot hands over as cards, and saves what the user does with them', () => {
+  const set = vi.fn()
+  const open = vi.fn()
+  vi.stubGlobal('open', open)
+  render(
+    <BotCardsProvider value={{ platform: null, get: () => undefined, set }}>
+      <Conversation
+        sessionId="session-1"
+        messages={[
+          message('assistant', [
+            text(
+              'Here is today’s post.\n\n```ari-card\n{"type":"post","platform":"x","text":"Ari bots now live on your phone."}\n```\n\nAnd the steps:\n\n```ari-card\n{"type":"checklist","title":"Launch","items":["Record demo","Post it"]}\n```',
+            ),
+          ]),
+        ]}
+      />
+    </BotCardsProvider>,
+  )
+  const post = screen.getByRole('article', { name: 'X post' })
+  expect(within(post).getByText('Ari bots now live on your phone.')).toBeTruthy()
+  fireEvent.click(within(post).getByRole('button', { name: /Post on X/ }))
+  expect(open).toHaveBeenCalledWith(
+    expect.stringContaining('https://x.com/intent/post?text=Ari%20bots'),
+    '_blank',
+    'noopener,noreferrer',
+  )
+  const postId = set.mock.calls[0]?.[0] as string
+  expect(set).toHaveBeenCalledWith(postId, { status: 'done' })
+  const list = screen.getByRole('article', { name: 'Checklist' })
+  fireEvent.click(within(list).getByRole('checkbox', { name: 'Record demo' }))
+  expect(set).toHaveBeenLastCalledWith(expect.stringMatching(/^d/), { checked: [0] })
+  expect(screen.getByText('Here is today’s post.')).toBeTruthy()
+})
+
+it('leaves an ari-card fence as code outside a bot’s chat', () => {
+  show([message('assistant', [text('```ari-card\n{"type":"text","text":"Hi"}\n```')])])
+  expect(screen.queryByRole('article')).toBeNull()
 })

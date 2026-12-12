@@ -10,6 +10,7 @@ import { useApp } from '../../lib/app-state'
 import { formatClock } from '../../lib/format'
 import { conversationBlocks, conversationParts } from '../../lib/conversation-parts'
 import { ActivityRun } from './ActivityRun'
+import { BotCard, cardSegments, useBotCards } from '../bots/BotCard'
 import type { OutboxEntry } from './Composer'
 
 /** A pause this long between messages is worth marking with the time. */
@@ -192,9 +193,27 @@ function Part({
     if (command) return <CommandChip name={command.name} args={command.args} />
     if (!user && NOTICE_MARKER.test(part.text))
       return <Notice text={part.text.replace(NOTICE_MARKER, '')} />
+    if (!user) return <AgentText text={part.text} streaming={streaming} />
     return <Markdown text={part.text} streaming={streaming} />
   }
   return <ImageAttachment sessionId={sessionId} id={part.attachmentId} name={part.name} />
+}
+/** An agent's words; in a bot's chat, the work it hands over is drawn as cards. */
+function AgentText({ text, streaming }: { text: string; streaming: boolean }): ReactNode {
+  const cards = useBotCards()
+  const segments = useMemo(
+    () => (cards === null ? null : cardSegments(text, cards.platform, streaming)),
+    [cards, text, streaming],
+  )
+  if (cards === null || segments === null || segments.every((segment) => segment.kind === 'text'))
+    return <Markdown text={text} streaming={streaming} />
+  return segments.map((segment, index) =>
+    segment.kind === 'text' ? (
+      <Markdown key={index} text={segment.text} streaming={streaming} />
+    ) : (
+      <BotCard key={`${index}:${segment.card.id}`} card={segment.card} cards={cards} />
+    ),
+  )
 }
 /** What Ari or a command reported, marked by the engine with a leading ℹ. */
 const NOTICE_MARKER = /^\s*ℹ\s?/

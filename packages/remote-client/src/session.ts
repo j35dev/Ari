@@ -205,7 +205,11 @@ export class RemoteSession {
         if (info.protocolVersion !== CLIENT_PROTOCOL_VERSION) {
           return this.#set('version-mismatch')
         }
-        this.#capabilities = [...info.capabilities, ...(info.machinesExtensions?.operations ?? [])]
+        this.#capabilities = [
+          ...info.capabilities,
+          ...(info.machinesExtensions?.operations ?? []),
+          ...(info.botsExtension?.operations ?? []),
+        ]
         await this.#authorize(deviceId, signal)
         signal?.throwIfAborted()
         return this.#set('connected')
@@ -307,7 +311,11 @@ export class RemoteSession {
         'Update Ari on your computer to use this version.',
       )
     }
-    this.#capabilities = [...info.capabilities, ...(info.machinesExtensions?.operations ?? [])]
+    this.#capabilities = [
+      ...info.capabilities,
+      ...(info.machinesExtensions?.operations ?? []),
+      ...(info.botsExtension?.operations ?? []),
+    ]
     for (const operation of requiredCapabilities) {
       if (!this.#capabilities.includes(operation)) {
         throw new RemoteError(

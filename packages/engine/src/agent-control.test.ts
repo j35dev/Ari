@@ -989,4 +989,167 @@ it('gives a bot its own commands and Aria-style reach into projects, and keeps b
   expect(
     await service.invoke(chat.id, 'projects.create', { name: 'New', idempotencyKey: 'create-1' }),
   ).toMatchObject({ ok: false, error: { code: 'scope_denied' } })
+  // A bot may name itself, never another bot, and never manages bots.
+  expect(await service.invoke(chat.id, 'bot.memory.list', { botId: 'bot_abcdef' })).toMatchObject({
+    ok: true,
+  })
+  expect(await service.invoke(chat.id, 'bot.memory.list', { botId: 'bot_other1' })).toMatchObject({
+    ok: false,
+    error: { code: 'scope_denied' },
+  })
+  expect(
+    await service.invoke(chat.id, 'bot.delete', { botId: 'bot_other1', idempotencyKey: 'd' }),
+  ).toMatchObject({ ok: false, error: { code: 'scope_denied' } })
+})
+
+it('lets Aria create, change and target bots on a checked brain within its permissions', async () => {
+  const aria: Session = { ...root, id: 'aria', projectId: 'helm', permissionMode: 'allow-edits' }
+  await store.append(aria.id, { type: 'session.created', session: aria })
+  const chat: Session = { ...root, id: 'chat', projectId: 'bot_abcdef', permissionMode: 'full' }
+  await store.append(chat.id, { type: 'session.created', session: chat })
+  host.providers = async () => [
+    {
+      driverKind: 'claude',
+      available: true,
+      models: [{ id: 'model', label: 'Model', aliases: ['m'], efforts: [{ id: 'high', label: 'High' }] }],
+    },
+  ]
+  const calls: unknown[][] = []
+  host.bots = async (callerId, method, params) => {
+    calls.push([callerId, method, params])
+    return { ok: method }
+  }
+  const create = {
+    name: 'Scout',
+    role: 'Finds news',
+    driverKind: 'claude',
+    modelId: 'm',
+    effort: 'high',
+    idempotencyKey: 'scout-1',
+  }
+  // Only Aria makes bots, and a retry with the same key makes one.
+  expect(await service.invoke(root.id, 'bot.create', create)).toMatchObject({
+    ok: false,
+    error: { code: 'scope_denied' },
+  })
+  expect(await service.invoke(aria.id, 'bot.create', create)).toEqual({
+    ok: true,
+    result: { ok: 'bot.create' },
+  })
+  expect(await service.invoke(aria.id, 'bot.create', create)).toMatchObject({ ok: true })
+  expect(calls).toEqual([
+    [
+      aria.id,
+      'bot.create',
+      { ...create, modelId: 'model', effort: 'high', driverKind: 'claude', permissionMode: 'allow-edits' },
+    ],
+  ])
+  // The model must be one the provider offers; a model is never guessed.
+  for (const [params, code] of [
+    [{ ...create, modelId: 'nope', idempotencyKey: 'k2' }, 'model_unavailable'],
+    [{ ...create, effort: 'max', idempotencyKey: 'k3' }, 'effort_unavailable'],
+    [{ ...create, modelId: undefined, idempotencyKey: 'k4' }, 'invalid_request'],
+    [{ ...create, permissionMode: 'full', idempotencyKey: 'k5' }, 'scope_denied'],
+  ] as const)
+    expect(await service.invoke(aria.id, 'bot.create', params)).toMatchObject({
+      ok: false,
+      error: { code },
+    })
+  expect(calls).toHaveLength(1)
+
+  // Aria names the bot it acts on.
+  expect(await service.invoke(aria.id, 'bot.memory.add', { text: 'Weekly' })).toMatchObject({
+    ok: false,
+    error: { code: 'invalid_request' },
+  })
+  expect(
+    await service.invoke(aria.id, 'bot.memory.add', { botId: 'bot_abcdef', text: 'Weekly' }),
+  ).toMatchObject({ ok: true })
+  expect(
+    await service.invoke(aria.id, 'bot.update', {
+      botId: 'bot_abcdef',
+      modelId: 'model',
+      idempotencyKey: 'u1',
+    }),
+  ).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+  expect(
+    await service.invoke(aria.id, 'bot.update', {
+      botId: 'bot_abcdef',
+      role: 'Reads the news',
+      driverKind: 'claude',
+      modelId: 'model',
+      idempotencyKey: 'u2',
+    }),
+  ).toMatchObject({ ok: true })
+  expect(calls.slice(1)).toEqual([
+    [aria.id, 'bot.memory.add', { botId: 'bot_abcdef', text: 'Weekly' }],
+    [
+      aria.id,
+      'bot.update',
+      {
+        botId: 'bot_abcdef',
+        role: 'Reads the news',
+        driverKind: 'claude',
+        modelId: 'model',
+        effort: null,
+        idempotencyKey: 'u2',
+      },
+    ],
+  ])
+})
+
+it('lets Aria ask a bot in its chat and follow the reply, within its permissions', async () => {
+  const aria: Session = { ...root, id: 'aria', projectId: 'helm', permissionMode: 'full' }
+  await store.append(aria.id, { type: 'session.created', session: aria })
+  const chat: Session = { ...root, id: 'chat', projectId: 'bot_abcdef', permissionMode: 'full' }
+  await store.append(chat.id, { type: 'session.created', session: chat })
+  const other: Session = { ...root, id: 'other', projectId: 'bot_other1', permissionMode: 'full' }
+  await store.append(other.id, { type: 'session.created', session: other })
+  host.bots = async (_callerId, method, params) => {
+    expect(method).toBe('bot.ask')
+    const { botId } = params as { botId: string }
+    return { botId, name: 'Scout', sessionId: botId === 'bot_abcdef' ? chat.id : other.id }
+  }
+  const asked = await service.invoke(aria.id, 'bot.ask', {
+    botId: 'bot_abcdef',
+    text: 'Find the release notes.',
+    idempotencyKey: 'ask-1',
+  })
+  expect(asked).toMatchObject({
+    ok: true,
+    result: { botId: 'bot_abcdef', name: 'Scout', sessionId: chat.id, queued: true },
+  })
+  const model = await store.load(chat.id)
+  const sent = model.messages.find((message) => message.role === 'user')
+  expect(sent?.origin).toEqual({ kind: 'session', sessionId: aria.id })
+  expect(JSON.stringify(sent?.parts)).toContain('Find the release notes.')
+  expect(JSON.stringify(sent?.parts)).toContain('Aria')
+  // Aria follows the bot's chat like a session it prompted; other bots cannot.
+  expect(
+    await service.invoke(aria.id, 'session.read', { targetSessionId: chat.id }),
+  ).toMatchObject({ ok: true, result: { session: { id: chat.id } } })
+  expect(
+    await service.invoke(aria.id, 'session.wait', { targetSessionIds: [chat.id], timeoutMs: 1 }),
+  ).toMatchObject({ ok: true, result: [{ sessionId: chat.id }] })
+  expect(
+    await service.invoke(other.id, 'session.read', { targetSessionId: chat.id }),
+  ).toMatchObject({ ok: false, error: { code: 'scope_denied' } })
+  expect(
+    await service.invoke(other.id, 'bot.ask', {
+      botId: 'bot_abcdef',
+      text: 'Hi',
+      idempotencyKey: 'ask-2',
+    }),
+  ).toMatchObject({ ok: false, error: { code: 'scope_denied' } })
+  // A bot that may do more than Aria is the user's to instruct.
+  const careful: Session = { ...aria, id: 'careful', permissionMode: 'ask' }
+  await store.append(careful.id, { type: 'session.created', session: careful })
+  const refused = await service.invoke(careful.id, 'bot.ask', {
+    botId: 'bot_abcdef',
+    text: 'Hi',
+    idempotencyKey: 'ask-3',
+  })
+  expect(refused).toMatchObject({ ok: false, error: { code: 'scope_denied' } })
+  expect(JSON.stringify(refused)).toContain('This bot has higher permissions than Aria')
+  expect((await store.load(chat.id)).messages.filter((m) => m.role === 'user')).toHaveLength(1)
 })

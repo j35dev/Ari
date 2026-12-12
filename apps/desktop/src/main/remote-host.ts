@@ -11,6 +11,7 @@ import type {
   RemoteAllowance,
   RemoteApproval,
   RemoteAttention,
+  RemoteBotCommand,
   RemoteChanges,
   RemoteCommand,
   RemoteEffortOption,
@@ -24,6 +25,14 @@ import type {
 } from '@ari/contracts/remote'
 import type { Session } from '@ari/contracts/session'
 import { HELM_PROJECT_ID, isHiddenProjectId } from '@ari/contracts/helm'
+import { isBotProjectId } from '@ari/contracts/bots'
+import { REMOTE_BOT_OPERATIONS } from '@ari/contracts/remote'
+import {
+  executeRemoteBot,
+  isRemoteBotCommand,
+  queryRemoteBots,
+  type RemoteBotsHost,
+} from './remote-bots'
 import type {
   ProviderAccountsResult,
   ProviderAllowance,
@@ -250,6 +259,11 @@ export interface RemoteHostDeps {
     newChat: () => Promise<{ sessionId: string }>
   }
   /**
+   * Bots: their list, panel and chats. Like Aria they work across every
+   * project, so only a device approved for all projects reaches them.
+   */
+  bots?: () => RemoteBotsHost | null
+  /**
    * Web Push to a phone that asked for it. The subscription is filed under the
    * calling device, with what that device could reach when it subscribed.
    */
@@ -274,9 +288,14 @@ export function remoteReaches(
   scope: { allProjects?: boolean; projectIds: readonly string[] },
   projectId: string,
   ariaEnabled: boolean,
+  botsOpen = false,
 ): boolean {
   if (projectId === HELM_PROJECT_ID) return scope.allProjects === true && ariaEnabled
-  return !isHiddenProjectId(projectId) && (scope.allProjects === true || scope.projectIds.includes(projectId))
+  if (isBotProjectId(projectId)) return scope.allProjects === true && botsOpen
+  return (
+    !isHiddenProjectId(projectId) &&
+    (scope.allProjects === true || scope.projectIds.includes(projectId))
+  )
 }
 
 const OPERATIONS: readonly RemoteOperation[] = [
@@ -583,7 +602,18 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
 
   /** Whether the caller may read and drive a session living in this project. */
   function reaches(caller: RemoteCaller, projectId: string): boolean {
-    return remoteReaches(caller, projectId, deps.aria?.enabled() === true)
+    return remoteReaches(caller, projectId, deps.aria?.enabled() === true, botsHost() !== null)
+  }
+
+  /** The bot service, once the desktop has one. */
+  function botsHost(): RemoteBotsHost | null {
+    return deps.bots?.() ?? null
+  }
+
+  /** Bots work across every project, so only a device approved for all of them may use them. */
+  function botsOpenTo(caller: RemoteCaller): RemoteBotsHost | null {
+    const live = currentCaller(caller)
+    return live?.allProjects === true ? botsHost() : null
   }
 
   /**
@@ -627,7 +657,8 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
   }
 
   async function listRemoteSessions(caller: RemoteCaller): Promise<RemoteSessionSummary[]> {
-    const rows = await listSessions(caller)
+    // A bot's chat is reached through `bots.list`, never browsed as a session.
+    const rows = (await listSessions(caller)).filter((entry) => !isBotProjectId(entry.projectId))
     for (const id of idleSince.keys())
       if (!rows.some((entry) => entry.id === id && entry.status === 'running')) idleSince.delete(id)
     return rows.map((entry) =>
@@ -876,6 +907,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       ...(deps.redeemReset === undefined ? [] : (['usage.redeem'] as const)),
       ...(deps.accounts === undefined ? [] : (['accounts.list', 'accounts.activate'] as const)),
       ...(deps.aria?.enabled() === true ? (['aria.open', 'aria.newChat'] as const) : []),
+      ...(deps.bots === undefined ? [] : REMOTE_BOT_OPERATIONS),
       ...(deps.push === undefined
         ? []
         : (['push.key', 'push.subscribe', 'push.unsubscribe'] as const)),
@@ -908,6 +940,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       return events.filter((event) => event.seq > fromSeq)
     },
     query: async (caller, op, params) => {
+      if (op === 'bots.list' || op === 'bots.get') {
+        const bots = botsOpenTo(caller)
+        if (bots === null) return op === 'bots.list' ? [] : null
+        return queryRemoteBots(bots, op, params)
+      }
       if (op === 'session.desktop.get') return desktopQuery(caller, op, params)
       if (op in remoteDesktopQueryResultSchemas) {
         const result = await desktopQuery(caller, op, params)
@@ -1088,7 +1125,30 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           }
         : result
     }
-    return executeLegacy(caller, command as Exclude<RemoteCommand, RemoteDesktopCommand>)
+    if (isRemoteBotCommand(command)) {
+      if (botsHost() === null)
+        return { ok: false, code: 'unsupported_capability', message: 'Bots are not ready yet.' }
+      const bots = botsOpenTo(caller)
+      if (bots === null)
+        return {
+          ok: false,
+          code: 'unsupported_capability',
+          message: 'Bots work across every project, so this device needs access to all of them.',
+        }
+      try {
+        return { ok: true, result: await executeRemoteBot(bots, command) }
+      } catch (error) {
+        return {
+          ok: false,
+          code: 'conflict',
+          message: error instanceof Error ? error.message : 'The bot could not do that.',
+        }
+      }
+    }
+    return executeLegacy(
+      caller,
+      command as Exclude<RemoteCommand, RemoteDesktopCommand | RemoteBotCommand>,
+    )
   }
 
   async function executeDesktop(
@@ -1264,7 +1324,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
 
   async function executeLegacy(
     caller: RemoteCaller,
-    command: Exclude<RemoteCommand, RemoteDesktopCommand>,
+    command: Exclude<RemoteCommand, RemoteDesktopCommand | RemoteBotCommand>,
   ): Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }> {
     if (command.op === 'session.create') return createSession(caller, command)
     if (command.op === 'changes.integrate') {
@@ -1609,7 +1669,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
  */
 function commandToEngine(
   command: Exclude<
-    Exclude<RemoteCommand, RemoteDesktopCommand>,
+    Exclude<RemoteCommand, RemoteDesktopCommand | RemoteBotCommand>,
     {
       op:
         | 'session.create'

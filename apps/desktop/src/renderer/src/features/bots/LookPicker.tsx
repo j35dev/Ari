@@ -1,6 +1,6 @@
 import { BOT_HUES, BOT_SHAPES, BOT_STYLES, type BotLook } from '@ari/contracts/bots'
 import { cx } from '../../lib/recipes'
-import { BotAvatar, botTint } from './BotAvatar'
+import { BotAvatar, botTint } from '@ari/ui/bot-avatar'
 
 const OPTION =
   'grid size-8 place-items-center rounded-[9px] border-[1.5px] border-transparent transition-colors hover:bg-fg/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring aria-pressed:border-fg'
