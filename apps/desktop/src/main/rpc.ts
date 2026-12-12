@@ -48,6 +48,7 @@ import {
   webStdioServers,
   type WebMcpHandle,
 } from './bots/web-mcp'
+import { createPageSearch } from './bots/web-page-search'
 import {
   MarketplaceService,
   registerMarketplaceRpc,
@@ -2282,12 +2283,14 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     if (browserStarting) await browserReady
   })
   // Bots read the web through ari-web: keyless search and parallel page reads.
+  let pageSearch: ReturnType<typeof createPageSearch> | null = null
   let webStarting = false
   const webReady = backgroundReady
     .then(async () => {
       if (stopping) return
       webStarting = true
-      const handle = await startWebMcpServer()
+      pageSearch = createPageSearch()
+      const handle = await startWebMcpServer({ pageSearch: pageSearch.search })
       webMcpProxyPath = await writeBrowserMcpProxy(app.getPath('userData'), 'web-mcp-proxy.mjs')
       if (stopping) handle.close()
       else webMcpHandle = handle
@@ -2297,6 +2300,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     if (webStarting) await webReady
     webMcpHandle?.close()
     webMcpHandle = null
+    pageSearch?.close()
   })
 
   const r = rpcRegistry

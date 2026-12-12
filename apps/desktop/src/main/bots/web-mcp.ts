@@ -290,6 +290,8 @@ export async function webFetch(
 export interface WebToolsOptions {
   fetch?: Fetch
   now?: () => number
+  /** Searches in a real browser page when DuckDuckGo turns plain HTTP away. */
+  pageSearch?: (query: string) => Promise<SearchResult[]>
 }
 
 export interface WebTools {
@@ -308,10 +310,22 @@ export function createWebTools(options: WebToolsOptions = {}): WebTools {
     const cached = cache.get(key)
     if (cached !== undefined && now() - cached.at < SEARCH_CACHE_MS)
       return textResult(searchText(query, cached.results.slice(0, limit)))
-    if (now() < refusedUntil) return textResult(REFUSED, true)
+    const lookup = async (): Promise<SearchResult[]> => {
+      if (now() >= refusedUntil) {
+        try {
+          return await searchDuckDuckGo(fetchImpl, query)
+        } catch (error: unknown) {
+          if (!(error instanceof SearchRefused)) throw error
+          refusedUntil = now() + SEARCH_COOLDOWN_MS
+          log.info('web search refused; cooling down', { reason: error.message })
+        }
+      }
+      if (options.pageSearch === undefined) throw new SearchRefused('cooling down')
+      return options.pageSearch(query)
+    }
     try {
       const seen = new Set<string>()
-      const results = (await searchDuckDuckGo(fetchImpl, query)).filter(
+      const results = (await lookup()).filter(
         (result) => !seen.has(result.url) && seen.add(result.url),
       )
       if (results.length === 0)
@@ -323,11 +337,7 @@ export function createWebTools(options: WebToolsOptions = {}): WebTools {
       cache.set(key, { at: now(), results })
       return textResult(searchText(query, results.slice(0, limit)))
     } catch (error: unknown) {
-      if (error instanceof SearchRefused) {
-        refusedUntil = now() + SEARCH_COOLDOWN_MS
-        log.info('web search refused; cooling down', { reason: error.message })
-        return textResult(REFUSED, true)
-      }
+      if (error instanceof SearchRefused) return textResult(REFUSED, true)
       return textResult(
         `Web search failed (${errorText(error)}). Search with the ari-browser tools instead.`,
         true,

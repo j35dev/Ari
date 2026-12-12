@@ -150,6 +150,23 @@ describe('web_search', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2)
   })
 
+  it('searches in a browser page while DuckDuckGo refuses plain requests', async () => {
+    const fetchImpl = vi.fn<Fetch>(async () =>
+      respond('<div class="anomaly-modal"></div>', 'text/html', 202),
+    )
+    const pageSearch = vi.fn(async (query: string) => [
+      { title: `About ${query}`, url: 'https://b.example/', snippet: 'From the page' },
+    ])
+    const tools = createWebTools({ fetch: fetchImpl, now: () => 0, pageSearch })
+    const first = await tools.dispatch('web_search', { query: 'a' })
+    expect(first.isError).toBeUndefined()
+    expect(texts(first)[0]).toContain('https://b.example/')
+    // The cooldown skips straight to the page.
+    await tools.dispatch('web_search', { query: 'b' })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(pageSearch.mock.calls.map(([query]) => query)).toEqual(['a', 'b'])
+  })
+
   it('reports a network failure and an empty page as errors', async () => {
     const down = await dispatchWebMcpTool(
       'web_search',
