@@ -3,7 +3,7 @@ import { groupBlocks } from '../../transcript/groupBlocks'
 import { pendingToolCallIds, splitBlocks } from '../../transcript/splitBlocks'
 import { effectiveToolName } from '../../transcript/toolLabels'
 import type { ToolGroupRow, TranscriptBlock, TranscriptImage } from '../../transcript/types'
-import { asPost, linksOnly, siteOf, splitCards, type Card, type PostPlatform } from './cards'
+import { asPost, linksOnly, siteOf, splitCards, type Card, type PostPlatform } from '@ari/contracts/bot-cards'
 
 /** When a turn ran, from the journal's `turn.started` and `turn.settled`. */
 export interface ChatTurn {

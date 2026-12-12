@@ -17,7 +17,7 @@ import { rpc } from '../../../lib/rpc'
 import { cx } from '../../../lib/recipes'
 import { MarkdownBlock } from '../../transcript/MarkdownBlock'
 import { dayClock } from '../bot-format'
-import { cardKind, copyText, doneVerb, PLATFORM, postLength, siteOf, type Card } from './cards'
+import { cardKind, copyText, doneVerb, PLATFORM, postLength, siteOf, type Card } from '@ari/contracts/bot-cards'
 import type { BotCards } from './use-bot-cards'
 
 const COPIED_RESET_MS = 1400

@@ -8,7 +8,7 @@ import {
   splitCards,
   type Card,
   type CardSegment,
-} from './cards'
+} from './bot-cards'
 
 const fence = (lang: string, body: string): string => `\`\`\`${lang}\n${body}\n\`\`\``
 const card = (lang: string, value: unknown): string => fence(lang, JSON.stringify(value))
