@@ -4,6 +4,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { randomBytes } from 'node:crypto'
 import { createLogger } from '@ari/shared/logger'
 import {
+  botOfTab,
+  botTabId,
   KEY_MODIFIERS,
   POINTER_ACTIONS,
   POINTER_BUTTONS,
@@ -28,10 +30,17 @@ export interface BrowserMcpHandle {
   url: string
   /** App-wide token; still drives the shared inspector tab. */
   token: string
-  /** A token whose tool calls act on this session's own tab. */
+  /** A token whose tool calls act on this session's own tab, or its bot's. */
   tokenFor: (sessionId: string) => string
-  /** Forgets a session's token and closes its tab. */
+  /**
+   * Marks a session as one of a bot's chats: its token drives the bot's own
+   * tab, `bot:<botId>`, shared by all that bot's sessions.
+   */
+  bindBot: (sessionId: string, botId: string) => void
+  /** Forgets a session's token and closes its tab; a bot's tab outlives any one chat. */
   revoke: (sessionId: string) => void
+  /** Forgets every token of a deleted bot and closes its tab. */
+  closeBot: (botId: string) => void
   close: () => void
 }
 
@@ -287,8 +296,9 @@ export async function dispatchBrowserMcpTool(
       const resolved = resolveBrowserUrl(url)
       if (!resolved.ok) return textResult(resolved.error, true)
       const result = await browsers.navigate(tabId, resolved.url)
-      // The shell opens the pane only when this tab belongs to the session on screen.
-      browsers.reveal(tabId)
+      // The shell opens the pane only when this tab belongs to the session on
+      // screen. A bot browses on its own, out of the user's way.
+      if (botOfTab(tabId) === null) browsers.reveal(tabId)
       return result.ok ? textResult(JSON.stringify(result.tab)) : textResult(result.error, true)
     }
     if (name === 'browser_snapshot') {
@@ -479,6 +489,12 @@ function readBody(req: IncomingMessage): Promise<string> {
   })
 }
 
+const BROWSER_INSTRUCTIONS =
+  "You are connected to Ari's in-app browser. The user can see the page. Use browser_navigate, browser_snapshot, browser_click, and browser_type for every web task, and browser_state, browser_screenshot, browser_key, browser_pointer, and browser_clock to see and play canvas or game pages. Prefer browser_state over a screenshot when the page exposes window.__ari.state(). Never say a browser is unavailable and do not use a separate browser or computer-use tool."
+/** A bot reads the web through ari-web; its browser is for what reading cannot do. */
+const BOT_BROWSER_INSTRUCTIONS =
+  "You are connected to your own browser in Ari, kept apart from the user's and signed in to whatever you signed in to before. Use it for pages that need a login, clicking, typing or forms: browser_navigate, browser_snapshot, browser_click and browser_type. To search or read pages, use web_search and web_fetch instead; they are much faster."
+
 async function handleRpc(
   browsers: BrowserService,
   message: JsonRpc,
@@ -499,8 +515,7 @@ async function handleRpc(
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
         serverInfo: { name: 'ari-browser', version: '0.1.0' },
-        instructions:
-          "You are connected to Ari's in-app browser. The user can see the page. Use browser_navigate, browser_snapshot, browser_click, and browser_type for every web task, and browser_state, browser_screenshot, browser_key, browser_pointer, and browser_clock to see and play canvas or game pages. Prefer browser_state over a screenshot when the page exposes window.__ari.state(). Never say a browser is unavailable and do not use a separate browser or computer-use tool.",
+        instructions: botOfTab(tabId) === null ? BROWSER_INSTRUCTIONS : BOT_BROWSER_INSTRUCTIONS,
       },
     }
   }
@@ -528,20 +543,46 @@ export function startBrowserMcpServer(browsers: BrowserService): Promise<Browser
   // session gets its own token, so two agents never drive the same page.
   const tabs = new Map<string, string>([[token, DEFAULT_TAB]])
   const sessionTokens = new Map<string, string>()
+  const sessionBots = new Map<string, string>()
+  const tabFor = (sessionId: string): string => {
+    const botId = sessionBots.get(sessionId)
+    return botId === undefined ? `agent:${sessionId}` : botTabId(botId)
+  }
   const tokenFor = (sessionId: string): string => {
     const existing = sessionTokens.get(sessionId)
     if (existing !== undefined) return existing
     const next = randomBytes(24).toString('base64url')
-    tabs.set(next, `agent:${sessionId}`)
+    tabs.set(next, tabFor(sessionId))
     sessionTokens.set(sessionId, next)
     return next
   }
+  const bindBot = (sessionId: string, botId: string): void => {
+    if (sessionBots.get(sessionId) === botId) return
+    const previous = tabFor(sessionId)
+    sessionBots.set(sessionId, botId)
+    const token = sessionTokens.get(sessionId)
+    if (token === undefined) return
+    tabs.set(token, tabFor(sessionId))
+    if (botOfTab(previous) === null) browsers.close(previous)
+  }
   const revoke = (sessionId: string): void => {
     const existing = sessionTokens.get(sessionId)
+    const tab = tabFor(sessionId)
+    sessionBots.delete(sessionId)
     if (existing === undefined) return
     tabs.delete(existing)
     sessionTokens.delete(sessionId)
-    browsers.close(`agent:${sessionId}`)
+    if (botOfTab(tab) === null) browsers.close(tab)
+  }
+  const closeBot = (botId: string): void => {
+    for (const [sessionId, owner] of [...sessionBots]) {
+      if (owner !== botId) continue
+      const token = sessionTokens.get(sessionId)
+      if (token !== undefined) tabs.delete(token)
+      sessionTokens.delete(sessionId)
+      sessionBots.delete(sessionId)
+    }
+    browsers.close(botTabId(botId))
   }
   const server = createServer((req, res) => {
     void (async () => {
@@ -595,7 +636,9 @@ export function startBrowserMcpServer(browsers: BrowserService): Promise<Browser
         url: `http://127.0.0.1:${String(address.port)}/mcp`,
         token,
         tokenFor,
+        bindBot,
         revoke,
+        closeBot,
         close: () => server.close(),
       })
     })
@@ -634,8 +677,12 @@ const MCP_PROXY_SOURCE = [
   '})',
 ].join('\n')
 
-export async function writeBrowserMcpProxy(dir: string): Promise<string> {
-  const path = join(dir, 'browser-mcp-proxy.mjs')
+/** Writes the proxy; it forwards to whichever loopback server its environment names. */
+export async function writeBrowserMcpProxy(
+  dir: string,
+  fileName = 'browser-mcp-proxy.mjs',
+): Promise<string> {
+  const path = join(dir, fileName)
   await writeFile(path, MCP_PROXY_SOURCE, 'utf8')
   return path
 }

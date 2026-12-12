@@ -13,7 +13,8 @@ import { useBotDetails } from '../bot-details'
 import { BotComposer } from './BotComposer'
 import { BotPanel, type NeedsYou } from './BotPanel'
 import { BotThread, type WorkingSession } from './BotThread'
-import { chatItems, replyHasWork, type BotGroup } from './chat-items'
+import { chatCards, chatItems, replyHasWork, type BotGroup } from './chat-items'
+import { platformHint } from './cards'
 import { ChatHeader, ChatIntro, ChatNotice } from './chat-parts'
 import { useBotSession } from './use-bot-session'
 import { useChatScroll } from './use-chat-scroll'
@@ -151,6 +152,7 @@ function Conversation({
   )
 
   const routines = details.routines
+  const draftPlatform = useMemo(() => platformHint(bot), [bot])
   const items = useMemo(
     () =>
       chatItems(session.messages, {
@@ -159,6 +161,7 @@ function Conversation({
         turns: session.turns,
         spawns: session.spawns,
         queued: session.queued,
+        draftPlatform,
         routineName: (id) => routines.find((routine) => routine.id === id)?.name,
         senderName: (id) => bots.find((other) => other.bot.sessionId === id)?.bot.name,
         when: (at) => dayClock(at, Date.now()),
@@ -172,6 +175,7 @@ function Conversation({
       bot.name,
       routines,
       bots,
+      draftPlatform,
     ],
   )
 
@@ -222,6 +226,7 @@ function Conversation({
         ]
       : []),
   ]
+  const handed = useMemo(() => chatCards(items), [items])
   const empty = items.length === 0 && !asking
   // A typed reply answers a question that takes free text.
   const freeText =
@@ -287,6 +292,7 @@ function Conversation({
           view={view}
           details={details}
           needsYou={needsYou}
+          handed={handed}
           projectNameOf={projectNameOf}
           onOpenSession={onOpenSession}
         />

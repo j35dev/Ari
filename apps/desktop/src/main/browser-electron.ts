@@ -1,5 +1,6 @@
 import {
   BrowserWindow,
+  session as electronSession,
   WebContentsView,
   type NativeImage,
   type Session,
@@ -7,20 +8,47 @@ import {
 } from 'electron'
 import { encodeCapture } from './browser-capture'
 import { ConsoleBuffer } from './browser-console'
-import type {
-  BrowserBounds,
-  BrowserGuest,
-  BrowserGuestFactory,
-  PointerButton,
+import {
+  botOfTab,
+  isAgentTab,
+  type BrowserBounds,
+  type BrowserGuest,
+  type BrowserGuestFactory,
+  type PointerButton,
 } from './browser-service'
 import { isBrowserNavigable, isSubframeNavigable } from './browser-url'
 
 export const BROWSER_PARTITION = 'persist:ari-browser'
+const BOT_PARTITION_PREFIX = 'persist:ari-bot-'
 
-/** True when this webContents is the in-app browser, not the ADE shell. */
+/**
+ * A bot's own browser storage: its logins and cookies stay apart from the
+ * user's in-app browser and from every other bot.
+ */
+export function botBrowserPartition(botId: string): string {
+  return `${BOT_PARTITION_PREFIX}${botId}`
+}
+
+/** Forgets a deleted bot's logins, cookies and cache. */
+export async function clearBotBrowser(botId: string): Promise<void> {
+  const storage = electronSession.fromPartition(botBrowserPartition(botId))
+  await storage.clearStorageData()
+  await storage.clearCache()
+}
+
+/** The partition a tab's guest runs in. */
+export function partitionForTab(tabId: string): string {
+  const botId = botOfTab(tabId)
+  return botId === null ? BROWSER_PARTITION : botBrowserPartition(botId)
+}
+
+/** True when this webContents is the in-app browser (a bot's included), not the ADE shell. */
 export function isBrowserGuest(contents: WebContents): boolean {
   const session = contents.session as unknown as { partition?: string }
-  return session.partition === BROWSER_PARTITION
+  return (
+    session.partition === BROWSER_PARTITION ||
+    (session.partition?.startsWith(BOT_PARTITION_PREFIX) ?? false)
+  )
 }
 
 /**
@@ -187,7 +215,8 @@ export function hostedBrowserGuestFactory(contents: WebContents): BrowserGuestFa
 
 /**
  * Chromium guest for one in-app tab. Isolated partition, sandboxed, no Node.
- * Popups navigate the same view instead of spawning windows.
+ * Popups navigate the same view instead of spawning windows. A bot's tab
+ * (`bot:<botId>`) gets that bot's own partition and is otherwise an agent tab.
  *
  * Agent tabs use native views so the user can interact with the same live page.
  * While hidden, an active frame subscription keeps the capturer count nonzero
@@ -201,7 +230,7 @@ export function createElectronBrowserGuest(
   tabId: string,
   onUpdated: () => void,
 ): BrowserGuest {
-  const agent = tabId.startsWith('agent:')
+  const agent = isAgentTab(tabId)
   const view = new WebContentsView({
     webPreferences: {
       offscreen: false,
@@ -211,7 +240,7 @@ export function createElectronBrowserGuest(
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      partition: BROWSER_PARTITION,
+      partition: partitionForTab(tabId),
     },
   })
   win.contentView.addChildView(view)

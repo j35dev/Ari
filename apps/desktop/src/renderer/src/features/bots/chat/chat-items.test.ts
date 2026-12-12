@@ -126,7 +126,7 @@ describe('chatItems', () => {
     const items = chatItems(
       [
         message('user', 't1', [text(sent)], { origin: { kind: 'routine', routineId: 'gone' } }),
-        message('assistant', 't1', [call('c1'), result('c1'), text(' [Quiet]\n')]),
+        message('assistant', 't1', [call('c1'), result('c1'), text('The lint job broke on main.')]),
       ],
       context,
     )
@@ -136,35 +136,108 @@ describe('chatItems', () => {
       icon: 'routine',
       text: 'CI watch',
       detail: 'Check the main branch.',
+      turnId: 't1',
     })
-    // The marker is a signal to Ari: the work stays, the bubble does not.
-    const group = items[1] as BotGroup
-    expect(group.pieces).toEqual([])
-    expect(group.stepCount).toBe(1)
+    expect((items[1] as BotGroup).stepCount).toBe(1)
     expect(items.some((item) => item.kind === 'me')).toBe(false)
   })
 
-  it('leaves nothing of a quiet reply that did no work, even while it streams', () => {
-    const run = (said: string, running: boolean) =>
+  it('leaves no trace of a routine run that had nothing to say, work or not', () => {
+    const run = (parts: Message['parts'], running: boolean) =>
       chatItems(
         [
           message(
             'user',
             't1',
             [text('[Routine "CI watch": Ari sent this on its schedule.]\n\nGo')],
-            {
-              origin: { kind: 'routine', routineId: 'r1' },
-            },
+            { origin: { kind: 'routine', routineId: 'r1' } },
           ),
-          message('assistant', 't1', [text(said)]),
+          message('assistant', 't1', parts),
         ],
         { ...context, running },
       )
-    expect(run('[quiet]', false).map((item) => item.kind)).toEqual(['event'])
-    const streaming = run('[qui', true)
+    expect(run([text('[quiet]')], false)).toEqual([])
+    expect(run([call('c1'), result('c1'), text(' [Quiet]\n')], false)).toEqual([])
+    // While it streams the run is still going, so it shows, without the marker.
+    const streaming = run([text('[qui')], true)
     expect((streaming[1] as BotGroup).pieces).toEqual([])
     // Only the marker hides: a reply that merely starts like it is a reply.
-    expect((run('[quiet] but CI is red', false)[1] as BotGroup).pieces).toHaveLength(1)
+    expect((run([text('[quiet] but CI is red')], false)[1] as BotGroup).pieces).toHaveLength(1)
+  })
+
+  it('folds a stopped run that said nothing into its one line', () => {
+    const items = chatItems(
+      [
+        message(
+          'user',
+          't1',
+          [text('[Routine "CI watch": Ari sent this on its schedule.]\n\nGo')],
+          {
+            origin: { kind: 'routine', routineId: 'r1' },
+          },
+        ),
+        message('assistant', 't1', [text('Checking CI first.'), call('c1'), result('c1')]),
+      ],
+      { ...context, turns: new Map([['t1', { startedAt: 1, endedAt: 2, interrupted: true }]]) },
+    )
+    expect(items.map((item) => [item.kind, item.kind === 'event' ? item.text : null])).toEqual([
+      ['event', 'CI watch · stopped'],
+    ])
+  })
+
+  it('folds what the bot said before working into narration, and keeps what it handed over', () => {
+    const fetch = (callId: string): MessagePart => ({
+      type: 'tool-call',
+      callId,
+      name: 'execute',
+      argsJson: JSON.stringify({
+        title: 'mcp.ari-browser.browser_navigate',
+        input: { tool: 'browser_navigate', arguments: { url: 'https://github.com/j35dev/Ari' } },
+      }),
+    })
+    const items = chatItems(
+      [
+        message('user', 't1', [text('Any drafts?')]),
+        message('assistant', 't1', [
+          text('I’ll check the releases first.'),
+          fetch('c1'),
+          result('c1'),
+          text(
+            'Here is one:\n\n```ari-card\n{"type":"post","text":"Ari ships file previews."}\n```',
+          ),
+          call('c2'),
+          result('c2'),
+          text('That is the batch.'),
+        ]),
+      ],
+      context,
+    )
+    const group = items[1] as BotGroup
+    expect(
+      group.pieces.map((piece) => [piece.kind, piece.kind === 'bubble' ? piece.narration : null]),
+    ).toEqual([
+      ['bubble', true],
+      // It introduced a card, so it stays even though work followed.
+      ['bubble', false],
+      ['card', null],
+      ['bubble', undefined],
+    ])
+    expect(group.sources).toEqual([
+      { url: 'https://github.com/j35dev/Ari', title: null, site: 'github.com' },
+    ])
+  })
+
+  it('reads a bot that writes for X as drafting X posts', () => {
+    const items = chatItems(
+      [
+        message('assistant', 't1', [
+          text('```text\nShip it today: three fixes and a faster chat.\n```'),
+        ]),
+      ],
+      { ...context, draftPlatform: 'x' },
+    )
+    const piece = (items[0] as BotGroup).pieces[0]
+    expect(piece?.kind === 'card' && piece.card.platform).toBe('x')
   })
 
   it('names the session behind a report, a message back and a finished run', () => {

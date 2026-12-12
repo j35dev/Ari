@@ -2,10 +2,14 @@ import { useState } from 'react'
 import type { BotRoutine, BotView } from '@ari/contracts/bots'
 import { cx, quietButton, sectionLabel, tab, tabSelected } from '../../../lib/recipes'
 import { FileExplorer } from '../../files/FileExplorer'
+import { BotComputer } from '../computer/BotComputer'
 import type { BotDetails } from '../bot-details'
 import { FactList, RoutineDialog, RoutineList } from '../BotRoutines'
+import type { DatedCard } from './chat-items'
+import { InboxTab } from './InboxTab'
+import { useBotCards } from './use-bot-cards'
 
-type PanelTab = 'overview' | 'routines' | 'memory' | 'files'
+type PanelTab = 'overview' | 'inbox' | 'computer' | 'routines' | 'memory' | 'files'
 
 export interface NeedsYou {
   key: string
@@ -26,19 +30,26 @@ export function BotPanel({
   view,
   details,
   needsYou,
+  handed = [],
   projectNameOf,
   onOpenSession,
 }: {
   view: BotView
   details: BotDetails
   needsYou: readonly NeedsYou[]
+  /** Every card the bot handed over in the chat, newest first; the Inbox shows once there is one. */
+  handed?: readonly DatedCard[]
   projectNameOf: (projectId: string) => string | null
   onOpenSession: (sessionId: string) => void
 }) {
   const [active, setActive] = useState<PanelTab>('overview')
   const [editing, setEditing] = useState<BotRoutine | 'new' | null>(null)
+  const cards = useBotCards(view.bot.id)
+  const open = handed.filter((entry) => !cards.get(entry.card.id)?.status).length
   const tabs: { id: PanelTab; label: string; count?: number }[] = [
     { id: 'overview', label: 'Overview' },
+    ...(handed.length > 0 ? [{ id: 'inbox' as const, label: 'Inbox', count: open }] : []),
+    { id: 'computer', label: 'Computer' },
     { id: 'routines', label: 'Routines', count: details.routines.length },
     { id: 'memory', label: 'Memory' },
     { id: 'files', label: 'Files' },
@@ -56,7 +67,7 @@ export function BotPanel({
       <div
         role="tablist"
         aria-label="Bot panel"
-        className="flex h-11 shrink-0 items-center gap-0.5 border-b border-border px-2"
+        className="flex h-11 shrink-0 items-center gap-px overflow-x-auto border-b border-border px-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onKeyDown={(event) => {
           if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
           event.preventDefault()
@@ -74,7 +85,7 @@ export function BotPanel({
             aria-selected={entry.id === active}
             tabIndex={entry.id === active ? 0 : -1}
             onClick={() => setActive(entry.id)}
-            className={cx(tab, 'shrink-0', entry.id === active && tabSelected)}
+            className={cx(tab, 'shrink-0 px-2', entry.id === active && tabSelected)}
           >
             {entry.label}
             {entry.count ? (
@@ -146,6 +157,10 @@ export function BotPanel({
             <FactList facts={details.facts} />
           </section>
         </div>
+      ) : active === 'inbox' ? (
+        <div role="tabpanel" aria-label="Inbox" className="flex min-h-0 flex-1 flex-col">
+          <InboxTab handed={handed} cards={cards} />
+        </div>
       ) : active === 'routines' ? (
         <div
           role="tabpanel"
@@ -176,6 +191,10 @@ export function BotPanel({
             onAdd={details.addFact}
             onRemove={(fact) => void details.removeFact(fact.id)}
           />
+        </div>
+      ) : active === 'computer' ? (
+        <div role="tabpanel" aria-label="Computer" className="flex min-h-0 flex-1 flex-col">
+          <BotComputer botId={view.bot.id} />
         </div>
       ) : (
         <div role="tabpanel" aria-label="Files" className="min-h-0 flex-1">

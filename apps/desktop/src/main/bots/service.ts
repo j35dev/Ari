@@ -6,12 +6,15 @@ import type { BotControlMethod } from '@ari/contracts/agent-control'
 import { controlParams } from '@ari/contracts/agent-control'
 import type { AttachmentRef } from '@ari/contracts/attachments'
 import {
+  BOT_CARD_STATES_MAX,
   BOT_RUN_HISTORY,
+  botCardStateSchema,
   isBotSession,
   type Bot,
   type BotCreate,
   type BotFact,
   type BotPatch,
+  type BotCardState,
   type BotRoutine,
   type BotRoutineInput,
   type BotRun,
@@ -35,7 +38,7 @@ import {
   routinePrompt,
 } from '@ari/engine/bot-routines'
 import { BotStore, JsonListFile, writeAtomic } from '@ari/engine/bots'
-import { botChangeNote, type BotPersona } from '@ari/engine/control-preamble'
+import { BOT_CHAT_STYLE, botChangeNote, type BotPersona } from '@ari/engine/control-preamble'
 import { finalAssistantText } from '@ari/engine/delegation-state'
 import type { SessionStore } from '@ari/engine/session-store'
 import { createLogger } from '@ari/shared/logger'
@@ -68,6 +71,10 @@ export interface BotServiceDeps {
   ): Promise<{ accepted: boolean; reason?: string }>
   /** Deletes a session and everything delegated beneath it. */
   destroySession(sessionId: string): Promise<unknown>
+  /** Lets what a bot owns outside its folder go with it, such as its cloud desktop. */
+  onDelete?(botId: string): Promise<void>
+  /** Closes the bot's own browser tab and forgets its logins. */
+  closeBrowser?(botId: string): Promise<void>
   now?: () => number
 }
 
@@ -77,9 +84,18 @@ interface BotState {
   seenAt: number
   /** When the bot last said something that deserves a mark. */
   unreadAt: number | null
-  /** Per session: the instructions and memory it has already been told. */
-  told: Record<string, { instructions: string; memory: string }>
+  /** Per session: the instructions, memory and chat style it has already been told. */
+  told: Record<string, Told>
 }
+
+interface Told {
+  instructions: string
+  memory: string
+  /** Missing for a chat told before Ari described how replies are shown. */
+  style?: string
+}
+
+const STYLE_DIGEST = createHash('sha256').update(BOT_CHAT_STYLE).digest('hex').slice(0, 16)
 
 const EMPTY_STATE: BotState = { seenAt: 0, unreadAt: null, told: {} }
 
@@ -379,6 +395,12 @@ export class BotService {
         }),
       )
     }
+    await this.#deps.onDelete?.(botId)
+    await this.#deps
+      .closeBrowser?.(botId)
+      .catch((error: unknown) =>
+        log.warn('bot browser could not be cleared', { botId, error: String(error) }),
+      )
     await this.bots.delete(botId)
     this.#states.delete(botId)
     return { deleted: true }
@@ -463,6 +485,45 @@ export class BotService {
     return (await this.memory(botId).remove(factId)).facts
   }
 
+  // ───────── cards ─────────
+
+  #cards(botId: string): JsonListFile<BotCardState> {
+    return new JsonListFile(this.bots.paths(botId).cards, botCardStateSchema)
+  }
+
+  async cardList(botId: string): Promise<BotCardState[]> {
+    await this.#require(botId)
+    return this.#cards(botId).read()
+  }
+
+  /** Records what the user did with a card; a card back to untouched is forgotten. */
+  async cardSet(
+    botId: string,
+    change: {
+      id: string
+      status?: BotCardState['status']
+      text?: string | null
+      checked?: number[]
+    },
+  ): Promise<BotCardState[]> {
+    await this.#require(botId)
+    return this.#cards(botId).mutate((items) => {
+      const before = items.find((item) => item.id === change.id)
+      const next: BotCardState = {
+        id: change.id,
+        status: change.status === undefined ? (before?.status ?? null) : change.status,
+        text: change.text === undefined ? (before?.text ?? null) : change.text,
+        checked: change.checked ?? before?.checked ?? [],
+        at: this.#now(),
+      }
+      const rest = items.filter((item) => item.id !== change.id)
+      const untouched = next.status === null && next.text === null && next.checked.length === 0
+      const kept = untouched ? rest : [...rest, next]
+      const trimmed = kept.slice(-BOT_CARD_STATES_MAX)
+      return { items: trimmed, result: trimmed }
+    })
+  }
+
   // ───────── what a bot's session is told ─────────
 
   async #persona(bot: Bot): Promise<BotPersona> {
@@ -474,10 +535,11 @@ export class BotService {
     }
   }
 
-  #fingerprint(persona: BotPersona): { instructions: string; memory: string } {
+  #fingerprint(persona: BotPersona): Required<Told> {
     return {
       instructions: digest(`${persona.name}\n${persona.role}\n${persona.instructions}`),
       memory: digest(JSON.stringify(persona.facts)),
+      style: STYLE_DIGEST,
     }
   }
 
@@ -518,6 +580,7 @@ export class BotService {
     return botChangeNote(persona, {
       instructions: told.instructions !== now.instructions,
       memory: told.memory !== now.memory,
+      style: told.style !== now.style,
     })
   }
 

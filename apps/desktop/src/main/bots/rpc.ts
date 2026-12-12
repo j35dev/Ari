@@ -15,6 +15,9 @@ export function registerBotsRpc(r: RpcRegistry, bots: BotService): void {
   r.register('bots.seen', ({ botId }) => bots.seen(botId))
   r.register('bots.resetChat', ({ botId }) => bots.resetChat(botId))
 
+  r.register('bots.cards.list', ({ botId }) => bots.cardList(botId))
+  r.register('bots.cards.set', ({ botId, ...change }) => bots.cardSet(botId, change))
+
   r.register('bots.memory.list', ({ botId }) => bots.memoryList(botId))
   r.register('bots.memory.add', ({ botId, text }) => bots.memoryAdd(botId, text, 'user'))
   r.register('bots.memory.remove', ({ botId, factId }) => bots.memoryRemove(botId, factId))

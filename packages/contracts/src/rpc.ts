@@ -3,6 +3,7 @@ import { triageRpcParams, type TriageRpcResults } from './triage'
 import { slackConfigureSchema, type SlackSnapshot, type SlackMutationResult } from './slack'
 import { machinesRpcParams, type MachinesRpcResults } from './machines'
 import { botIdSchema, botsRpcParams, teamIdSchema, type BotsRpcResults } from './bots'
+import { botComputerRpcParams, type BotComputerRpcResults } from './bot-computer'
 import { orchestrationParams, type OrchestrationResults } from './orchestration'
 import { commandSchema } from './commands'
 import { MAX_ATTACHMENT_BASE64_CHARS, MAX_ATTACHMENTS } from './attachments'
@@ -1252,6 +1253,7 @@ export const rpcParams = {
   'scripts.list': gitScopeSchema,
   ...machinesRpcParams,
   ...botsRpcParams,
+  ...botComputerRpcParams,
   'remote.status': z.undefined(),
   /**
    * Turning remote access on is the act that starts the gateway and records
@@ -1324,7 +1326,12 @@ export const rpcParams = {
 export type RpcMethod = keyof typeof rpcParams
 
 export interface RpcResults
-  extends OrchestrationResults, MachinesRpcResults, BotsRpcResults, TriageRpcResults {
+  extends
+    OrchestrationResults,
+    MachinesRpcResults,
+    BotsRpcResults,
+    BotComputerRpcResults,
+    TriageRpcResults {
   'slack.get': SlackSnapshot
   'slack.configure': SlackMutationResult
   'slack.disconnect': SlackMutationResult

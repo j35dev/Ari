@@ -20,6 +20,26 @@ export interface PointerInput {
   modifiers: KeyModifier[]
 }
 
+const BOT_TAB_PREFIX = 'bot:'
+
+/**
+ * A bot's own browser tab, shared by every one of its sessions. Other views of
+ * the bot's browser (screenshot, reveal) address it by this same id.
+ */
+export function botTabId(botId: string): string {
+  return `${BOT_TAB_PREFIX}${botId}`
+}
+
+/** The bot a `bot:<botId>` tab belongs to; null for any other tab. */
+export function botOfTab(tabId: string): string | null {
+  return tabId.startsWith(BOT_TAB_PREFIX) ? tabId.slice(BOT_TAB_PREFIX.length) : null
+}
+
+/** A tab an agent drives: a session's `agent:<sessionId>` or a bot's `bot:<botId>`. */
+export function isAgentTab(tabId: string): boolean {
+  return tabId.startsWith('agent:') || botOfTab(tabId) !== null
+}
+
 export interface BrowserBounds {
   x: number
   y: number

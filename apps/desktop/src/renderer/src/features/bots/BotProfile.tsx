@@ -16,6 +16,7 @@ import { moodOf } from './bot-format'
 import { useBotDetails } from './bot-details'
 import { errorText, refreshBots, upsertBot } from './bots-store'
 import { FactList, RoutineDialog, RoutineList, RunList } from './BotRoutines'
+import { ComputerSettings } from './computer/ComputerSettings'
 import { BotWash } from './BotWash'
 import { BotExtensionsCard } from './extensions/BotExtensionsCard'
 import { LookPicker } from './LookPicker'
@@ -270,6 +271,8 @@ export function BotProfile({
                 onRemove={(fact) => void details.removeFact(fact.id)}
               />
             </div>
+
+            <ComputerSettings botId={bot.id} />
 
             <div className="mt-[18px]">
               <BotExtensionsCard botId={bot.id} />

@@ -25,6 +25,31 @@ export interface ChatSnapshot {
   } | null
 }
 
+/**
+ * A reply as one line of plain words for the roster: markdown markers and
+ * links reduced to their text, and a reply of drafts summed up as such.
+ */
+export function plainLine(text: string): string {
+  const cards = (text.match(/^ {0,3}(`{3,}|~{3,})ari-(?:card|post)\b/gm) ?? []).length
+  let plain = text
+    .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gm, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^ {0,3}#{1,6}\s+/gm, '')
+    .replace(/^ {0,3}(?:[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/^ {0,3}>\s?/gm, '')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=[^\w*]|$)/g, '$1$2')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (cards > 0) {
+    const ready = cards === 1 ? '1 item for you' : `${String(cards)} items for you`
+    plain = plain ? `${ready} · ${plain}` : ready
+  }
+  return plain
+}
+
 export function chatSnapshot(model: SessionReadModel): ChatSnapshot {
   const active = model.activeTurnId !== null
   const approval = model.pendingApprovals[0]
@@ -44,11 +69,11 @@ export function chatSnapshot(model: SessionReadModel): ChatSnapshot {
   return {
     active,
     waiting,
-    activity: activity ? oneLine(activity, LINE_CHARS) : null,
+    activity: activity ? oneLine(plainLine(activity), LINE_CHARS) : null,
     last: last
       ? {
           stopReason: last.stopReason,
-          text: lastText ? oneLine(lastText, LINE_CHARS) : null,
+          text: lastText ? oneLine(plainLine(lastText), LINE_CHARS) || null : null,
           errorMessage: last.errorMessage ? oneLine(last.errorMessage, LINE_CHARS) : null,
           at: last.settledAt,
         }
@@ -63,7 +88,8 @@ function lastSaid(model: SessionReadModel): string {
     if (message?.role !== 'assistant' || !message.turnId || turns.includes(message.turnId)) continue
     if (message.turnId === model.activeTurnId) continue
     turns.push(message.turnId)
-    const text = finalAssistantText(model, message.turnId, 2000).text
+    // Room for a reply of several cards, so the roster counts every one.
+    const text = finalAssistantText(model, message.turnId, 40_000).text
     if (text && !isQuietReply(text)) return text
   }
   return ''
