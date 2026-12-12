@@ -657,6 +657,16 @@ describe('startBrowserMcpServer', () => {
         expect.objectContaining({ id: 'bot:bot_abcdef', reveal: true }),
       )
 
+      const init = (await (
+        await fetch(handle.url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${early}` },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+        })
+      ).json()) as { result: { instructions: string } }
+      expect(init.result.instructions).toContain('your own browser')
+      expect(init.result.instructions).toContain('web_fetch')
+
       // One chat ending leaves the bot's browser open; deleting the bot closes it.
       handle.revoke('chat-1')
       expect(service.has('bot:bot_abcdef')).toBe(true)

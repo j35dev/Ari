@@ -489,6 +489,12 @@ function readBody(req: IncomingMessage): Promise<string> {
   })
 }
 
+const BROWSER_INSTRUCTIONS =
+  "You are connected to Ari's in-app browser. The user can see the page. Use browser_navigate, browser_snapshot, browser_click, and browser_type for every web task, and browser_state, browser_screenshot, browser_key, browser_pointer, and browser_clock to see and play canvas or game pages. Prefer browser_state over a screenshot when the page exposes window.__ari.state(). Never say a browser is unavailable and do not use a separate browser or computer-use tool."
+/** A bot reads the web through ari-web; its browser is for what reading cannot do. */
+const BOT_BROWSER_INSTRUCTIONS =
+  "You are connected to your own browser in Ari, kept apart from the user's and signed in to whatever you signed in to before. Use it for pages that need a login, clicking, typing or forms: browser_navigate, browser_snapshot, browser_click and browser_type. To search or read pages, use web_search and web_fetch instead; they are much faster."
+
 async function handleRpc(
   browsers: BrowserService,
   message: JsonRpc,
@@ -509,8 +515,7 @@ async function handleRpc(
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
         serverInfo: { name: 'ari-browser', version: '0.1.0' },
-        instructions:
-          "You are connected to Ari's in-app browser. The user can see the page. Use browser_navigate, browser_snapshot, browser_click, and browser_type for every web task, and browser_state, browser_screenshot, browser_key, browser_pointer, and browser_clock to see and play canvas or game pages. Prefer browser_state over a screenshot when the page exposes window.__ari.state(). Never say a browser is unavailable and do not use a separate browser or computer-use tool.",
+        instructions: botOfTab(tabId) === null ? BROWSER_INSTRUCTIONS : BOT_BROWSER_INSTRUCTIONS,
       },
     }
   }
