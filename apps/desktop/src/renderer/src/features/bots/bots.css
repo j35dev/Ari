@@ -345,7 +345,7 @@
   display: none;
 }
 
-/* Word reveal is already paced. The first painted line takes the status row's place at full opacity. */
+/* Word reveal is already paced, so the text paints at full opacity. */
 .bot-chat-answer .ari-md[data-streaming] > * {
   transition: none;
 }

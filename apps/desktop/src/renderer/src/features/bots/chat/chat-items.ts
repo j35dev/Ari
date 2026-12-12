@@ -1,7 +1,8 @@
 import type { Message } from '@ari/contracts/message'
 import { groupBlocks } from '../../transcript/groupBlocks'
-import { splitBlocks } from '../../transcript/splitBlocks'
-import type { ToolGroupRow, TranscriptImage } from '../../transcript/types'
+import { pendingToolCallIds, splitBlocks } from '../../transcript/splitBlocks'
+import { effectiveToolName } from '../../transcript/toolLabels'
+import type { ToolGroupRow, TranscriptBlock, TranscriptImage } from '../../transcript/types'
 
 /** When a turn ran, from the journal's `turn.started` and `turn.settled`. */
 export interface ChatTurn {
@@ -39,12 +40,18 @@ export interface BotGroup {
   durationMs: number | null
   /** The running turn is on this group. */
   live: boolean
+  /** Plain-language activity for an outstanding tool in the live turn, when identifiable. */
+  toolStatus: string | null
   startedLive: boolean
   at: number | null
 }
 
 export function replyHasWork(group: BotGroup): boolean {
-  return group.stepCount > 0 || group.pieces.some((piece) => piece.kind === 'session')
+  return (
+    group.toolStatus !== null ||
+    group.stepCount > 0 ||
+    group.pieces.some((piece) => piece.kind === 'session')
+  )
 }
 
 export interface MeItem {
@@ -181,6 +188,41 @@ function isQuietMarker(text: string, streaming: boolean): boolean {
   return said === QUIET_MARKER || (streaming && QUIET_MARKER.startsWith(said))
 }
 
+function pendingToolStatus(blocks: TranscriptBlock[], turnId: string | null): string | null {
+  if (turnId === null) return null
+  // A result can land on the other side of a bubble or a steered message.
+  const turnBlocks = blocks.filter((block) => block.turnId === turnId)
+  const pending = pendingToolCallIds(turnBlocks)
+  const call = turnBlocks.findLast(
+    (block) =>
+      block.kind === 'tool-call' && block.callId !== undefined && pending.has(block.callId),
+  )
+  const name = effectiveToolName(call?.name, call?.argsJson).toLowerCase().replace(/[_-]/g, '')
+  switch (name) {
+    case 'websearch':
+      return 'Searching the web'
+    case 'webfetch':
+      return 'Reading a web page'
+    case 'browsernavigate':
+      return 'Opening a web page'
+    case 'browsersnapshot':
+    case 'browserstate':
+    case 'browserscreenshot':
+      return 'Inspecting a web page'
+    case 'bash':
+    case 'powershell':
+    case 'shell':
+    case 'execcommand':
+    case 'runterminalcommand':
+      return 'Running a command'
+    case 'read':
+    case 'readfile':
+      return 'Reading a file'
+    default:
+      return null
+  }
+}
+
 /**
  * Turns a session's messages into a messaging thread. The user's own messages
  * go right; messages some other sender wrote into the session become event
@@ -188,7 +230,8 @@ function isQuietMarker(text: string, streaming: boolean): boolean {
  * results and reasoning fold into that group's single step line.
  */
 export function chatItems(messages: Message[], context: ChatContext): ChatItem[] {
-  const rows = groupBlocks(splitBlocks(messages))
+  const blocks = splitBlocks(messages)
+  const rows = groupBlocks(blocks)
   const byId = new Map(messages.map((message) => [message.id, message]))
   const items: ChatItem[] = []
   const groupedTurns = new Set<string>()
@@ -215,6 +258,7 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
       durationMs:
         turn !== undefined && turn.endedAt !== null ? turn.endedAt - turn.startedAt : null,
       live: false,
+      toolStatus: null,
       startedLive: turn?.startedLive ?? false,
       at: at ?? turn?.endedAt ?? null,
     }
@@ -369,6 +413,7 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
       last && last.kind !== 'bot' ? byId.get(messageIdOf(last.key))?.turnId : null
     const reply = writing ? last : botGroup('pending', activeTurnId ?? promptTurnId ?? null, null)
     reply.live = true
+    reply.toolStatus = pendingToolStatus(blocks, reply.turnId)
     reply.durationMs = null
   }
   const interrupted = new Set(

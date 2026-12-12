@@ -174,9 +174,6 @@ function BotReply({
 
   return (
     <div data-from="bot" className="bot-chat-reply" data-latest={latest ? '' : undefined}>
-      {waiting && !asking && !terminal ? (
-        <ChatPresence bot={bot} mood={replyHasWork(group) ? 'work' : 'think'} />
-      ) : null}
       {pieces.map((piece) => {
         if (piece.kind === 'session')
           return (
@@ -212,6 +209,13 @@ function BotReply({
         )
       })}
       <ReplyDetails group={group} settled={!streaming} text={text} />
+      {group.live && !asking && !terminal ? (
+        <ChatPresence
+          bot={bot}
+          mood={hasContent || replyHasWork(group) ? 'work' : 'think'}
+          activity={group.toolStatus}
+        />
+      ) : null}
     </div>
   )
 }
