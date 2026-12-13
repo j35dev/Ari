@@ -1,4 +1,4 @@
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, screen } from 'electron'
 import { release } from 'node:os'
 import { join } from 'node:path'
 import { snapshotRectangleSchema, type SnapshotRectangle } from '../../shared/snapshots'
@@ -114,6 +114,16 @@ export class SnapshotSelector {
       if (freezeFirst) {
         window.setFocusable(false)
         window.showInactive()
+        // A window shown inactive under the pointer keeps the system cursor
+        // until it processes a mouse event; nudge it so the scrim opens with
+        // the selector's crosshair instead of the normal arrow.
+        const cursor = screen.getCursorScreenPoint()
+        const content = window.getContentBounds()
+        window.webContents.sendInputEvent({
+          type: 'mouseMove',
+          x: cursor.x - content.x,
+          y: cursor.y - content.y,
+        })
       }
       const frame = await capture()
       if (window.isDestroyed()) return null

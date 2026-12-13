@@ -6,6 +6,7 @@ const electron = vi.hoisted(() => {
   const window = {
     webContents: {
       send: vi.fn(),
+      sendInputEvent: vi.fn(),
       executeJavaScript: vi.fn(),
       setWindowOpenHandler: vi.fn(),
       on: vi.fn(),
@@ -13,6 +14,7 @@ const electron = vi.hoisted(() => {
     loadURL: vi.fn(async () => undefined),
     setAlwaysOnTop: vi.fn(),
     setContentProtection: vi.fn(),
+    getContentBounds: vi.fn(() => ({ x: 0, y: 0, width: 1920, height: 1080 })),
     setBounds: vi.fn(),
     setFocusable: vi.fn(),
     showInactive: vi.fn(),
@@ -23,7 +25,11 @@ const electron = vi.hoisted(() => {
     isDestroyed: vi.fn(() => false),
     once: vi.fn(),
   }
-  return { window, created: vi.fn() }
+  return {
+    window,
+    created: vi.fn(),
+    screen: { getCursorScreenPoint: vi.fn(() => ({ x: 100, y: 200 })) },
+  }
 })
 vi.mock('electron', () => ({
   BrowserWindow: class {
@@ -34,6 +40,7 @@ vi.mock('electron', () => ({
     loadURL = electron.window.loadURL
     setAlwaysOnTop = electron.window.setAlwaysOnTop
     setContentProtection = electron.window.setContentProtection
+    getContentBounds = electron.window.getContentBounds
     setBounds = electron.window.setBounds
     setFocusable = electron.window.setFocusable
     showInactive = electron.window.showInactive
@@ -44,6 +51,7 @@ vi.mock('electron', () => ({
     isDestroyed = electron.window.isDestroyed
     once = electron.window.once
   },
+  screen: electron.screen,
 }))
 import { SnapshotSelector } from './selector'
 
@@ -94,6 +102,11 @@ it('shows the scrim before the grab when capture exclusion is available', async 
   const pending = selector.select(bounds, () => capture)
   await vi.waitFor(() => expect(electron.window.showInactive).toHaveBeenCalled())
   expect(electron.window.webContents.send).not.toHaveBeenCalled()
+  expect(electron.window.webContents.sendInputEvent).toHaveBeenCalledWith({
+    type: 'mouseMove',
+    x: 100,
+    y: 200,
+  })
   expect(electron.window.setFocusable).toHaveBeenLastCalledWith(false)
   resolveCapture(frame)
   await expect(pending).resolves.toBeNull()
@@ -110,6 +123,7 @@ it('stays hidden until the grab finishes when exclusion is unavailable', async (
   const pending = selector.select(bounds, () => capture)
   await vi.waitFor(() => expect(electron.window.setBounds).toHaveBeenCalled())
   expect(electron.window.showInactive).not.toHaveBeenCalled()
+  expect(electron.window.webContents.sendInputEvent).not.toHaveBeenCalled()
   expect(electron.window.show).not.toHaveBeenCalled()
   resolveCapture(frame)
   await expect(pending).resolves.toBeNull()

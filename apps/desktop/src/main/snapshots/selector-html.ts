@@ -21,7 +21,7 @@ export const SNAPSHOT_SELECTOR_HTML = String.raw`<!doctype html><html><head>
 <style>
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;color:#eee;font:12px system-ui;-webkit-user-select:none;user-select:none}
 canvas{position:fixed;left:0;top:0;width:100%;height:100%}
-#view{cursor:progress}
+#view{cursor:crosshair}
 #ink{pointer-events:none}
 #toolbar{position:fixed;display:none;align-items:center;gap:2px;padding:4px;border-radius:10px;background:#1b1b1bf2;border:1px solid #ffffff26;box-shadow:0 8px 28px #0007;z-index:10}
 #toolbar button{display:flex;align-items:center;justify-content:center;width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:#ddd;font:13px system-ui;cursor:pointer;padding:0}
@@ -218,7 +218,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%}
     tool = next
     if (next === 'highlight') baseWidth = 4
     else if (next !== 'text') baseWidth = 3
-    view.style.cursor = !ready ? 'progress' : next === 'select' ? 'move' : next === 'text' ? 'text' : 'crosshair'
+    view.style.cursor = !ready ? 'crosshair' : next === 'select' ? 'move' : next === 'text' ? 'text' : 'crosshair'
     updateToolbar()
   }
 
@@ -490,7 +490,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%}
     cancelText()
     toolbar.style.display = 'none'
     badge.style.display = 'none'
-    view.style.cursor = 'progress'
+    view.style.cursor = 'crosshair'
     hint.textContent = 'Preparing snapshot…'
     hint.style.display = ''
     setTool('pen')
