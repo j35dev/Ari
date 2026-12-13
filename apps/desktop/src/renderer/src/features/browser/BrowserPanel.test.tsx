@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerOverlay } from '@ari/ui/overlay-registry'
 import { BrowserPanel } from './BrowserPanel'
+import { browserPicksState, takeBrowserPicks } from './browser-picks'
+import { clearComposerFocus, noteComposerFocus } from '../composer/composer-focus'
 
 const STILL = 'data:image/jpeg;base64,cGFnZQ=='
 
@@ -18,6 +20,28 @@ vi.mock('../../lib/rpc', () => ({
     subscribe: subscribeFn,
   },
 }))
+
+/** Makes the next element pick succeed with a small component payload. */
+function mockPick(): void {
+  const picked = {
+    url: 'https://example.com/',
+    selector: 'div.card > button',
+    tag: 'button',
+    text: 'Save',
+    role: null,
+    ariaLabel: null,
+    html: '<button>Save</button>',
+    x: 1,
+    y: 2,
+    width: 30,
+    height: 10,
+  }
+  const blank = invokeFn.getMockImplementation()
+  invokeFn.mockImplementation(async (method: string) => {
+    if (method === 'browser.pick') return { ok: true, element: picked, pngBase64: null }
+    return blank?.(method)
+  })
+}
 
 describe('BrowserPanel', () => {
   beforeEach(() => {
@@ -294,6 +318,36 @@ describe('BrowserPanel', () => {
       } as DOMRect)
       window.dispatchEvent(new Event('resize'))
       await waitFor(() => expect(layouts().at(-1)).toBe(true))
+    })
+    it('adds a pick to the chat the user last typed in, not the focused pane', async () => {
+      const user = userEvent.setup()
+      noteComposerFocus('sess_other')
+      mockPick()
+      try {
+        render(<BrowserPanel sessionId="sess_a" />)
+        await user.click(await screen.findByLabelText('Pick element for agent'))
+        await waitFor(() => expect(browserPicksState('sess_other')).toHaveLength(1))
+        expect(browserPicksState('sess_a')).toHaveLength(0)
+        expect(browserPicksState('sess_other')[0]?.element.selector).toBe('div.card > button')
+      } finally {
+        takeBrowserPicks('sess_other')
+        clearComposerFocus('sess_other')
+      }
+    })
+
+    it('falls back to the visible session when the last composer is in a hidden space', async () => {
+      const user = userEvent.setup()
+      noteComposerFocus('sess_hidden')
+      mockPick()
+      try {
+        render(<BrowserPanel sessionId="sess_a" visibleSessionIds={['sess_a']} />)
+        await user.click(await screen.findByLabelText('Pick element for agent'))
+        await waitFor(() => expect(browserPicksState('sess_a')).toHaveLength(1))
+        expect(browserPicksState('sess_hidden')).toHaveLength(0)
+      } finally {
+        takeBrowserPicks('sess_a')
+        clearComposerFocus('sess_hidden')
+      }
     })
   })
 })

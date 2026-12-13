@@ -4,6 +4,7 @@ import { attachmentRefSchema, type AttachmentRef } from '@ari/contracts/attachme
 import { pickedElementSchema } from '@ari/contracts/rpc'
 import type { BrowserPick } from '../browser/browser-picks'
 import type { ReviewDraft } from '../changes/review-drafts'
+import { HTML_CAP, TEXT_CAP } from '../../../../shared/browser-element'
 
 export const RECOVERY_STORAGE_KEY = 'ari.composer-recovery'
 const MAX_SESSIONS = 100
@@ -57,10 +58,10 @@ const pickSchema = z.object({
     url: z.string().max(4096),
     selector: z.string().max(4096),
     tag: z.string().max(128),
-    text: z.string().max(8000),
+    text: z.string().max(TEXT_CAP),
     role: z.string().max(512).nullable(),
     ariaLabel: z.string().max(2000).nullable(),
-    html: z.string().max(8000),
+    html: z.string().max(HTML_CAP),
   }),
   imageIntent: imageSchema.optional(),
 })
@@ -204,8 +205,8 @@ function persistedImage(image: DraftImage): z.infer<typeof imageSchema> {
 function persistedPick(pick: BrowserPick): z.infer<typeof pickSchema> {
   const element = { ...pick.element }
   // These are the same effective context limits used by formatElementContext.
-  element.text = element.text.slice(0, 400)
-  element.html = element.html.slice(0, 1500)
+  element.text = element.text.slice(0, TEXT_CAP)
+  element.html = element.html.slice(0, HTML_CAP)
   try {
     const url = new URL(element.url)
     url.username = ''

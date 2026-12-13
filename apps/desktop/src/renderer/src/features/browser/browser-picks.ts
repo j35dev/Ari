@@ -14,64 +14,47 @@ export interface BrowserPick {
   imageIntent?: DraftImage
 }
 
-let picks: BrowserPick[] = []
-const listeners = new Set<() => void>()
-
-function emit(): void {
-  for (const listener of listeners) listener()
-}
-
+/**
+ * A pick belongs to one chat's draft. Split view shows several chats at
+ * once, so there is no app-wide pick list: the caller names the session the
+ * element was picked for and only that composer shows and sends the chip.
+ */
 export function subscribeBrowserPicks(listener: () => void): () => void {
-  listeners.add(listener)
-  const unsubscribe = subscribeDraftIntent(listener)
-  return () => {
-    listeners.delete(listener)
-    unsubscribe()
-  }
+  return subscribeDraftIntent(listener)
 }
 
-export function browserPicksState(sessionId?: string): readonly BrowserPick[] {
-  return sessionId ? readSessionDraftIntent(sessionId).picks : picks
+export function browserPicksState(sessionId: string): readonly BrowserPick[] {
+  return readSessionDraftIntent(sessionId).picks
 }
 
 export function addBrowserPick(
   element: PickedElement,
   image: File | null,
-  sessionId?: string,
+  sessionId: string,
 ): BrowserPick {
   const pick: BrowserPick = { id: crypto.randomUUID(), element, image }
-  if (sessionId) restoreBrowserPicks([...browserPicksState(sessionId), pick], sessionId)
-  else {
-    picks = [...picks, pick]
-    emit()
-  }
+  updateSessionDraftIntent(sessionId, (state) => ({
+    ...state,
+    picks: [...state.picks, pick],
+  }))
   return pick
 }
 
-export function removeBrowserPick(id: string, sessionId?: string): void {
-  if (sessionId)
-    restoreBrowserPicks(
-      browserPicksState(sessionId).filter((pick) => pick.id !== id),
-      sessionId,
-    )
-  else {
-    picks = picks.filter((pick) => pick.id !== id)
-    emit()
-  }
+export function removeBrowserPick(id: string, sessionId: string): void {
+  updateSessionDraftIntent(sessionId, (state) => ({
+    ...state,
+    picks: state.picks.filter((pick) => pick.id !== id),
+  }))
 }
 
-export function takeBrowserPicks(sessionId?: string): BrowserPick[] {
+export function takeBrowserPicks(sessionId: string): BrowserPick[] {
   const taken = [...browserPicksState(sessionId)]
-  restoreBrowserPicks([], sessionId)
+  updateSessionDraftIntent(sessionId, (state) => ({ ...state, picks: [] }))
   return taken
 }
 
-export function restoreBrowserPicks(next: readonly BrowserPick[], sessionId?: string): void {
-  if (sessionId) updateSessionDraftIntent(sessionId, (state) => ({ ...state, picks: next }))
-  else {
-    picks = [...next]
-    emit()
-  }
+export function restoreBrowserPicks(next: readonly BrowserPick[], sessionId: string): void {
+  updateSessionDraftIntent(sessionId, (state) => ({ ...state, picks: next }))
 }
 
 export function promptForPicks(items: readonly BrowserPick[]): string {

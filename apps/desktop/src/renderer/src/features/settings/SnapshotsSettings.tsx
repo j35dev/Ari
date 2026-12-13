@@ -97,13 +97,13 @@ export function SnapshotsSettings() {
   return (
     <SettingsPage
       title="SnapShots"
-      description="Bring the window you're working in straight into your draft."
+      description="Snip any part of your screen straight into your draft."
       id="settings-snapshots"
     >
       <SettingsSection title="Capture">
         <SettingsRow
           label="Enable SnapShots"
-          hint="Press your shortcut in any app. Ari captures that window and quietly attaches the image to your current draft, keeping you in the app you're using."
+          hint="Press your shortcut in any app. Ari freezes the screen so you can drag out a region, mark it up with arrows, boxes and notes, and quietly attaches the result to your current draft, keeping you in the app you're using."
         >
           <Switch
             aria-label="Enable SnapShots"

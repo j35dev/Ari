@@ -19,6 +19,16 @@ const MAX_CAPTURE_HEIGHT = 1600
 /** The overlay thumbnail is ~380 DIP wide; 2x covers HiDPI without a multi-MB payload. */
 const PREVIEW_MAX_WIDTH = 800
 
+export interface CaptureLimits {
+  width: number
+  height: number
+}
+
+const ATTACHMENT_LIMITS: CaptureLimits = {
+  width: MAX_CAPTURE_WIDTH,
+  height: MAX_CAPTURE_HEIGHT,
+}
+
 interface DisplayGeometry {
   bounds: SnapshotRectangle
   scaleFactor: number
@@ -46,6 +56,7 @@ function clamp(value: number, minimum: number, maximum: number): number {
 export function planCapture(
   bounds: SnapshotRectangle,
   displays: readonly DisplayGeometry[],
+  limits: CaptureLimits = ATTACHMENT_LIMITS,
 ): CapturePlan {
   const tiles: CaptureTile[] = []
   let maxScale = 1
@@ -65,12 +76,8 @@ export function planCapture(
       Math.round(display.bounds.height * display.scaleFactor),
     )
   })
-  if (!tiles.length) throw new Error('The foreground window is outside the visible desktop.')
-  const scale = Math.min(
-    maxScale,
-    MAX_CAPTURE_WIDTH / bounds.width,
-    MAX_CAPTURE_HEIGHT / bounds.height,
-  )
+  if (!tiles.length) throw new Error('The capture region is outside the visible desktop.')
+  const scale = Math.min(maxScale, limits.width / bounds.width, limits.height / bounds.height)
   const width = Math.max(1, Math.round(bounds.width * scale))
   const height = Math.max(1, Math.round(bounds.height * scale))
   for (const tile of tiles) {
@@ -116,13 +123,17 @@ export function sourceCrop(
 }
 
 /**
- * Fallback when the foreground window cannot be printed: crop it out of a
- * single screen frame. The window is on top, so the screen holds the same
- * pixels; this stitches display intersections in DIP space for mixed DPI.
+ * Crops a screen region out of screen frames. The caller's region is what is
+ * on top of the desktop, so the screen holds the same pixels; this stitches
+ * display intersections in DIP space for mixed DPI. Also the whole-desktop
+ * frame the region selector works on.
  */
-async function captureWindowRegion(bounds: SnapshotRectangle): Promise<NativeImage> {
+export async function captureScreenRegion(
+  bounds: SnapshotRectangle,
+  limits: CaptureLimits = ATTACHMENT_LIMITS,
+): Promise<NativeImage> {
   const displays = screen.getAllDisplays()
-  const plan = planCapture(bounds, displays)
+  const plan = planCapture(bounds, displays, limits)
   const sources = await desktopCapturer.getSources({
     types: ['screen'],
     thumbnailSize: plan.thumbnailSize,
@@ -136,7 +147,7 @@ async function captureWindowRegion(bounds: SnapshotRectangle): Promise<NativeIma
       sources.find((item) => item.display_id === String(display.id)) ??
       (plan.tiles.length === 1 && sources.length === 1 ? sources[0] : undefined)
     if (!source || source.thumbnail.isEmpty())
-      throw new Error('The foreground display is unavailable for capture.')
+      throw new Error('A display is unavailable for capture.')
     const size = source.thumbnail.getSize()
     const crop = sourceCrop(tile.area, display.bounds, size)
     if (crop.width <= 0 || crop.height <= 0) continue
@@ -162,19 +173,174 @@ async function captureWindowRegion(bounds: SnapshotRectangle): Promise<NativeIma
   return nativeImage.createFromBitmap(bitmap, { width: plan.width, height: plan.height })
 }
 
+/** Union of every display's bounds in DIP: the selector window's coordinate space. */
+export function desktopBounds(
+  displays: readonly { bounds: SnapshotRectangle }[],
+): SnapshotRectangle {
+  const left = Math.min(...displays.map((display) => display.bounds.x))
+  const top = Math.min(...displays.map((display) => display.bounds.y))
+  return {
+    x: left,
+    y: top,
+    width: Math.max(...displays.map((display) => display.bounds.x + display.bounds.width)) - left,
+    height: Math.max(...displays.map((display) => display.bounds.y + display.bounds.height)) - top,
+  }
+}
+
+/** The desktop union right now; resolved before the grab so the overlay can show first. */
+export function currentDesktopBounds(): SnapshotRectangle {
+  return desktopBounds(screen.getAllDisplays())
+}
+
+export interface DesktopPixels {
+  /** BGRA, top-down rows; the alpha byte is unset and the page treats it as opaque. */
+  pixels: Buffer
+  width: number
+  height: number
+}
+
+/**
+ * GDI's BitBlt path captures the whole virtual screen as one bitmap, so it only
+ * fits displays that share a DIP-to-pixel scale. Mixed-DPI desktops keep the
+ * per-display stitcher, as do versions where the native module is unavailable.
+ */
+export function nativeCaptureSize(
+  bounds: SnapshotRectangle,
+  displays: readonly DisplayGeometry[],
+): { width: number; height: number } | null {
+  if (!displays.length) return null
+  const scale = displays[0]!.scaleFactor
+  if (!displays.every((display) => Math.abs(display.scaleFactor - scale) < 0.01)) return null
+  return {
+    width: Math.max(1, Math.round(bounds.width * scale)),
+    height: Math.max(1, Math.round(bounds.height * scale)),
+  }
+}
+
+interface NativeScreenApi {
+  capture(expected: { width: number; height: number }): DesktopPixels | null
+}
+
+let nativeScreenApi: Promise<NativeScreenApi | null> | null = null
+
+function loadNativeScreenApi(): Promise<NativeScreenApi | null> {
+  nativeScreenApi ??= (async () => {
+    if (process.platform !== 'win32') return null
+    try {
+      const { default: koffi } = await import('koffi')
+      const user = koffi.load('user32.dll')
+      const gdi = koffi.load('gdi32.dll')
+      const getDC = user.func('void* __stdcall GetDC(void* hwnd)')
+      const releaseDC = user.func('int32 __stdcall ReleaseDC(void* hwnd, void* hdc)')
+      const getSystemMetrics = user.func('int32 __stdcall GetSystemMetrics(int32 index)')
+      const createCompatibleDC = gdi.func('void* __stdcall CreateCompatibleDC(void* hdc)')
+      const createCompatibleBitmap = gdi.func(
+        'void* __stdcall CreateCompatibleBitmap(void* hdc, int32 width, int32 height)',
+      )
+      const selectObject = gdi.func('void* __stdcall SelectObject(void* hdc, void* object)')
+      const deleteObject = gdi.func('int32 __stdcall DeleteObject(void* object)')
+      const deleteDC = gdi.func('int32 __stdcall DeleteDC(void* hdc)')
+      const getDIBits = gdi.func(
+        'int32 __stdcall GetDIBits(void* hdc, void* bitmap, uint32 start, uint32 lines, _Out_ void* bits, void* info, uint32 usage)',
+      )
+      const bitBlt = gdi.func(
+        'int32 __stdcall BitBlt(void* dest, int32 x, int32 y, int32 width, int32 height, void* src, int32 srcx, int32 srcy, uint32 rop)',
+      )
+
+      return {
+        capture(expected) {
+          // SM_XVIRTUALSCREEN..SM_CYVIRTUALSCREEN: physical pixels, whole desktop.
+          const left = getSystemMetrics(76) as number
+          const top = getSystemMetrics(77) as number
+          const width = getSystemMetrics(78) as number
+          const height = getSystemMetrics(79) as number
+          if (
+            width < 1 ||
+            height < 1 ||
+            width > 16384 ||
+            height > 16384 ||
+            Math.abs(width - expected.width) > 2 ||
+            Math.abs(height - expected.height) > 2
+          )
+            return null
+          const screenDC: unknown = getDC(null)
+          if (!screenDC) return null
+          const memory: unknown = createCompatibleDC(screenDC)
+          if (!memory) {
+            releaseDC(null, screenDC)
+            return null
+          }
+          const bitmap: unknown = createCompatibleBitmap(screenDC, width, height)
+          if (!bitmap) {
+            deleteDC(memory)
+            releaseDC(null, screenDC)
+            return null
+          }
+          const previous: unknown = selectObject(memory, bitmap)
+          try {
+            // CAPTUREBLT includes layered windows; protected windows stay excluded.
+            if (!bitBlt(memory, 0, 0, width, height, screenDC, left, top, 0x40cc0020)) return null
+            const info = Buffer.alloc(40)
+            info.writeUInt32LE(40, 0)
+            info.writeInt32LE(width, 4)
+            info.writeInt32LE(-height, 8) // top-down rows, matching Electron bitmaps
+            info.writeUInt16LE(1, 12)
+            info.writeUInt16LE(32, 14)
+            const pixels = Buffer.alloc(width * height * 4)
+            if (getDIBits(memory, bitmap, 0, height, pixels, info, 0) !== height) return null
+            return hasContent(pixels) ? { pixels, width, height } : null
+          } finally {
+            if (previous) selectObject(memory, previous)
+            deleteObject(bitmap)
+            deleteDC(memory)
+            releaseDC(null, screenDC)
+          }
+        },
+      }
+    } catch {
+      return null
+    }
+  })()
+  return nativeScreenApi
+}
+
+function hasContent(pixels: Buffer): boolean {
+  for (let index = 0; index < pixels.length; index += 4096) if (pixels[index]) return true
+  return false
+}
+
+/**
+ * The whole desktop as raw BGRA pixels for the region selector. The GDI path
+ * takes tens of milliseconds, so the frozen frame is ready almost immediately;
+ * desktopCapturer remains the fallback for mixed DPI or failed native grabs.
+ * The user's region is cropped from it at native density and capped on save.
+ */
+export async function captureDesktopPixels(
+  bounds: SnapshotRectangle = currentDesktopBounds(),
+): Promise<DesktopPixels> {
+  const expected = nativeCaptureSize(bounds, screen.getAllDisplays())
+  if (expected) {
+    const native = await loadNativeScreenApi()
+    const frame = native?.capture(expected)
+    if (frame) return frame
+  }
+  const image = await captureScreenRegion(bounds, { width: 8192, height: 8192 })
+  const size = image.getSize()
+  return { pixels: image.toBitmap(), width: size.width, height: size.height }
+}
+
 /** Small data URL for the transient overlay; the full PNG never crosses IPC. */
-export function previewDataUrl(image: NativeImage): string {
+export function previewDataUrl(image: NativeImage, maxWidth = PREVIEW_MAX_WIDTH): string {
   const width = image.getSize().width
   if (width <= 0) return ''
-  const preview =
-    width <= PREVIEW_MAX_WIDTH ? image : image.resize({ width: PREVIEW_MAX_WIDTH, quality: 'good' })
+  const preview = width <= maxWidth ? image : image.resize({ width: maxWidth, quality: 'good' })
   const jpeg = preview.toJPEG(82)
   if (jpeg.length) return `data:image/jpeg;base64,${jpeg.toString('base64')}`
   return `data:image/png;base64,${preview.toPNG().toString('base64')}`
 }
 
-/** Downscale a native-size window bitmap to the attachment cap. */
-function limitImage(image: NativeImage): NativeImage {
+/** Downscale a native-size bitmap to the attachment cap. */
+export function limitCaptureImage(image: NativeImage): NativeImage {
   const { width, height } = image.getSize()
   const scale = Math.min(1, MAX_CAPTURE_WIDTH / width, MAX_CAPTURE_HEIGHT / height)
   if (scale >= 1) return image
@@ -182,192 +348,4 @@ function limitImage(image: NativeImage): NativeImage {
     width: Math.max(1, Math.round(width * scale)),
     height: Math.max(1, Math.round(height * scale)),
   })
-}
-
-function rectangle(buffer: Buffer): SnapshotRectangle {
-  return {
-    x: buffer.readInt32LE(0),
-    y: buffer.readInt32LE(4),
-    width: buffer.readInt32LE(8) - buffer.readInt32LE(0),
-    height: buffer.readInt32LE(12) - buffer.readInt32LE(4),
-  }
-}
-
-/** A failed PrintWindow (elevated or protected windows) leaves an all-zero DIB. */
-function hasContent(pixels: Buffer): boolean {
-  for (let index = 0; index < pixels.length; index += 4096) if (pixels[index]) return true
-  return false
-}
-
-interface NativeWindowApi {
-  foreground(): unknown
-  identity(handle: unknown): string
-  visibleBounds(handle: unknown): SnapshotRectangle
-  title(handle: unknown): string
-  hung(handle: unknown): boolean
-  /** Native-size pixels straight from the window; null when unavailable. */
-  capture(handle: unknown, visible: SnapshotRectangle): NativeImage | null
-}
-
-let nativeWindowApi: Promise<NativeWindowApi> | null = null
-
-function loadNativeWindowApi(): Promise<NativeWindowApi> {
-  nativeWindowApi ??= (async () => {
-    const { default: koffi } = await import('koffi')
-    const user = koffi.load('user32.dll')
-    const dwm = koffi.load('dwmapi.dll')
-    const gdi = koffi.load('gdi32.dll')
-    const foreground = user.func('void* __stdcall GetForegroundWindow()')
-    const getRect = user.func('bool __stdcall GetWindowRect(void* hwnd, _Out_ void* rect)')
-    const getTitle = user.func(
-      'int32 __stdcall GetWindowTextW(void* hwnd, _Out_ void* text, int32 length)',
-    )
-    const dwmBounds = dwm.func(
-      'int32 __stdcall DwmGetWindowAttribute(void* hwnd, uint32 attribute, _Out_ void* value, uint32 size)',
-    )
-    const isHung = user.func('bool __stdcall IsHungAppWindow(void* hwnd)')
-    const printWindow = user.func(
-      'int32 __stdcall PrintWindow(void* hwnd, void* hdc, uint32 flags)',
-    )
-    const getDC = user.func('void* __stdcall GetDC(void* hwnd)')
-    const releaseDC = user.func('int32 __stdcall ReleaseDC(void* hwnd, void* hdc)')
-    const createCompatibleDC = gdi.func('void* __stdcall CreateCompatibleDC(void* hdc)')
-    const createCompatibleBitmap = gdi.func(
-      'void* __stdcall CreateCompatibleBitmap(void* hdc, int32 width, int32 height)',
-    )
-    const selectObject = gdi.func('void* __stdcall SelectObject(void* hdc, void* object)')
-    const deleteObject = gdi.func('int32 __stdcall DeleteObject(void* object)')
-    const deleteDC = gdi.func('int32 __stdcall DeleteDC(void* hdc)')
-    const getDIBits = gdi.func(
-      'int32 __stdcall GetDIBits(void* hdc, void* bitmap, uint32 start, uint32 lines, _Out_ void* bits, void* info, uint32 usage)',
-    )
-
-    function windowRect(handle: unknown): SnapshotRectangle {
-      const rect = Buffer.alloc(16)
-      if (!getRect(handle, rect)) throw new Error('The foreground window bounds are unavailable.')
-      return rectangle(rect)
-    }
-
-    function pixels(handle: unknown, width: number, height: number): Buffer | null {
-      const screenDC: unknown = getDC(null)
-      if (!screenDC) return null
-      const memory: unknown = createCompatibleDC(screenDC)
-      if (!memory) {
-        releaseDC(null, screenDC)
-        return null
-      }
-      const bitmap: unknown = createCompatibleBitmap(screenDC, width, height)
-      if (!bitmap) {
-        deleteDC(memory)
-        releaseDC(null, screenDC)
-        return null
-      }
-      const previous: unknown = selectObject(memory, bitmap)
-      try {
-        // PW_RENDERFULLCONTENT renders DWM-composited windows, not just GDI output.
-        if (!printWindow(handle, memory, 2)) return null
-        const info = Buffer.alloc(40)
-        info.writeUInt32LE(40, 0)
-        info.writeInt32LE(width, 4)
-        info.writeInt32LE(-height, 8) // top-down rows, matching Electron bitmaps
-        info.writeUInt16LE(1, 12)
-        info.writeUInt16LE(32, 14)
-        const out = Buffer.alloc(width * height * 4)
-        return getDIBits(memory, bitmap, 0, height, out, info, 0) === height ? out : null
-      } finally {
-        if (previous) selectObject(memory, previous)
-        deleteObject(bitmap)
-        deleteDC(memory)
-        releaseDC(null, screenDC)
-      }
-    }
-
-    return {
-      foreground,
-      identity: (handle) => koffi.address(handle).toString(),
-      visibleBounds(handle) {
-        const rect = Buffer.alloc(16)
-        // DWM excludes invisible resize borders. Its rectangle is in physical
-        // pixels; Electron overlay/composer coordinates are display-independent.
-        if (dwmBounds(handle, 9, rect, rect.length) < 0 && !getRect(handle, rect))
-          throw new Error('The foreground window bounds are unavailable.')
-        return rectangle(rect)
-      },
-      title(handle) {
-        const text = Buffer.alloc(1024)
-        const length: unknown = getTitle(handle, text, 512)
-        return typeof length === 'number' ? titleText(text, length) : 'Window'
-      },
-      hung: (handle) => Boolean(isHung(handle)),
-      capture(handle, visible) {
-        const window = windowRect(handle)
-        // Back off pathological allocations; the screen path caps itself.
-        if (window.width <= 0 || window.height <= 0) return null
-        if (window.width > 8192 || window.height > 8192) return null
-        const bitmap = pixels(handle, window.width, window.height)
-        if (!bitmap || !hasContent(bitmap)) return null
-        const image = nativeImage.createFromBitmap(bitmap, {
-          width: window.width,
-          height: window.height,
-        })
-        const x = clamp(visible.x - window.x, 0, window.width - 1)
-        const y = clamp(visible.y - window.y, 0, window.height - 1)
-        const width = clamp(visible.width, 1, window.width - x)
-        const height = clamp(visible.height, 1, window.height - y)
-        return limitImage(
-          x || y || width !== window.width || height !== window.height
-            ? image.crop({ x, y, width, height })
-            : image,
-        )
-      },
-    }
-  })()
-  nativeWindowApi.catch(() => {
-    nativeWindowApi = null
-  })
-  return nativeWindowApi
-}
-
-function titleText(text: Buffer, length: number): string {
-  return text.toString('utf16le', 0, length * 2)
-}
-
-export interface CapturedWindow {
-  /** Decoded pixels; the caller encodes only after showing first feedback. */
-  image: NativeImage
-  previewDataUrl: string
-  windowTitle: string
-  bounds: SnapshotRectangle
-}
-
-export async function captureForegroundWindow(): Promise<CapturedWindow> {
-  if (process.platform !== 'win32') throw new Error('SnapShots currently supports Windows.')
-  const native = await loadNativeWindowApi()
-  const handle = native.foreground()
-  if (!handle) throw new Error('No foreground window is available to capture.')
-  // Freeze the identity before the async capture; the user may alt-tab mid-way.
-  const id = native.identity(handle)
-  const visible = native.visibleBounds(handle)
-  const bounds = screen.screenToDipRect(null, visible)
-  if (bounds.width <= 0 || bounds.height <= 0)
-    throw new Error('The foreground window is not visible.')
-  // A hung window would block PrintWindow, and elevated/protected windows can
-  // come back blank; both fall back to a screen frame, which is much slower.
-  let image: NativeImage | null = null
-  if (!native.hung(handle)) {
-    try {
-      image = native.capture(handle, visible)
-    } catch {
-      image = null
-    }
-  }
-  image ??= await captureWindowRegion(bounds)
-  if (native.identity(native.foreground()) !== id)
-    throw new Error('The foreground window changed. Try taking the SnapShot again.')
-  return {
-    image,
-    previewDataUrl: previewDataUrl(image),
-    windowTitle: native.title(handle),
-    bounds,
-  }
 }

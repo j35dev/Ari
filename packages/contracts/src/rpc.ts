@@ -304,7 +304,20 @@ export const browserTabStateSchema = z.object({
 })
 export type BrowserTabState = z.infer<typeof browserTabStateSchema>
 
-/** One DOM node picked from the in-app browser for the next agent turn. */
+/** One ancestor of a picked element, so the agent sees the component it sits in. */
+export const pickedElementAncestorSchema = z.object({
+  tag: z.string().max(64),
+  selector: z.string().max(1024),
+})
+export type PickedElementAncestor = z.infer<typeof pickedElementAncestorSchema>
+
+/**
+ * One DOM node picked from the in-app browser for the next agent turn. The
+ * required fields are the original pick payload; the rest describe the
+ * component around it (id, classes, React component, ancestors, computed
+ * style) for frontend work and are optional so drafts saved by older builds
+ * still hydrate.
+ */
 export const pickedElementSchema = z.object({
   url: z.string(),
   selector: z.string(),
@@ -317,6 +330,14 @@ export const pickedElementSchema = z.object({
   y: z.number(),
   width: z.number(),
   height: z.number(),
+  id: z.string().max(256).optional(),
+  classes: z.array(z.string().max(256)).max(32).optional(),
+  /** Nearest React component name, when the page exposes one (dev builds). */
+  component: z.string().max(256).nullable().optional(),
+  /** Outermost-first chain from the document root down to the element's parent. */
+  ancestors: z.array(pickedElementAncestorSchema).max(12).optional(),
+  /** Compact, relevant computed styles, `property: value; ...`. */
+  styles: z.string().max(2000).optional(),
 })
 export type PickedElement = z.infer<typeof pickedElementSchema>
 

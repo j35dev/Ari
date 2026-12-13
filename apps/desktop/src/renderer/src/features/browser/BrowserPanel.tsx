@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowLeft, ArrowRight, ExternalLink, MousePointer2, RotateCw } from 'lucide-react'
 import type { BrowserTabState } from '@ari/contracts/rpc'
 import { rpc } from '../../lib/rpc'
 import { cx, iconButton, iconButtonActive } from '../../lib/recipes'
 import { addBrowserPick, fileFromPngBase64 } from './browser-picks'
+import { focusedComposerSession, subscribeComposerFocus } from '../composer/composer-focus'
 import { trackBounds, type Bounds } from './bounds-sync'
 import { useCovered } from './use-covered'
 import { watchOverlays } from './overlay-cover'
@@ -68,17 +69,32 @@ const EMPTY: BrowserTabState = {
 export function BrowserPanel({
   sessionId,
   tabId: fixedTab,
+  visibleSessionIds,
 }: {
   onClose?: () => void
   sessionId?: string
   /** A page other than the session's, such as a bot's own browser. */
   tabId?: string
+  /** Sessions on screen; a composer in a hidden space must not take a pick. */
+  visibleSessionIds?: readonly string[]
 }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const tabId = fixedTab ?? browserTabFor(sessionId)
   const [tab, setTab] = useState<BrowserTabState>(EMPTY)
   const [draft, setDraft] = useState('')
   const [picking, setPicking] = useState(false)
+  const [pickError, setPickError] = useState<string | null>(null)
+  // The composer the user last worked in wins over the focused pane: in a
+  // split the browser is shared, and the pick belongs to the chat they were
+  // just typing in, not necessarily the pane that happens to hold focus.
+  const focusedSession = useSyncExternalStore(subscribeComposerFocus, focusedComposerSession)
+  const pickTarget =
+    focusedSession !== null &&
+    (visibleSessionIds === undefined || visibleSessionIds.includes(focusedSession))
+      ? focusedSession
+      : sessionId
+  const pickTargetRef = useRef<string | undefined>(pickTarget)
+  pickTargetRef.current = pickTarget
   const [still, setStill] = useState<{
     dataUrl: string
     width: number
@@ -117,6 +133,7 @@ export function BrowserPanel({
     setDraft('')
     setStill(null)
     setPicking(false)
+    setPickError(null)
     const show = (next: BrowserTabState): void => setTab(next)
     void rpc
       .invoke('browser.open', { id: tabId })
@@ -237,17 +254,22 @@ export function BrowserPanel({
 
   const pickElement = (): void => {
     if (blank || picking) return
+    const target = pickTargetRef.current
+    if (target === undefined) {
+      setPickError('Open a chat to attach the picked element.')
+      return
+    }
+    setPickError(null)
     setPicking(true)
     void rpc
       .invoke('browser.pick', { id: tabId })
       .then((result) => {
-        if (result.ok) {
-          const image =
-            result.pngBase64 !== null
-              ? fileFromPngBase64(result.pngBase64, `${result.element.tag}.png`)
-              : null
-          addBrowserPick(result.element, image, sessionId)
-        }
+        if (!result.ok) return
+        const image =
+          result.pngBase64 !== null
+            ? fileFromPngBase64(result.pngBase64, `${result.element.tag}.png`)
+            : null
+        addBrowserPick(result.element, image, target)
       })
       .catch(() => undefined)
       .finally(() => setPicking(false))
@@ -320,6 +342,11 @@ export function BrowserPanel({
       </div>
       {tab.error !== null ? (
         <p className="shrink-0 px-4 py-1.5 text-xs text-danger">{tab.error}</p>
+      ) : null}
+      {pickError !== null ? (
+        <p role="status" className="shrink-0 px-4 py-1.5 text-xs text-fg-subtle">
+          {pickError}
+        </p>
       ) : null}
       <div ref={hostRef} className="relative min-h-0 flex-1 overflow-hidden">
         {blank ? (
