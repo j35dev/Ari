@@ -2726,6 +2726,7 @@ function Shell({
                       <ErrorBoundary label="Browser">
                         <BrowserPanel
                           sessionId={remoteActive ? undefined : (activeSessionId ?? undefined)}
+                          visibleSessionIds={visibleSessionIds}
                           onClose={() => {
                             setBrowserAutoReveal(false)
                             setInspector(null)
