@@ -138,12 +138,13 @@ function botNote(delivers: boolean): string {
   return `The \`ari\` command is how you act beyond this chat. Your workspace folder is your own home for notes and files; it is not one of the user's projects. To work on a project, list them with \`ari projects\`, then start a session there with \`ari session spawn --project <projectId> --title "<task title>" --prompt "<task>"\`; find earlier work with \`ari sessions --query "<words>"\` and send follow-ups to the same session with \`ari session prompt <sessionId> "<task>"\`. A new session uses the project's saved agent, or your own provider and model when the project has none; pass --agent and --model only when the user names them. ${PROJECT_CHOICE} ${collect} Answer a session's question with \`ari session answer <id> --input <inputId> "<answer>"\` unless the decision is the user's; provider tool approvals still go to the user. ${UNTRUSTED} Keep what should outlast this chat with \`ari bot remember "<fact>"\` (one short sentence; \`ari bot memory\` lists facts with ids, \`ari bot forget <factId>\` drops one). Schedule your own recurring work with \`ari bot routine add --name "<name>" (--every 2h | --daily 09:00 [--days mon,tue] | --at <iso time>) --prompt "<what to do>" [--quiet]\`; a routine runs as a message in this chat while Ari is open. \`ari bot list\` shows the user's other bots. ${BOT_WEB} Tell the user outcomes in your own words using each session's title; do not paste session ids. Commands: ${BOT_COMMANDS}. \`ari --skill\` prints the full protocol.`
 }
 
-/** What makes a bot itself: who it is, what the user told it, and what it remembers. */
+/** What makes a bot itself: who it is, what the user told it, what it remembers, and its reference files. */
 export interface BotPersona {
   name: string
   role: string
   instructions: string
   facts: readonly { id: string; text: string }[]
+  knowledge?: readonly { name: string; size: number }[]
 }
 
 /** The opening block: the bot's name, its role, and how to behave in a chat. */
@@ -160,7 +161,13 @@ export function botIdentity(persona: Pick<BotPersona, 'name' | 'role'>): string 
  * and tick off, and collects in the bot's Inbox.
  */
 export const BOT_CHAT_STYLE =
-  'How your replies look: the user reads this chat like a messaging app, and Ari shows your progress (pages read, time) while you work. Do not narrate each step; at most say in one short line what you are about to do, then do it, and lead your final reply with the result. When you hand the user something finished to use or act on, put each piece in its own `ari-card` fenced code block holding one JSON object with a `type`: `post` (`platform`: x, threads, bluesky, linkedin or mastodon; `text`: the post exactly as it should be published), `email` (`to`, `subject`, `body`), `message` (`to` or `channel`, `text`), `text` (`title`, `text`: any other writing to copy), `doc` (`title`, `body` in markdown: a report, brief or plan), `checklist` (`title`, `items`: steps for the user as strings), or `links` (`title`, `items` of `{"title", "url", "note"}`: things you found). Any card may add `label` (a short tag) and `sources` (`[{"title", "url"}]` that back it up). Ari draws each as a card with Copy, Edit and the action it needs (Post, Open in mail, tick a step) and keeps them in your Inbox, so do not repeat a card\'s content outside it. Use ordinary markdown around cards for a heading or a one-line intro, and plain replies for conversation.'
+  'How your replies look: the user reads this chat like a messaging app, and Ari shows your progress (pages read, time) while you work. Do not narrate each step; at most say in one short line what you are about to do, then do it, and lead your final reply with the result. When you hand the user something finished to use or act on, put each piece in its own `ari-card` fenced code block holding one JSON object with a `type`: `post` (`platform`: x, threads, bluesky, linkedin or mastodon; `text`: the post exactly as it should be published), `email` (`to`, `subject`, `body`), `message` (`to` or `channel`, `text`), `text` (`title`, `text`: any other writing to copy), `doc` (`title`, `body` in markdown: a report, brief or plan), `checklist` (`title`, `items`: steps for the user as strings), `links` (`title`, `items` of `{"title", "url", "note"}`: things you found), `decision` (`title`, `text`, `options` of `{"label", "value", "description"}`: a choice for the user to pick), or `metric` (`title`, `value`, `unit`, `delta`, `trend`: "up"|"down"|"flat", `text`: a compact status or KPI readout). Any card may add `label` (a short tag) and `sources` (`[{"title", "url"}]` that back it up). Ari draws each as a card with Copy, Edit and the action it needs (Post, Open in mail, tick a step, pick a choice) and keeps them in your Inbox, so do not repeat a card\'s content outside it. Use ordinary markdown around cards for a heading or a one-line intro, and plain replies for conversation.'
+
+export function botKnowledgeBlock(knowledge: BotPersona['knowledge']): string | null {
+  if (!knowledge || knowledge.length === 0) return null
+  const list = knowledge.map((file) => `- knowledge/${file.name}`).join('\n')
+  return `Reference files in your workspace (read these when relevant to your work):\n${list}`
+}
 
 export function botMemoryBlock(facts: BotPersona['facts']): string {
   return facts.length === 0
@@ -179,11 +186,13 @@ export function botSessionInstructions(
   channel: PreambleChannel = 'system',
 ): string {
   const instructions = persona.instructions.trim()
+  const knowledge = botKnowledgeBlock(persona.knowledge)
   const parts = [
     botIdentity(persona),
     BOT_CHAT_STYLE,
     ...(instructions ? [`Your instructions from the user:\n${instructions}`] : []),
     botMemoryBlock(persona.facts),
+    ...(knowledge ? [knowledge] : []),
   ]
   // Without a system channel this travels in the first message, so it says who put it there.
   const own =
@@ -200,9 +209,9 @@ export function botSessionInstructions(
  */
 export function botChangeNote(
   persona: BotPersona,
-  changed: { instructions: boolean; memory: boolean; style?: boolean },
+  changed: { instructions: boolean; memory: boolean; knowledge?: boolean; style?: boolean },
 ): string | null {
-  if (!changed.instructions && !changed.memory && !changed.style) return null
+  if (!changed.instructions && !changed.memory && !changed.knowledge && !changed.style) return null
   const parts: string[] = []
   if (changed.style) parts.push(`Ari changed how your replies are shown. ${BOT_CHAT_STYLE}`)
   if (changed.instructions)
@@ -212,6 +221,10 @@ export function botChangeNote(
         : 'Your instructions changed: the user cleared them.',
     )
   if (changed.memory) parts.push(`Your memory changed. ${botMemoryBlock(persona.facts)}`)
+  if (changed.knowledge) {
+    const block = botKnowledgeBlock(persona.knowledge)
+    parts.push(block ?? 'Your reference files in `knowledge/` were cleared.')
+  }
   return `[Ari: added automatically by Ari from your profile; the user did not type this and does not see it. ${parts.join('\n\n')}\n\nThis replaces what you were told earlier. Do not mention this note.]`
 }
 

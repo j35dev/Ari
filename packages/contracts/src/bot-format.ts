@@ -86,10 +86,12 @@ function everyText(ms: number): string {
   return `Every ${minutes} minutes`
 }
 
-/** A schedule in a few words: `Weekdays 09:00`, `Every 2 hours`, `Once, tomorrow 18:00`. */
-export function scheduleText(schedule: BotSchedule, now: number): string {
+/** A schedule in a few words: `Weekdays 09:00`, `Every 2 hours`, `Once, tomorrow 18:00`, `After another bot`. */
+export function scheduleText(schedule: BotSchedule, now: number, sourceBotName?: string): string {
   if (schedule.kind === 'every') return everyText(schedule.everyMs)
   if (schedule.kind === 'once') return `Once, ${dayClock(schedule.at, now)}`
+  if (schedule.kind === 'after')
+    return sourceBotName ? `After ${sourceBotName}` : 'After another bot'
   const days = [...new Set(schedule.days)].sort((a, b) => a - b)
   if (days.length === 0 || days.length === 7) return `Every day ${schedule.time}`
   if (days.join() === '1,2,3,4,5') return `Weekdays ${schedule.time}`
@@ -97,12 +99,17 @@ export function scheduleText(schedule: BotSchedule, now: number): string {
   return `${days.map((day) => DAY_NAMES[day]).join(', ')} ${schedule.time}`
 }
 
-/** A routine's second line: its schedule, then whether it is paused, quiet or due. */
-export function routineLine(routine: BotRoutine, now: number): string {
-  const schedule = scheduleText(routine.schedule, now)
-  if (!routine.enabled) return `${schedule}. ${routine.disabledReason ?? 'Paused'}.`
-  if (routine.nextAt !== null) return `${schedule}. Next run ${dayClock(routine.nextAt, now)}.`
-  return routine.quiet ? `${schedule}. Quiet unless something changed.` : `${schedule}.`
+/** A routine's second line: its schedule, then whether it is paused, watched, quiet or due. */
+export function routineLine(routine: BotRoutine, now: number, sourceBotName?: string): string {
+  const schedule = scheduleText(routine.schedule, now, sourceBotName)
+  const watch = routine.watch ? ` · Watches ${routine.watch.kind}` : ''
+  if (!routine.enabled) return `${schedule}${watch}. ${routine.disabledReason ?? 'Paused'}.`
+  if (routine.schedule.kind === 'after') return `${schedule}. Runs automatically when it finishes.`
+  if (routine.nextAt !== null)
+    return `${schedule}${watch}. Next run ${dayClock(routine.nextAt, now)}.`
+  return routine.quiet
+    ? `${schedule}${watch}. Quiet unless something changed.`
+    : `${schedule}${watch}.`
 }
 
 /** What a finished or running run says on the right of its row. */

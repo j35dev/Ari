@@ -8,13 +8,22 @@ import {
   type BotView,
 } from '@ari/contracts/bots'
 import { rpc } from '../../lib/rpc'
-import { card, cx, primaryButton, quietButton } from '../../lib/recipes'
+import {
+  card,
+  cx,
+  outlineButton,
+  primaryButton,
+  quietButton,
+  tab,
+  tabSelected,
+} from '../../lib/recipes'
 import { destructiveButton } from '../approvals/buttons'
 import { BotAvatar } from '@ari/ui/bot-avatar'
 import { BrainPickers, PERMISSION_OPTIONS } from './BotBrain'
 import { moodOf } from '@ari/contracts/bot-format'
 import { useBotDetails } from './bot-details'
 import { errorText, refreshBots, upsertBot } from './bots-store'
+import { BotKnowledgeCard } from './BotKnowledge'
 import { FactList, RoutineDialog, RoutineList, RunList } from './BotRoutines'
 import { ComputerSettings } from './computer/ComputerSettings'
 import { BotWash } from './BotWash'
@@ -95,6 +104,8 @@ export function BotProfile({
   const [role, setRole] = useState(bot.role)
   const [instructions, setInstructions] = useState(bot.instructions)
   const [editing, setEditing] = useState<BotRoutine | 'new' | null>(null)
+  const [section, setSection] = useState<'general' | 'routines' | 'memory' | 'tools'>('general')
+  const [exported, setExported] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   // Another window, or the bot itself, may change these underneath.
@@ -154,152 +165,234 @@ export function BotProfile({
               )}
             />
           </div>
-          <button type="button" onClick={onMessage} className={cx(primaryButton, 'h-[30px] px-3')}>
-            Message
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                act(async () => {
+                  const blueprint = await rpc.invoke('bots.blueprint.export', { botId: bot.id })
+                  await navigator.clipboard.writeText(JSON.stringify(blueprint, null, 2))
+                  setExported(true)
+                  setTimeout(() => setExported(false), 1800)
+                })
+              }
+              className={cx(outlineButton, 'h-[30px] px-3')}
+            >
+              {exported ? 'Copied' : 'Export'}
+            </button>
+            <button
+              type="button"
+              onClick={onMessage}
+              className={cx(primaryButton, 'h-[30px] px-3')}
+            >
+              Message
+            </button>
+          </div>
         </header>
+
+        <nav
+          aria-label="Bot settings sections"
+          className="mb-6 flex flex-wrap items-center gap-1 border-b border-border pb-2.5"
+        >
+          {(
+            [
+              ['general', 'General', undefined],
+              ['routines', 'Routines', details.routines.length || undefined],
+              ['memory', 'Memory & Knowledge', details.facts.length || undefined],
+              ['tools', 'Tools & Computer', undefined],
+            ] as const
+          ).map(([id, label, count]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={section === id}
+              onClick={() => setSection(id)}
+              className={cx(tab, 'h-8 px-3', section === id && tabSelected)}
+            >
+              {label}
+              {count ? <span className="text-xs tabular-nums text-fg-subtle">{count}</span> : null}
+            </button>
+          ))}
+        </nav>
+
         {error || details.error ? (
-          <p role="status" className="mb-3 text-[13px] text-fg-subtle">
+          <p role="status" className="mb-4 text-[13px] text-fg-subtle">
             {error ?? details.error}
           </p>
         ) : null}
 
-        <div className="grid gap-x-9 gap-y-[18px] xl:grid-cols-2">
-          <div>
-            <h2 className={CAPTION}>Look</h2>
-            <div className={card}>
-              <LookPicker look={bot.look} onChange={(look) => update({ look })} />
-            </div>
+        {section === 'general' ? (
+          <div className="flex flex-col gap-6">
+            <div className="grid gap-x-8 gap-y-5 xl:grid-cols-2">
+              <div>
+                <h2 className={CAPTION}>Look</h2>
+                <div className={card}>
+                  <LookPicker look={bot.look} onChange={(look) => update({ look })} />
+                </div>
 
-            <h2 className={CAPTION}>Brain</h2>
-            <div className={cx(card, 'divide-y divide-border')}>
-              <Row label="Model and effort">
-                <span className="flex items-center gap-1">
-                  <BrainPickers
-                    brain={bot}
-                    permissions={false}
-                    onChange={(patch) => update(patch)}
-                  />
-                </span>
-              </Row>
-              <Row label="Permissions" hint="Bots get full access unless you tighten it.">
-                <div
-                  role="group"
-                  aria-label="Permissions"
-                  className="inline-flex rounded-lg bg-surface-2 p-[3px]"
-                >
-                  {PERMISSION_OPTIONS.map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      title={option.hint}
-                      aria-pressed={bot.permissionMode === option.value}
-                      onClick={() => update({ permissionMode: option.value })}
-                      className={SEGMENT}
+                <h2 className={CAPTION}>Brain</h2>
+                <div className={cx(card, 'divide-y divide-border')}>
+                  <Row label="Model and effort">
+                    <span className="flex items-center gap-1">
+                      <BrainPickers
+                        brain={bot}
+                        permissions={false}
+                        onChange={(patch) => update(patch)}
+                      />
+                    </span>
+                  </Row>
+                  <Row label="Permissions" hint="Bots get full access unless you tighten it.">
+                    <div
+                      role="group"
+                      aria-label="Permissions"
+                      className="inline-flex rounded-lg bg-surface-2 p-[3px]"
                     >
-                      {option.label}
-                    </button>
-                  ))}
+                      {PERMISSION_OPTIONS.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          title={option.hint}
+                          aria-pressed={bot.permissionMode === option.value}
+                          onClick={() => update({ permissionMode: option.value })}
+                          className={SEGMENT}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </Row>
                 </div>
-              </Row>
+              </div>
+
+              <div>
+                <h2 className={CAPTION}>Instructions</h2>
+                <div className={card}>
+                  <textarea
+                    aria-label="Instructions"
+                    value={instructions}
+                    maxLength={BOT_INSTRUCTIONS_MAX}
+                    rows={12}
+                    onChange={(event) => setInstructions(event.target.value)}
+                    placeholder="How this bot should work, in your words."
+                    className="ari-scroll block w-full resize-y rounded-xl bg-transparent px-4 py-3.5 text-[13.5px] leading-[1.6] text-fg-muted placeholder:text-fg-subtle focus:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                  />
+                  {dirty ? (
+                    <div className="flex justify-end gap-2 border-t border-border px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => setInstructions(bot.instructions)}
+                        className={quietButton}
+                      >
+                        Discard
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => update({ instructions })}
+                        className={primaryButton}
+                      >
+                        Save instructions
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
             </div>
 
-            <h2 className={CAPTION}>Instructions</h2>
-            <div className={card}>
-              <textarea
-                aria-label="Instructions"
-                value={instructions}
-                maxLength={BOT_INSTRUCTIONS_MAX}
-                rows={7}
-                onChange={(event) => setInstructions(event.target.value)}
-                placeholder="How this bot should work, in your words."
-                className="ari-scroll block w-full resize-y rounded-xl bg-transparent px-4 py-3.5 text-[13.5px] leading-[1.6] text-fg-muted placeholder:text-fg-subtle focus:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
-              />
-              {dirty ? (
-                <div className="flex justify-end gap-2 border-t border-border px-3 py-2">
-                  <button
-                    type="button"
-                    onClick={() => setInstructions(bot.instructions)}
-                    className={quietButton}
-                  >
-                    Discard
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => update({ instructions })}
-                    className={primaryButton}
-                  >
-                    Save instructions
-                  </button>
-                </div>
-              ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3">
+              <div>
+                <p className="text-sm font-medium text-fg">Reset or remove</p>
+                <p className="text-xs text-fg-subtle">
+                  Starting over archives the current chat while keeping memory, knowledge and
+                  routines.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <ConfirmButton
+                  label="Start chat over"
+                  confirm="Start over"
+                  onConfirm={() =>
+                    act(
+                      async () => upsertBot(await rpc.invoke('bots.resetChat', { botId: bot.id })),
+                      onMessage,
+                    )
+                  }
+                />
+                <ConfirmButton
+                  label="Delete bot"
+                  confirm={`Delete ${bot.name}`}
+                  onConfirm={() =>
+                    act(() => rpc.invoke('bots.delete', { botId: bot.id }), onDeleted)
+                  }
+                />
+              </div>
             </div>
           </div>
-
-          <div>
-            <h2 className={CAPTION}>
-              Routines
-              <span className="flex-1" />
-              <button
-                type="button"
-                onClick={() => setEditing('new')}
-                className={cx(quietButton, 'h-[22px] px-1.5')}
-              >
-                New routine
-              </button>
-            </h2>
-            <div className={card}>
-              <RoutineList
-                routines={details.routines}
-                onToggle={(routine, enabled) => void details.setRoutineEnabled(routine.id, enabled)}
-                onRun={(routine) => void details.runRoutine(routine.id)}
-                onEdit={setEditing}
-                onRemove={(routine) => void details.removeRoutine(routine.id)}
-              />
+        ) : section === 'routines' ? (
+          <div className="grid gap-x-8 gap-y-5 xl:grid-cols-2">
+            <div>
+              <h2 className={CAPTION}>
+                Routines
+                <span className="flex-1" />
+                <button
+                  type="button"
+                  onClick={() => setEditing('new')}
+                  className={cx(quietButton, 'h-[24px] px-2')}
+                >
+                  New routine
+                </button>
+              </h2>
+              <div className={card}>
+                <RoutineList
+                  routines={details.routines}
+                  onToggle={(routine, enabled) =>
+                    void details.setRoutineEnabled(routine.id, enabled)
+                  }
+                  onRun={(routine) => void details.runRoutine(routine.id)}
+                  onEdit={setEditing}
+                  onRemove={(routine) => void details.removeRoutine(routine.id)}
+                />
+              </div>
             </div>
-
-            <h2 className={CAPTION}>Recent runs</h2>
-            <div className={card}>
-              <RunList runs={details.runs} />
+            <div>
+              <h2 className={CAPTION}>Recent runs</h2>
+              <div className={card}>
+                <RunList runs={details.runs} />
+              </div>
             </div>
-
-            <h2 className={CAPTION}>Memory</h2>
-            <div className={cx(card, 'py-1.5')}>
-              <FactList
-                facts={details.facts}
-                onAdd={details.addFact}
-                onRemove={(fact) => void details.removeFact(fact.id)}
-              />
+          </div>
+        ) : section === 'memory' ? (
+          <div className="grid gap-x-8 gap-y-5 xl:grid-cols-2">
+            <div>
+              <h2 className={CAPTION}>Memory</h2>
+              <div className={cx(card, 'py-1.5')}>
+                <FactList
+                  facts={details.facts}
+                  onAdd={details.addFact}
+                  onRemove={(fact) => void details.removeFact(fact.id)}
+                />
+              </div>
             </div>
-
-            <ComputerSettings botId={bot.id} />
-
-            <div className="mt-[18px]">
+            <div>
+              <h2 className={CAPTION}>Knowledge</h2>
+              <div className={card}>
+                <BotKnowledgeCard botId={bot.id} />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="grid gap-x-8 gap-y-5 xl:grid-cols-2">
+            <div>
+              <ComputerSettings botId={bot.id} />
+            </div>
+            <div>
               <BotExtensionsCard botId={bot.id} />
             </div>
-
-            <div className="mt-6 flex flex-wrap items-center gap-2">
-              <ConfirmButton
-                label="Start chat over"
-                confirm="Start over"
-                onConfirm={() =>
-                  act(
-                    async () => upsertBot(await rpc.invoke('bots.resetChat', { botId: bot.id })),
-                    onMessage,
-                  )
-                }
-              />
-              <ConfirmButton
-                label="Delete bot"
-                confirm={`Delete ${bot.name}`}
-                onConfirm={() => act(() => rpc.invoke('bots.delete', { botId: bot.id }), onDeleted)}
-              />
-            </div>
           </div>
-        </div>
+        )}
       </div>
       {editing !== null ? (
         <RoutineDialog
+          botId={bot.id}
           routine={editing === 'new' ? undefined : editing}
           onSave={(input) => details.saveRoutine(input, editing === 'new' ? undefined : editing.id)}
           onClose={() => setEditing(null)}

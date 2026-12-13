@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronLeft, Plus } from 'lucide-react'
+import type { BotCardState, GlobalInboxItem } from '@ari/contracts/bots'
 import type { RemoteBot } from '@ari/contracts/remote'
 import { moodOf } from '@ari/contracts/bot-format'
 import { BotAvatar } from '@ari/ui/bot-avatar'
@@ -10,6 +11,7 @@ import { ConnectionStrip } from '../../components/ConnectionStrip'
 import { useApp } from '../../lib/app-state'
 import { answerField, botStatusText, sortBots } from '../../lib/bots'
 import { relativeTime } from '../../lib/format'
+import { BotCard, type BotCards, type CardChange } from './BotCard'
 
 /** The user's bots on this computer: who needs them, who is working, and a way to make one. */
 export function BotsScreen({
@@ -21,9 +23,58 @@ export function BotsScreen({
 }): ReactNode {
   const app = useApp()
   const [creating, setCreating] = useState(false)
+  const [tab, setTab] = useState<'bots' | 'inbox'>('bots')
+  const [inbox, setInbox] = useState<GlobalInboxItem[]>([])
   const connected = app.connection === 'connected'
   const canCreate = connected && app.session?.supports('bots.create') === true
+  const canInbox = connected && app.session?.supports('bots.inbox.list') === true
   const bots = sortBots(app.bots)
+
+  const loadInbox = useCallback(async () => {
+    if (!app.session || !app.session.supports('bots.inbox.list')) return
+    try {
+      const items = await app.session.query<GlobalInboxItem[]>('bots.inbox.list', {
+        includeDone: false,
+        limit: 60,
+      })
+      if (Array.isArray(items)) setInbox(items)
+    } catch {
+      // Keep last known inbox.
+    }
+  }, [app.session])
+
+  useEffect(() => {
+    if (canInbox) void loadInbox()
+  }, [canInbox, loadInbox])
+
+  const cardsFor = (botId: string): BotCards => ({
+    platform: null,
+    get: (id) =>
+      inbox.find((item) => item.botId === botId && item.card.id === id)?.state ?? undefined,
+    set: (id: string, change: CardChange) => {
+      setInbox((current) =>
+        current
+          .map((item) => {
+            if (item.botId !== botId || item.card.id !== id) return item
+            const before = item.state
+            const next: BotCardState = {
+              id,
+              status: change.status === undefined ? (before?.status ?? null) : change.status,
+              text: change.text === undefined ? (before?.text ?? null) : change.text,
+              checked: change.checked ?? before?.checked ?? [],
+              choice: change.choice === undefined ? (before?.choice ?? null) : change.choice,
+              at: Date.now(),
+            }
+            return { ...item, state: next }
+          })
+          .filter((item) => !item.state?.status),
+      )
+      void app.session
+        ?.send({ op: 'bots.cards.set', botId, id, ...change })
+        .catch(() => void loadInbox())
+    },
+  })
+
   return (
     <div className="mobile-shell">
       <header className="flex shrink-0 items-center gap-1 px-2 pb-1 pt-[max(0.5rem,env(safe-area-inset-top))]">
@@ -42,9 +93,61 @@ export function BotsScreen({
           </button>
         )}
       </header>
+      {canInbox && (bots.length > 0 || inbox.length > 0) && (
+        <div className="flex shrink-0 gap-1 px-4 pb-2" role="tablist" aria-label="Bots view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'bots'}
+            onClick={() => setTab('bots')}
+            className={`rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab === 'bots' ? 'bg-surface-2 text-fg' : 'text-fg-muted'}`}
+          >
+            Bots
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'inbox'}
+            onClick={() => {
+              setTab('inbox')
+              void loadInbox()
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab === 'inbox' ? 'bg-surface-2 text-fg' : 'text-fg-muted'}`}
+          >
+            Inbox
+            {inbox.length > 0 && (
+              <span className="rounded-full bg-accent/15 px-1.5 text-[11px] tabular-nums text-accent">
+                {inbox.length}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
       <ConnectionStrip detail="Your bots keep working on your computer." />
       <main className="min-h-0 flex-1 overflow-y-auto">
-        {bots.length === 0 ? (
+        {tab === 'inbox' ? (
+          inbox.length === 0 ? (
+            <EmptyState
+              title="All caught up"
+              detail="Cards your bots hand over will appear here so you can act on them in one place."
+            />
+          ) : (
+            <div className="px-4 pb-6">
+              {inbox.map((item) => (
+                <BotCard
+                  key={`${item.botId}:${item.card.id}`}
+                  card={item.card}
+                  cards={cardsFor(item.botId)}
+                  botBadge={{
+                    name: item.botName,
+                    look: item.botLook,
+                    onOpen: () => onOpen(item.botId),
+                  }}
+                />
+              ))}
+            </div>
+          )
+        ) : bots.length === 0 ? (
           <EmptyState
             title={connected ? 'No bots yet' : 'Computer unavailable'}
             detail={

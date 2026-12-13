@@ -22,7 +22,15 @@ function dayLabel(at: number | null, now = Date.now()): string {
  * and what they finished or dismissed behind a second tab. It reads the
  * chat, so nothing is stored twice.
  */
-export function InboxTab({ handed, cards }: { handed: readonly DatedCard[]; cards: BotCards }) {
+export function InboxTab({
+  handed,
+  cards,
+  botId,
+}: {
+  handed: readonly DatedCard[]
+  cards: BotCards
+  botId?: string
+}) {
   const [view, setView] = useState<'open' | 'done'>('open')
   const open = handed.filter((entry) => !cards.get(entry.card.id)?.status)
   const done = handed.filter((entry) => cards.get(entry.card.id)?.status)
@@ -67,7 +75,13 @@ export function InboxTab({ handed, cards }: { handed: readonly DatedCard[]; card
               <h3 className="px-1 pb-1.5 pt-3.5 text-xs text-fg-subtle">{day.label}</h3>
               <div className="grid gap-2">
                 {day.entries.map((entry) => (
-                  <CardView key={entry.card.id} card={entry.card} cards={cards} compact />
+                  <CardView
+                    key={entry.card.id}
+                    card={entry.card}
+                    cards={cards}
+                    botId={botId}
+                    compact
+                  />
                 ))}
               </div>
             </section>

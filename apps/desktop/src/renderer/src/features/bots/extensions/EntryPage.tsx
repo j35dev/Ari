@@ -1,9 +1,13 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { ArrowLeft, ExternalLink } from 'lucide-react'
+import { DEFAULT_PERMISSION_MODE } from '@ari/contracts/common'
 import type { BotView, MarketplaceItem, McpServer, SecretField } from '@ari/contracts/bots'
+import { BotAvatar } from '@ari/ui/bot-avatar'
 import { Switch } from '@ari/ui/switch'
 import { cx, outlineButton, primaryButton, quietButton } from '../../../lib/recipes'
 import { rpc } from '../../../lib/rpc'
+import { loadLastPick } from '../../composer/last-pick'
+import { BrainPickers, type Brain } from '../BotBrain'
 import {
   CATEGORY_LABEL,
   SIGN_IN_LABEL,
@@ -185,6 +189,7 @@ export function EntryPage({
   botId,
   onBack,
   onChanged,
+  onBotCreated,
 }: {
   item: MarketplaceItem
   /** The saved server, for an installed connector. */
@@ -194,6 +199,7 @@ export function EntryPage({
   botId?: string
   onBack: () => void
   onChanged: () => Promise<void>
+  onBotCreated?: (view: BotView) => void
 }) {
   const { entry } = item
   const installed = isInstalled(item)
@@ -229,7 +235,7 @@ export function EntryPage({
         aside={server ? <StateText state={serverState(server)} /> : undefined}
       >
         {header}
-        <dl className="mt-4 grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]">
+        <dl className="mt-4 grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-xl border border-border bg-surface-0/50 px-3.5 py-3 text-[13px]">
           <dt className="text-fg-subtle">Sign-in</dt>
           <dd className="text-fg-muted">{SIGN_IN_LABEL[entry.signIn ?? 'none']}</dd>
           <dt className="text-fg-subtle">Runs</dt>
@@ -262,12 +268,18 @@ export function EntryPage({
     )
   }
 
+  if (entry.kind === 'blueprint' && entry.blueprint) {
+    return (
+      <BlueprintPage entry={entry} onBack={onBack} onCreated={(view) => onBotCreated?.(view)} />
+    )
+  }
+
   return (
     <PageShell
       onBack={onBack}
       tile={entry.name}
       title={entry.name}
-      subtitle={`Skill · ${CATEGORY_LABEL[entry.category]}`}
+      subtitle={`${entry.kind === 'playbook' ? 'Web app (bot browser)' : 'Skill'} · ${CATEGORY_LABEL[entry.category]}`}
       aside={
         installed ? (
           <span className="shrink-0 text-[12.5px] text-fg-subtle">Installed</span>
@@ -275,6 +287,20 @@ export function EntryPage({
       }
     >
       {header}
+      {entry.kind === 'playbook' ? (
+        <dl className="mt-4 grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-xl border border-border bg-surface-0/50 px-3.5 py-3 text-[13px]">
+          <dt className="text-fg-subtle">Sign-in</dt>
+          <dd className="text-fg-muted">{SIGN_IN_LABEL.browser}</dd>
+          {entry.siteUrl ? (
+            <>
+              <dt className="text-fg-subtle">Site</dt>
+              <dd className="truncate font-mono text-xs leading-5 text-fg-muted">
+                {entry.siteUrl}
+              </dd>
+            </>
+          ) : null}
+        </dl>
+      ) : null}
       <SkillForm
         key={installed ? 'installed' : 'new'}
         item={item}
@@ -291,7 +317,7 @@ export function EntryPage({
       {entry.skillMd ? (
         <details className="mt-5">
           <summary className="cursor-pointer text-[13px] text-fg-subtle hover:text-fg">
-            Read the skill
+            {entry.kind === 'playbook' ? 'Read the playbook' : 'Read the skill'}
           </summary>
           <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-fg/[0.03] p-3 font-mono text-xs leading-5 text-fg-muted">
             {entry.skillMd}
@@ -299,6 +325,110 @@ export function EntryPage({
         </details>
       ) : null}
     </PageShell>
+  )
+}
+
+function BlueprintPage({
+  entry,
+  onBack,
+  onCreated,
+}: {
+  entry: MarketplaceItem['entry']
+  onBack: () => void
+  onCreated: (view: BotView) => void
+}) {
+  const blueprint = entry.blueprint!
+  const [brain, setBrain] = useState<Brain>(() => {
+    const last = loadLastPick()
+    return {
+      driverKind: last?.driverKind ?? 'claude',
+      modelId: last?.modelId ?? null,
+      effort: last?.effort ?? null,
+      permissionMode: DEFAULT_PERMISSION_MODE,
+    }
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function create(): Promise<void> {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const view = await rpc.invoke('bots.blueprint.create', {
+        blueprint,
+        ...brain,
+      })
+      onCreated(view)
+    } catch (reason) {
+      setError(errorText(reason))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6">
+      <button type="button" onClick={onBack} className={cx(quietButton, '-ml-2 mb-3 self-start')}>
+        <ArrowLeft size={14} strokeWidth={1.8} aria-hidden />
+        Back
+      </button>
+      <div className="flex items-center gap-3.5">
+        {blueprint.look ? (
+          <BotAvatar look={blueprint.look} size={48} />
+        ) : (
+          <EntryTile name={entry.name} size={44} />
+        )}
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-[16px] font-medium text-fg">{entry.name}</h3>
+          <p className="truncate text-[13px] text-fg-subtle">
+            Blueprint · {CATEGORY_LABEL[entry.category]}
+          </p>
+        </div>
+      </div>
+      <p className="mt-4 text-[13.5px] leading-[1.55] text-fg-muted">{entry.description}</p>
+      <dl className="mt-4 grid grid-cols-[100px_minmax(0,1fr)] gap-x-3 gap-y-2 text-[13px]">
+        <dt className="text-fg-subtle">Role</dt>
+        <dd className="text-fg">{blueprint.role}</dd>
+        {blueprint.extensions.length > 0 ? (
+          <>
+            <dt className="text-fg-subtle">Includes</dt>
+            <dd className="text-fg-muted">{blueprint.extensions.join(', ')}</dd>
+          </>
+        ) : null}
+        {blueprint.routines.length > 0 ? (
+          <>
+            <dt className="text-fg-subtle">Routines</dt>
+            <dd className="text-fg-muted">
+              {blueprint.routines.map((r) => r.name).join(', ')} (paused until you turn them on)
+            </dd>
+          </>
+        ) : null}
+      </dl>
+      <div className="mt-5 flex flex-wrap items-center gap-2 rounded-xl border border-border px-3.5 py-2.5">
+        <span className="text-[13px] font-medium text-fg">Model</span>
+        <span className="flex-1" />
+        <BrainPickers
+          brain={brain}
+          permissions={false}
+          onChange={(patch) => setBrain({ ...brain, ...patch })}
+        />
+      </div>
+      {error ? (
+        <p role="alert" className={cx(ERROR, 'mt-3')}>
+          {error}
+        </p>
+      ) : null}
+      <div className="mt-4 flex items-center gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void create()}
+          className={primaryButton}
+        >
+          {busy ? 'Creating…' : `Create ${blueprint.name}`}
+        </button>
+      </div>
+    </div>
   )
 }
 

@@ -31,7 +31,7 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-export type CardChange = Partial<Pick<BotCardState, 'status' | 'text' | 'checked'>>
+export type CardChange = Partial<Pick<BotCardState, 'status' | 'text' | 'checked' | 'choice'>>
 
 export interface BotCards {
   get(id: string): BotCardState | undefined
@@ -53,6 +53,7 @@ export function useBotCards(botId: string): BotCards {
         status: change.status === undefined ? (before?.status ?? null) : change.status,
         text: change.text === undefined ? (before?.text ?? null) : change.text,
         checked: change.checked ?? before?.checked ?? [],
+        choice: change.choice === undefined ? (before?.choice ?? null) : change.choice,
         at: Date.now(),
       }
       publish(botId, [...[...map.values()].filter((state) => state.id !== id), next])

@@ -1,4 +1,6 @@
+import { Check } from 'lucide-react'
 import type { BotView, SecretField } from '@ari/contracts/bots'
+import { BotAvatar } from '@ari/ui/bot-avatar'
 import { cx } from '../../../lib/recipes'
 import { SETTINGS_FIELD_CLASS } from '../../settings/SettingsSection'
 import { entryIcon } from './entry-icons'
@@ -55,7 +57,7 @@ export function StateText({ state }: { state: ServerState }) {
   )
 }
 
-/** "All bots" or a set of specific ones. */
+/** "All bots" or a set of specific ones, using a modern segmented control and bot pills. */
 export function BotPicker({
   bots,
   scope,
@@ -69,55 +71,88 @@ export function BotPicker({
   allHint: string
 }) {
   const ids = scope.all ? [] : scope.ids
+  const toggleBot = (botId: string): void => {
+    const has = ids.includes(botId)
+    onChange({
+      all: false,
+      ids: has ? ids.filter((id) => id !== botId) : [...ids, botId],
+    })
+  }
   return (
-    <fieldset className="flex flex-col gap-1.5">
-      <legend className={cx(LABEL, 'mb-1.5')}>Which bots</legend>
-      <label className="flex items-center gap-2 text-[13px] text-fg">
-        <input
-          type="radio"
-          name="bot-scope"
-          checked={scope.all}
-          onChange={() => onChange({ all: true })}
-          className="accent-fg"
-        />
-        All bots
-        <span className="text-fg-subtle">{allHint}</span>
-      </label>
-      <label className="flex items-center gap-2 text-[13px] text-fg">
-        <input
-          type="radio"
-          name="bot-scope"
-          checked={!scope.all}
-          onChange={() => onChange({ all: false, ids })}
-          className="accent-fg"
-        />
-        Only these
-      </label>
+    <fieldset className="flex flex-col gap-2.5">
+      <legend className={cx(LABEL, 'mb-1')}>Which bots</legend>
+      <div className="flex flex-wrap items-center gap-3">
+        <div
+          role="radiogroup"
+          aria-label="Which bots"
+          className="inline-flex rounded-lg bg-surface-2 p-[3px]"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={scope.all}
+            onClick={() => onChange({ all: true })}
+            className={cx(
+              'inline-flex h-7 items-center rounded-md px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring',
+              scope.all ? 'bg-bg text-fg shadow-1' : 'text-fg-subtle hover:text-fg',
+            )}
+          >
+            All bots
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!scope.all}
+            onClick={() => onChange({ all: false, ids })}
+            className={cx(
+              'inline-flex h-7 items-center rounded-md px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring',
+              !scope.all ? 'bg-bg text-fg shadow-1' : 'text-fg-subtle hover:text-fg',
+            )}
+          >
+            Only these
+          </button>
+        </div>
+        {scope.all ? <span className={HINT}>{allHint}</span> : null}
+      </div>
+
       {!scope.all ? (
         bots.length === 0 ? (
-          <p className={cx(HINT, 'pl-6')}>There are no bots yet.</p>
+          <p className={HINT}>There are no bots yet.</p>
         ) : (
-          <ul className="flex flex-wrap gap-x-4 gap-y-1 pl-6">
-            {bots.map(({ bot }) => (
-              <li key={bot.id}>
-                <label className="flex items-center gap-2 text-[13px] text-fg-muted">
-                  <input
-                    type="checkbox"
-                    checked={ids.includes(bot.id)}
-                    onChange={(event) =>
-                      onChange({
-                        all: false,
-                        ids: event.target.checked
-                          ? [...ids, bot.id]
-                          : ids.filter((id) => id !== bot.id),
-                      })
-                    }
-                    className="accent-fg"
-                  />
-                  {bot.name}
-                </label>
-              </li>
-            ))}
+          <ul className="flex flex-wrap gap-2 pt-0.5">
+            {bots.map(({ bot }) => {
+              const selected = ids.includes(bot.id)
+              return (
+                <li key={bot.id}>
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={selected}
+                    onClick={() => toggleBot(bot.id)}
+                    className={cx(
+                      'inline-flex h-9 items-center gap-2 rounded-xl border px-2.5 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring',
+                      selected
+                        ? 'border-accent bg-accent/10 text-fg'
+                        : 'border-border bg-surface-0/50 text-fg-muted hover:border-border-strong hover:text-fg',
+                    )}
+                  >
+                    <BotAvatar look={bot.look} size={20} />
+                    <span className="max-w-[140px] truncate">{bot.name}</span>
+                    <span
+                      aria-hidden
+                      className={cx(
+                        'flex size-4 items-center justify-center rounded-full border transition-colors',
+                        selected
+                          ? 'border-accent bg-accent text-bg'
+                          : 'border-border-strong bg-transparent',
+                      )}
+                    >
+                      {selected ? <Check size={10} strokeWidth={2.5} /> : null}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         )
       ) : null}

@@ -2732,7 +2732,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       { port: getSettingsStore().current.remote.port },
     )
   remoteRef = remote
-  registerBotsRpc(r, bots)
+  registerBotsRpc(r, bots, marketplace)
   registerTeamsRpc(r, teams)
   registerMarketplaceRpc(r, marketplace)
   registerComputerRpc(r, computers)

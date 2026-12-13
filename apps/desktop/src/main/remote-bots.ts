@@ -1,4 +1,4 @@
-import type { BotView } from '@ari/contracts/bots'
+import type { BotView, GlobalInboxItem } from '@ari/contracts/bots'
 import {
   remoteBotCommandSchema,
   type RemoteBot,
@@ -28,6 +28,7 @@ export type RemoteBotsHost = Pick<
   | 'memoryRemove'
   | 'cardList'
   | 'cardSet'
+  | 'inboxList'
 >
 
 /** How many past routine runs the phone's panel shows. */
@@ -59,8 +60,13 @@ export async function queryRemoteBots(
   bots: RemoteBotsHost,
   op: string,
   params: Record<string, unknown>,
-): Promise<RemoteBot[] | RemoteBotDetails | null> {
+): Promise<RemoteBot[] | RemoteBotDetails | GlobalInboxItem[] | null> {
   if (op === 'bots.list') return (await bots.list()).map(remoteBot)
+  if (op === 'bots.inbox.list') {
+    const includeDone = params['includeDone'] === true
+    const limit = typeof params['limit'] === 'number' ? params['limit'] : undefined
+    return bots.inboxList({ includeDone, ...(limit === undefined ? {} : { limit }) })
+  }
   if (op !== 'bots.get') return null
   const botId = String(params['botId'])
   const view = await bots.get(botId).catch(() => null)

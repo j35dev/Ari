@@ -1994,76 +1994,90 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
       </>
     )
 
-  // The Bots view swaps the list for the roster; a search still finds sessions.
+  // The Bots view swaps into a dedicated Bots sidebar; a search still finds sessions.
   const showBots = view === 'bots' && trimmed === ''
 
   return (
     <>
-      <div className="flex shrink-0 flex-col gap-px px-2.5">
-        <button
-          type="button"
-          data-new-session-trigger
-          aria-label="New session"
-          title="New session (Mod+N)"
-          onClick={(e) => onNewSession?.(anchorBelow(e.currentTarget))}
-          className={NAV_ROW}
-        >
-          <SquarePen size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate">New session</span>
-          {/* The shortcut is a hint, not a control: quiet text, shown on reach. */}
-          <span className="shrink-0 text-xs text-fg-subtle opacity-0 transition-opacity group-hover/nav:opacity-100 group-focus-visible/nav:opacity-100">
-            Mod+N
-          </span>
-        </button>
-        {/* Bots is a place, not a list order: its own row, and always the way
-            back to Bots home from a chat or a form. A search would hide the
-            roster, so choosing Bots clears it. */}
-        <button
-          type="button"
+      {showBots ? (
+        <nav
+          ref={navRef}
+          style={{ overflowAnchor: 'none' }}
+          className="flex min-h-0 flex-1 flex-col px-2.5 pb-2 pt-1"
           aria-label="Bots"
-          aria-pressed={view === 'bots'}
-          onClick={() => {
-            setBotsRoute({ kind: 'home' })
-            setView('bots')
-            setQuery('')
-          }}
-          className={cx(NAV_ROW_SHAPE, view === 'bots' ? rowSelected : NAV_ROW_IDLE)}
         >
-          <BotsHubIcon className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Bots</span>
-        </button>
-      </div>
-      {/* The list's shape and the one way to grow it. The switch steps aside
-          while a search flattens the list; Bots has no project to add. */}
-      <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1.5 pt-1.5">
-        {trimmed === '' ? (
-          <SidebarViewSwitch view={view} onChange={setView} />
-        ) : (
-          <span className="flex-1" />
-        )}
-        {view === 'bots' && trimmed === '' ? (
-          <span aria-hidden className="size-7 shrink-0" />
-        ) : (
-          <button
-            type="button"
-            aria-label="Add project"
-            title="Add a folder as a project"
-            onClick={() => onOpenProject?.()}
-            className={iconButton}
+          <BotRoster onExit={() => setView('projects')} />
+        </nav>
+      ) : (
+        <>
+          <div className="flex shrink-0 flex-col gap-px px-2.5">
+            <button
+              type="button"
+              data-new-session-trigger
+              aria-label="New session"
+              title="New session (Mod+N)"
+              onClick={(e) => onNewSession?.(anchorBelow(e.currentTarget))}
+              className={NAV_ROW}
+            >
+              <SquarePen size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate">New session</span>
+              {/* The shortcut is a hint, not a control: quiet text, shown on reach. */}
+              <span className="shrink-0 text-xs text-fg-subtle opacity-0 transition-opacity group-hover/nav:opacity-100 group-focus-visible/nav:opacity-100">
+                Mod+N
+              </span>
+            </button>
+            {/* Bots is a place, not a list order: its own row, and always the way
+                back to Bots home from a chat or a form. A search would hide the
+                roster, so choosing Bots clears it. */}
+            <button
+              type="button"
+              aria-label="Bots"
+              aria-pressed={view === 'bots'}
+              onClick={() => {
+                setBotsRoute({ kind: 'home' })
+                setView('bots')
+                setQuery('')
+              }}
+              className={cx(NAV_ROW_SHAPE, view === 'bots' ? rowSelected : NAV_ROW_IDLE)}
+            >
+              <BotsHubIcon className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate">Bots</span>
+            </button>
+          </div>
+          {/* The list's shape and the one way to grow it. The switch steps aside
+              while a search flattens the list; Bots has no project to add. */}
+          <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1.5 pt-1.5">
+            {trimmed === '' ? (
+              <SidebarViewSwitch view={view} onChange={setView} />
+            ) : (
+              <span className="flex-1" />
+            )}
+            <button
+              type="button"
+              aria-label="Add project"
+              title="Add a folder as a project"
+              onClick={() => onOpenProject?.()}
+              className={iconButton}
+            >
+              <Plus size={14} strokeWidth={1.75} aria-hidden />
+            </button>
+          </div>
+          <SidebarSearch
+            query={query}
+            onQueryChange={setQuery}
+            inputRef={searchInputRef}
+            collapsed
+          />
+          <nav
+            ref={navRef}
+            style={{ overflowAnchor: 'none' }}
+            className="ari-scroll min-h-0 flex-1 overflow-y-auto px-2.5 pb-2"
+            aria-label="Sessions"
           >
-            <Plus size={14} strokeWidth={1.75} aria-hidden />
-          </button>
-        )}
-      </div>
-      <SidebarSearch query={query} onQueryChange={setQuery} inputRef={searchInputRef} collapsed />
-      <nav
-        ref={navRef}
-        style={{ overflowAnchor: 'none' }}
-        className="ari-scroll min-h-0 flex-1 overflow-y-auto px-2.5 pb-2"
-        aria-label={showBots ? 'Bots' : 'Sessions'}
-      >
-        {showBots ? <BotRoster /> : body}
-      </nav>
+            {body}
+          </nav>
+        </>
+      )}
       {selectingGroupId !== null ? (
         <div
           className={`mx-2.5 mb-1 flex h-9 shrink-0 items-center gap-1 rounded-md pl-2.5 pr-1.5 ${

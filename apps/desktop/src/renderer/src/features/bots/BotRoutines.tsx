@@ -14,7 +14,9 @@ import {
   type EveryUnit,
   type RoutineErrors,
   type RoutineForm,
+  type WatchKind,
 } from '@ari/contracts/bot-routine-form'
+import { useBotsState } from './bots-store'
 
 const DAYS = [
   [1, 'Mon'],
@@ -30,7 +32,15 @@ const KINDS = [
   ['daily', 'Daily'],
   ['every', 'Every'],
   ['once', 'Once'],
+  ['after', 'After bot'],
 ] as const
+
+const WATCH_KINDS: readonly (readonly [WatchKind, string])[] = [
+  ['none', 'Always run'],
+  ['url', 'URL changed'],
+  ['file', 'File/folder changed'],
+  ['command', 'Command output changed'],
+]
 
 const SEGMENT =
   'inline-flex h-7 items-center rounded-md px-2.5 text-[13px] text-fg-subtle transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring aria-pressed:bg-fg/9 aria-pressed:text-fg'
@@ -40,15 +50,20 @@ const ERROR = 'mt-1 text-xs text-danger'
 /** Adds a routine, or edits one: what to do, when, and whether quiet runs stay quiet. */
 export function RoutineDialog({
   routine,
+  botId,
   onSave,
   onClose,
 }: {
   /** The routine being edited; absent to add one. */
   routine?: BotRoutine
+  /** The current bot id, excluded from the upstream chain list. */
+  botId?: string
   /** Resolves false when the save was rejected; the dialog then stays open. */
   onSave: (input: BotRoutineInput) => Promise<boolean>
   onClose: () => void
 }) {
+  const { bots } = useBotsState()
+  const otherBots = (bots ?? []).filter((entry) => entry.bot.id !== (botId ?? routine?.botId))
   const [form, setForm] = useState<RoutineForm>(() =>
     routine ? routineFormOf(routine, Date.now()) : emptyRoutineForm(Date.now()),
   )
@@ -178,6 +193,34 @@ export function RoutineDialog({
                 <p className="text-xs text-fg-subtle">No days picked means every day.</p>
                 {errors.time ? <p className={ERROR}>{errors.time}</p> : null}
               </div>
+            ) : form.kind === 'after' ? (
+              <div className="flex flex-col gap-1.5">
+                {otherBots.length === 0 ? (
+                  <p className="text-xs text-fg-subtle">
+                    Create at least one other bot first to chain routines between bots.
+                  </p>
+                ) : (
+                  <select
+                    aria-label="Trigger after bot"
+                    value={form.sourceBotId}
+                    onChange={(e) => patch({ sourceBotId: e.target.value, sourceRoutineId: '' })}
+                    aria-invalid={errors.after !== undefined}
+                    className={cx(SETTINGS_FIELD_CLASS, 'w-full')}
+                  >
+                    <option value="">Choose a bot…</option>
+                    {otherBots.map((entry) => (
+                      <option key={entry.bot.id} value={entry.bot.id}>
+                        {entry.bot.name}
+                        {entry.bot.role ? ` — ${entry.bot.role}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <p className="text-xs text-fg-subtle">
+                  Runs automatically whenever that bot finishes a routine, passing its output here.
+                </p>
+                {errors.after ? <p className={ERROR}>{errors.after}</p> : null}
+              </div>
             ) : (
               <div>
                 <div className="flex items-center gap-2">
@@ -202,6 +245,48 @@ export function RoutineDialog({
               </div>
             )}
           </div>
+
+          {form.kind === 'every' || form.kind === 'daily' ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className={LABEL}>Change watcher (0-token pre-check)</span>
+              </div>
+              <select
+                aria-label="Change watcher"
+                value={form.watchKind}
+                onChange={(e) => patch({ watchKind: e.target.value as WatchKind })}
+                className={cx(SETTINGS_FIELD_CLASS, 'w-full')}
+              >
+                {WATCH_KINDS.map(([kind, label]) => (
+                  <option key={kind} value={kind}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              {form.watchKind !== 'none' ? (
+                <>
+                  <input
+                    aria-label="Watch target"
+                    value={form.watchTarget}
+                    onChange={(e) => patch({ watchTarget: e.target.value })}
+                    placeholder={
+                      form.watchKind === 'url'
+                        ? 'https://example.com/feed.xml'
+                        : form.watchKind === 'file'
+                          ? 'D:\\notes\\inbox.md'
+                          : 'git status --porcelain'
+                    }
+                    aria-invalid={errors.watch !== undefined}
+                    className={cx(SETTINGS_FIELD_CLASS, 'w-full font-mono text-xs')}
+                  />
+                  <p className="text-xs text-fg-subtle">
+                    Ari checks this locally first and skips waking the model when nothing changed.
+                  </p>
+                  {errors.watch ? <p className={ERROR}>{errors.watch}</p> : null}
+                </>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="flex items-center justify-between gap-4">
             <div>
@@ -250,69 +335,80 @@ export function RoutineList({
   onEdit?: (routine: BotRoutine) => void
   onRemove?: (routine: BotRoutine) => void
 }) {
+  const { bots } = useBotsState()
+  const botNameOf = (id: string) => bots?.find((entry) => entry.bot.id === id)?.bot.name
   const now = Date.now()
   if (routines.length === 0)
     return <p className="px-4 py-3 text-[13px] text-fg-subtle">No routines yet.</p>
   return (
     <ul className={compact ? undefined : 'divide-y divide-border'}>
-      {routines.map((routine) => (
-        <li
-          key={routine.id}
-          className={cx('group/routine flex items-center gap-3 px-4', compact ? 'py-2' : 'py-2.5')}
-        >
-          {compact ? (
-            <Clock size={14} strokeWidth={1.7} aria-hidden className="shrink-0 text-fg-subtle" />
-          ) : null}
-          <div className="min-w-0 flex-1">
-            {onEdit ? (
+      {routines.map((routine) => {
+        const sourceName =
+          routine.schedule.kind === 'after' ? botNameOf(routine.schedule.sourceBotId) : undefined
+        return (
+          <li
+            key={routine.id}
+            className={cx(
+              'group/routine flex items-center gap-3 px-4',
+              compact ? 'py-2' : 'py-2.5',
+            )}
+          >
+            {compact ? (
+              <Clock size={14} strokeWidth={1.7} aria-hidden className="shrink-0 text-fg-subtle" />
+            ) : null}
+            <div className="min-w-0 flex-1">
+              {onEdit ? (
+                <button
+                  type="button"
+                  onClick={() => onEdit(routine)}
+                  className="block max-w-full truncate rounded-sm text-left text-sm font-medium text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                >
+                  {routine.name}
+                </button>
+              ) : (
+                <p className="truncate text-sm font-medium text-fg">{routine.name}</p>
+              )}
+              <p className="truncate text-[13px] text-fg-subtle">
+                {routineLine(routine, now, sourceName)}
+              </p>
+            </div>
+            {onRun ? (
               <button
                 type="button"
-                onClick={() => onEdit(routine)}
-                className="block max-w-full truncate rounded-sm text-left text-sm font-medium text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                aria-label={`Run ${routine.name} now`}
+                title="Run now"
+                onClick={() => onRun(routine)}
+                className={cx(
+                  rowAction,
+                  'opacity-0 focus-visible:opacity-100 group-hover/routine:opacity-100',
+                )}
               >
-                {routine.name}
+                <Play size={12} strokeWidth={1.8} aria-hidden />
               </button>
-            ) : (
-              <p className="truncate text-sm font-medium text-fg">{routine.name}</p>
-            )}
-            <p className="truncate text-[13px] text-fg-subtle">{routineLine(routine, now)}</p>
-          </div>
-          {onRun ? (
-            <button
-              type="button"
-              aria-label={`Run ${routine.name} now`}
-              title="Run now"
-              onClick={() => onRun(routine)}
-              className={cx(
-                rowAction,
-                'opacity-0 focus-visible:opacity-100 group-hover/routine:opacity-100',
-              )}
-            >
-              <Play size={12} strokeWidth={1.8} aria-hidden />
-            </button>
-          ) : null}
-          {onRemove ? (
-            <button
-              type="button"
-              aria-label={`Remove ${routine.name}`}
-              title="Remove"
-              onClick={() => onRemove(routine)}
-              className={cx(
-                rowAction,
-                'opacity-0 focus-visible:opacity-100 group-hover/routine:opacity-100',
-              )}
-            >
-              <Trash2 size={12} strokeWidth={1.8} aria-hidden />
-            </button>
-          ) : null}
-          <Switch
-            aria-label={`${routine.name} enabled`}
-            checked={routine.enabled}
-            onCheckedChange={(enabled) => onToggle(routine, enabled)}
-            className={compact ? 'scale-[0.85]' : undefined}
-          />
-        </li>
-      ))}
+            ) : null}
+            {onRemove ? (
+              <button
+                type="button"
+                aria-label={`Remove ${routine.name}`}
+                title="Remove"
+                onClick={() => onRemove(routine)}
+                className={cx(
+                  rowAction,
+                  'opacity-0 focus-visible:opacity-100 group-hover/routine:opacity-100',
+                )}
+              >
+                <Trash2 size={12} strokeWidth={1.8} aria-hidden />
+              </button>
+            ) : null}
+            <Switch
+              aria-label={`${routine.name} enabled`}
+              checked={routine.enabled}
+              onCheckedChange={(enabled) => onToggle(routine, enabled)}
+              className={compact ? 'scale-[0.85]' : undefined}
+            />
+          </li>
+        )
+      })}
     </ul>
   )
 }

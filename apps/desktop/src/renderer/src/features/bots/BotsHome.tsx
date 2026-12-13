@@ -17,6 +17,7 @@ import {
 } from '@ari/contracts/bot-format'
 import { BOTS_POLL_MS, errorText, refreshBots, setBotsRoute } from './bots-store'
 import { BotWash } from './BotWash'
+import { GlobalInbox } from './GlobalInbox'
 import { MarketplaceDialog } from './extensions/MarketplaceDialog'
 import { NewTeamDialog } from './teams/NewTeamDialog'
 
@@ -75,29 +76,36 @@ function BotCard({ view, now }: { view: BotView; now: number }) {
     <button
       type="button"
       onClick={() => setBotsRoute({ kind: 'chat', botId: bot.id })}
-      className="ari-theme-panel flex min-w-0 flex-col rounded-2xl border border-border bg-surface-0 px-[18px] pb-3.5 pt-[18px] text-left transition-colors hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+      className="ari-theme-panel group flex min-w-0 flex-col rounded-2xl border border-border bg-surface-0/70 p-4 text-left transition-all hover:border-border-strong hover:bg-surface-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
     >
-      <BotAvatar look={bot.look} size={76} mood={moodOf(view)} />
-      <span className="ari-pixel mt-3.5 w-full truncate text-[22px] leading-[1.1] text-fg">
-        {bot.name}
-      </span>
-      <span className="mt-[3px] w-full truncate text-[13.5px] text-fg-subtle">
-        {bot.role || 'No role yet'}
-      </span>
+      <div className="flex w-full items-start gap-3">
+        <BotAvatar look={bot.look} size={46} mood={moodOf(view)} className="shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="truncate text-[16px] font-semibold leading-tight tracking-tight text-fg">
+              {bot.name}
+            </span>
+            {dot !== null ? (
+              <span className="ari-status ml-auto shrink-0" data-status={dot} aria-hidden />
+            ) : null}
+          </div>
+          <span className="mt-1 line-clamp-2 block text-[13px] leading-[1.4] text-fg-subtle">
+            {bot.role || 'No role yet'}
+          </span>
+        </div>
+      </div>
       <span
         className={cx(
-          'mt-4 flex w-full items-center gap-2 text-[13.5px]',
+          'mt-3.5 flex w-full items-center gap-1.5 text-[12.5px]',
           view.status === 'needs-you' ? 'text-accent' : 'text-fg-muted',
         )}
       >
-        {dot !== null ? (
-          <span className="ari-status" data-status={dot} aria-hidden />
-        ) : view.line === null && view.nextRunAt !== null ? (
-          <Clock size={13} strokeWidth={1.7} aria-hidden className="shrink-0" />
+        {view.line === null && view.nextRunAt !== null ? (
+          <Clock size={12} strokeWidth={1.7} aria-hidden className="shrink-0 text-fg-subtle" />
         ) : null}
         <span className="truncate">{botLine(view, now, 'Nothing scheduled')}</span>
       </span>
-      <span className="mt-3.5 flex w-full items-center gap-2 border-t border-border pt-3 text-[12.5px] text-fg-subtle">
+      <span className="mt-3 flex w-full items-center gap-2 border-t border-border/70 pt-2.5 text-[12px] text-fg-subtle">
         <ModelBadge driverKind={bot.driverKind} modelId={bot.modelId} />
         <span className="flex-1" />
         <span className="shrink-0">{plural(view.routineCount, 'routine')}</span>
@@ -226,6 +234,8 @@ export function BotsHome({
             ))}
           </div>
         )}
+
+        <GlobalInbox />
 
         <div className="mt-[34px] grid gap-12 lg:grid-cols-[1.6fr_1fr]">
           <section aria-labelledby="bots-today">

@@ -4,6 +4,7 @@ import { cx, quietButton, sectionLabel, tab, tabSelected } from '../../../lib/re
 import { FileExplorer } from '../../files/FileExplorer'
 import { BotComputer } from '../computer/BotComputer'
 import type { BotDetails } from '../bot-details'
+import { BotKnowledgeCard } from '../BotKnowledge'
 import { FactList, RoutineDialog, RoutineList } from '../BotRoutines'
 import type { DatedCard } from './chat-items'
 import { InboxTab } from './InboxTab'
@@ -159,7 +160,7 @@ export function BotPanel({
         </div>
       ) : active === 'inbox' ? (
         <div role="tabpanel" aria-label="Inbox" className="flex min-h-0 flex-1 flex-col">
-          <InboxTab handed={handed} cards={cards} />
+          <InboxTab handed={handed} cards={cards} botId={view.bot.id} />
         </div>
       ) : active === 'routines' ? (
         <div
@@ -191,6 +192,10 @@ export function BotPanel({
             onAdd={details.addFact}
             onRemove={(fact) => void details.removeFact(fact.id)}
           />
+          <section aria-label="Knowledge" className="mt-3 border-t border-border pt-1">
+            <h3 className={GROUP}>Knowledge</h3>
+            <BotKnowledgeCard botId={view.bot.id} />
+          </section>
         </div>
       ) : active === 'computer' ? (
         <div role="tabpanel" aria-label="Computer" className="flex min-h-0 flex-1 flex-col">
@@ -209,6 +214,7 @@ export function BotPanel({
 
       {editing !== null ? (
         <RoutineDialog
+          botId={view.bot.id}
           routine={editing === 'new' ? undefined : editing}
           onSave={(input) => details.saveRoutine(input, editing === 'new' ? undefined : editing.id)}
           onClose={() => setEditing(null)}
