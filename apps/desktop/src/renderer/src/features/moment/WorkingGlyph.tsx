@@ -68,23 +68,22 @@ export function WorkingGlyph({ label: fixedLabel, startedAt }: WorkingGlyphProps
     <span
       role="img"
       aria-label={fixedLabel ?? 'Agent working'}
-      className="inline-flex items-center gap-2"
+      className="inline-flex items-center gap-2.5"
     >
-      {/* The chase is a compositor-only CSS loop (the sidebar mark's), so a
-          long turn costs no JavaScript per frame and nothing on re-render. */}
-      <span className="grid grid-cols-3 gap-px" aria-hidden="true">
+      {/* Ari's own 3x3 chasing matrix glyph: compositor-only CSS loop. */}
+      <span className="grid grid-cols-3 gap-[1.5px]" aria-hidden="true">
         {Array.from({ length: 9 }, (_, cell) => {
           const ringPosition = RING_ORDER.indexOf(cell)
           return ringPosition >= 0 ? (
             <span
               key={cell}
-              className="ari-forge-cell size-1 bg-fg-muted"
+              className="ari-forge-cell size-1 rounded-[1px] bg-accent/85"
               style={{
                 animationDelay: `${ringPosition * (CHASE_DURATION_S / RING_ORDER.length)}s`,
               }}
             />
           ) : (
-            <span key={cell} className="size-1 bg-fg-muted opacity-25" />
+            <span key={cell} className="size-1 rounded-[1px] bg-accent/25" />
           )
         })}
       </span>
@@ -92,13 +91,17 @@ export function WorkingGlyph({ label: fixedLabel, startedAt }: WorkingGlyphProps
       {word.length > 0 ? (
         <span
           key={word}
-          className={`ari-enter-rise text-xs ${phase === undefined ? 'text-fg-subtle' : 'ari-shimmer'}`}
+          className={`ari-enter-rise text-[13.5px] font-medium ${phase === undefined ? 'text-fg-subtle' : 'ari-shimmer'}`}
         >
           {word}
           {phase === undefined ? '…' : null}
         </span>
       ) : null}
-      {startedAt != null ? <ElapsedSeconds startedAt={startedAt} /> : null}
+      {startedAt != null ? (
+        <span className="text-xs">
+          <ElapsedSeconds startedAt={startedAt} />
+        </span>
+      ) : null}
     </span>
   )
 }

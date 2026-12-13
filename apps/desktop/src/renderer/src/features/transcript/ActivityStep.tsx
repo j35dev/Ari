@@ -31,7 +31,7 @@ export function StepBody({
 }) {
   if (call.argsJson === undefined && result?.resultJson === undefined) return null
   return (
-    <div className="ari-tool-body ari-burst-steps mb-2 mt-1 overflow-hidden rounded-lg border border-border bg-surface-0 text-[length:var(--ari-well-text,12.5px)] leading-relaxed text-fg-muted">
+    <div className="ari-tool-body ari-burst-steps mb-2.5 mt-1.5 overflow-hidden rounded-xl border border-border bg-surface-1 text-[length:var(--ari-well-text,12.5px)] leading-relaxed text-fg-muted shadow-1">
       {call.argsJson ? <ToolCallDetails call={call} /> : null}
       {result?.resultJson ? (
         <ToolResultBody resultJson={result.resultJson} expanded={expanded} />
@@ -90,15 +90,15 @@ export function ActivityStep({
         onClick={() => setOpenOverride((previous) => !(previous ?? expanded))}
         aria-expanded={open}
         aria-label={failed ? `${label}, error` : label}
-        className="group flex h-[30px] w-full min-w-0 items-center gap-2.5 rounded-md text-left text-[13.5px] text-fg-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
+        className="group -mx-2 flex h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] text-fg-muted transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
       >
-        <Icon size={14} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+        <Icon size={13.5} className="shrink-0 text-fg-subtle/80" aria-hidden="true" />
         {nameOnly ? (
-          <span className={`min-w-0 truncate ${pending ? 'ari-shimmer' : ''}`}>{label}</span>
+          <span className={`min-w-0 truncate font-medium ${pending ? 'ari-shimmer' : ''}`}>{label}</span>
         ) : (
           <>
-            <span className={`shrink-0 ${pending ? 'ari-shimmer' : ''}`}>{verb}</span>
-            <span className="min-w-0 truncate font-mono text-[12.5px] text-fg-subtle transition-colors group-hover:text-fg-muted">
+            <span className={`shrink-0 font-medium ${pending ? 'ari-shimmer' : ''}`}>{verb}</span>
+            <span className="min-w-0 truncate font-mono text-[12px] text-fg-subtle/85 transition-colors group-hover:text-fg-muted">
               {target}
             </span>
           </>

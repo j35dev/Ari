@@ -64,8 +64,8 @@ export function TurnErrorBanner({
   const headline = title === UNCLASSIFIED_TITLE ? 'Turn failed —' : `Turn failed — ${title}.`
 
   return (
-    <div role="alert" className="ari-chat-column mb-2 shrink-0">
-      <div className="flex items-start gap-2.5 px-3">
+    <div role="alert" className="ari-chat-column mb-2.5 shrink-0">
+      <div className="flex items-start gap-2.5 rounded-xl border border-danger/25 bg-danger-subtle/45 px-3.5 py-2.5">
         <span aria-hidden="true" className="ari-status mt-[4px]" data-status="error" />
         <div className="min-w-0 flex-1 py-0.5">
           <p className="break-words text-[13.5px] leading-relaxed text-fg">

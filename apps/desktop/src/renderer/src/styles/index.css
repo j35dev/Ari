@@ -64,6 +64,7 @@
   --shadow-2: var(--ari-shadow-2);
   --shadow-3: var(--ari-shadow-3);
   --font-ui: var(--ari-font-ui);
+  --font-serif: var(--ari-font-serif);
   --font-mono: var(--ari-font-mono);
   --font-pixel: var(--ari-font-pixel);
   --text-2xs: var(--ari-text-2xs);
@@ -102,6 +103,8 @@
     margin: 0;
     font-family: var(--ari-font-ui);
     font-size: var(--ari-text-md);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    text-rendering: optimizeLegibility;
     background: var(--ari-bg);
     color: var(--ari-fg);
     -webkit-font-smoothing: antialiased;

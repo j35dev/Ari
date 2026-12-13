@@ -79,21 +79,9 @@ export function MessageFooter({
   const quotable = quoteText?.trim() ?? ''
   const newest = onRegenerate !== undefined
   return (
-    <div className="mt-2 flex h-7 items-center gap-2 text-[13px] text-fg-subtle">
-      <span className="tabular-nums">
-        {new Date(message.createdAt).toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        })}
-      </span>
-      {usage ? (
-        <span className="font-mono text-xs tabular-nums">
-          ↑{formatTokenCount(usage.inputTokens)} ↓{formatTokenCount(usage.outputTokens)} ·{' '}
-          {formatCost(usage.costUsd)}
-        </span>
-      ) : null}
+    <div className="mt-2.5 flex h-7 items-center gap-2 text-[12px] text-fg-subtle">
       <span
-        className={`flex items-center ${
+        className={`-ml-1.5 flex items-center gap-0.5 ${
           newest
             ? ''
             : 'opacity-0 transition-opacity focus-within:opacity-100 group-hover/turn:opacity-100'
@@ -127,6 +115,24 @@ export function MessageFooter({
           </button>
         ) : null}
       </span>
+      <span
+        className={`tabular-nums text-fg-subtle/70 ${
+          newest
+            ? ''
+            : 'opacity-0 transition-opacity focus-within:opacity-100 group-hover/turn:opacity-100'
+        }`}
+      >
+        {new Date(message.createdAt).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}
+      </span>
+      {usage ? (
+        <span className="font-mono text-[11.5px] tabular-nums text-fg-subtle/70">
+          ↑{formatTokenCount(usage.inputTokens)} ↓{formatTokenCount(usage.outputTokens)} ·{' '}
+          {formatCost(usage.costUsd)}
+        </span>
+      ) : null}
     </div>
   )
 }

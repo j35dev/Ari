@@ -11,9 +11,10 @@
 
 /* The empty session's heading sits on clear page, flush with the composer. */
 .ari-session-intro .ari-session-heading {
-  font-size: 28px;
-  font-weight: 550;
-  letter-spacing: -0.02em;
+  font-family: var(--ari-font-serif);
+  font-size: 34px;
+  font-weight: 450;
+  letter-spacing: -0.025em;
   line-height: 1.15;
   text-wrap: balance;
 }

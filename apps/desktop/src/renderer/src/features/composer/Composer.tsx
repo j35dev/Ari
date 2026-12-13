@@ -1139,7 +1139,7 @@ export function Composer({
               resting
                 ? // Even padding centres the single line, and the right inset
                   // keeps the placeholder clear of the controls laid over it.
-                  'py-3 pl-[18px] pr-24'
+                  'py-3.5 pl-5 pr-24'
                 : 'px-[18px] pb-1.5 pt-4'
             }`}
           />

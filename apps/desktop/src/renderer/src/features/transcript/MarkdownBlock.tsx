@@ -80,9 +80,40 @@ function highlightLater(block: Node, live: boolean): void {
 
 /** The `<code>` of a top-level fenced block — the shape long streamed code takes. */
 function fencedCode(block: Node): HTMLElement | null {
-  if (!(block instanceof HTMLPreElement) || block.childNodes.length !== 1) return null
-  const code = block.firstElementChild
-  return code instanceof HTMLElement && code.tagName === 'CODE' ? code : null
+  if (!(block instanceof HTMLPreElement)) return null
+  const code = block.querySelector(':scope > code')
+  return code instanceof HTMLElement ? code : null
+}
+
+/**
+ * Adds a Claude-style top bar (language label + Copy button) to any fenced
+ * `<pre><code>` block before it enters or updates the DOM.
+ */
+function decorateCodeBlocks(block: Node): void {
+  if (!(block instanceof Element)) return
+  const pres =
+    block instanceof HTMLPreElement
+      ? [block]
+      : Array.from(block.querySelectorAll<HTMLPreElement>('pre'))
+  for (const pre of pres) {
+    const code = pre.querySelector(':scope > code')
+    if (!(code instanceof HTMLElement)) continue
+    if (pre.querySelector(':scope > .ari-code-header') !== null) continue
+    const lang = languageOf(code) ?? 'code'
+    const header = document.createElement('div')
+    header.className = 'ari-code-header'
+    const label = document.createElement('span')
+    label.className = 'ari-code-lang'
+    label.textContent = lang
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'ari-code-copy'
+    button.dataset['ariCodeCopy'] = ''
+    button.setAttribute('aria-label', `Copy ${lang} code`)
+    button.textContent = 'Copy'
+    header.append(label, button)
+    pre.prepend(header)
+  }
 }
 
 /**
@@ -173,6 +204,7 @@ const MarkdownText = memo(function MarkdownText({
       if (current !== undefined && shown[index] === html) return
       const fresh = parseBlock(html)
       if (live && current !== undefined && streamFence(current, fresh)) return
+      decorateCodeBlocks(fresh)
       highlightNow(fresh, live)
       if (current === undefined) root.appendChild(fresh)
       else if (!morphNode(current, fresh)) root.replaceChild(fresh, current)
@@ -212,9 +244,31 @@ const MarkdownText = memo(function MarkdownText({
     [],
   )
 
+  const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>): void => {
+    const target = event.target
+    if (!(target instanceof Element)) return
+    const button = target.closest<HTMLButtonElement>('[data-ari-code-copy]')
+    if (!button) return
+    const code = button.closest('pre')?.querySelector(':scope > code')?.textContent ?? ''
+    if (!code) return
+    void navigator.clipboard
+      ?.writeText(code)
+      .then(() => {
+        button.textContent = 'Copied'
+        button.dataset['copied'] = ''
+        setTimeout(() => {
+          if (!button.isConnected) return
+          button.textContent = 'Copy'
+          delete button.dataset['copied']
+        }, 1400)
+      })
+      .catch(() => undefined)
+  }, [])
+
   return (
     <div
       ref={ref}
+      onClick={handleClick}
       data-ari-part="assistant-message"
       className="ari-md"
       data-streaming={streaming ? '' : undefined}

@@ -120,7 +120,7 @@ export const ComposerDock = memo(function ComposerDock({
       </motion.div>
       {children}
       <motion.div
-        className="ari-session-starters absolute inset-x-0 top-full flex flex-wrap justify-start gap-x-1 gap-y-0.5 px-1 pt-2"
+        className="ari-session-starters absolute inset-x-0 top-full flex flex-wrap justify-start gap-2 pt-3"
         aria-hidden={!centered}
         inert={!centered}
         initial={false}
@@ -132,7 +132,7 @@ export const ComposerDock = memo(function ComposerDock({
             key={starter.label}
             type="button"
             onClick={() => onStart(starter.prompt)}
-            className="inline-flex h-7 items-center whitespace-nowrap rounded-md px-2 text-[13.5px] text-fg-muted transition-colors hover:bg-fg/6 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+            className="inline-flex h-8 items-center whitespace-nowrap rounded-full border border-border bg-surface-1/85 px-3.5 text-[13px] text-fg-muted shadow-1 transition-colors hover:border-border-strong hover:bg-surface-1 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
           >
             {starter.label}
           </button>

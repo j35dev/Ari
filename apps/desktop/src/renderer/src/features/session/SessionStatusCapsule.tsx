@@ -171,10 +171,10 @@ export function SessionStatusCapsule({
 
   return (
     <div
-      className={`ari-chat-column shrink-0 pb-3 pt-2 transition-opacity duration-[var(--ari-dur-panel)] ${blank ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
+      className={`ari-chat-column shrink-0 pb-2.5 pt-1.5 transition-opacity duration-[var(--ari-dur-panel)] ${blank ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
       aria-hidden={blank || undefined}
     >
-      <div className="ari-status-capsule flex min-h-5 items-center gap-3 whitespace-nowrap px-3 text-[12.5px] tabular-nums text-fg-subtle">
+      <div className="ari-status-capsule flex min-h-5 items-center gap-3 whitespace-nowrap px-3 text-[11.5px] tabular-nums text-fg-subtle/75">
         {body}
         {/* Headroom comes from the provider's own reading of the window. Summing
             the turns' tokens instead would count each re-read of the

@@ -522,7 +522,7 @@ export function TranscriptView({
         // Not a live region: a screen reader would re-announce every streamed
         // flush. The working status below announces instead.
         aria-live="off"
-        className="ari-scroll ari-transcript-scroll min-h-0 flex-1 overflow-y-auto py-6"
+        className="ari-scroll ari-transcript-scroll min-h-0 flex-1 overflow-y-auto pb-8 pt-6"
         data-session={sessionId}
       >
         <div ref={innerRef} className="ari-chat-column">
@@ -611,7 +611,7 @@ export function TranscriptView({
         </span>
 
         {working ? (
-          <div className="ari-chat-column mt-3 flex h-6 items-center" aria-live="polite">
+          <div className="ari-chat-column mt-2 flex h-6 items-center" aria-live="polite">
             <WorkingPhaseContext.Provider value={workingPhase}>
               {working}
             </WorkingPhaseContext.Provider>
@@ -636,7 +636,7 @@ export function TranscriptView({
             if (el) scrollToBottom(el, 'smooth')
           }}
           aria-label="Jump to latest"
-          className="ari-jump-latest absolute bottom-4 left-1/2 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-md border border-border-strong bg-surface-1 px-2.5 text-[13px] text-fg-muted shadow-3 transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+          className="ari-jump-latest absolute bottom-5 left-1/2 z-pane-chrome inline-flex h-8 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-border-strong bg-surface-1 px-3 text-[13px] font-medium text-fg-muted shadow-2 transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
         >
           <ArrowDown size={14} aria-hidden="true" />
           <span className="ari-jump-latest-label">Jump to latest</span>
@@ -855,7 +855,7 @@ function renderRowBody({
         ) : (
           // `group/turn`: hovering a reply reveals its footer actions. The
           // terminal style's output carries its own block margin.
-          <div className={terminal ? 'group/turn' : 'group/turn mb-2 mt-3'}>
+          <div className={terminal ? 'group/turn' : 'group/turn mb-3 mt-2'}>
             {terminal ? (
               <div className="ari-terminal-output" data-streaming={active || undefined}>
                 {row.text ?? ''}
@@ -1066,12 +1066,11 @@ function UserBubble({
       // clipboard unavailable — affordance stays silent
     }
   }
-  // The bubble is at most 72% of the column; the actions sit outside that
-  // measure, to its left, and show on hover or focus.
-  const action = `${iconButton} mb-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100`
+  // Right-aligned user message bubble with quiet hover actions on its left.
+  const action = `${iconButton} mb-1 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100`
   return (
     <div
-      className={`ari-user-message group mb-2 flex items-end justify-end gap-0.5 ${labelled ? 'mt-1' : 'mt-6'}`}
+      className={`ari-user-message group mb-2 flex items-end justify-end gap-0.5 ${labelled ? 'mt-1.5' : 'mt-5'}`}
     >
       {onEdit ? (
         <button
@@ -1095,7 +1094,7 @@ function UserBubble({
       {command ? (
         <CommandChip command={command} />
       ) : (
-        <div className="ari-user-bubble ari-chat-copy ml-1 min-w-0 max-w-[72%] whitespace-pre-wrap break-words rounded-2xl bg-surface-2 px-4 py-2.5 text-fg">
+        <div className="ari-user-bubble ari-chat-copy ml-1 min-w-0 max-w-[76%] whitespace-pre-wrap break-words rounded-[18px] bg-surface-2 px-4 py-2 text-fg">
           {text}
         </div>
       )}

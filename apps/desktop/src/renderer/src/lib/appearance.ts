@@ -22,6 +22,22 @@ export const codeFonts = [
 export const interfaceFonts = [
   { id: 'theme', label: 'Theme default', family: null },
   { id: 'geist', label: 'Geist', family: "'Geist Variable', 'Segoe UI', system-ui, sans-serif" },
+  { id: 'inter', label: 'Inter', family: "'Inter Variable', 'Segoe UI', system-ui, sans-serif" },
+  {
+    id: 'plus-jakarta',
+    label: 'Plus Jakarta Sans',
+    family: "'Plus Jakarta Sans Variable', 'Segoe UI', system-ui, sans-serif",
+  },
+  {
+    id: 'dm-sans',
+    label: 'DM Sans',
+    family: "'DM Sans Variable', 'Segoe UI', system-ui, sans-serif",
+  },
+  {
+    id: 'instrument-sans',
+    label: 'Instrument Sans',
+    family: "'Instrument Sans Variable', 'Segoe UI', system-ui, sans-serif",
+  },
   {
     id: 'system',
     label: 'System sans',
@@ -40,6 +56,11 @@ export const interfaceFonts = [
   { id: 'mono', label: 'Geist Mono', family: geistMono },
   { id: 'jetbrains-mono', label: 'JetBrains Mono', family: jetbrainsMono },
   { id: 'fira-code', label: 'Fira Code', family: firaCode },
+  {
+    id: 'newsreader',
+    label: 'Newsreader',
+    family: "'Newsreader Variable', 'Georgia', serif",
+  },
   {
     id: 'source-serif',
     label: 'Source Serif 4',

@@ -21,10 +21,10 @@ function themeBlock(id: string): Map<string, string> {
 }
 
 describe('theme registry', () => {
-  it('exposes fifteen themes across both schemes', () => {
-    expect(themeIds).toHaveLength(15)
+  it('exposes sixteen themes across both schemes', () => {
+    expect(themeIds).toHaveLength(16)
     expect(themeList.filter((t) => t.scheme === 'dark')).toHaveLength(11)
-    expect(themeList.filter((t) => t.scheme === 'light')).toHaveLength(4)
+    expect(themeList.filter((t) => t.scheme === 'light')).toHaveLength(5)
   })
 
   it.each(themeList)('$id defines every color role exactly once', (theme) => {

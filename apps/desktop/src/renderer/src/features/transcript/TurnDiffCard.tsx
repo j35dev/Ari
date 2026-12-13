@@ -114,7 +114,10 @@ export function TurnDiffCard({
   }
 
   return (
-    <div className="my-1" data-turn-diff={turnId}>
+    <div
+      className="my-2.5 rounded-xl border border-border/80 bg-surface-0/50 px-3 py-1.5"
+      data-turn-diff={turnId}
+    >
       <div className="group flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px] text-fg-subtle">
         {undo === 'confirming' || undo === 'pending' ? (
           <>
@@ -199,8 +202,8 @@ export function TurnDiffCard({
               onComment={onComment}
             />
           ) : open ? (
-            <div className="ari-enter-rise pb-1 pt-1.5">
-              <div className="overflow-hidden rounded-lg border border-border bg-surface-0">
+            <div className="ari-enter-rise pb-1 pt-2">
+              <div className="overflow-hidden rounded-xl border border-border bg-surface-1 shadow-1">
                 <DiffViewer diffText={diffText} onLineComment={onComment} />
               </div>
             </div>

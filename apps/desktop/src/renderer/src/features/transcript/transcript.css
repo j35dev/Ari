@@ -9,15 +9,34 @@
   --ari-well-text: 0.78125rem;
 }
 
+/* Soft edge fade above the composer dock so scrolling prose dissolves cleanly
+   rather than hard-clipping against the floating composer card. */
+.ari-reading-lane::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 28px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--ari-bg));
+  z-index: var(--ari-z-base);
+}
+
+[data-ari-wallpaper] .ari-reading-lane::after {
+  content: none;
+}
+
 [data-chat-style='terminal'] .ari-tool-body {
   --ari-well-text: var(--ari-chat-text);
 }
 
-/* Assistant prose: unboxed, scoped under .ari-md. */
+/* Assistant prose: unboxed modern editorial sans, scoped under .ari-md. */
 
 .ari-md {
+  font-family: var(--ari-font-ui);
   font-size: var(--ari-chat-text, var(--ari-text-md));
-  line-height: 1.65;
+  line-height: 1.68;
+  letter-spacing: -0.008em;
   color: var(--ari-fg);
   word-break: break-word;
 }
@@ -33,11 +52,11 @@
 
 .ari-visual-reply > * + .ari-md,
 .ari-visual-reply > .ari-md + * {
-  margin-top: 0.75rem;
+  margin-top: 0.875rem;
 }
 
 .ari-md p {
-  margin: 0 0 0.75rem;
+  margin: 0 0 0.875rem;
 }
 
 .ari-md strong {
@@ -45,17 +64,46 @@
 }
 
 /*
- * A block that arrives while the reply is being written fades in instead of
- * landing at full weight. It plays once, on insertion: a block that keeps
- * growing is updated in place, so the text already on screen never dims.
+ * A block that arrives while the reply is being written glides in softly
+ * instead of popping at full weight. It plays once, on insertion: a block
+ * that keeps growing is updated in place, so text already on screen never dims.
  */
 .ari-md[data-streaming] > * {
-  transition: opacity var(--ari-dur-micro) ease-out;
+  transition:
+    opacity var(--ari-dur-fast) var(--ari-ease-out-expo),
+    transform var(--ari-dur-fast) var(--ari-ease-out-expo);
 }
 
 @starting-style {
   .ari-md[data-streaming] > * {
     opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+/* Soft breathing dot at the writing edge while assistant prose streams. */
+.ari-md[data-streaming] > p:last-child::after,
+.ari-md[data-streaming] > li:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  vertical-align: 0.12em;
+  border-radius: 9999px;
+  background: var(--ari-accent);
+  animation: ari-stream-dot 1.1s ease-in-out infinite;
+}
+
+@keyframes ari-stream-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
   }
 }
 
@@ -63,10 +111,11 @@
 .ari-md h2,
 .ari-md h3,
 .ari-md h4 {
-  margin: 1.5rem 0 0.5rem;
+  font-family: var(--ari-font-ui);
+  margin: 1.625rem 0 0.5rem;
   font-weight: 600;
   line-height: 1.35;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
 }
 
 .ari-md h1 {
@@ -77,13 +126,13 @@
 }
 .ari-md h3,
 .ari-md h4 {
-  margin-top: 1.25rem;
+  margin-top: 1.375rem;
   font-size: calc(0.9375rem * var(--ari-chat-scale, 1));
 }
 
 .ari-md ul,
 .ari-md ol {
-  margin: 0 0 0.75rem;
+  margin: 0 0 0.875rem;
   padding-left: 1.5rem;
 }
 
@@ -94,18 +143,18 @@
   list-style: decimal;
 }
 .ari-md li {
-  margin: 0.25rem 0;
-  padding-left: 0.125rem;
+  margin: 0.3rem 0;
+  padding-left: 0.15rem;
 }
 .ari-md li::marker {
   color: var(--ari-fg-subtle);
 }
 .ari-md li > ul,
 .ari-md li > ol {
-  margin: 0.25rem 0 0;
+  margin: 0.3rem 0 0;
 }
 .ari-md li > p {
-  margin-bottom: 0.25rem;
+  margin-bottom: 0.3rem;
 }
 .ari-md li > :last-child {
   margin-bottom: 0;
@@ -113,28 +162,78 @@
 
 .ari-md code {
   font-family: var(--ari-font-mono);
-  font-size: var(--ari-chat-code-text, var(--ari-text-sm));
-  background: color-mix(in oklab, var(--ari-fg) 8%, transparent);
-  border-radius: var(--ari-radius-md);
-  padding: 0.1em 0.4em;
+  font-size: 0.875em;
+  background: color-mix(in oklab, var(--ari-fg) 5.5%, transparent);
+  border: 1px solid var(--ari-border);
+  border-radius: var(--ari-radius-sm);
+  padding: 0.1em 0.38em;
 }
 
-/* Code blocks are wells sunk into the stage. */
+/* Code blocks are clean Claude-style framed cards with a top language/copy bar. */
 .ari-md pre {
-  margin: 0 0 0.75rem;
-  padding: 0.75rem 0.875rem;
+  margin: 0.375rem 0 1.125rem;
+  padding: 0;
   background: var(--ari-surface-0);
   border: 1px solid var(--ari-border);
-  border-radius: var(--ari-radius-lg);
-  overflow-x: auto;
+  border-radius: var(--ari-radius-xl);
+  overflow: hidden;
 }
 
-.ari-md pre code {
+.ari-md .ari-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  height: 34px;
+  padding: 0 0.75rem 0 1rem;
+  border-bottom: 1px solid var(--ari-border);
+  background: color-mix(in oklab, var(--ari-fg) 2.5%, transparent);
+  font-family: var(--ari-font-ui);
+  font-size: 0.75rem;
+  color: var(--ari-fg-subtle);
+  user-select: none;
+}
+
+.ari-md .ari-code-lang {
+  font-family: var(--ari-font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.01em;
+  text-transform: lowercase;
+}
+
+.ari-md .ari-code-copy {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 0.5rem;
+  border-radius: var(--ari-radius-sm);
+  border: 0;
+  background: transparent;
+  color: var(--ari-fg-subtle);
+  font-family: var(--ari-font-ui);
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ari-md .ari-code-copy:hover {
+  background: color-mix(in oklab, var(--ari-fg) 6%, transparent);
+  color: var(--ari-fg);
+}
+
+.ari-md .ari-code-copy[data-copied] {
+  color: var(--ari-success);
+}
+
+.ari-md pre > code {
+  display: block;
+  overflow-x: auto;
   background: none;
+  border: 0;
   border-radius: 0;
-  padding: 0;
+  padding: 0.875rem 1rem;
   font-size: var(--ari-chat-code-text, var(--ari-text-sm));
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 .ari-md a {
@@ -148,9 +247,9 @@
 }
 
 .ari-md blockquote {
-  margin: 0 0 0.75rem;
-  padding: 0 0 0 0.875rem;
-  border-left: 2px solid var(--ari-border-strong);
+  margin: 0 0 0.875rem;
+  padding: 0.125rem 0 0.125rem 1rem;
+  border-left: 2.5px solid var(--ari-border-strong);
   color: var(--ari-fg-muted);
 }
 
@@ -158,20 +257,21 @@
   margin-bottom: 0;
 }
 
-/* Tables: hairline row dividers, no outer box. */
+/* Tables: hairline row dividers, crisp UI sans, no outer box. */
 .ari-md table {
   display: block;
   max-width: 100%;
   overflow-x: auto;
-  margin: 0 0 0.75rem;
+  margin: 0.25rem 0 1rem;
   border-collapse: collapse;
-  font-size: 0.9333em;
+  font-family: var(--ari-font-ui);
+  font-size: 0.875rem;
 }
 
 .ari-md th,
 .ari-md td {
   border-bottom: 1px solid var(--ari-border);
-  padding: 0.45rem 1.25rem 0.45rem 0;
+  padding: 0.55rem 1.25rem 0.55rem 0;
   text-align: left;
   vertical-align: top;
   /* In a narrow pane the table scrolls sideways (it is its own scroller)
@@ -184,7 +284,7 @@
   white-space: nowrap;
   border-bottom-color: var(--ari-border-strong);
   color: var(--ari-fg-muted);
-  font-weight: 500;
+  font-weight: 550;
 }
 
 .ari-md tbody tr:last-child td {

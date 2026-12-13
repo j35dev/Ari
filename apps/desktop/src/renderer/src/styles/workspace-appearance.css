@@ -5,7 +5,7 @@
   --ari-composer-text: calc(0.9375rem * var(--ari-chat-scale));
   --ari-chat-code-text: calc(0.8125rem * var(--ari-chat-scale));
   /* Width is independent of the user's text scale. Columns still shrink to fit. */
-  --ari-chat-width: 768px;
+  --ari-chat-width: 720px;
   --ari-chat-gutter: clamp(1rem, 1.25cqw, 1.5rem);
 }
 
@@ -78,11 +78,11 @@
 }
 
 /* Resize handles live in the gaps of the frame: invisible until reached for,
-   then a 2px line down the middle of the gap. */
+   then a 2px line down the middle of the gap, inset past the stage's rounded corners. */
 .ari-sidebar-resize::before {
   content: '';
   position: absolute;
-  inset: 14px calc(50% - 1px);
+  inset: 44px calc(50% - 1px) 18px;
   border-radius: 2px;
   background: var(--ari-border-strong);
   opacity: 0;

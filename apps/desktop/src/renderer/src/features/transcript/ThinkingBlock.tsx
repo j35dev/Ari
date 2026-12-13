@@ -47,27 +47,25 @@ export function ThinkingBlock({
   if (live && !compact && !expanded) return <LiveThought text={text} />
 
   return (
-    <div className={compact ? undefined : 'my-1'}>
+    <div className={compact ? undefined : 'my-2'}>
       <button
         type="button"
         onClick={() => setOpenOverride((previous) => !(previous ?? expanded))}
         aria-expanded={open}
         aria-label="Reasoning"
-        className={`group flex max-w-full items-center rounded-md text-left transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring ${
+        className={`group flex max-w-full items-center rounded-lg text-left transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring ${
           compact
-            ? 'h-[30px] w-full gap-2.5 text-[13.5px] text-fg-muted'
-            : 'h-7 w-fit gap-1.5 text-sm text-fg-subtle'
+            ? '-mx-2 h-7 w-[calc(100%+1rem)] gap-2 px-2 text-[13px] text-fg-muted'
+            : '-mx-2 h-7 w-fit gap-2 px-2 text-[13px] text-fg-subtle'
         }`}
       >
-        {compact ? (
-          <Brain size={14} className="shrink-0 text-fg-subtle" aria-hidden="true" />
-        ) : null}
-        <span className={compact && live ? 'ari-shimmer shrink-0' : 'shrink-0'}>
+        <Brain size={13.5} className="shrink-0 text-fg-subtle/80" aria-hidden="true" />
+        <span className={compact && live ? 'ari-shimmer shrink-0 font-medium' : 'shrink-0 font-medium'}>
           {compact && live ? 'Thinking' : thoughtLabel(tookMs)}
         </span>
         <span
-          className={`min-w-0 truncate text-[13px] ${
-            compact ? 'text-fg-subtle transition-colors group-hover:text-fg-muted' : ''
+          className={`min-w-0 truncate text-[12.5px] ${
+            compact ? 'text-fg-subtle/85 transition-colors group-hover:text-fg-muted' : 'text-fg-subtle/80'
           }`}
         >
           {thoughtPreview(text)}
@@ -76,19 +74,29 @@ export function ThinkingBlock({
           <ChevronRight
             size={14}
             aria-hidden="true"
-            className={`shrink-0 transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
+            className={`shrink-0 text-fg-subtle transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
           />
         )}
       </button>
-      {open ? (
-        <p
-          className={`ari-enter-rise max-w-[620px] whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg-subtle ${
-            compact ? 'pb-2 pl-6 pt-0.5' : 'ml-1.5 mt-0.5 border-l border-border-strong py-1 pl-4'
-          }`}
-        >
-          {text}
-        </p>
-      ) : null}
+      <div
+        className={`grid transition-[grid-template-rows] duration-[180ms] ease-out ${
+          open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
+        }`}
+      >
+        <div className="overflow-hidden">
+          {open ? (
+            <p
+              className={`ari-enter-rise max-w-[660px] whitespace-pre-wrap text-[13.5px] leading-[1.68] text-fg-muted ${
+                compact
+                  ? 'pb-2 pl-6 pt-1'
+                  : 'ml-2 mt-1 border-l-2 border-border-strong/70 py-1 pl-4'
+              }`}
+            >
+              {text}
+            </p>
+          ) : null}
+        </div>
+      </div>
     </div>
   )
 }
@@ -108,14 +116,14 @@ function LiveThought({ text }: { text: string }) {
     if (node.scrollHeight > node.clientHeight + 1) node.dataset['overflow'] = ''
   }, [paced])
   return (
-    <div className="my-1" role="status" aria-label="Thinking">
-      <div className="flex h-7 items-center gap-1.5 text-sm">
-        <span className="ari-shimmer">Thinking</span>
+    <div className="my-1.5" role="status" aria-label="Thinking">
+      <div className="flex h-7 items-center gap-1.5 text-[13.5px]">
+        <span className="ari-shimmer font-medium">Thinking</span>
       </div>
       {paced.trim().length > 0 ? (
         <div
           ref={windowRef}
-          className="ari-thought-window ml-1.5 border-l border-border-strong pl-4 text-[13.5px] leading-relaxed text-fg-subtle"
+          className="ari-thought-window ml-1.5 mt-0.5 border-l border-border-strong/80 pl-3.5 text-[13px] leading-[1.65] text-fg-subtle"
         >
           <p className="whitespace-pre-wrap py-0.5">{paced}</p>
         </div>
