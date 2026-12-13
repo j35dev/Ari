@@ -437,23 +437,20 @@ describe('SessionsUnderProjects', () => {
     expect(invoke).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Bots', pressed: false }))
 
-    expect(screen.getByRole('button', { name: 'Bots', pressed: true })).toBeInTheDocument()
     expect(localStorage.getItem(SIDEBAR_VIEW_STORAGE_KEY)).toBe('bots')
+    expect(screen.getByRole('navigation', { name: 'Bots' })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: /Scout/ })).toHaveTextContent('Nothing new')
     expect(screen.queryByText('Session alpha')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add project' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'New bot' })).not.toBeInTheDocument()
-    // Neither list shape is current while Bots is.
-    const group = screen.getByRole('group', { name: 'Sidebar view' })
-    expect(within(group).queryByRole('button', { pressed: true })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Sidebar view' })).not.toBeInTheDocument()
 
-    // The Bots row is the way back to Bots home from a chat or a form.
+    // Home & Inbox returns to Bots home from a chat or a form.
     act(() => setBotsRoute({ kind: 'new' }))
-    await user.click(screen.getByRole('button', { name: 'Bots', pressed: true }))
+    await user.click(screen.getByRole('button', { name: /Home & Inbox/ }))
     expect(botsState().route).toEqual({ kind: 'home' })
 
-    // Leaving the Bots view brings the sessions back.
-    await user.click(screen.getByRole('button', { name: 'Projects' }))
+    // Leaving the dedicated Bots sidebar brings the sessions back.
+    await user.click(screen.getByRole('button', { name: 'Back to workspace' }))
     expect(screen.getByRole('button', { name: 'Bots', pressed: false })).toBeInTheDocument()
     expect(screen.getByText('Session alpha')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add project' })).toBeInTheDocument()
@@ -478,8 +475,9 @@ describe('SessionsUnderProjects', () => {
     const search = screen.getByPlaceholderText('Search…')
     await user.type(search, 'alpha')
     await user.click(screen.getByRole('button', { name: 'Bots' }))
-    expect(search).toHaveValue('')
     expect(screen.getByRole('navigation', { name: 'Bots' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Back to workspace' }))
+    expect(screen.getByPlaceholderText('Search…')).toHaveValue('')
     resetBotsStore()
   })
 

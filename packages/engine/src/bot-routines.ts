@@ -30,6 +30,8 @@ export function nextFireAt(
   anchor: number | null = null,
 ): number | null {
   switch (schedule.kind) {
+    case 'after':
+      return null
     case 'once':
       return schedule.at > after ? schedule.at : null
     case 'every': {
@@ -60,8 +62,9 @@ export function nextFireAt(
   }
 }
 
-/** When a routine made or switched on at `now` first fires. A past `once` fires right away. */
+/** When a routine made or switched on at `now` first fires. A past `once` fires right away; `after` waits for its upstream bot. */
 export function firstFireAt(schedule: BotSchedule, now: number): number | null {
+  if (schedule.kind === 'after') return null
   if (schedule.kind === 'once') return schedule.at
   return nextFireAt(schedule, now)
 }
@@ -77,6 +80,7 @@ export function isDue(routine: BotRoutine, now: number): boolean {
  * switches itself off.
  */
 export function rearm(routine: BotRoutine, now: number): BotRoutine {
+  if (routine.schedule.kind === 'after') return routine
   if (routine.schedule.kind === 'once') return { ...routine, enabled: false, nextAt: null }
   return { ...routine, nextAt: nextFireAt(routine.schedule, now, routine.nextAt) }
 }
@@ -107,7 +111,11 @@ export function afterOutcome(
 export function soonestFire(routines: readonly BotRoutine[]): number | null {
   let soonest: number | null = null
   for (const routine of routines)
-    if (routine.enabled && routine.nextAt !== null && (soonest === null || routine.nextAt < soonest))
+    if (
+      routine.enabled &&
+      routine.nextAt !== null &&
+      (soonest === null || routine.nextAt < soonest)
+    )
       soonest = routine.nextAt
   return soonest
 }
@@ -136,6 +144,21 @@ export function routinePrompt(routine: Pick<BotRoutine, 'name' | 'prompt' | 'qui
     ? ` This is a quiet routine: if there is nothing new worth telling the user, reply with exactly ${QUIET_MARKER} and nothing else, and they will not be notified.`
     : ''
   return `[Routine "${routine.name}": Ari sent this on its schedule; the user did not type it and may not be at the computer. Do what it asks, then report briefly.${quiet}]\n\n${routine.prompt}`
+}
+
+/**
+ * What a chained (`after`) routine puts in the downstream bot's chat, carrying
+ * the upstream bot's finished output as context.
+ */
+export function chainRoutinePrompt(
+  routine: Pick<BotRoutine, 'name' | 'prompt' | 'quiet'>,
+  upstream: { botName: string; routineName: string; output: string },
+): string {
+  const quiet = routine.quiet
+    ? ` This is a quiet routine: if there is nothing new worth telling the user, reply with exactly ${QUIET_MARKER} and nothing else, and they will not be notified.`
+    : ''
+  const snippet = upstream.output.trim().slice(0, 6000)
+  return `[Routine "${routine.name}": triggered automatically because ${upstream.botName} finished "${upstream.routineName}". The user did not type this.${quiet}]\n\nUpstream output from ${upstream.botName}:\n${snippet || '(no text output)'}\n\nYour task:\n${routine.prompt}`
 }
 
 // ───────── stores ─────────
@@ -178,6 +201,8 @@ export class BotRoutines {
         name: input.name,
         prompt: input.prompt,
         schedule: input.schedule,
+        watch: input.watch ?? null,
+        lastWatchHash: null,
         enabled,
         quiet: input.quiet ?? false,
         nextAt: enabled ? firstFireAt(input.schedule, now) : null,
@@ -202,13 +227,19 @@ export class BotRoutines {
       const schedule = patch.schedule ? botScheduleSchema.parse(patch.schedule) : current.schedule
       const enabled = patch.enabled ?? current.enabled
       const rescheduled =
-        patch.schedule !== undefined && JSON.stringify(schedule) !== JSON.stringify(current.schedule)
+        patch.schedule !== undefined &&
+        JSON.stringify(schedule) !== JSON.stringify(current.schedule)
       const switchedOn = enabled && !current.enabled
+      const watchChanged =
+        patch.watch !== undefined &&
+        JSON.stringify(patch.watch) !== JSON.stringify(current.watch ?? null)
       const next = botRoutineSchema.parse({
         ...current,
         ...(patch.name === undefined ? {} : { name: patch.name }),
         ...(patch.prompt === undefined ? {} : { prompt: patch.prompt }),
         ...(patch.quiet === undefined ? {} : { quiet: patch.quiet }),
+        ...(patch.watch === undefined ? {} : { watch: patch.watch }),
+        ...(watchChanged ? { lastWatchHash: null } : {}),
         schedule,
         enabled,
         nextAt: !enabled
@@ -230,7 +261,8 @@ export class BotRoutines {
   /** Scheduler bookkeeping: stores a routine exactly as given. */
   async put(next: BotRoutine): Promise<BotRoutine | null> {
     return this.#file.mutate((routines) => {
-      if (!routines.some((routine) => routine.id === next.id)) return { items: routines, result: null }
+      if (!routines.some((routine) => routine.id === next.id))
+        return { items: routines, result: null }
       const parsed = botRoutineSchema.parse(next)
       return {
         items: routines.map((routine) => (routine.id === next.id ? parsed : routine)),

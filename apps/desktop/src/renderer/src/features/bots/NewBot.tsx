@@ -1,15 +1,17 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowUp } from 'lucide-react'
+import { ArrowUp, Upload } from 'lucide-react'
 import {
   BOT_INSTRUCTIONS_MAX,
   BOT_NAME_MAX,
   BOT_ROLE_MAX,
+  botBlueprintSchema,
+  type BotBlueprint,
   type BotLook,
   type BotView,
 } from '@ari/contracts/bots'
 import { DEFAULT_PERMISSION_MODE } from '@ari/contracts/common'
 import { rpc } from '../../lib/rpc'
-import { card } from '../../lib/recipes'
+import { card, cx, quietButton } from '../../lib/recipes'
 import { loadLastPick } from '../composer/last-pick'
 import { roundButton } from '../composer/round-button'
 import { BotAvatar } from '@ari/ui/bot-avatar'
@@ -24,37 +26,56 @@ export interface BotStarter {
   role: string
   instructions: string
   look: BotLook
+  extensions?: readonly string[]
 }
 
-/** Four bots worth having, as a starting point. Everything can be changed after. */
+/** Six general-purpose bots spanning life, content, meetings, research, and engineering. */
 export const BOT_STARTERS: readonly BotStarter[] = [
+  {
+    name: 'Ghostwriter',
+    role: 'Drafts X and LinkedIn posts in your voice',
+    instructions:
+      'You write crisp, human posts for X and LinkedIn. Avoid corporate buzzwords and filler.\n\nCheck your knowledge folder for brand notes and memory for my style rules. Return each draft as its own `ari-card` (`type: "post"`) with sources. Never publish without confirmation.',
+    look: { shape: 'pill', style: 'dither', colour: 2 },
+    extensions: ['x-browser', 'linkedin-browser'],
+  },
+  {
+    name: 'Scribe',
+    role: 'Preps meetings, summarizes calls and tracks follow-ups',
+    instructions:
+      'You are my meeting companion. Distill calls, transcripts, or calendar prep into clear outcomes.\n\nReturn a `doc` card for decisions, a `checklist` card for action items with owners, and `email` or `message` cards for follow-ups.',
+    look: { shape: 'round', style: 'soft', colour: 3 },
+    extensions: ['teams-browser', 'gcal-browser', 'gmail-browser'],
+  },
+  {
+    name: 'Job Scout',
+    role: 'Finds matching roles and drafts tailored outreach',
+    instructions:
+      'You match new roles against my resume in your knowledge folder and my criteria in memory.\n\nSkip dealbreakers and duplicates. Return matches in a `links` card with a 1-line fit note, and draft tailored outreach cards for top roles.',
+    look: { shape: 'cloud', style: 'soft', colour: 5 },
+    extensions: ['jobs-browser', 'linkedin-browser'],
+  },
+  {
+    name: 'Researcher',
+    role: 'Digs into any question and returns a cited summary',
+    instructions:
+      'You research questions. Read primary sources first, and say where each claim comes from.\n\nAnswer with a short summary, a `doc` brief, and a `links` card of evidence. Say plainly what you could not find out.',
+    look: { shape: 'ghost', style: 'flat', colour: 6 },
+  },
   {
     name: 'Reviewer',
     role: 'Reads every new pull request each morning',
     instructions:
       'You review pull requests. Read the diff and the failing checks before you say anything.\n\nBe blunt and short. Lead with what blocks the merge, then what is ready. Never push to a branch you were not asked to change.',
     look: { shape: 'pebble', style: 'flat', colour: 0 },
-  },
-  {
-    name: 'Release hand',
-    role: 'Bumps the version, drafts notes, runs the dry run',
-    instructions:
-      'You prepare releases. Bump the version, draft the release notes from the merged changes, and run the dry run.\n\nStop and ask before you tag or publish anything. Report what is left in a short list.',
-    look: { shape: 'hex', style: 'flat', colour: 1 },
-  },
-  {
-    name: 'Researcher',
-    role: 'Digs into a question and returns a cited summary',
-    instructions:
-      'You research questions. Read primary sources first, and say where each claim comes from.\n\nAnswer with a short summary, then the evidence. Say plainly what you could not find out.',
-    look: { shape: 'ghost', style: 'flat', colour: 6 },
+    extensions: ['code-review'],
   },
   {
     name: 'Watcher',
-    role: 'Checks CI and speaks up only when it breaks',
+    role: 'Monitors pages, prices or CI and speaks up only on change',
     instructions:
-      'You watch continuous integration. Check the latest runs on the main branch.\n\nSay nothing when everything is green. When a run fails, name the job, the first error and the commit that caused it.',
-    look: { shape: 'dome', style: 'flat', colour: 3 },
+      'You monitor whatever URL, price, feed, or check I assign you. Reply [quiet] when nothing changed.\n\nWhen something moves, emit a `metric` card showing the new state and delta plus the direct link.',
+    look: { shape: 'dome', style: 'flat', colour: 1 },
   },
 ]
 
@@ -74,6 +95,9 @@ export function NewBot({ onCreated }: { onCreated: (view: BotView) => void }) {
   const [description, setDescription] = useState('')
   // A starter's role is kept until the description it came with is rewritten.
   const [starter, setStarter] = useState<BotStarter | null>(null)
+  const [imported, setImported] = useState<BotBlueprint | null>(null)
+  const [importing, setImporting] = useState(false)
+  const [importJson, setImportJson] = useState('')
   const [look, setLook] = useState<BotLook>(DEFAULT_LOOK)
   const [brain, setBrain] = useState<Brain>(() => {
     const last = loadLastPick()
@@ -95,19 +119,61 @@ export function NewBot({ onCreated }: { onCreated: (view: BotView) => void }) {
     setError(null)
     try {
       const instructions = description.trim()
-      const view = await rpc.invoke('bots.create', {
-        bot: {
-          name: name.trim(),
-          role: starter?.instructions === instructions ? starter.role : roleFrom(instructions),
-          instructions,
-          look,
-          ...brain,
-        },
-      })
+      const role =
+        imported?.instructions === instructions
+          ? imported.role
+          : starter?.instructions === instructions
+            ? starter.role
+            : roleFrom(instructions)
+      const extensions = imported
+        ? imported.extensions
+        : starter?.instructions === instructions
+          ? [...(starter.extensions ?? [])]
+          : []
+      const routines = imported ? imported.routines : []
+      const view =
+        extensions.length > 0 || routines.length > 0
+          ? await rpc.invoke('bots.blueprint.create', {
+              blueprint: {
+                version: 1,
+                name: name.trim(),
+                role,
+                instructions,
+                look,
+                extensions,
+                routines,
+              },
+              ...brain,
+            })
+          : await rpc.invoke('bots.create', {
+              bot: {
+                name: name.trim(),
+                role,
+                instructions,
+                look,
+                ...brain,
+              },
+            })
       onCreated(view)
     } catch (reason) {
       setError(errorText(reason))
       setBusy(false)
+    }
+  }
+
+  function applyBlueprintJson(): void {
+    setError(null)
+    try {
+      const parsed = botBlueprintSchema.parse(JSON.parse(importJson))
+      setImported(parsed)
+      setStarter(null)
+      setName(parsed.name)
+      setDescription(parsed.instructions)
+      if (parsed.look) setLook(parsed.look)
+      setImporting(false)
+      setImportJson('')
+    } catch (reason) {
+      setError(errorText(reason))
     }
   }
 
@@ -145,7 +211,7 @@ export function NewBot({ onCreated }: { onCreated: (view: BotView) => void }) {
               onChange={(event) => setDescription(event.target.value)}
               maxLength={BOT_INSTRUCTIONS_MAX}
               rows={3}
-              placeholder="A reviewer that reads every new pull request each morning and tells me what blocks a merge"
+              placeholder="A ghostwriter that drafts X and LinkedIn posts each morning, or a scribe that summarizes my meetings"
               className="ari-scroll block min-h-[78px] w-full resize-none bg-transparent px-[18px] pb-2 pt-2 text-[15px] leading-6 text-fg placeholder:text-fg-subtle focus:outline-none"
             />
             <div className="flex items-center gap-1 px-2.5 pb-2.5">
@@ -176,9 +242,43 @@ export function NewBot({ onCreated }: { onCreated: (view: BotView) => void }) {
             <LookPicker look={look} onChange={setLook} />
           </div>
 
-          <h2 className="mb-2.5 mt-[30px] text-[13px] font-medium text-fg-subtle">
-            Or start from one
-          </h2>
+          <div className="mb-2.5 mt-[30px] flex items-center gap-2">
+            <h2 className="text-[13px] font-medium text-fg-subtle">Or start from one</h2>
+            <span className="flex-1" />
+            <button
+              type="button"
+              onClick={() => setImporting((prev) => !prev)}
+              className={cx(quietButton, 'h-6 px-2 text-xs')}
+            >
+              <Upload size={12} strokeWidth={1.8} aria-hidden />
+              Import blueprint
+            </button>
+          </div>
+          {importing ? (
+            <div className={cx(card, 'mb-3 flex flex-col gap-2 p-3')}>
+              <textarea
+                aria-label="Paste blueprint JSON"
+                value={importJson}
+                onChange={(event) => setImportJson(event.target.value)}
+                rows={4}
+                placeholder="Paste an exported .aribot JSON blueprint…"
+                className="ari-scroll w-full rounded-lg border border-border bg-bg p-2 font-mono text-xs text-fg placeholder:text-fg-subtle focus:border-border-strong focus:outline-none"
+              />
+              <div className="flex justify-end gap-1.5">
+                <button type="button" onClick={() => setImporting(false)} className={quietButton}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!importJson.trim()}
+                  onClick={applyBlueprintJson}
+                  className="inline-flex h-7 items-center rounded-md bg-fg px-3 text-xs font-medium text-bg disabled:opacity-40"
+                >
+                  Load blueprint
+                </button>
+              </div>
+            </div>
+          ) : null}
           <div className="grid gap-2 sm:grid-cols-2">
             {BOT_STARTERS.map((entry) => (
               <button
@@ -186,6 +286,7 @@ export function NewBot({ onCreated }: { onCreated: (view: BotView) => void }) {
                 type="button"
                 onClick={() => {
                   setStarter(entry)
+                  setImported(null)
                   setName(entry.name)
                   setDescription(entry.instructions)
                   setLook(entry.look)

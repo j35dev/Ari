@@ -11,7 +11,7 @@ export function ElementChips({
   sessionId,
 }: {
   picks: readonly BrowserPick[]
-  sessionId?: string
+  sessionId: string
 }) {
   if (picks.length === 0) return null
   return (

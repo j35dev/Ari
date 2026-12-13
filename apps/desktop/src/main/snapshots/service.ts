@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { BrowserWindow, globalShortcut, ipcMain, type WebContents } from 'electron'
+import { BrowserWindow, globalShortcut, ipcMain, nativeImage, type WebContents } from 'electron'
 import {
   snapshotShortcutError,
   defaultSnapshotShortcut,
@@ -13,8 +13,14 @@ import { snapshotRectangleSchema, type SnapshotRectangle } from '../../shared/sn
 import { createLogger } from '@ari/shared/logger'
 import type { AttachmentStore } from '../attachments'
 import { isTrustedIpcSender } from '../ipc-methods'
-import { captureForegroundWindow } from './capture'
+import {
+  captureDesktopPixels,
+  currentDesktopBounds,
+  limitCaptureImage,
+  previewDataUrl,
+} from './capture'
 import { PendingSnapshots } from './pending-store'
+import { SnapshotSelector } from './selector'
 import { SnapshotShortcut } from './shortcut'
 import { SnapshotOverlay, containsPoint } from './overlay'
 
@@ -31,6 +37,7 @@ export class SnapshotsService {
   private settings: Settings | null = null
   private updates: Promise<unknown> = Promise.resolve()
   private readonly overlay = new SnapshotOverlay()
+  private readonly selector = new SnapshotSelector()
   private source: { id: string; bounds: SnapshotRectangle } | null = null
 
   constructor(
@@ -130,6 +137,9 @@ export class SnapshotsService {
     this.shortcut.configure(settings.snapshots.enabled ? shortcut : null)
     this.settings = { ...settings, snapshots: { ...settings.snapshots, shortcut } }
     this.error = null
+    // Keep the snip surface warm so the shortcut only waits for the screen grab.
+    if (this.settings.snapshots.enabled) this.selector.prepare()
+    else this.selector.dispose()
     // The feedback window is created per capture, not kept warm while idle.
     const feedback = this.settings.snapshots.animation || this.settings.snapshots.sound
     if (!(this.settings.snapshots.enabled && feedback && process.platform === 'win32'))
@@ -190,34 +200,38 @@ export class SnapshotsService {
     try {
       // Feedback from an earlier capture must not land in this frame.
       this.overlay.hide()
-      // Kick the feedback window while pixels are still being captured, so its
-      // creation and page load overlap with the native capture and preview.
+      if ((await this.pending.list()).length >= 20)
+        throw new Error('Attach your pending captures before taking more SnapShots.')
+      // Show the selector scrim first (it is excluded from the grab), freeze the
+      // desktop, then let the user snip the region they mean and mark it up.
+      // The frame stays full-density so the crop is sharp.
+      const bounds = currentDesktopBounds()
+      const chosen = await this.selector.select(bounds, () => captureDesktopPixels(bounds))
+      if (chosen === null || this.disposed) return
+      const image = limitCaptureImage(nativeImage.createFromDataURL(chosen.dataUrl))
+      if (image.isEmpty()) throw new Error('The selected region could not be read.')
+      // Kick the feedback window now, so its creation and page load overlap
+      // with the PNG encode and the disk writes that follow.
       const feedback = this.settings?.snapshots
       if (feedback?.animation || feedback?.sound) this.overlay.prepare()
-      const pending = this.pending.list()
-      const captured = await captureForegroundWindow()
-      if ((await pending).length >= 20)
-        throw new Error('Attach your pending captures before taking more SnapShots.')
-      const title = Array.from(captured.windowTitle.replace(/[\\/:*?"<>|]/g, ''))
-        .filter((character) => character.charCodeAt(0) >= 32)
-        .join('')
-      const name = `SnapShot ${title.slice(0, 80) || 'window'}.png`
+      const title = 'Region'
+      const name = `SnapShot ${title}.png`
       const id = randomUUID()
-      this.source = { id, bounds: captured.bounds }
+      this.source = { id, bounds: chosen.selection }
       // Pixels exist; show the receipt before the PNG encode and disk writes.
       try {
         if (this.settings && !this.disposed)
           this.overlay.show(
-            { id, image: captured.previewDataUrl, bounds: captured.bounds },
+            { id, image: previewDataUrl(image), bounds: chosen.selection },
             this.settings,
           )
       } catch (error) {
         log.warn('capture saved; desktop feedback unavailable', { error: String(error) })
       }
       try {
-        const bytes = captured.image.toPNG()
+        const bytes = image.toPNG()
         if (!bytes.length || bytes.length > MAX_ATTACHMENT_BYTES)
-          throw new Error('This captured window is too large to attach. Try a smaller window.')
+          throw new Error('This captured region is too large to attach. Try a smaller region.')
         const [attachment] = await this.attachments.stage([
           { name, mimeType: 'image/png', dataBase64: bytes.toString('base64') },
         ])
@@ -226,7 +240,7 @@ export class SnapshotsService {
           id,
           capturedAt: Date.now(),
           attachment,
-          windowTitle: captured.windowTitle,
+          windowTitle: title,
           desktopFeedback: true,
         })
       } catch (error) {
@@ -250,6 +264,7 @@ export class SnapshotsService {
     this.disposed = true
     this.shortcut.dispose()
     this.overlay.dispose()
+    this.selector.dispose()
     for (const method of [
       'status',
       'pending',

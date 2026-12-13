@@ -27,6 +27,7 @@ import { driverKindSchema, permissionModeSchema, timestampSchema } from './commo
 export const remoteBotOperationSchema = z.enum([
   'bots.list',
   'bots.get',
+  'bots.inbox.list',
   'bots.create',
   'bots.update',
   'bots.delete',
@@ -43,8 +44,8 @@ export const remoteBotOperationSchema = z.enum([
 export type RemoteBotOperation = z.infer<typeof remoteBotOperationSchema>
 export const REMOTE_BOT_OPERATIONS = remoteBotOperationSchema.options
 export const REMOTE_BOT_COMMANDS = REMOTE_BOT_OPERATIONS.filter(
-  (op): op is Exclude<RemoteBotOperation, 'bots.list' | 'bots.get'> =>
-    op !== 'bots.list' && op !== 'bots.get',
+  (op): op is Exclude<RemoteBotOperation, 'bots.list' | 'bots.get' | 'bots.inbox.list'> =>
+    op !== 'bots.list' && op !== 'bots.get' && op !== 'bots.inbox.list',
 )
 
 const read = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict()
@@ -60,6 +61,11 @@ const routineId = z.string().min(1).max(64)
 export const remoteBotQuerySchema = z.discriminatedUnion('op', [
   read({ op: z.literal('bots.list') }),
   read({ op: z.literal('bots.get'), ...bot }),
+  read({
+    op: z.literal('bots.inbox.list'),
+    includeDone: z.boolean().optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+  }),
 ])
 export type RemoteBotQuery = z.infer<typeof remoteBotQuerySchema>
 
@@ -110,6 +116,7 @@ export const remoteBotCommandSchema = z.discriminatedUnion('op', [
     status: botCardStateSchema.shape.status.optional(),
     text: botCardStateSchema.shape.text.optional(),
     checked: botCardStateSchema.shape.checked.optional(),
+    choice: botCardStateSchema.shape.choice.optional(),
   }),
 ])
 export type RemoteBotCommand = z.infer<typeof remoteBotCommandSchema>

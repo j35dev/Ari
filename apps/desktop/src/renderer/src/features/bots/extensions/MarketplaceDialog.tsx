@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { Search, X } from 'lucide-react'
 import type { MarketplaceEntry, MarketplaceItem, McpServer } from '@ari/contracts/bots'
 import { MARKETPLACE_CATEGORIES } from '@ari/contracts/bots'
+import { BotAvatar } from '@ari/ui/bot-avatar'
 import { Dialog } from '@ari/ui/dialog'
 import { cx, iconButton, tab as tabClass, tabSelected } from '../../../lib/recipes'
 import { SETTINGS_FIELD_CLASS } from '../../settings/SettingsSection'
+import { setBotsRoute, upsertBot } from '../bots-store'
 import { CustomTab } from './CustomTab'
 import { EntryPage, ServerPage } from './EntryPage'
 import {
@@ -16,10 +18,13 @@ import {
 } from './extensions-data'
 import { HINT, EntryTile, StateText } from './parts'
 
-export type MarketplaceTab = 'connectors' | 'skills' | 'installed' | 'custom'
+export type MarketplaceTab =
+  'connectors' | 'playbooks' | 'blueprints' | 'skills' | 'installed' | 'custom'
 
 const TABS: readonly (readonly [MarketplaceTab, string])[] = [
   ['connectors', 'Connectors'],
+  ['playbooks', 'Web apps'],
+  ['blueprints', 'Blueprints'],
   ['skills', 'Skills'],
   ['installed', 'Installed'],
   ['custom', 'Custom'],
@@ -61,11 +66,21 @@ function EntryCard({
     <li>
       <button type="button" onClick={onOpen} className={cx(CARD, 'w-full')}>
         <span className="flex w-full items-center gap-2.5">
-          <EntryTile name={entry.name} />
+          {entry.kind === 'blueprint' && entry.blueprint?.look ? (
+            <BotAvatar look={entry.blueprint.look} size={32} />
+          ) : (
+            <EntryTile name={entry.name} />
+          )}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium text-fg">{entry.name}</span>
             <span className="block truncate text-[12.5px] text-fg-subtle">
-              {entry.kind === 'skill' ? 'Skill' : entry.publisher}
+              {entry.kind === 'skill'
+                ? 'Skill'
+                : entry.kind === 'playbook'
+                  ? 'Bot browser'
+                  : entry.kind === 'blueprint'
+                    ? 'Bot blueprint'
+                    : entry.publisher}
             </span>
           </span>
           {server ? (
@@ -151,7 +166,14 @@ export function MarketplaceDialog({
     )
   }, [open, startTab, startSlug, startServer])
 
-  const kind = tab === 'skills' ? 'skill' : 'connector'
+  const kind: MarketplaceEntry['kind'] =
+    tab === 'skills'
+      ? 'skill'
+      : tab === 'playbooks'
+        ? 'playbook'
+        : tab === 'blueprints'
+          ? 'blueprint'
+          : 'connector'
   const needle = query.trim().toLowerCase()
   const listed = useMemo(
     () => (data?.items ?? []).filter((item) => item.entry.kind === kind),
@@ -236,6 +258,11 @@ export function MarketplaceDialog({
             {...(botId ? { botId } : {})}
             onBack={() => setPage(null)}
             onChanged={reload}
+            onBotCreated={(view) => {
+              upsertBot(view)
+              onClose()
+              setBotsRoute({ kind: 'chat', botId: view.bot.id })
+            }}
           />
         ) : openServer ? (
           <ServerPage
@@ -264,7 +291,10 @@ export function MarketplaceDialog({
               ))}
             </nav>
             <div className="min-h-0 flex-1 overflow-y-auto">
-              {tab === 'connectors' || tab === 'skills' ? (
+              {tab === 'connectors' ||
+              tab === 'playbooks' ||
+              tab === 'blueprints' ||
+              tab === 'skills' ? (
                 <>
                   <div
                     role="group"

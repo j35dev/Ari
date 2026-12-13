@@ -16,12 +16,7 @@ import { CATALOG } from './catalog'
 import { allowsBot, isMissingSecrets, McpServerStore, type McpServerPatch } from './mcp-servers'
 import { resolveSessionServer } from './session-mcp'
 
-export {
-  toAcpMcpServers,
-  toCoreMcpServers,
-  toPiMcpServers,
-  toSdkMcpServers,
-} from './session-mcp'
+export { toAcpMcpServers, toCoreMcpServers, toPiMcpServers, toSdkMcpServers } from './session-mcp'
 
 const log = createLogger('desktop:marketplace')
 
@@ -94,6 +89,9 @@ export class MarketplaceService {
         botIds: server ? server.botIds : [],
       }
     }
+    if (entry.kind === 'blueprint') {
+      return { entry, serverId: null, needsSetup: false, botIds: [] }
+    }
     const botIds = [...skillsByBot]
       .filter(([, skills]) => skills.some((skill) => skill.slug === entry.slug))
       .map(([id]) => id)
@@ -122,23 +120,25 @@ export class MarketplaceService {
       const existing = (await this.servers.list()).find((server) => server.catalogSlug === slug)
       if (existing) await this.servers.update(existing.id, { botIds })
       else await this.servers.add({ ...entry.server, botIds }, { catalogSlug: slug })
-    } else {
-      if (entry.skillMd === undefined) throw new Error('That skill has nothing to install.')
+    } else if (entry.kind === 'skill' || entry.kind === 'playbook') {
+      if (entry.skillMd === undefined) throw new Error('That entry has nothing to install.')
       for (const botId of botIds ?? (await this.#botIds())) {
         await this.skills.write(botId, slug, entry.skillMd, 'catalog', entry.name)
       }
+    } else {
+      throw new Error('Create a bot from this blueprint instead of installing it.')
     }
     return this.#itemFor(entry)
   }
 
-  /** Removes a connector's saved server and its secrets, or a skill from every bot that has it. */
+  /** Removes a connector's saved server and its secrets, or a skill/playbook from every bot that has it. */
   async uninstall(slug: string): Promise<MarketplaceItem> {
     const entry = this.#entry(slug)
     if (entry.kind === 'connector') {
       for (const server of await this.servers.list()) {
         if (server.catalogSlug === slug) await this.servers.remove(server.id)
       }
-    } else {
+    } else if (entry.kind === 'skill' || entry.kind === 'playbook') {
       for (const botId of await this.#botIds()) await this.skills.remove(botId, slug)
     }
     return this.#itemFor(entry)
@@ -164,7 +164,8 @@ export class MarketplaceService {
       })
       if (ready) resolved.push(ready)
       // Only the name: the reason a server was left out must never carry a value.
-      else if (server.enabled) log.info('bot server skipped: missing a secret', { server: server.name })
+      else if (server.enabled)
+        log.info('bot server skipped: missing a secret', { server: server.name })
     }
     return resolved
   }

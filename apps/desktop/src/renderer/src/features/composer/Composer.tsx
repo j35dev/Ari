@@ -42,6 +42,7 @@ import { loadStash, persistStash, stashPrompt, type StashEntry } from './prompt-
 import { promptHistory, stepPromptHistory } from './prompt-history'
 import { createPasteId, decidePasteFile } from './paste-as-file'
 import { useDrafts } from './use-drafts'
+import { clearComposerFocus, noteComposerFocus } from './composer-focus'
 import { SpeechButton, type SpeechState } from './SpeechButton'
 import { roundButton } from './round-button'
 import { captureTextTarget, detachTextTarget } from '../speech/target'
@@ -282,6 +283,11 @@ export function Composer({
   const { images, intents, addFiles, removeAt, removeIntentAt, replace, clear } =
     useImageAttachments(sessionId)
   const draftIntent = useSessionDraftIntent(sessionId ?? '')
+  // A closed pane must not keep receiving browser picks.
+  useEffect(() => {
+    if (!sessionId) return
+    return () => clearComposerFocus(sessionId)
+  }, [sessionId])
   const missingImages =
     draftIntent.reattachRequired ||
     intents.some((image) => !image.file && !image.ref) ||
@@ -1022,7 +1028,10 @@ export function Composer({
         </div>
       ) : null}
       <div
-        onFocus={() => setFocused(true)}
+        onFocus={() => {
+          setFocused(true)
+          noteComposerFocus(sessionId)
+        }}
         onBlur={handleShellBlur}
         onMouseDown={handleShellMouseDown}
         data-resting={resting || undefined}

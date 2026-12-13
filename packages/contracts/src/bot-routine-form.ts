@@ -1,11 +1,14 @@
 import {
   BOT_ROUTINE_MIN_EVERY_MS,
+  botIdSchema,
   type BotRoutine,
   type BotRoutineInput,
   type BotSchedule,
+  type BotWatcher,
 } from './bots'
 
 export type EveryUnit = 'minutes' | 'hours' | 'days'
+export type WatchKind = 'none' | BotWatcher['kind']
 
 /** The routine dialog's fields, all as the text the inputs hold. */
 export interface RoutineForm {
@@ -21,10 +24,16 @@ export interface RoutineForm {
   /** `YYYY-MM-DD` and `HH:MM` for a one-off. */
   date: string
   onceTime: string
+  /** For an `after` (chained) routine: the upstream bot id and optional routine id. */
+  sourceBotId: string
+  sourceRoutineId: string
+  /** Optional zero-token change watcher attached to scheduled routines. */
+  watchKind: WatchKind
+  watchTarget: string
   quiet: boolean
 }
 
-export type RoutineField = 'name' | 'prompt' | 'every' | 'time' | 'once'
+export type RoutineField = 'name' | 'prompt' | 'every' | 'time' | 'once' | 'after' | 'watch'
 export type RoutineErrors = Partial<Record<RoutineField, string>>
 
 const UNIT_MS: Record<EveryUnit, number> = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 }
@@ -53,6 +62,10 @@ export function emptyRoutineForm(now: number): RoutineForm {
     days: [1, 2, 3, 4, 5],
     date: localDate(inAnHour),
     onceTime: localTime(inAnHour),
+    sourceBotId: '',
+    sourceRoutineId: '',
+    watchKind: 'none',
+    watchTarget: '',
     quiet: false,
   }
 }
@@ -61,6 +74,10 @@ export function routineFormOf(routine: BotRoutine, now: number): RoutineForm {
   const form = { ...emptyRoutineForm(now), name: routine.name, prompt: routine.prompt }
   form.kind = routine.schedule.kind
   form.quiet = routine.quiet
+  if (routine.watch) {
+    form.watchKind = routine.watch.kind
+    form.watchTarget = routine.watch.target
+  }
   if (routine.schedule.kind === 'every') {
     const ms = routine.schedule.everyMs
     const unit: EveryUnit =
@@ -70,6 +87,9 @@ export function routineFormOf(routine: BotRoutine, now: number): RoutineForm {
   } else if (routine.schedule.kind === 'daily') {
     form.time = routine.schedule.time
     form.days = [...routine.schedule.days]
+  } else if (routine.schedule.kind === 'after') {
+    form.sourceBotId = routine.schedule.sourceBotId
+    form.sourceRoutineId = routine.schedule.sourceRoutineId ?? ''
   } else {
     form.date = localDate(routine.schedule.at)
     form.onceTime = localTime(routine.schedule.at)
@@ -108,6 +128,16 @@ export function validateRoutine(
         // Every day is stored as no days at all.
         days: form.days.length === 7 ? [] : [...new Set(form.days)].sort((a, b) => a - b),
       }
+  } else if (form.kind === 'after') {
+    if (!botIdSchema.safeParse(form.sourceBotId).success) {
+      errors.after = 'Pick the bot whose finished run should trigger this routine.'
+    } else {
+      schedule = {
+        kind: 'after',
+        sourceBotId: form.sourceBotId,
+        sourceRoutineId: form.sourceRoutineId.trim() || null,
+      }
+    }
   } else {
     const at = new Date(`${form.date}T${form.onceTime}`).getTime()
     if (!TIME.test(form.onceTime) || Number.isNaN(at)) errors.once = 'Enter a date and a time.'
@@ -115,6 +145,32 @@ export function validateRoutine(
     else schedule = { kind: 'once', at }
   }
 
+  let watch: BotWatcher | null = null
+  if (form.watchKind !== 'none' && (form.kind === 'every' || form.kind === 'daily')) {
+    const target = form.watchTarget.trim()
+    if (!target) {
+      errors.watch =
+        form.watchKind === 'url'
+          ? 'Enter a URL to watch.'
+          : form.watchKind === 'file'
+            ? 'Enter a file path to watch.'
+            : 'Enter a command to check.'
+    } else if (form.watchKind === 'url' && !/^https?:\/\//i.test(target)) {
+      errors.watch = 'URL must start with http:// or https://.'
+    } else {
+      watch = { kind: form.watchKind, target }
+    }
+  }
+
   if (schedule === null || Object.keys(errors).length > 0) return { ok: false, errors }
-  return { ok: true, routine: { name, prompt, schedule, quiet: form.quiet } }
+  return {
+    ok: true,
+    routine: {
+      name,
+      prompt,
+      schedule,
+      ...(watch ? { watch } : {}),
+      quiet: form.quiet,
+    },
+  }
 }

@@ -69,6 +69,7 @@ export default defineConfig({
         input: {
           index: resolve('src/preload/index.ts'),
           widget: resolve('src/main/aria-widget/preload.ts'),
+          'snapshot-selector': resolve('src/main/snapshots/selector-preload.ts'),
         },
         output: {
           // Sandboxed renderers require a CommonJS preload script.

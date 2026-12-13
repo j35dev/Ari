@@ -3,7 +3,6 @@ import { ArrowUp, CircleAlert, Info, MessageSquare, Square, type LucideIcon } fr
 import type { Bot } from '@ari/contracts/bots'
 import { roundButton } from '../../composer/round-button'
 import { BotAvatar } from '@ari/ui/bot-avatar'
-import { BotWash } from '../BotWash'
 import { dayClock } from '@ari/contracts/bot-format'
 
 export function ChatHeader({
@@ -33,7 +32,6 @@ export function ChatHeader({
 }
 
 export function ChatIntro({
-  colour,
   mark,
   title,
   children,
@@ -45,13 +43,10 @@ export function ChatIntro({
 }) {
   return (
     <div className="bot-chat-intro">
-      <div className="bot-chat-intro-mark">
-        <BotWash colour={colour} />
-        {mark}
-      </div>
+      <div className="bot-chat-intro-mark">{mark}</div>
       <div>
         <h2>{title}</h2>
-        {children ? <p>{children}</p> : null}
+        {children ? <p className="mt-1.5 text-sm text-fg-muted">{children}</p> : null}
       </div>
     </div>
   )

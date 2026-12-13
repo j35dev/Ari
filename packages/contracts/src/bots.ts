@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { attachmentRefSchema, MAX_ATTACHMENTS } from './attachments'
+import type { Card } from './bot-cards'
 import { driverKindSchema, permissionModeSchema, timestampSchema } from './common'
 
 /**
@@ -167,9 +168,36 @@ export const botCardStateSchema = z.object({
   text: z.string().max(40_000).nullable(),
   /** Checklist steps ticked, by position. */
   checked: z.array(z.number().int().min(0).max(200)).max(200),
+  /** Decision card option value picked by the user. */
+  choice: z.string().max(500).nullable().optional(),
   at: timestampSchema,
 })
 export type BotCardState = z.infer<typeof botCardStateSchema>
+
+/** One card handed over by any bot, for the cross-bot Inbox. */
+export interface GlobalInboxItem {
+  botId: string
+  botName: string
+  botLook: BotLook
+  card: Card
+  state: BotCardState | null
+  at: number | null
+}
+
+// ───────── knowledge: reference files a bot carries ─────────
+
+export const BOT_KNOWLEDGE_MAX_FILES = 30
+export const BOT_KNOWLEDGE_MAX_BYTES = 10 * 1024 * 1024
+
+export const botKnowledgeFileSchema = z.object({
+  /** Safe filename inside `<botsDir>/<botId>/knowledge/`. */
+  name: z.string().min(1).max(160),
+  size: z.number().int().nonnegative(),
+  addedAt: timestampSchema,
+  /** Short plain-text preview for text/markdown files. */
+  excerpt: z.string().max(240).nullable().optional(),
+})
+export type BotKnowledgeFile = z.infer<typeof botKnowledgeFileSchema>
 
 // ───────── routines ─────────
 
@@ -180,6 +208,16 @@ export const BOT_ROUTINE_MAX_FAILURES = 5
 export const BOT_RUN_HISTORY = 50
 
 const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+
+/**
+ * Optional zero-token pre-check attached to a scheduled routine: Ari checks the
+ * target locally and skips waking the model when its content hash is unchanged.
+ */
+export const botWatcherSchema = z.object({
+  kind: z.enum(['url', 'command', 'file']),
+  target: z.string().trim().min(1).max(2000),
+})
+export type BotWatcher = z.infer<typeof botWatcherSchema>
 
 export const botScheduleSchema = z.discriminatedUnion('kind', [
   /** Repeats on a fixed interval from its first fire. */
@@ -192,6 +230,12 @@ export const botScheduleSchema = z.discriminatedUnion('kind', [
   }),
   /** Fires once, then switches itself off. */
   z.object({ kind: z.literal('once'), at: timestampSchema }),
+  /** Fires automatically when another bot completes a routine (optionally a specific one). */
+  z.object({
+    kind: z.literal('after'),
+    sourceBotId: botIdSchema,
+    sourceRoutineId: shortId.nullable().optional(),
+  }),
 ])
 export type BotSchedule = z.infer<typeof botScheduleSchema>
 
@@ -201,10 +245,14 @@ export const botRoutineSchema = z.object({
   name: z.string().trim().min(1).max(60),
   prompt: z.string().trim().min(1).max(16_000),
   schedule: botScheduleSchema,
+  /** Optional zero-token change guard checked before waking the bot. */
+  watch: botWatcherSchema.nullable().optional(),
+  /** Last observed hash from `watch`, used to detect changes without calling a model. */
+  lastWatchHash: z.string().max(128).nullable().optional(),
   enabled: z.boolean(),
   /** A quiet run that reports nothing new leaves no unread mark and no notification. */
   quiet: z.boolean(),
-  /** Next fire; null while disabled or once a `once` routine has run. */
+  /** Next fire; null while disabled, for event/chain routines, or once a `once` routine has run. */
   nextAt: timestampSchema.nullable(),
   consecutiveFailures: z.number().int().nonnegative(),
   /** Why Ari switched it off; null when the user paused it or it is on. */
@@ -215,7 +263,11 @@ export type BotRoutine = z.infer<typeof botRoutineSchema>
 
 export const botRoutineInputSchema = botRoutineSchema
   .pick({ name: true, prompt: true, schedule: true })
-  .extend({ quiet: z.boolean().optional(), enabled: z.boolean().optional() })
+  .extend({
+    watch: botWatcherSchema.nullable().optional(),
+    quiet: z.boolean().optional(),
+    enabled: z.boolean().optional(),
+  })
 export type BotRoutineInput = z.infer<typeof botRoutineInputSchema>
 
 export const botRunSchema = z.object({
@@ -367,20 +419,38 @@ export const mcpServerInputSchema = mcpServerSchema
 export type McpServerInput = z.infer<typeof mcpServerInputSchema>
 
 export const MARKETPLACE_CATEGORIES = [
-  'code',
-  'work',
-  'data',
-  'web',
-  'design',
+  'life',
+  'social',
+  'meetings',
+  'productivity',
   'comms',
-  'ops',
   'writing',
+  'web',
+  'work',
+  'code',
+  'data',
+  'design',
+  'ops',
 ] as const
+
+/** A portable `.aribot` blueprint: everything needed to stamp out a ready-to-run bot. */
+export const botBlueprintSchema = z.object({
+  version: z.literal(1).default(1),
+  name: z.string().trim().min(1).max(BOT_NAME_MAX),
+  role: z.string().trim().max(BOT_ROLE_MAX),
+  instructions: z.string().max(BOT_INSTRUCTIONS_MAX),
+  look: botLookSchema.optional(),
+  /** Marketplace slugs (skills or browser playbooks) installed when creating from this blueprint. */
+  extensions: z.array(slug).max(16).default([]),
+  /** Starter routines added to the new bot (excluding cross-bot chains). */
+  routines: z.array(botRoutineInputSchema).max(10).default([]),
+})
+export type BotBlueprint = z.infer<typeof botBlueprintSchema>
 
 /** One marketplace entry. The catalog ships with Ari; nothing is fetched to list it. */
 export const marketplaceEntrySchema = z.object({
   slug,
-  kind: z.enum(['connector', 'skill']),
+  kind: z.enum(['connector', 'skill', 'playbook', 'blueprint']),
   name: z.string().min(1).max(60),
   /** One line for the card. */
   summary: z.string().min(1).max(140),
@@ -391,10 +461,14 @@ export const marketplaceEntrySchema = z.object({
   homepage: z.string().url().optional(),
   /** Connectors: the MCP server this entry installs. */
   server: mcpServerInputSchema.omit({ botIds: true }).optional(),
-  /** Connectors that sign in through the provider's own OAuth flow on first use. */
-  signIn: z.enum(['none', 'secret', 'oauth']).optional(),
-  /** Skills: the SKILL.md body this entry installs. */
+  /** Connectors that sign in through the provider's own OAuth flow, secret, or bot browser. */
+  signIn: z.enum(['none', 'secret', 'oauth', 'browser']).optional(),
+  /** Playbooks: the website the user can sign into inside the bot's own browser. */
+  siteUrl: z.string().url().optional(),
+  /** Skills and browser playbooks: the SKILL.md body this entry installs. */
   skillMd: z.string().max(40_000).optional(),
+  /** Blueprints: the portable bot template this entry creates. */
+  blueprint: botBlueprintSchema.optional(),
 })
 export type MarketplaceEntry = z.infer<typeof marketplaceEntrySchema>
 
@@ -439,6 +513,33 @@ export const botsRpcParams = {
     status: botCardStateSchema.shape.status.optional(),
     text: botCardStateSchema.shape.text.optional(),
     checked: botCardStateSchema.shape.checked.optional(),
+    choice: botCardStateSchema.shape.choice.optional(),
+  }),
+  /** Cross-bot Inbox: cards handed over across every bot, newest first. */
+  'bots.inbox.list': z
+    .strictObject({
+      includeDone: z.boolean().optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    })
+    .optional(),
+
+  'bots.knowledge.list': z.strictObject(bot),
+  'bots.knowledge.addFile': z.strictObject({ ...bot, path: z.string().min(1).max(4000) }),
+  'bots.knowledge.addNote': z.strictObject({
+    ...bot,
+    name: z.string().trim().min(1).max(120),
+    content: z.string().max(200_000),
+  }),
+  'bots.knowledge.remove': z.strictObject({ ...bot, name: z.string().min(1).max(160) }),
+
+  'bots.blueprint.export': z.strictObject(bot),
+  'bots.blueprint.create': z.strictObject({
+    blueprint: botBlueprintSchema,
+    driverKind: driverKindSchema,
+    modelId: botSchema.shape.modelId,
+    effort: botSchema.shape.effort.optional(),
+    permissionMode: permissionModeSchema.optional(),
+    accountId: botSchema.shape.accountId.optional(),
   }),
 
   'bots.memory.list': z.strictObject(bot),
@@ -531,6 +632,15 @@ export interface BotsRpcResults {
 
   'bots.cards.list': BotCardState[]
   'bots.cards.set': BotCardState[]
+  'bots.inbox.list': GlobalInboxItem[]
+
+  'bots.knowledge.list': BotKnowledgeFile[]
+  'bots.knowledge.addFile': BotKnowledgeFile[]
+  'bots.knowledge.addNote': BotKnowledgeFile[]
+  'bots.knowledge.remove': BotKnowledgeFile[]
+
+  'bots.blueprint.export': BotBlueprint
+  'bots.blueprint.create': BotView
 
   'bots.memory.list': BotFact[]
   'bots.memory.add': BotFact[]

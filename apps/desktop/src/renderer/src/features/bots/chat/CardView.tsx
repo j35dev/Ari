@@ -1,23 +1,38 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  ArrowDownRight,
   ArrowUpRight,
+  BarChart3,
   Check,
   CheckSquare,
   Copy,
   FileText,
+  GitBranch,
   Link2,
   Mail,
   MessageSquare,
+  Minus,
   PenLine,
   RotateCcw,
+  Sparkles,
   Square,
   X as Close,
 } from 'lucide-react'
+import type { BotLook } from '@ari/contracts/bots'
+import { BotAvatar } from '@ari/ui/bot-avatar'
 import { rpc } from '../../../lib/rpc'
 import { cx } from '../../../lib/recipes'
 import { MarkdownBlock } from '../../transcript/MarkdownBlock'
 import { dayClock } from '@ari/contracts/bot-format'
-import { cardKind, copyText, doneVerb, PLATFORM, postLength, siteOf, type Card } from '@ari/contracts/bot-cards'
+import {
+  cardKind,
+  copyText,
+  doneVerb,
+  PLATFORM,
+  postLength,
+  siteOf,
+  type Card,
+} from '@ari/contracts/bot-cards'
 import type { BotCards } from './use-bot-cards'
 
 const COPIED_RESET_MS = 1400
@@ -60,6 +75,10 @@ export function CardMark({ card }: { card: Pick<Card, 'type' | 'platform'> }) {
       return <CheckSquare {...icon} />
     case 'links':
       return <Link2 {...icon} />
+    case 'decision':
+      return <GitBranch {...icon} />
+    case 'metric':
+      return <BarChart3 {...icon} />
     default:
       return <PenLine {...icon} />
   }
@@ -214,17 +233,26 @@ export function CardView({
   card,
   cards,
   compact = false,
+  botId,
+  botBadge,
 }: {
   card: Card
   cards: BotCards
   /** The Inbox's denser card: no sources row. */
   compact?: boolean
+  /** When set, editing or dismissing a card offers a quick "Teach bot" memory save. */
+  botId?: string
+  /** Shown in the cross-bot Inbox so each card identifies which bot handed it over. */
+  botBadge?: { name: string; look: BotLook; onOpen: () => void }
 }) {
   const state = cards.get(card.id)
   const text = state?.text ?? card.text
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(text)
   const [copied, setCopied] = useState(false)
+  const [learnPrompt, setLearnPrompt] = useState<string | null>(null)
+  const [learnText, setLearnText] = useState('')
+  const [learnState, setLearnState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
 
@@ -247,7 +275,12 @@ export function CardView({
   const status = state?.status ?? null
   const verbs = doneVerb(card)
   const checked = new Set(state?.checked ?? [])
-  const writable = card.type !== 'checklist' && card.type !== 'links'
+  const chosen = state?.choice ?? null
+  const writable =
+    card.type !== 'checklist' &&
+    card.type !== 'links' &&
+    card.type !== 'decision' &&
+    card.type !== 'metric'
   const platform = card.type === 'post' ? card.platform : null
   const info = platform ? PLATFORM[platform] : null
 
@@ -260,8 +293,34 @@ export function CardView({
   }
   const save = (): void => {
     const next = value.trim()
-    cards.set(card.id, { text: next && next !== card.text.trim() ? next : null })
+    const changed = Boolean(next && next !== card.text.trim())
+    cards.set(card.id, { text: changed ? next : null })
     setEditing(false)
+    if (changed && botId) {
+      setLearnPrompt('Teach this preference to memory?')
+      setLearnText('')
+      setLearnState('idle')
+    }
+  }
+  const dismissCard = (): void => {
+    cards.set(card.id, { status: 'dismissed' })
+    if (botId) {
+      setLearnPrompt('Tell the bot what to skip next time?')
+      setLearnText('')
+      setLearnState('idle')
+    }
+  }
+  const saveLesson = (): void => {
+    const fact = learnText.trim()
+    if (!botId || !fact || learnState === 'saving') return
+    setLearnState('saving')
+    void rpc
+      .invoke('bots.memory.add', { botId, text: fact })
+      .then(() => {
+        setLearnState('saved')
+        setTimeout(() => setLearnPrompt(null), 1600)
+      })
+      .catch(() => setLearnState('idle'))
   }
   const cancel = (): void => {
     setValue(text)
@@ -300,6 +359,16 @@ export function CardView({
       aria-label={card.label ? `${kind}: ${card.label}` : kind}
     >
       <header className="bot-card-head">
+        {botBadge ? (
+          <button
+            type="button"
+            onClick={botBadge.onOpen}
+            className="inline-flex items-center gap-1.5 rounded-md pr-1 text-fg transition-colors hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+          >
+            <BotAvatar look={botBadge.look} size={18} />
+            <span className="max-w-[110px] truncate text-xs font-medium">{botBadge.name}</span>
+          </button>
+        ) : null}
         <CardMark card={card} />
         <span className="bot-card-kind">{kind}</span>
         {card.label ? <span className="bot-card-label truncate">{card.label}</span> : null}
@@ -357,6 +426,88 @@ export function CardView({
           onSave={save}
           onCancel={cancel}
         />
+      ) : card.type === 'decision' ? (
+        <div className="flex flex-col gap-2">
+          {text ? <p className="bot-card-text">{text}</p> : null}
+          <div role="radiogroup" aria-label={card.title ?? 'Options'} className="grid gap-1.5">
+            {card.options.map((option) => {
+              const selected = chosen === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() =>
+                    cards.set(card.id, {
+                      choice: selected ? null : option.value,
+                      status: selected ? null : 'done',
+                    })
+                  }
+                  className={cx(
+                    'flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring',
+                    selected
+                      ? 'border-accent bg-accent/10 text-fg'
+                      : 'border-border bg-surface-0/50 text-fg-muted hover:border-border-strong hover:text-fg',
+                  )}
+                >
+                  <span
+                    className={cx(
+                      'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border',
+                      selected ? 'border-accent bg-accent text-bg' : 'border-border-strong',
+                    )}
+                    aria-hidden
+                  >
+                    {selected ? <Check size={10} strokeWidth={2.5} /> : null}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13.5px] font-medium leading-5 text-fg">
+                      {option.label}
+                    </span>
+                    {option.description ? (
+                      <span className="mt-0.5 block text-xs leading-4 text-fg-subtle">
+                        {option.description}
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ) : card.type === 'metric' && card.metric ? (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-baseline gap-2.5">
+            <span className="text-[28px] font-semibold leading-none tracking-tight tabular-nums text-fg">
+              {card.metric.value}
+            </span>
+            {card.metric.unit ? (
+              <span className="text-sm text-fg-subtle">{card.metric.unit}</span>
+            ) : null}
+            {card.metric.delta ? (
+              <span
+                className={cx(
+                  'inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums',
+                  card.metric.trend === 'up'
+                    ? 'bg-accent/12 text-accent'
+                    : card.metric.trend === 'down'
+                      ? 'bg-danger/12 text-danger'
+                      : 'bg-fg/8 text-fg-muted',
+                )}
+              >
+                {card.metric.trend === 'up' ? (
+                  <ArrowUpRight size={12} strokeWidth={2} aria-hidden />
+                ) : card.metric.trend === 'down' ? (
+                  <ArrowDownRight size={12} strokeWidth={2} aria-hidden />
+                ) : (
+                  <Minus size={12} strokeWidth={2} aria-hidden />
+                )}
+                {card.metric.delta}
+              </span>
+            ) : null}
+          </div>
+          {text ? <p className="bot-card-text text-[13px] text-fg-muted">{text}</p> : null}
+        </div>
       ) : card.type === 'checklist' ? (
         <ul className="bot-card-checklist">
           {card.items.map((item, index) => {
@@ -482,12 +633,7 @@ export function CardView({
                       {verbs.mark}
                     </Action>
                   )}
-                  <Action
-                    onClick={() => cards.set(card.id, { status: 'dismissed' })}
-                    quiet
-                    title="Dismiss"
-                    label="Dismiss"
-                  >
+                  <Action onClick={dismissCard} quiet title="Dismiss" label="Dismiss">
                     <Close size={13} strokeWidth={2} aria-hidden />
                   </Action>
                 </>
@@ -496,6 +642,46 @@ export function CardView({
           </>
         )}
       </footer>
+
+      {learnPrompt ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
+          <Sparkles size={12} strokeWidth={1.8} aria-hidden className="shrink-0 text-accent" />
+          {learnState === 'saved' ? (
+            <span className="text-xs text-fg-muted">Saved to memory.</span>
+          ) : (
+            <>
+              <input
+                aria-label={learnPrompt}
+                value={learnText}
+                onChange={(event) => setLearnText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') saveLesson()
+                  if (event.key === 'Escape') setLearnPrompt(null)
+                }}
+                placeholder={learnPrompt}
+                maxLength={280}
+                className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1 text-xs text-fg placeholder:text-fg-subtle focus:border-border-strong focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={!learnText.trim() || learnState === 'saving'}
+                onClick={saveLesson}
+                className="inline-flex h-6 items-center rounded-md bg-fg/10 px-2 text-xs font-medium text-fg transition-colors hover:bg-fg/15 disabled:opacity-40"
+              >
+                Remember
+              </button>
+              <button
+                type="button"
+                aria-label="Skip"
+                onClick={() => setLearnPrompt(null)}
+                className="inline-flex size-6 items-center justify-center rounded-md text-fg-subtle hover:text-fg"
+              >
+                <Close size={12} strokeWidth={1.8} aria-hidden />
+              </button>
+            </>
+          )}
+        </div>
+      ) : null}
     </article>
   )
 }

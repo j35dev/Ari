@@ -72,6 +72,39 @@ describe('validateRoutine', () => {
       },
     })
   })
+
+  it('validates chained after routines and zero-token watchers', () => {
+    const chained = validateRoutine({ ...base, kind: 'after', sourceBotId: 'bot_research1' }, NOW)
+    expect(chained).toMatchObject({
+      ok: true,
+      routine: { schedule: { kind: 'after', sourceBotId: 'bot_research1', sourceRoutineId: null } },
+    })
+
+    const badAfter = validateRoutine({ ...base, kind: 'after', sourceBotId: '' }, NOW)
+    expect(badAfter.ok).toBe(false)
+
+    const watched = validateRoutine(
+      {
+        ...base,
+        kind: 'every',
+        everyValue: '30',
+        everyUnit: 'minutes',
+        watchKind: 'url',
+        watchTarget: 'https://example.com/jobs',
+      },
+      NOW,
+    )
+    expect(watched).toMatchObject({
+      ok: true,
+      routine: { watch: { kind: 'url', target: 'https://example.com/jobs' } },
+    })
+
+    const badWatch = validateRoutine(
+      { ...base, kind: 'every', watchKind: 'url', watchTarget: 'not-a-url' },
+      NOW,
+    )
+    expect(badWatch.ok).toBe(false)
+  })
 })
 
 describe('routineFormOf', () => {

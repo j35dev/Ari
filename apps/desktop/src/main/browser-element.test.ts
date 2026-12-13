@@ -30,6 +30,25 @@ describe('formatElementContext', () => {
     expect(formatElementContexts([button])).toContain('<element_context>')
   })
 
+  it('passes the component DOM, ancestor path and styles for frontend work', () => {
+    const block = formatElementContext({
+      ...button,
+      id: 'save',
+      classes: ['primary', 'rounded'],
+      component: 'SaveButton',
+      ancestors: [
+        { tag: 'main', selector: 'main' },
+        { tag: 'form', selector: 'form.settings' },
+      ],
+      styles: 'display: flex; gap: 8px',
+    })
+    expect(block).toContain('- tag: button#save.primary.rounded')
+    expect(block).toContain('- component: SaveButton')
+    expect(block).toContain('- path: main > form.settings')
+    expect(block).toContain('- styles: display: flex; gap: 8px')
+    expect(block).toContain('<button class="primary">Save changes</button>')
+  })
+
   it('labels chips from visible text', () => {
     expect(elementChipLabel(button)).toBe('Save changes')
     expect(isPickedElement(button)).toBe(true)
