@@ -84,12 +84,14 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
 - **Sub-agents you can follow.** Native sub-agents and delegated child sessions get their own
   transcripts instead of a wall of nested output.
 - **Machines.** Pair another computer over Tailscale and run projects, agents and terminals there.
-- **Bots and teams.** Give each bot its own chat, instructions, memory, and routines. Bring bots
-  together in teams, attach images and documents to messages, and add connectors and skills from
-  the marketplace.
-- **Make it yours.** Choose a bundled or custom theme, wallpaper, font, and chat width. Ask an
-  agent to add a live widget to the sidebar or title bar with `/ari widget`. The command palette
-  (<kbd>Ctrl/Cmd</kbd> <kbd>K</kbd>) reaches everything.
+- **Bots and teams.** Give each bot its own chat, computer browser, knowledge folder, memory, and
+  routines with zero-token change watchers and bot-to-bot chaining. Review cards from every bot in
+  the Global Inbox on desktop or mobile, bring bots together in teams, attach images and documents,
+  and install browser playbooks, blueprints, connectors, and skills from the marketplace.
+- **Make it yours.** Choose a bundled or custom theme (including the luminous **Daylight** light
+  theme), wallpaper, bundled variable font, and chat width. Ask an agent to add a live widget to the
+  sidebar or title bar with `/ari widget`. The command palette (<kbd>Ctrl/Cmd</kbd> <kbd>K</kbd>)
+  reaches everything.
 - **Experiments.** Aria, a shared coordinator chat, is off by default; turn it on in
   **Settings → Experimental → Aria**.
 
