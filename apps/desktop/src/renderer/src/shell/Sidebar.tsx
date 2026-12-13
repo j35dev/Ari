@@ -596,7 +596,7 @@ function SessionRow({
           <>
             {/* Where and who first, quietly: the state or Aria's mark, the
                 project, the agent, then the age. The title gets its own line. */}
-            <span className="flex w-full min-w-0 items-center gap-1.5 text-xs text-fg-subtle">
+            <span className="flex w-full min-w-0 items-center gap-1.5 text-[11.5px] text-fg-subtle/80">
               <span className="flex size-3.5 shrink-0 items-center justify-center">
                 {activity !== undefined ? (
                   <SessionActivityMark activity={activity} />
@@ -634,7 +634,12 @@ function SessionRow({
                 )}
               </span>
             </span>
-            <span className="flex w-full min-w-0 items-center gap-1.5 text-[13.5px] font-medium text-fg">
+            <span
+              className={cx(
+                'flex w-full min-w-0 items-center gap-1.5 text-[13px] transition-colors',
+                current ? 'font-medium text-fg' : 'font-normal text-fg-muted group-hover/row:text-fg',
+              )}
+            >
               <span className="min-w-0 truncate">{session.title}</span>
               {session.pinned ? (
                 <Pin size={11} aria-hidden className="shrink-0 text-fg-subtle" />

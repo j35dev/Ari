@@ -198,8 +198,8 @@ export function ToolCallDetails({ call }: { call: TranscriptBlock }) {
   const body = parsed !== null ? KIND_BODY[kind](parsed.payload) : null
 
   return (
-    <div className="space-y-2 pb-2.5 pt-1">
-      <div className="flex h-7 items-center gap-2 pl-3 pr-1">
+    <div className="space-y-2 pb-2.5">
+      <div className="flex h-8 items-center gap-2 border-b border-border/70 bg-surface-0/70 pl-3 pr-1.5">
         <span className="text-xs font-medium text-fg">{ariToolName(kind)}</span>
         <span
           className="min-w-0 flex-1 truncate font-mono text-xs text-fg-subtle"

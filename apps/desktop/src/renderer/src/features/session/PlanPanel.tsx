@@ -57,19 +57,19 @@ function PlanCard({
 }) {
   const done = items.filter((item) => item.status === 'done').length
   return (
-    <div>
+    <div className="rounded-xl border border-border/80 bg-surface-0/55 px-3 py-1.5">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={onToggle}
-        className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 text-left text-[13.5px] transition-colors hover:bg-fg/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+        className="-mx-1.5 flex h-8 w-[calc(100%+0.75rem)] items-center gap-2.5 rounded-lg px-1.5 text-left text-[13.5px] transition-colors hover:bg-fg/[0.045] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
       >
         <ListTodo size={14} className="shrink-0 text-fg-subtle" aria-hidden />
         <span className="min-w-0 truncate font-medium text-fg">
           Plan
           {done === items.length ? ' — complete' : ''}
         </span>
-        <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
+        <span className="shrink-0 rounded-full bg-surface-2/80 px-2 py-0.5 text-[11px] font-medium tabular-nums text-fg-muted">
           {done}/{items.length}
         </span>
         <ChevronRight
@@ -80,7 +80,7 @@ function PlanCard({
       </button>
       {expanded ? (
         // One hairline carries the steps; the status glyph says where each is.
-        <ul className="ms-[7px] flex flex-col border-s border-border py-0.5 ps-4">
+        <ul className="ms-[7px] mt-1 flex flex-col border-s border-border-strong/75 py-0.5 ps-4">
           {items.map((item, index) => (
             <li key={`${index}-${item.text}`} className="flex items-start gap-2.5 py-1">
               <span
@@ -91,9 +91,9 @@ function PlanCard({
               <span
                 className={`min-w-0 flex-1 break-words text-[13.5px] leading-snug ${
                   item.status === 'done'
-                    ? 'text-fg-subtle'
+                    ? 'text-fg-subtle line-through decoration-border-strong'
                     : item.status === 'in_progress'
-                      ? 'text-fg'
+                      ? 'font-medium text-fg'
                       : 'text-fg-muted'
                 }`}
               >

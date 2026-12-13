@@ -12,7 +12,7 @@ import type { ToolGroupRow, TranscriptBlock } from './types'
 const CLOSE_HOLD_MS = 300
 
 /** The single hairline an opened burst's steps hang on. */
-const STEP_RAIL = 'ml-1.5 mt-0.5 border-l border-border-strong pl-4'
+const STEP_RAIL = 'ml-2 mt-0.5 border-l border-border-strong/75 pl-4'
 
 /**
  * Holds `live` for a beat after the turn stops running. A settled turn that
@@ -101,7 +101,7 @@ export function ActivityBurst({
     return (
       <div
         data-ari-part="tool-call"
-        className="ari-burst my-1"
+        className="ari-burst my-2"
         data-activity={live ? 'working' : 'settled'}
         aria-label={named.join(' · ')}
       >
@@ -110,7 +110,7 @@ export function ActivityBurst({
             <button
               type="button"
               onClick={() => setShowAll(true)}
-              className="flex h-6 items-center gap-1.5 rounded-md text-xs text-fg-subtle transition-colors hover:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+              className="-mx-2 flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-fg-subtle transition-colors hover:bg-fg/[0.045] hover:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
             >
               {earlier} earlier {earlier === 1 ? 'step' : 'steps'}
             </button>
@@ -304,10 +304,10 @@ function ExploreSegment({
         onClick={() => setOpenOverride((previous) => !(previous ?? working))}
         aria-expanded={open}
         aria-label={`${working ? 'Exploring' : 'Explored'} ${tally}${failed ? ', error' : ''}`}
-        className="group flex h-[30px] w-full min-w-0 items-center gap-2.5 rounded-md text-left text-[13.5px] text-fg-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
+        className="group -mx-2 flex h-8 w-[calc(100%+1rem)] min-w-0 items-center gap-2.5 rounded-lg px-2 text-left text-[13.5px] text-fg-muted transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
       >
         <FolderSearch size={14} className="shrink-0 text-fg-subtle" aria-hidden="true" />
-        <span className={`shrink-0 ${working ? 'ari-shimmer' : ''}`}>
+        <span className={`shrink-0 font-medium ${working ? 'ari-shimmer' : ''}`}>
           {working ? 'Exploring' : 'Explored'}
         </span>
         <span className="min-w-0 truncate text-fg-subtle transition-colors group-hover:text-fg-muted">

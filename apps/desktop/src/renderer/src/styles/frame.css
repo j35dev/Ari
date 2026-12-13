@@ -8,10 +8,10 @@
  */
 
 :root {
-  --ari-stage-radius: calc(var(--ari-radius-lg) + 2px);
+  --ari-stage-radius: var(--ari-radius-xl);
   /* Hover and selection are a wash of the text colour, never a surface step:
      it reads the same on chrome and on the stage, in every theme. */
-  --ari-wash-hover: color-mix(in oklab, var(--ari-fg) 6%, transparent);
+  --ari-wash-hover: color-mix(in oklab, var(--ari-fg) 5.5%, transparent);
   --ari-wash-selected: color-mix(in oklab, var(--ari-fg) 9%, transparent);
 }
 
@@ -27,6 +27,7 @@
   border: 1px solid var(--ari-border);
   border-radius: var(--ari-stage-radius);
   background: var(--ari-bg);
+  box-shadow: var(--ari-shadow-1);
 }
 
 /* With a wallpaper the window is one tinted plate; the stage is a slightly

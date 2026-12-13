@@ -64,6 +64,7 @@
   --shadow-2: var(--ari-shadow-2);
   --shadow-3: var(--ari-shadow-3);
   --font-ui: var(--ari-font-ui);
+  --font-serif: var(--ari-font-serif);
   --font-mono: var(--ari-font-mono);
   --font-pixel: var(--ari-font-pixel);
   --text-2xs: var(--ari-text-2xs);

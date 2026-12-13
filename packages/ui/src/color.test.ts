@@ -62,7 +62,7 @@ describe('measured palette contrast', () => {
     graphite: [16.52, 9.21, 9.06],
     nocturne: [16.8, 9.38, 10.43],
     verdant: [16.75, 9.38, 11.07],
-    porcelain: [17.32, 8.27, 6.4],
+    porcelain: [17.34, 7.77, 5.61],
     sandstone: [15.06, 7, 5.7],
   }
 

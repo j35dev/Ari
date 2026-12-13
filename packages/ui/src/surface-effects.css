@@ -7,18 +7,23 @@
     var(--ari-shadow-3);
 }
 
-/* The composer is one object on the stage: a strong hairline and one shadow.
-   Focus darkens the edge; the accent stays out of it. */
+/* The composer is one object on the stage: a clean hairline and ambient shadow.
+   Focus subtly deepens the edge without harsh chrome. */
 .ari-composer-shell {
-  border-radius: var(--ari-radius-2xl);
+  border-radius: 20px;
   background: var(--ari-surface-1);
-  border: 1px solid var(--ari-border-strong);
+  border: 1px solid var(--ari-border);
   box-shadow: var(--ari-shadow-2);
-  transition: border-color var(--ari-dur-fast) var(--ari-ease-out-expo);
+  transition:
+    border-color var(--ari-dur-fast) var(--ari-ease-out-expo),
+    box-shadow var(--ari-dur-fast) var(--ari-ease-out-expo);
 }
 
 .ari-composer-shell:focus-within {
-  border-color: color-mix(in oklab, var(--ari-fg) 26%, transparent);
+  border-color: var(--ari-border-strong);
+  box-shadow:
+    var(--ari-shadow-2),
+    0 0 0 1px color-mix(in oklab, var(--ari-fg) 5%, transparent);
 }
 
 .ari-card-elevated {

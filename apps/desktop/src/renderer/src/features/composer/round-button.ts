@@ -10,12 +10,12 @@
 export type RoundButtonTone = 'ink' | 'wash' | 'idle'
 
 const BASE =
-  'relative inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-[var(--ari-dur-fast)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring disabled:pointer-events-none'
+  'relative inline-flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors duration-[var(--ari-dur-fast)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring disabled:pointer-events-none'
 
 const TONES: Record<RoundButtonTone, string> = {
-  ink: 'bg-fg text-bg hover:bg-fg/90',
+  ink: 'bg-accent text-fg-on-accent hover:bg-accent-hover',
   wash: 'bg-fg/10 text-fg hover:bg-fg/15',
-  idle: 'bg-fg/10 text-fg-subtle',
+  idle: 'bg-fg/[0.07] text-fg-subtle/70',
 }
 
 export function roundButton(tone: RoundButtonTone): string {

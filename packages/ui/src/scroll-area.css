@@ -12,11 +12,11 @@
  */
 
 :root {
-  --ari-scrollbar-size: 10px;
-  --ari-scrollbar-thumb: color-mix(in oklab, var(--ari-fg) 13%, transparent);
-  --ari-scrollbar-thumb-near: color-mix(in oklab, var(--ari-fg) 22%, transparent);
-  --ari-scrollbar-thumb-hover: color-mix(in oklab, var(--ari-fg) 36%, transparent);
-  --ari-scrollbar-thumb-active: color-mix(in oklab, var(--ari-fg) 48%, transparent);
+  --ari-scrollbar-size: 8px;
+  --ari-scrollbar-thumb: color-mix(in oklab, var(--ari-fg) 6%, transparent);
+  --ari-scrollbar-thumb-near: color-mix(in oklab, var(--ari-fg) 16%, transparent);
+  --ari-scrollbar-thumb-hover: color-mix(in oklab, var(--ari-fg) 28%, transparent);
+  --ari-scrollbar-thumb-active: color-mix(in oklab, var(--ari-fg) 42%, transparent);
 }
 
 /* Pointer devices only: touch keeps the platform's overlay scrollbars. */

@@ -48,6 +48,7 @@ html {
 
   /* type */
   --ari-font-ui: 'Geist Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --ari-font-serif: 'Source Serif 4 Variable', Georgia, Cambria, serif;
   --ari-font-mono: 'Geist Mono Variable', 'Cascadia Code', ui-monospace, monospace;
   /* Aria's voice: her name and nothing else. Never body text. */
   --ari-font-pixel: 'Geist Pixel Variable', var(--ari-font-mono);
@@ -291,51 +292,51 @@ html {
   color-scheme: dark;
 }
 
-/* Porcelain — Clean paper white with a rich berry accent. */
+/* Porcelain — Warm alabaster paper with refined terracotta clay accent. */
 [data-ari-theme='porcelain'] {
   /* surfaces */
-  --ari-bg: oklch(0.992 0.002 90);
-  --ari-surface-0: oklch(0.955 0.003 90);
-  --ari-surface-1: oklch(0.97 0.003 90);
-  --ari-surface-2: oklch(0.94 0.004 90);
-  --ari-surface-3: oklch(0.9 0.005 90);
+  --ari-bg: oklch(0.985 0.006 85);
+  --ari-surface-0: oklch(0.962 0.008 85);
+  --ari-surface-1: oklch(0.998 0.002 85);
+  --ari-surface-2: oklch(0.946 0.009 85);
+  --ari-surface-3: oklch(0.905 0.011 85);
 
   /* strokes */
-  --ari-border: oklch(0.2 0.01 90 / 9%);
-  --ari-border-strong: oklch(0.2 0.01 90 / 16%);
-  --ari-inner-stroke: oklch(1 0 0 / 70%);
+  --ari-border: oklch(0.2 0.01 85 / 8.5%);
+  --ari-border-strong: oklch(0.2 0.01 85 / 15%);
+  --ari-inner-stroke: oklch(1 0 0 / 80%);
 
   /* text */
-  --ari-fg: oklch(0.21 0.006 90);
-  --ari-fg-muted: oklch(0.42 0.006 90);
-  --ari-fg-subtle: oklch(0.5 0.006 90);
-  --ari-fg-on-accent: oklch(0.99 0.002 310);
+  --ari-fg: oklch(0.2 0.006 85);
+  --ari-fg-muted: oklch(0.43 0.008 85);
+  --ari-fg-subtle: oklch(0.5 0.008 85);
+  --ari-fg-on-accent: oklch(0.99 0.003 85);
 
   /* accent */
-  --ari-accent: oklch(0.49 0.19 335);
-  --ari-accent-hover: oklch(0.445 0.19 335);
-  --ari-accent-active: oklch(0.43 0.19 335);
-  --ari-accent-subtle: oklch(0.49 0.19 335 / 12%);
-  --ari-accent-ring: oklch(0.49 0.19 335 / 45%);
+  --ari-accent: oklch(0.53 0.145 38);
+  --ari-accent-hover: oklch(0.48 0.145 38);
+  --ari-accent-active: oklch(0.45 0.145 38);
+  --ari-accent-subtle: oklch(0.53 0.145 38 / 11%);
+  --ari-accent-ring: oklch(0.53 0.145 38 / 40%);
 
   /* semantic */
-  --ari-success: oklch(0.5 0.13 158);
-  --ari-success-subtle: oklch(0.5 0.13 158 / 14%);
+  --ari-success: oklch(0.49 0.13 158);
+  --ari-success-subtle: oklch(0.49 0.13 158 / 12%);
   --ari-warning: oklch(0.55 0.13 70);
-  --ari-warning-subtle: oklch(0.55 0.13 70 / 16%);
-  --ari-danger: oklch(0.5 0.2 25);
-  --ari-danger-hover: oklch(0.44 0.2 25);
-  --ari-danger-subtle: oklch(0.5 0.2 25 / 12%);
+  --ari-warning-subtle: oklch(0.55 0.13 70 / 14%);
+  --ari-danger: oklch(0.5 0.19 25);
+  --ari-danger-hover: oklch(0.44 0.19 25);
+  --ari-danger-subtle: oklch(0.5 0.19 25 / 11%);
   --ari-info: oklch(0.5 0.14 250);
-  --ari-info-subtle: oklch(0.5 0.14 250 / 13%);
-  --ari-busy: oklch(0.5 0.14 285);
-  --ari-busy-subtle: oklch(0.5 0.14 285 / 13%);
+  --ari-info-subtle: oklch(0.5 0.14 250 / 12%);
+  --ari-busy: oklch(0.53 0.145 38);
+  --ari-busy-subtle: oklch(0.53 0.145 38 / 12%);
 
 
   /* elevation */
-  --ari-shadow-1: 0 1px 2px oklch(0.3 0.01 90 / 8%);
-  --ari-shadow-2: 0 8px 28px oklch(0.3 0.01 90 / 10%);
-  --ari-shadow-3: 0 18px 50px oklch(0.3 0.01 90 / 14%);
+  --ari-shadow-1: 0 1px 2px oklch(0.25 0.01 85 / 6%);
+  --ari-shadow-2: 0 4px 20px oklch(0.25 0.01 85 / 7%), 0 1px 3px oklch(0.25 0.01 85 / 5%);
+  --ari-shadow-3: 0 16px 44px oklch(0.25 0.01 85 / 11%), 0 2px 8px oklch(0.25 0.01 85 / 6%);
 
   color-scheme: light;
 }
