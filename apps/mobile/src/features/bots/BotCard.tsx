@@ -1,19 +1,24 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  ArrowDownRight,
   ArrowUpRight,
+  BarChart3,
   Check,
   CheckSquare,
   Copy,
   FileText,
+  GitBranch,
   Link2,
   Mail,
   MessageSquare,
+  Minus,
   PenLine,
   RotateCcw,
   Square,
   X,
 } from 'lucide-react'
-import type { BotCardState } from '@ari/contracts/bots'
+import type { BotCardState, BotLook } from '@ari/contracts/bots'
+import { BotAvatar } from '@ari/ui/bot-avatar'
 import {
   asPost,
   cardKind,
@@ -29,7 +34,7 @@ import {
 } from '@ari/contracts/bot-cards'
 import { Markdown } from '../../components/Markdown'
 
-export type CardChange = Partial<Pick<BotCardState, 'status' | 'text' | 'checked'>>
+export type CardChange = Partial<Pick<BotCardState, 'status' | 'text' | 'checked' | 'choice'>>
 
 /** A bot's card states and where its plain drafts are meant to go. */
 export interface BotCards {
@@ -85,6 +90,10 @@ function Mark({ card }: { card: Card }): ReactNode {
       return <CheckSquare {...icon} />
     case 'links':
       return <Link2 {...icon} />
+    case 'decision':
+      return <GitBranch {...icon} />
+    case 'metric':
+      return <BarChart3 {...icon} />
     default:
       return <PenLine {...icon} />
   }
@@ -98,7 +107,15 @@ const action =
  * and can be marked finished or dismissed; writing edits in place. What the
  * user does is kept on the computer, so the desktop shows it too.
  */
-export function BotCard({ card, cards }: { card: Card; cards: BotCards }): ReactNode {
+export function BotCard({
+  card,
+  cards,
+  botBadge,
+}: {
+  card: Card
+  cards: BotCards
+  botBadge?: { name: string; look: BotLook; onOpen: () => void }
+}): ReactNode {
   const state = cards.get(card.id)
   const text = state?.text ?? card.text
   const [editing, setEditing] = useState(false)
@@ -166,6 +183,16 @@ export function BotCard({ card, cards }: { card: Card; cards: BotCards }): React
       className={`my-3 rounded-xl border border-border bg-surface-1 ${status !== null ? 'opacity-70' : ''}`}
     >
       <header className="flex min-h-10 items-center gap-2 px-3.5 pt-1 text-[12px] text-fg-muted">
+        {botBadge ? (
+          <button
+            type="button"
+            onClick={botBadge.onOpen}
+            className="inline-flex items-center gap-1.5 pr-1 text-fg"
+          >
+            <BotAvatar look={botBadge.look} size={18} />
+            <span className="max-w-[100px] truncate font-medium">{botBadge.name}</span>
+          </button>
+        ) : null}
         <Mark card={card} />
         <span className="font-medium text-fg">{kind}</span>
         {card.label && <span className="truncate">{card.label}</span>}
@@ -176,6 +203,83 @@ export function BotCard({ card, cards }: { card: Card; cards: BotCards }): React
               {status === 'done' ? <Check size={12} aria-hidden /> : <X size={12} aria-hidden />}
               {status === 'done' ? verbs.done : 'Dismissed'}
             </>
+          ) : card.type === 'decision' ? (
+            <div className="space-y-2 pb-1">
+              {text ? <p className="text-[14px] leading-relaxed text-fg-muted">{text}</p> : null}
+              <div role="radiogroup" aria-label={card.title ?? 'Options'} className="space-y-1.5">
+                {card.options.map((option) => {
+                  const selected = (state?.choice ?? null) === option.value
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() =>
+                        cards.set(card.id, {
+                          choice: selected ? null : option.value,
+                          status: selected ? null : 'done',
+                        })
+                      }
+                      className={`flex min-h-11 w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left ${
+                        selected ? 'border-accent bg-accent/10' : 'border-border bg-bg/60'
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border ${
+                          selected ? 'border-accent bg-accent text-bg' : 'border-border-strong'
+                        }`}
+                        aria-hidden
+                      >
+                        {selected ? <Check size={10} strokeWidth={2.5} /> : null}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[14px] font-medium text-fg">
+                          {option.label}
+                        </span>
+                        {option.description ? (
+                          <span className="mt-0.5 block text-[12px] text-fg-muted">
+                            {option.description}
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ) : card.type === 'metric' && card.metric ? (
+            <div className="space-y-1.5 pb-1">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className="text-[28px] font-semibold leading-none tracking-tight tabular-nums text-fg">
+                  {card.metric.value}
+                </span>
+                {card.metric.unit ? (
+                  <span className="text-[14px] text-fg-muted">{card.metric.unit}</span>
+                ) : null}
+                {card.metric.delta ? (
+                  <span
+                    className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium tabular-nums ${
+                      card.metric.trend === 'up'
+                        ? 'bg-accent/15 text-accent'
+                        : card.metric.trend === 'down'
+                          ? 'bg-danger/15 text-danger'
+                          : 'bg-surface-2 text-fg-muted'
+                    }`}
+                  >
+                    {card.metric.trend === 'up' ? (
+                      <ArrowUpRight size={12} aria-hidden />
+                    ) : card.metric.trend === 'down' ? (
+                      <ArrowDownRight size={12} aria-hidden />
+                    ) : (
+                      <Minus size={12} aria-hidden />
+                    )}
+                    {card.metric.delta}
+                  </span>
+                ) : null}
+              </div>
+              {text ? <p className="text-[14px] leading-relaxed text-fg-muted">{text}</p> : null}
+            </div>
           ) : card.type === 'checklist' ? (
             `${checked.size} of ${card.items.length}`
           ) : info !== null ? (
@@ -215,6 +319,81 @@ export function BotCard({ card, cards }: { card: Card; cards: BotCards }): React
             onChange={(event) => setValue(event.target.value)}
             className="w-full resize-none rounded-lg border border-border bg-bg p-2.5 text-[15px] leading-relaxed"
           />
+        ) : card.type === 'decision' ? (
+          <div className="space-y-2 pb-1">
+            {text ? <p className="text-[14px] leading-relaxed text-fg-muted">{text}</p> : null}
+            <div role="radiogroup" aria-label={card.title ?? 'Options'} className="space-y-1.5">
+              {card.options.map((option) => {
+                const selected = (state?.choice ?? null) === option.value
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() =>
+                      cards.set(card.id, {
+                        choice: selected ? null : option.value,
+                        status: selected ? null : 'done',
+                      })
+                    }
+                    className={`flex min-h-11 w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left ${
+                      selected ? 'border-accent bg-accent/10' : 'border-border bg-bg/60'
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border ${
+                        selected ? 'border-accent bg-accent text-bg' : 'border-border-strong'
+                      }`}
+                      aria-hidden
+                    >
+                      {selected ? <Check size={10} strokeWidth={2.5} /> : null}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[14px] font-medium text-fg">{option.label}</span>
+                      {option.description ? (
+                        <span className="mt-0.5 block text-[12px] text-fg-muted">
+                          {option.description}
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : card.type === 'metric' && card.metric ? (
+          <div className="space-y-1.5 pb-1">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="text-[28px] font-semibold leading-none tracking-tight tabular-nums text-fg">
+                {card.metric.value}
+              </span>
+              {card.metric.unit ? (
+                <span className="text-[14px] text-fg-muted">{card.metric.unit}</span>
+              ) : null}
+              {card.metric.delta ? (
+                <span
+                  className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium tabular-nums ${
+                    card.metric.trend === 'up'
+                      ? 'bg-accent/15 text-accent'
+                      : card.metric.trend === 'down'
+                        ? 'bg-danger/15 text-danger'
+                        : 'bg-surface-2 text-fg-muted'
+                  }`}
+                >
+                  {card.metric.trend === 'up' ? (
+                    <ArrowUpRight size={12} aria-hidden />
+                  ) : card.metric.trend === 'down' ? (
+                    <ArrowDownRight size={12} aria-hidden />
+                  ) : (
+                    <Minus size={12} aria-hidden />
+                  )}
+                  {card.metric.delta}
+                </span>
+              ) : null}
+            </div>
+            {text ? <p className="text-[14px] leading-relaxed text-fg-muted">{text}</p> : null}
+          </div>
         ) : card.type === 'checklist' ? (
           <ul>
             {card.items.map((item, index) => {

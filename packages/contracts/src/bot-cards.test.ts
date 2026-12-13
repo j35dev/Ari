@@ -119,6 +119,46 @@ describe('splitCards', () => {
     // A plain fence only becomes a card once it has closed.
     expect(cards(splitCards('```text\nThis is a sentence that keeps on going', true))).toEqual([])
   })
+
+  it('reads decision and metric cards', () => {
+    const reply = [
+      card('ari-card', {
+        type: 'decision',
+        title: 'Pick launch time',
+        text: 'Both windows have low competition.',
+        options: [
+          { label: 'Tuesday 9am', value: 'tue', description: 'Higher US/EU overlap' },
+          { label: 'Thursday 9am', value: 'thu' },
+        ],
+      }),
+      card('ari-card', {
+        type: 'metric',
+        title: 'CI pass rate',
+        value: '96.4',
+        unit: '%',
+        delta: '+2.1%',
+        trend: 'up',
+        text: 'Last 50 runs on main.',
+      }),
+    ].join('\n\n')
+    const parsed = cards(splitCards(reply))
+    expect(parsed).toHaveLength(2)
+    expect(parsed[0]).toMatchObject({
+      type: 'decision',
+      title: 'Pick launch time',
+      options: [
+        { label: 'Tuesday 9am', value: 'tue', description: 'Higher US/EU overlap' },
+        { label: 'Thursday 9am', value: 'thu', description: null },
+      ],
+    })
+    expect(parsed[1]).toMatchObject({
+      type: 'metric',
+      title: 'CI pass rate',
+      metric: { value: '96.4', unit: '%', delta: '+2.1%', trend: 'up' },
+    })
+    expect(cardKind(parsed[0]!)).toBe('Decision')
+    expect(cardKind(parsed[1]!)).toBe('Metric')
+  })
 })
 
 describe('cards', () => {

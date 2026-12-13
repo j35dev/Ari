@@ -67,7 +67,9 @@ export class JsonListFile<T> {
   }
 
   /** Reads, applies `change`, and writes the result back; returns what `change` returned. */
-  mutate<R>(change: (items: T[]) => { items: T[]; result: R } | Promise<{ items: T[]; result: R }>): Promise<R> {
+  mutate<R>(
+    change: (items: T[]) => { items: T[]; result: R } | Promise<{ items: T[]; result: R }>,
+  ): Promise<R> {
     const run = this.#tail
       .catch(() => undefined)
       .then(async () => {
@@ -87,7 +89,8 @@ export function shortId(bytes = 6): string {
 
 /** A pleasant look for a bot made without one. */
 export function randomBotLook(random: () => number = Math.random): BotLook {
-  const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length) % list.length] as T
+  const pick = <T>(list: readonly T[]): T =>
+    list[Math.floor(random() * list.length) % list.length] as T
   return botLookSchema.parse({
     shape: pick(BOT_SHAPES),
     // Dither is Ari's house style, so new bots lean towards it.
@@ -111,6 +114,7 @@ export function botPaths(dir: string, botId: string) {
     cards: join(root, 'cards.json'),
     state: join(root, 'state.json'),
     home: join(root, 'home'),
+    knowledge: join(root, 'home', 'knowledge'),
   }
 }
 

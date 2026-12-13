@@ -18,7 +18,17 @@
  * so an older chat still reads as handed-over work rather than as code.
  */
 
-export const CARD_TYPES = ['post', 'email', 'message', 'text', 'doc', 'checklist', 'links'] as const
+export const CARD_TYPES = [
+  'post',
+  'email',
+  'message',
+  'text',
+  'doc',
+  'checklist',
+  'links',
+  'decision',
+  'metric',
+] as const
 export type CardType = (typeof CARD_TYPES)[number]
 
 export const POST_PLATFORMS = ['x', 'threads', 'bluesky', 'linkedin', 'mastodon'] as const
@@ -76,6 +86,19 @@ export interface CardLink {
   note: string | null
 }
 
+export interface CardOption {
+  label: string
+  value: string
+  description: string | null
+}
+
+export interface CardMetric {
+  value: string
+  unit: string | null
+  delta: string | null
+  trend: 'up' | 'down' | 'flat' | null
+}
+
 export interface Card {
   /** Stable across renders and chats: what the card's state is saved under. */
   id: string
@@ -85,9 +108,9 @@ export interface Card {
   /** A short tag the bot gave it, such as the section of a batch it belongs to. */
   label: string | null
   sources: CardSource[]
-  /** Heading for doc, checklist, links and text cards; the subject of an email. */
+  /** Heading for doc, checklist, links, decision, metric and text cards; the subject of an email. */
   title: string | null
-  /** The editable writing: a post, message, text or email body, or a doc's markdown. */
+  /** The editable writing: a post, message, text or email body, a doc's markdown, or context for a decision/metric. */
   text: string
   /** post */
   platform: PostPlatform | null
@@ -96,20 +119,34 @@ export interface Card {
   channel: string | null
   /** checklist: the steps; links: what was found. */
   items: CardLink[]
+  /** decision: choices the user can pick from. */
+  options: CardOption[]
+  /** metric: a compact readout with optional delta and trend. */
+  metric: CardMetric | null
 }
 
 export type CardSegment = { kind: 'text'; text: string } | { kind: 'card'; card: Card }
 
 /** FNV-1a over a card's content, enough to key its saved state. */
-export function cardId(card: Pick<Card, 'type' | 'platform' | 'title' | 'text' | 'items'>): string {
+export function cardId(
+  card: Pick<Card, 'type' | 'platform' | 'title' | 'text' | 'items'> &
+    Partial<Pick<Card, 'options' | 'metric'>>,
+): string {
   let hash = 0x811c9dc5
-  const input = [
+  const parts = [
     card.type,
     card.platform ?? '',
     card.title ?? '',
     card.text.trim(),
     card.items.map((item) => `${item.title}|${item.url ?? ''}`).join('\n'),
-  ].join('\u0000')
+  ]
+  if (card.options && card.options.length > 0) {
+    parts.push(card.options.map((opt) => `${opt.value}|${opt.label}`).join('\n'))
+  }
+  if (card.metric) {
+    parts.push(`${card.metric.value}|${card.metric.unit ?? ''}|${card.metric.delta ?? ''}`)
+  }
+  const input = parts.join('\u0000')
   for (let i = 0; i < input.length; i++) {
     hash ^= input.charCodeAt(i)
     hash = Math.imul(hash, 0x01000193)
@@ -196,6 +233,41 @@ function readItems(value: unknown): CardLink[] {
   })
 }
 
+function readOptions(value: unknown): CardOption[] {
+  if (!Array.isArray(value)) return []
+  return value.slice(0, 8).flatMap((entry): CardOption[] => {
+    if (typeof entry === 'string' && entry.trim()) {
+      const label = entry.trim()
+      return [{ label, value: label, description: null }]
+    }
+    if (!entry || typeof entry !== 'object') return []
+    const record = entry as Record<string, unknown>
+    const label = str(record['label']) ?? str(record['title']) ?? str(record['text'])
+    if (!label) return []
+    return [
+      {
+        label,
+        value: str(record['value']) ?? label,
+        description: str(record['description']) ?? str(record['note']) ?? str(record['detail']),
+      },
+    ]
+  })
+}
+
+function readMetric(record: Record<string, unknown>): CardMetric | null {
+  const raw = record['value']
+  const value = typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : str(raw)
+  if (!value) return null
+  const trendRaw = str(record['trend'])?.toLowerCase()
+  const trend = trendRaw === 'up' || trendRaw === 'down' || trendRaw === 'flat' ? trendRaw : null
+  return {
+    value,
+    unit: str(record['unit']),
+    delta: str(record['delta']) ?? str(record['change']),
+    trend,
+  }
+}
+
 const BLANK: Omit<Card, 'id' | 'type' | 'complete'> = {
   label: null,
   sources: [],
@@ -205,6 +277,8 @@ const BLANK: Omit<Card, 'id' | 'type' | 'complete'> = {
   to: null,
   channel: null,
   items: [],
+  options: [],
+  metric: null,
 }
 
 function finish(card: Omit<Card, 'id'>): Card {
@@ -247,29 +321,42 @@ export function parseCard(
           ? 'checklist'
           : named === 'finds' || named === 'results' || named === 'list'
             ? 'links'
-            : fallbackType
+            : named === 'choice' || named === 'approval' || named === 'poll'
+              ? 'decision'
+              : named === 'stat' || named === 'kpi' || named === 'watch'
+                ? 'metric'
+                : fallbackType
   const card: Omit<Card, 'id'> = {
     ...BLANK,
     type,
     complete,
     label: str(record['label']) ?? str(record['topic']) ?? str(record['section']),
     sources: readSources(record),
-    title: str(record['title']) ?? str(record['subject']),
+    title: str(record['title']) ?? str(record['subject']) ?? str(record['question']),
     text:
       str(record['text']) ??
       str(record['body']) ??
       str(record['post']) ??
       str(record['content']) ??
+      str(record['note']) ??
       '',
     to: str(record['to']),
     channel: str(record['channel']) ?? str(record['app']),
     items: readItems(record['items'] ?? record['links'] ?? record['results'] ?? record['steps']),
+    options: type === 'decision' ? readOptions(record['options'] ?? record['choices']) : [],
+    metric: type === 'metric' ? readMetric(record) : null,
   }
   if (type === 'post') {
     card.platform = PLATFORM_ALIASES[(str(record['platform']) ?? 'x').toLowerCase()] ?? null
   }
   const usable =
-    type === 'checklist' || type === 'links' ? card.items.length > 0 : card.text.length > 0
+    type === 'checklist' || type === 'links'
+      ? card.items.length > 0
+      : type === 'decision'
+        ? card.options.length > 0
+        : type === 'metric'
+          ? card.metric !== null
+          : card.text.length > 0
   return usable ? finish(card) : null
 }
 
@@ -426,6 +513,10 @@ export function doneVerb(card: Pick<Card, 'type'>): { mark: string; done: string
       return { mark: 'Mark sent', done: 'Sent' }
     case 'links':
       return { mark: 'Mark reviewed', done: 'Reviewed' }
+    case 'decision':
+      return { mark: 'Mark decided', done: 'Decided' }
+    case 'metric':
+      return { mark: 'Mark noted', done: 'Noted' }
     default:
       return { mark: 'Mark done', done: 'Done' }
   }
@@ -446,6 +537,10 @@ export function cardKind(card: Pick<Card, 'type' | 'platform' | 'channel'>): str
       return 'Checklist'
     case 'links':
       return 'Found'
+    case 'decision':
+      return 'Decision'
+    case 'metric':
+      return 'Metric'
     default:
       return 'Draft'
   }
@@ -483,6 +578,26 @@ export function copyText(card: Card, text: string): string {
         .join('\n')
     case 'doc':
       return card.title ? `# ${card.title}\n\n${text}` : text
+    case 'decision':
+      return [
+        card.title,
+        text,
+        ...card.options.map(
+          (opt) => `- ${opt.label}${opt.description ? `: ${opt.description}` : ''}`,
+        ),
+      ]
+        .filter(Boolean)
+        .join('\n')
+    case 'metric':
+      return [
+        card.title,
+        card.metric
+          ? `${card.metric.value}${card.metric.unit ? ` ${card.metric.unit}` : ''}${card.metric.delta ? ` (${card.metric.delta})` : ''}`
+          : null,
+        text,
+      ]
+        .filter(Boolean)
+        .join('\n')
     default:
       return text
   }

@@ -294,7 +294,7 @@ function BotReply({
             </ChatNotice>
           )
         if (piece.kind === 'card')
-          return <CardView key={piece.key} card={piece.card} cards={cards} />
+          return <CardView key={piece.key} card={piece.card} cards={cards} botId={bot.id} />
         if (piece.narration || piece.text.length === 0) return null
         const live = piece === livePiece
         return (

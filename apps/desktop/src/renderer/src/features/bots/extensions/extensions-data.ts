@@ -34,25 +34,31 @@ export const SERVER_STATE_LABEL: Record<ServerState, string> = {
 }
 
 export const CATEGORY_LABEL: Record<MarketplaceEntry['category'], string> = {
-  code: 'Code',
-  work: 'Work',
-  data: 'Data',
-  web: 'Web',
-  design: 'Design',
+  life: 'Life',
+  social: 'Social',
+  meetings: 'Meetings',
+  productivity: 'Productivity',
   comms: 'Comms',
-  ops: 'Ops',
   writing: 'Writing',
+  web: 'Web',
+  work: 'Work',
+  code: 'Code',
+  data: 'Data',
+  design: 'Design',
+  ops: 'Ops',
 }
 
 export const SIGN_IN_LABEL: Record<NonNullable<MarketplaceEntry['signIn']>, string> = {
   none: 'No sign-in needed.',
   secret: 'Needs a key or token, stored encrypted on this machine.',
   oauth: 'Signs in through your browser the first time a bot uses it.',
+  browser: 'Signs in inside the bot’s own browser — no API keys needed.',
 }
 
 /** Whether this machine has done anything with an entry. */
 export function isInstalled(item: MarketplaceItem): boolean {
   if (item.entry.kind === 'connector') return item.serverId !== null
+  if (item.entry.kind === 'blueprint') return false
   return item.botIds === null || item.botIds.length > 0
 }
 

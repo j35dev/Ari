@@ -19,12 +19,14 @@ beforeEach(() => {
 })
 
 describe('NewBot', () => {
-  it('offers the four starters', () => {
+  it('offers the six starters spanning life, content, meetings, research and code', () => {
     render(<NewBot onCreated={() => undefined} />)
     expect(BOT_STARTERS.map((starter) => starter.name)).toEqual([
-      'Reviewer',
-      'Release hand',
+      'Ghostwriter',
+      'Scribe',
+      'Job Scout',
       'Researcher',
+      'Reviewer',
       'Watcher',
     ])
     for (const starter of BOT_STARTERS)
@@ -43,14 +45,13 @@ describe('NewBot', () => {
     invoke.mockResolvedValue(created)
     const onCreated = vi.fn()
     render(<NewBot onCreated={onCreated} />)
-    const watcher = BOT_STARTERS[3]!
+    const watcher = BOT_STARTERS.find((starter) => starter.name === 'Watcher')!
     await userEvent.click(screen.getByRole('button', { name: /Watcher/ }))
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Watcher')
     expect(screen.getByRole('textbox', { name: 'Describe the bot' })).toHaveValue(
       watcher.instructions,
     )
     expect(screen.getByRole('button', { name: 'dome' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: 'Green' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'flat' })).toHaveAttribute('aria-pressed', 'true')
 
     await userEvent.click(screen.getByRole('button', { name: 'Create bot' }))

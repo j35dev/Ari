@@ -7,20 +7,24 @@ import { ControlFailure, controlParams } from '@ari/contracts/agent-control'
 import type { AttachmentRef } from '@ari/contracts/attachments'
 import { exceedsPermission } from '@ari/contracts/common'
 import { isHelmSession } from '@ari/contracts/helm'
+import { asPost, platformHint, splitCards } from '@ari/contracts/bot-cards'
 import {
   BOT_CARD_STATES_MAX,
   BOT_RUN_HISTORY,
   botCardStateSchema,
   isBotSession,
   type Bot,
+  type BotBlueprint,
   type BotCreate,
   type BotFact,
+  type BotKnowledgeFile,
   type BotPatch,
   type BotCardState,
   type BotRoutine,
   type BotRoutineInput,
   type BotRun,
   type BotView,
+  type GlobalInboxItem,
 } from '@ari/contracts/bots'
 import type { Command } from '@ari/contracts/commands'
 import type { JournalEvent } from '@ari/contracts/events'
@@ -31,6 +35,7 @@ import {
   afterOutcome,
   BotRoutines,
   BotRuns,
+  chainRoutinePrompt,
   durationNote,
   isDue,
   isQuietReply,
@@ -44,6 +49,7 @@ import { BOT_CHAT_STYLE, botChangeNote, type BotPersona } from '@ari/engine/cont
 import { finalAssistantText } from '@ari/engine/delegation-state'
 import type { SessionStore } from '@ari/engine/session-store'
 import { createLogger } from '@ari/shared/logger'
+import { BotKnowledgeStore } from './knowledge'
 import {
   chatSnapshot,
   deriveBotView,
@@ -52,6 +58,7 @@ import {
   subtreeIds,
   type LaunchedSnapshot,
 } from './view'
+import { evaluateWatcher } from './watcher'
 
 const log = createLogger('desktop:bots')
 
@@ -93,6 +100,7 @@ interface BotState {
 interface Told {
   instructions: string
   memory: string
+  knowledge?: string
   /** Missing for a chat told before Ari described how replies are shown. */
   style?: string
 }
@@ -214,6 +222,10 @@ export class BotService {
     return new BotRuns(this.bots.paths(botId).runs)
   }
 
+  knowledge(botId: string): BotKnowledgeStore {
+    return new BotKnowledgeStore(this.bots.paths(botId).knowledge)
+  }
+
   // ───────── per-bot state ─────────
 
   async #state(botId: string): Promise<BotState> {
@@ -262,7 +274,10 @@ export class BotService {
   }
 
   async get(botId: string): Promise<BotView> {
-    return this.#view(await this.#require(botId), await this.#deps.store.listSessions())
+    const bot = await this.#require(botId)
+    const sessionId = await this.#chatFor(bot)
+    const fresh = sessionId === bot.sessionId ? bot : ((await this.bots.get(botId)) ?? bot)
+    return this.#view(fresh, await this.#deps.store.listSessions())
   }
 
   async #view(bot: Bot, rows: Awaited<ReturnType<SessionStore['listSessions']>>): Promise<BotView> {
@@ -503,6 +518,103 @@ export class BotService {
     return (await this.memory(botId).remove(factId)).facts
   }
 
+  // ───────── knowledge ─────────
+
+  async knowledgeList(botId: string): Promise<BotKnowledgeFile[]> {
+    await this.#require(botId)
+    return this.knowledge(botId).list()
+  }
+
+  async knowledgeAddFile(botId: string, sourcePath: string): Promise<BotKnowledgeFile[]> {
+    await this.#require(botId)
+    return this.knowledge(botId).addFile(sourcePath)
+  }
+
+  async knowledgeAddNote(
+    botId: string,
+    name: string,
+    content: string,
+  ): Promise<BotKnowledgeFile[]> {
+    await this.#require(botId)
+    return this.knowledge(botId).addNote(name, content)
+  }
+
+  async knowledgeRemove(botId: string, name: string): Promise<BotKnowledgeFile[]> {
+    await this.#require(botId)
+    return this.knowledge(botId).remove(name)
+  }
+
+  // ───────── blueprints ─────────
+
+  async exportBlueprint(botId: string, extensions: string[] = []): Promise<BotBlueprint> {
+    const bot = await this.#require(botId)
+    const routines = (await this.routines(botId).list())
+      .filter((routine) => routine.schedule.kind !== 'after')
+      .slice(0, 10)
+      .map((routine) => ({
+        name: routine.name,
+        prompt: routine.prompt,
+        schedule: routine.schedule,
+        ...(routine.watch ? { watch: routine.watch } : {}),
+        quiet: routine.quiet,
+        enabled: routine.enabled,
+      }))
+    return {
+      version: 1,
+      name: bot.name,
+      role: bot.role,
+      instructions: bot.instructions,
+      look: bot.look,
+      extensions,
+      routines,
+    }
+  }
+
+  async createFromBlueprint(
+    input: {
+      blueprint: BotBlueprint
+      driverKind: Bot['driverKind']
+      modelId: Bot['modelId']
+      effort?: Bot['effort']
+      permissionMode?: Bot['permissionMode']
+      accountId?: Bot['accountId']
+    },
+    installExtensions?: (botId: string, slugs: readonly string[]) => Promise<void>,
+  ): Promise<BotView> {
+    const { blueprint } = input
+    const view = await this.create({
+      name: blueprint.name,
+      role: blueprint.role,
+      instructions: blueprint.instructions,
+      driverKind: input.driverKind,
+      modelId: input.modelId,
+      ...(blueprint.look ? { look: blueprint.look } : {}),
+      ...(input.effort === undefined ? {} : { effort: input.effort }),
+      ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
+      ...(input.accountId === undefined ? {} : { accountId: input.accountId }),
+    })
+    for (const routine of blueprint.routines) {
+      if (routine.schedule.kind === 'after') continue
+      await this.routines(view.bot.id)
+        .add(routine)
+        .catch((error: unknown) =>
+          log.warn('blueprint starter routine could not be added', {
+            botId: view.bot.id,
+            error: String(error),
+          }),
+        )
+    }
+    if (installExtensions && blueprint.extensions.length > 0) {
+      await installExtensions(view.bot.id, blueprint.extensions).catch((error: unknown) =>
+        log.warn('blueprint extensions could not be installed', {
+          botId: view.bot.id,
+          error: String(error),
+        }),
+      )
+    }
+    return this.get(view.bot.id)
+  }
+
   // ───────── cards ─────────
 
   #cards(botId: string): JsonListFile<BotCardState> {
@@ -522,6 +634,7 @@ export class BotService {
       status?: BotCardState['status']
       text?: string | null
       checked?: number[]
+      choice?: string | null
     },
   ): Promise<BotCardState[]> {
     await this.#require(botId)
@@ -532,24 +645,86 @@ export class BotService {
         status: change.status === undefined ? (before?.status ?? null) : change.status,
         text: change.text === undefined ? (before?.text ?? null) : change.text,
         checked: change.checked ?? before?.checked ?? [],
+        choice: change.choice === undefined ? (before?.choice ?? null) : change.choice,
         at: this.#now(),
       }
       const rest = items.filter((item) => item.id !== change.id)
-      const untouched = next.status === null && next.text === null && next.checked.length === 0
+      const untouched =
+        next.status === null &&
+        next.text === null &&
+        next.checked.length === 0 &&
+        (next.choice ?? null) === null
       const kept = untouched ? rest : [...rest, next]
       const trimmed = kept.slice(-BOT_CARD_STATES_MAX)
       return { items: trimmed, result: trimmed }
     })
   }
 
+  /**
+   * Cross-bot Inbox ("Morning Desk"): collects cards handed over across every
+   * bot's chat, paired with their saved state, newest first.
+   */
+  async inboxList(
+    options: { includeDone?: boolean; limit?: number } = {},
+  ): Promise<GlobalInboxItem[]> {
+    const includeDone = options.includeDone ?? false
+    const limit = options.limit ?? 80
+    const bots = await this.bots.list()
+    const items: GlobalInboxItem[] = []
+    for (const bot of bots) {
+      if (!bot.sessionId) continue
+      const [model, states] = await Promise.all([
+        this.#deps.store.loadExisting(bot.sessionId),
+        this.#cards(bot.id).read(),
+      ])
+      if (!model) continue
+      const stateById = new Map(states.map((s) => [s.id, s]))
+      const hint = platformHint(bot)
+      const seen = new Set<string>()
+      for (let i = model.messages.length - 1; i >= 0; i--) {
+        const message = model.messages[i]
+        if (!message || message.role !== 'assistant') continue
+        const text = message.parts
+          .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+          .map((part) => part.text)
+          .join('\n')
+        if (!text.trim()) continue
+        const segments = splitCards(text, false)
+        for (let j = segments.length - 1; j >= 0; j--) {
+          const seg = segments[j]
+          if (!seg || seg.kind !== 'card' || !seg.card.complete) continue
+          const card = seg.card.type === 'text' && hint ? asPost(seg.card, hint) : seg.card
+          if (seen.has(card.id)) continue
+          seen.add(card.id)
+          const state = stateById.get(card.id) ?? null
+          if (!includeDone && state?.status) continue
+          items.push({
+            botId: bot.id,
+            botName: bot.name,
+            botLook: bot.look,
+            card,
+            state,
+            at: message.createdAt ?? null,
+          })
+        }
+      }
+    }
+    return items.sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, limit)
+  }
+
   // ───────── what a bot's session is told ─────────
 
   async #persona(bot: Bot): Promise<BotPersona> {
+    const [facts, knowledge] = await Promise.all([
+      this.memory(bot.id).list(),
+      this.knowledge(bot.id).list(),
+    ])
     return {
       name: bot.name,
       role: bot.role,
       instructions: bot.instructions,
-      facts: (await this.memory(bot.id).list()).map(({ id, text }) => ({ id, text })),
+      facts: facts.map(({ id, text }) => ({ id, text })),
+      knowledge: knowledge.map(({ name, size }) => ({ name, size })),
     }
   }
 
@@ -557,6 +732,7 @@ export class BotService {
     return {
       instructions: digest(`${persona.name}\n${persona.role}\n${persona.instructions}`),
       memory: digest(JSON.stringify(persona.facts)),
+      knowledge: digest(JSON.stringify(persona.knowledge ?? [])),
       style: STYLE_DIGEST,
     }
   }
@@ -598,6 +774,7 @@ export class BotService {
     return botChangeNote(persona, {
       instructions: told.instructions !== now.instructions,
       memory: told.memory !== now.memory,
+      knowledge: (told.knowledge ?? '') !== now.knowledge,
       style: told.style !== now.style,
     })
   }
@@ -765,12 +942,12 @@ export class BotService {
       .slice(0, limit)
   }
 
-  /** Runs a routine now, whatever its schedule says, and leaves the schedule alone. */
+  /** Runs a routine now, whatever its schedule or watcher says, and leaves the schedule alone. */
   async runNow(botId: string, routineId: string): Promise<BotRun> {
     const bot = await this.#require(botId)
     const routine = await this.routines(botId).get(routineId)
     if (!routine) throw new Error('That routine no longer exists.')
-    return this.#fire(bot, routine)
+    return this.#fire(bot, routine, { skipWatch: true })
   }
 
   /** Begins the timer. Runs left open by a previous process are closed first. */
@@ -815,7 +992,11 @@ export class BotService {
     }
   }
 
-  async #fire(bot: Bot, routine: BotRoutine): Promise<BotRun> {
+  async #fire(
+    bot: Bot,
+    routine: BotRoutine,
+    options: { skipWatch?: boolean; promptOverride?: string } = {},
+  ): Promise<BotRun> {
     const now = this.#now()
     const runs = this.runs(bot.id)
     const base: BotRun = {
@@ -834,6 +1015,33 @@ export class BotService {
     )
       return runs.record({ ...base, detail: 'Skipped: its previous run was still going.' })
     if (!bot.sessionId) return runs.record({ ...base, detail: 'Skipped: the bot has no chat.' })
+
+    // Zero-token local watcher pre-check: skip waking the model when unchanged.
+    if (routine.watch && !options.skipWatch) {
+      try {
+        const checked = await evaluateWatcher(
+          routine.watch,
+          routine.lastWatchHash,
+          this.bots.paths(bot.id).home,
+        )
+        if (checked.hash !== routine.lastWatchHash) {
+          await this.routines(bot.id).change(routine.id, (current) => ({
+            ...current,
+            lastWatchHash: checked.hash,
+          }))
+        }
+        if (!checked.changed) {
+          return runs.record({ ...base, detail: checked.detail })
+        }
+      } catch (error) {
+        log.warn('bot routine watcher check failed; proceeding with run', {
+          botId: bot.id,
+          routineId: routine.id,
+          error: String(error),
+        })
+      }
+    }
+
     const run = await runs.record({ ...base, endedAt: null, outcome: 'running' })
     let result: { accepted: boolean; reason?: string }
     try {
@@ -842,7 +1050,7 @@ export class BotService {
         {
           type: 'message.enqueue',
           sessionId: bot.sessionId,
-          text: routinePrompt(routine),
+          text: options.promptOverride ?? routinePrompt(routine),
           attachments: [],
         },
         { kind: 'routine', routineId: routine.id },
@@ -925,9 +1133,44 @@ export class BotService {
           nothingNew ? `Nothing new (${took}).` : oneLine(text || `Done in ${took}.`, 300),
           sent.turnId,
         )
+        if (!nothingNew) {
+          void this.#triggerChained(bot, run, text).catch((error: unknown) =>
+            log.warn('chained bot routines failed to fire', {
+              botId: bot.id,
+              routineId: run.routineId,
+              error: String(error),
+            }),
+          )
+        }
       }
     }
     return quiet
+  }
+
+  /** Fires any enabled `after` routines across other bots waiting on this bot/routine. */
+  async #triggerChained(sourceBot: Bot, sourceRun: BotRun, output: string): Promise<void> {
+    const allBots = await this.bots.list()
+    for (const target of allBots) {
+      if (target.id === sourceBot.id) continue
+      const routines = await this.routines(target.id).list()
+      for (const routine of routines) {
+        if (!routine.enabled || routine.schedule.kind !== 'after') continue
+        if (routine.schedule.sourceBotId !== sourceBot.id) continue
+        if (
+          routine.schedule.sourceRoutineId &&
+          routine.schedule.sourceRoutineId !== sourceRun.routineId
+        )
+          continue
+        await this.#fire(target, routine, {
+          skipWatch: true,
+          promptOverride: chainRoutinePrompt(routine, {
+            botName: sourceBot.name,
+            routineName: sourceRun.name,
+            output,
+          }),
+        })
+      }
+    }
   }
 
   // ───────── session events ─────────
