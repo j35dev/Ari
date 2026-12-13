@@ -27,7 +27,7 @@ export const rowAction = `inline-flex size-5 shrink-0 items-center justify-cente
 export const row = `ari-theme-row flex h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-fg-muted transition-colors hover:bg-fg/[0.045] hover:text-fg ${FOCUS}`
 
 /** The selected or current state of {@link row}. */
-export const rowSelected = 'ari-theme-selected bg-fg/[0.075] font-medium text-fg!'
+export const rowSelected = 'ari-theme-selected bg-fg/9 font-medium text-fg!'
 
 /** Quiet caption above a group of rows. Sentence case, never uppercase. */
 export const sectionLabel = 'text-[11.5px] font-medium text-fg-subtle/85'
