@@ -53,19 +53,19 @@ export function ThinkingBlock({
         onClick={() => setOpenOverride((previous) => !(previous ?? expanded))}
         aria-expanded={open}
         aria-label="Reasoning"
-        className={`group flex max-w-full items-center rounded-lg text-left transition-colors hover:bg-fg/[0.04] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring ${
+        className={`group flex max-w-full items-center rounded-lg text-left transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring ${
           compact
-            ? '-mx-2 h-8 w-[calc(100%+1rem)] gap-2.5 px-2 text-[13.5px] text-fg-muted'
-            : '-mx-2 h-8 w-fit gap-2 px-2 text-[13.5px] text-fg-subtle'
+            ? '-mx-2 h-7 w-[calc(100%+1rem)] gap-2 px-2 text-[13px] text-fg-muted'
+            : '-mx-2 h-7 w-fit gap-2 px-2 text-[13px] text-fg-subtle'
         }`}
       >
-        <Brain size={14} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+        <Brain size={13.5} className="shrink-0 text-fg-subtle/80" aria-hidden="true" />
         <span className={compact && live ? 'ari-shimmer shrink-0 font-medium' : 'shrink-0 font-medium'}>
           {compact && live ? 'Thinking' : thoughtLabel(tookMs)}
         </span>
         <span
-          className={`min-w-0 truncate text-[13px] ${
-            compact ? 'text-fg-subtle transition-colors group-hover:text-fg-muted' : 'text-fg-subtle/80'
+          className={`min-w-0 truncate text-[12.5px] ${
+            compact ? 'text-fg-subtle/85 transition-colors group-hover:text-fg-muted' : 'text-fg-subtle/80'
           }`}
         >
           {thoughtPreview(text)}

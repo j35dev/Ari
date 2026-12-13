@@ -14,6 +14,7 @@ export const bundledThemeIds = [
   'blueprint',
   'mulberry',
   'porcelain',
+  'daylight',
   'sandstone',
   'platinum',
   'ink',
@@ -116,9 +117,14 @@ export const themeColorSchema = z
   .regex(/^#[\da-fA-F]{6}(?:[\da-fA-F]{2})?$/, 'Use #RRGGBB or #RRGGBBAA.')
 export const themeFonts = [
   'geist',
+  'inter',
+  'plus-jakarta',
+  'dm-sans',
+  'instrument-sans',
   'manrope',
   'source-sans',
   'source-serif',
+  'newsreader',
   'geist-mono',
   'jetbrains-mono',
   'fira-code',

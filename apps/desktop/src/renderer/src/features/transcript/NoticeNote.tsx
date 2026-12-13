@@ -22,9 +22,9 @@ export function NoticeNote({ text }: { text: string }) {
   return (
     <div
       role="note"
-      className="my-1 flex min-w-0 items-start gap-2 py-1 text-[13.5px] leading-relaxed text-fg-muted"
+      className="my-2 inline-flex max-w-full items-start gap-2 rounded-lg border border-border/70 bg-surface-0/70 px-3 py-1.5 text-[12px] leading-relaxed text-fg-subtle"
     >
-      <Info size={14} className="mt-1 shrink-0 text-fg-subtle" aria-hidden="true" />
+      <Info size={13} className="mt-0.5 shrink-0 text-fg-subtle/80" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
           {shown}

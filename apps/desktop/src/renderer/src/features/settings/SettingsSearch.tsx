@@ -62,7 +62,7 @@ export const SETTINGS_SEARCH_INDEX = [
     section: 'settings-appearance',
     label: 'Interface font',
     keywords:
-      'typography typeface geist mono system serif jetbrains fira manrope source appearance',
+      'typography typeface geist inter jakarta dm instrument newsreader mono system serif jetbrains fira manrope source appearance',
   },
   {
     section: 'settings-appearance',

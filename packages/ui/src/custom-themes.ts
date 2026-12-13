@@ -71,9 +71,14 @@ export const themePartSelectors: Record<ThemePart, string> = {
 
 const fonts = {
   geist: "'Geist Variable', sans-serif",
+  inter: "'Inter Variable', sans-serif",
+  'plus-jakarta': "'Plus Jakarta Sans Variable', sans-serif",
+  'dm-sans': "'DM Sans Variable', sans-serif",
+  'instrument-sans': "'Instrument Sans Variable', sans-serif",
   manrope: "'Manrope Variable', sans-serif",
   'source-sans': "'Source Sans 3 Variable', sans-serif",
   'source-serif': "'Source Serif 4 Variable', serif",
+  newsreader: "'Newsreader Variable', serif",
   'geist-mono': "'Geist Mono Variable', monospace",
   'jetbrains-mono': "'JetBrains Mono Variable', monospace",
   'fira-code': "'Fira Code Variable', monospace",

@@ -103,6 +103,8 @@
     margin: 0;
     font-family: var(--ari-font-ui);
     font-size: var(--ari-text-md);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    text-rendering: optimizeLegibility;
     background: var(--ari-bg);
     color: var(--ari-fg);
     -webkit-font-smoothing: antialiased;

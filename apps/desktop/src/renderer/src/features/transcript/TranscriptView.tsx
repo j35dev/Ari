@@ -611,7 +611,7 @@ export function TranscriptView({
         </span>
 
         {working ? (
-          <div className="ari-chat-column mt-3.5 flex h-7 items-center" aria-live="polite">
+          <div className="ari-chat-column mt-2 flex h-6 items-center" aria-live="polite">
             <WorkingPhaseContext.Provider value={workingPhase}>
               {working}
             </WorkingPhaseContext.Provider>

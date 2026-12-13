@@ -131,10 +131,10 @@ function SessionTreeGuides({
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring'
 
 /** 34px top-level row's shape: Aria, New session, Bots. */
-const NAV_ROW_SHAPE = `group/nav flex h-[34px] w-full min-w-0 items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors ${FOCUS_RING}`
+const NAV_ROW_SHAPE = `group/nav flex h-[32px] w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${FOCUS_RING}`
 
 /** The row at rest; a selected row swaps this hover wash for {@link rowSelected}. */
-const NAV_ROW_IDLE = 'text-fg-muted hover:bg-fg/5 hover:text-fg'
+const NAV_ROW_IDLE = 'text-fg-muted hover:bg-fg/[0.045] hover:text-fg'
 
 const NAV_ROW = `${NAV_ROW_SHAPE} ${NAV_ROW_IDLE}`
 
@@ -143,16 +143,16 @@ const NAV_ROW = `${NAV_ROW_SHAPE} ${NAV_ROW_IDLE}`
  * off the header row (`group/head`) so it holds while the pointer is over the
  * row's hover actions, which are siblings of this button.
  */
-const BUCKET_ROW = `flex h-[34px] min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 text-left transition-colors group-hover/head:bg-fg/5 ${FOCUS_RING}`
+const BUCKET_ROW = `flex h-[32px] min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-left transition-colors group-hover/head:bg-fg/[0.045] ${FOCUS_RING}`
 
 /** 32px session row; its left padding carries the indent. */
-const COMPACT_ROW = `flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-md pr-2.5 text-left text-[13.5px] transition-colors ${FOCUS_RING}`
+const COMPACT_ROW = `flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-2.5 text-left text-[13px] transition-colors ${FOCUS_RING}`
 
-/** Cards read as two lines: where the session lives and when, then its title. */
-const CARD_ROW = `flex min-w-0 flex-1 flex-col justify-center gap-1 rounded-lg px-2.5 py-2 text-left transition-colors ${FOCUS_RING}`
+/** Cards read title-first, with quiet project/provider metadata underneath. */
+const CARD_ROW = `flex min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors ${FOCUS_RING}`
 
 /** Ink for a row that is neither selected nor current; the wash follows the whole row. */
-const ROW_IDLE = 'text-fg-muted group-hover/row:bg-fg/5 group-hover/row:text-fg'
+const ROW_IDLE = 'text-fg-muted group-hover/row:bg-fg/[0.045] group-hover/row:text-fg'
 
 /** Hover cluster that takes over the age / status slot. */
 const ROW_ACTION_CLUSTER =
@@ -594,9 +594,13 @@ function SessionRow({
           </>
         ) : (
           <>
-            {/* Where and who first, quietly: the state or Aria's mark, the
-                project, the agent, then the age. The title gets its own line. */}
-            <span className="flex w-full min-w-0 items-center gap-1.5 text-[11.5px] text-fg-subtle/80">
+            {/* Title first (primary scan line), with status mark and quiet age. */}
+            <span
+              className={cx(
+                'flex w-full min-w-0 items-center gap-1.5 text-[13px] transition-colors',
+                current ? 'font-medium text-fg' : 'font-normal text-fg-muted group-hover/row:text-fg',
+              )}
+            >
               <span className="flex size-3.5 shrink-0 items-center justify-center">
                 {activity !== undefined ? (
                   <SessionActivityMark activity={activity} />
@@ -606,14 +610,34 @@ function SessionRow({
                   <span aria-hidden className="ari-status" data-status="idle" />
                 )}
               </span>
+              <span className="min-w-0 flex-1 truncate">{session.title}</span>
+              {session.pinned ? (
+                <Pin size={11} aria-hidden className="shrink-0 text-fg-subtle" />
+              ) : null}
+              <span className="flex shrink-0 items-center gap-1.5 text-[11px] font-normal tabular-nums text-fg-subtle/75 transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0">
+                {activity !== undefined ? (
+                  <ActivityStatus activity={activity} />
+                ) : (
+                  formatRelativeTime(session.updatedAt)
+                )}
+              </span>
+              {host ? (
+                <span className="sr-only">
+                  On {host.name}
+                  {host.status === 'connected' ? '' : `, ${host.status}`}
+                </span>
+              ) : null}
+            </span>
+            {/* Quiet secondary metadata indented under the title. */}
+            <span className="flex w-full min-w-0 items-center gap-1.5 pl-5 text-[11px] text-fg-subtle/70">
               {host ? <span className="max-w-20 shrink-0 truncate">{host.name} /</span> : null}
               <span className="min-w-0 shrink truncate">{projectName ?? 'Unfiled'}</span>
               {session.driverKind ? (
                 <span
-                  className="flex shrink-0 opacity-70 [&>span]:bg-transparent"
+                  className="flex shrink-0 opacity-65 [&>span]:bg-transparent"
                   title={driverLabel(session.driverKind)}
                 >
-                  <ProviderLogo kind={session.driverKind} size={12} />
+                  <ProviderLogo kind={session.driverKind} size={11} />
                 </span>
               ) : null}
               {session.branch ? (
@@ -621,33 +645,8 @@ function SessionRow({
                   className="flex min-w-0 shrink-[2] items-center gap-1"
                   title={session.workspacePath ?? session.branch}
                 >
-                  <GitBranch size={11} aria-hidden className="shrink-0 opacity-70" />
+                  <GitBranch size={10} aria-hidden className="shrink-0 opacity-65" />
                   <span className="min-w-0 truncate">{session.branch}</span>
-                </span>
-              ) : null}
-              <span className="min-w-1 flex-1" />
-              <span className="flex shrink-0 items-center gap-1.5 tabular-nums transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0">
-                {activity !== undefined ? (
-                  <ActivityStatus activity={activity} />
-                ) : (
-                  formatRelativeTime(session.updatedAt)
-                )}
-              </span>
-            </span>
-            <span
-              className={cx(
-                'flex w-full min-w-0 items-center gap-1.5 text-[13px] transition-colors',
-                current ? 'font-medium text-fg' : 'font-normal text-fg-muted group-hover/row:text-fg',
-              )}
-            >
-              <span className="min-w-0 truncate">{session.title}</span>
-              {session.pinned ? (
-                <Pin size={11} aria-hidden className="shrink-0 text-fg-subtle" />
-              ) : null}
-              {host ? (
-                <span className="sr-only">
-                  On {host.name}
-                  {host.status === 'connected' ? '' : `, ${host.status}`}
                 </span>
               ) : null}
             </span>

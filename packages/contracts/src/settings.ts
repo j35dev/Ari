@@ -172,6 +172,7 @@ export const bundledThemeIdSchema = z.enum([
   'blueprint',
   'mulberry',
   'porcelain',
+  'daylight',
   'sandstone',
   'platinum',
   'ink',
@@ -199,6 +200,10 @@ export type WallpaperSetting = z.infer<typeof wallpaperSchema>
 export const interfaceFontSchema = z.enum([
   'theme',
   'geist',
+  'inter',
+  'plus-jakarta',
+  'dm-sans',
+  'instrument-sans',
   'system',
   'mono',
   'serif',
@@ -207,6 +212,7 @@ export const interfaceFontSchema = z.enum([
   'manrope',
   'source-sans',
   'source-serif',
+  'newsreader',
 ])
 export const codeFontSchema = z.enum([
   'geist-mono',
