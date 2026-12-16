@@ -457,6 +457,23 @@ describe('SessionsUnderProjects', () => {
     resetBotsStore()
   })
 
+  it('returns to the Sessions view when leaving Bots from that view', async () => {
+    resetBotsStore()
+    window.ari = { invoke: vi.fn(() => Promise.resolve([])), subscribe: () => () => {} }
+    renderSidebar([session('alpha', 1, 'proj-1')])
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sessions', pressed: false }))
+    expect(screen.getByRole('button', { name: 'Sessions', pressed: true })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Bots' }))
+    expect(screen.getByRole('navigation', { name: 'Bots' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Back to workspace' }))
+    expect(localStorage.getItem(SIDEBAR_VIEW_STORAGE_KEY)).toBe('sessions')
+    expect(screen.getByRole('button', { name: 'Sessions', pressed: true })).toBeInTheDocument()
+    resetBotsStore()
+  })
+
   it('keeps Add project reachable while a search hides the view switch', async () => {
     const onOpenProject = vi.fn()
     renderSidebar([session('alpha', 1, 'proj-1')], null, { onOpenProject })
