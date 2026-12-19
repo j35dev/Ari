@@ -113,6 +113,11 @@ export function toggleBotsPanel(): void {
   set({ panelOpen: !state.panelOpen })
 }
 
+/** Shows the panel beside a bot's chat, e.g. for a file the bot shared. */
+export function openBotsPanel(): void {
+  if (!state.panelOpen) set({ panelOpen: true })
+}
+
 /** Puts a changed bot into the roster at once; the next poll confirms it. */
 export function upsertBot(view: BotView): void {
   const bots = state.bots ?? []

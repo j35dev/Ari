@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { X } from 'lucide-react'
+import { FileText, X } from 'lucide-react'
 import { rowAction } from '../../lib/recipes'
 import { SnapshotThumbnail } from '../snapshots/SnapshotThumbnail'
 
@@ -8,6 +8,13 @@ export interface AttachmentStripProps {
   images: readonly File[]
   /** Called with the clicked thumbnail's index. */
   onRemove?: (index: number) => void
+  /** Attached files from this PC, by absolute path. */
+  files?: readonly string[]
+  onRemoveFile?: (index: number) => void
+}
+
+function baseName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 }
 
 /**
@@ -16,7 +23,12 @@ export interface AttachmentStripProps {
  * whenever the file set changes or the strip unmounts. Renders nothing while
  * empty.
  */
-export function AttachmentStrip({ images, onRemove }: AttachmentStripProps) {
+export function AttachmentStrip({
+  images,
+  onRemove,
+  files = [],
+  onRemoveFile,
+}: AttachmentStripProps) {
   const [urls, setUrls] = useState<string[]>([])
 
   useEffect(() => {
@@ -27,10 +39,15 @@ export function AttachmentStrip({ images, onRemove }: AttachmentStripProps) {
     }
   }, [images])
 
-  if (images.length === 0) return null
+  if (images.length === 0 && files.length === 0) return null
 
   return (
-    <div role="list" aria-label="Attached images" aria-live="polite" className="flex flex-wrap gap-1.5">
+    <div
+      role="list"
+      aria-label={files.length > 0 ? 'Attachments' : 'Attached images'}
+      aria-live="polite"
+      className="flex flex-wrap gap-1.5"
+    >
       {images.map((file, index) => (
         <div
           key={`${file.name}:${index}`}
@@ -46,6 +63,25 @@ export function AttachmentStrip({ images, onRemove }: AttachmentStripProps) {
             type="button"
             aria-label={`Remove ${file.name}`}
             onClick={() => onRemove?.(index)}
+            className={rowAction}
+          >
+            <X size={12} strokeWidth={1.75} aria-hidden />
+          </button>
+        </div>
+      ))}
+      {files.map((path, index) => (
+        <div
+          key={path}
+          role="listitem"
+          title={path}
+          className="flex h-9 min-w-0 max-w-56 items-center gap-2 rounded-md border border-border bg-surface-2/50 pl-2 pr-1.5 text-xs text-fg-muted"
+        >
+          <FileText size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-fg-subtle" />
+          <span className="min-w-0 truncate">{baseName(path)}</span>
+          <button
+            type="button"
+            aria-label={`Remove ${baseName(path)}`}
+            onClick={() => onRemoveFile?.(index)}
             className={rowAction}
           >
             <X size={12} strokeWidth={1.75} aria-hidden />
