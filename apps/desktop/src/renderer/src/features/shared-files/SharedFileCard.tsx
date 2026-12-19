@@ -3,6 +3,8 @@ import { ExternalLink, FolderOpen, Pause, Play } from 'lucide-react'
 import { fileDisplayTitle, fileKindOf, type FileKindInfo } from '@ari/ui/file-kinds'
 import { parseSharedFiles, type SharedFileRef } from '@ari/ui/visualization-markdown'
 import { cx, rowAction } from '../../lib/recipes'
+import { useOpenImage } from '../media-viewer/gallery'
+import { fileKey, openSite } from '../media-viewer/media-viewer-store'
 import { useSessionClient } from '../session/session-client'
 import { useAudioTrack } from './audio-tracks'
 import { FileKindIcon, fileCaption, fileTint, formatDuration } from './file-visuals'
@@ -47,13 +49,26 @@ function SharedFileCard({ file }: { file: SharedFileRef }) {
   const found = resolution.found === true ? resolution : null
   const problem = resolution.found === false ? resolution.reason : null
 
+  const openImage = useOpenImage()
+  // Images and web pages want the room: the viewer over the app, the stage
+  // over the chat. Everything else reads fine in the side panel.
   const open = found
-    ? () =>
-        openSharedFile({
+    ? () => {
+        const opened = {
           ...found,
           ...(file.title ? { title: file.title } : {}),
           ...(sessionId ? { sessionId } : {}),
-        })
+        }
+        if (info.kind === 'image')
+          openImage({
+            key: fileKey(file.path),
+            name,
+            ...(file.title ? { title: file.title } : {}),
+            source: { kind: 'file', path: file.path, sessionId },
+          })
+        else if (info.kind === 'html') openSite(opened)
+        else openSharedFile(opened)
+      }
     : undefined
 
   return (

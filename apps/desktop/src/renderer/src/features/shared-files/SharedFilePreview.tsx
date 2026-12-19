@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, Copy, ExternalLink, FolderOpen, Pause, Play, Square } from 'lucide-react'
+import { Check, Copy, ExternalLink, FolderOpen, Maximize2, Pause, Play, Square } from 'lucide-react'
 import { fileDisplayTitle, fileKindOf, type FileKindInfo } from '@ari/ui/file-kinds'
 import { cx, iconButton, outlineButton } from '../../lib/recipes'
 import { MarkdownBlock } from '../transcript/MarkdownBlock'
 import { useAudioTrack } from './audio-tracks'
 import { FileKindIcon, fileCaption, fileTint, formatBytes, formatDuration } from './file-visuals'
+import { openImageViewer, openSite } from '../media-viewer/media-viewer-store'
 import { openLocalFile, type OpenedSharedFile } from './shared-file-store'
 import { parseDelimited } from './delimited'
 import { PdfView } from './PdfView'
@@ -45,6 +46,28 @@ export function SharedFilePreview({ file }: { file: OpenedSharedFile }) {
             {fileCaption(info)} · {formatBytes(file.size)}
           </p>
         </div>
+        {info.kind === 'html' || info.kind === 'image' ? (
+          <button
+            type="button"
+            aria-label="Expand"
+            title="Expand"
+            onClick={() =>
+              info.kind === 'html'
+                ? openSite(file)
+                : openImageViewer([
+                    {
+                      key: `file:${file.path}`,
+                      name: file.name,
+                      ...(file.title ? { title: file.title } : {}),
+                      source: { kind: 'file', path: file.path, sessionId },
+                    },
+                  ])
+            }
+            className={iconButton}
+          >
+            <Maximize2 size={15} strokeWidth={1.7} aria-hidden />
+          </button>
+        ) : null}
         <button
           type="button"
           aria-label="Open in its app"
