@@ -12,7 +12,7 @@ import {
   type WebContents,
   type IpcMainEvent,
 } from 'electron'
-import type { IPty, IPtyForkOptions } from '@lydell/node-pty'
+import type * as NodePty from '@lydell/node-pty'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { DriverKind } from '@ari/contracts/common'
 import { cliKindSchema } from '@ari/contracts/settings'
@@ -33,6 +33,9 @@ import { Engine } from './engine'
 import { RemoteService } from './remote'
 import { MachinesService } from './machines'
 import { registerMachinesRpc, subscribeMachineStream } from './machines-rpc'
+import { ROOMS_PATH } from '@ari/contracts/rooms'
+import { registerRoomsRpc, RoomsService } from './rooms'
+import { createPentestService, registerPentestRpc } from './pentest'
 import { RemoteConnectService } from './remote-connect'
 import { forkRemoteSession } from './remote-fork'
 import { catalogEfforts, catalogModes, remoteCatalogProviders } from './remote-catalog'
@@ -1298,9 +1301,7 @@ function opencodeDriver(binaryPath: string, version: string | null): Driver {
 export const STREAM_CHANNEL = 'ari:stream'
 
 /** Structural type for the lazily-loaded pty module (@lydell/node-pty). */
-type NodePtyModule = {
-  spawn(file: string, args: string[], options: IPtyForkOptions): IPty
-}
+type NodePtyModule = Pick<typeof NodePty, 'spawn'>
 
 export interface EngineHandle {
   engine: Engine
@@ -1810,6 +1811,52 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     prepareRootWorkspace: async (session, mode, baseSnapshotCommit) =>
       (await controlReady).prepareRootWorkspace(session, mode, baseSnapshotCommit),
   }
+  const rooms = new RoomsService({
+    dir: join(app.getPath('userData'), 'rooms'),
+    project: async (id) => {
+      await getProjectStore().load()
+      const project = getProjectStore().get(id)
+      if (!project) throw new Error('The room’s local project is unavailable.')
+      return { name: project.name, path: project.path }
+    },
+    origin: async () => {
+      if (!remoteRef?.running) return null
+      const state = await refreshTailscale()
+      return state.serving && state.owned ? state.origin : null
+    },
+    createAgent: async ({ base, ...agent }) => {
+      if (driverRegistry.get(agent.driverKind) === null) throw new Error('This provider is unavailable on this machine.')
+      const { sessionId } = await createSession(sessionDeps, {
+        ...agent,
+        permissionMode: getSettingsStore().current.sessions.defaultPermissionMode,
+        workspaceMode: 'isolated',
+      }, { baseSnapshotCommit: base })
+      return sessionId
+    },
+    startAgent: async (sessionId, text) => {
+      const result = await engine.dispatch({ type: 'turn.start', sessionId, text, attachments: [] })
+      if (!result.accepted) throw new Error(result.reason ?? 'The room agent did not start.')
+    },
+    workspace: async (sessionId) => {
+      const model = await getSessionStore().loadExisting(sessionId)
+      if (!model?.session || model.session.archived) throw new Error('The room agent is unavailable on this machine.')
+      const path = await engine.workspace(model.session)
+      if (!path) throw new Error('The room agent’s local worktree is unavailable.')
+      return { path, idle: !model.activeTurnId && !engine.hasLiveTurn(sessionId) }
+    },
+    activity: async (sessionId) => {
+      const model = await getSessionStore().loadExisting(sessionId)
+      if (!model?.activeTurnId) return 'idle'
+      return model.pendingApprovals.length || model.pendingInputs.length ? 'waiting' : 'working'
+    },
+    registerProject: async (path, name) => (await getProjectStore().open(path, name)).id,
+    protect: (token) => {
+      if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) return undefined
+      return safeStorage.encryptString(token).toString('base64')
+    },
+    unprotect: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
+  })
+  shutdownTasks.push(() => rooms.dispose())
   // An archive follows a session's delegated children, and archived runs lose
   // their control grants.
   const cascadeArchive = async (sessionId: string, archived: boolean): Promise<void> => {
@@ -1900,6 +1947,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         routines: routineHost(resumeSchedule),
         projects: helmProjects,
         themes: themeLibrary,
+        room: (sessionId, command) => rooms.agentControl(sessionId, command),
         openApp: (callerId, target, requestId, signal) =>
           appNavigation.open(callerId, target, requestId, signal),
         createProject: async (input, onProgress) => {
@@ -1990,6 +2038,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       name: options.name,
       cwd: options.cwd,
       env: options.env,
+      // System ConPTY can drop the mouse modes used by fullscreen apps like Pi.
+      ...(process.platform === 'win32' ? { useConptyDll: true } : {}),
     })
     // Bridge node-pty's event properties onto the service's callback style.
     const dataListeners: ((data: string) => void)[] = []
@@ -2009,6 +2059,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     }
     return pty
   }
+  const signInExitMessage = '\r\n[Sign-in command exited]\r\n'
   const terminals = new TerminalService(
     {
       onData: (id, data) => rpcRegistry.publish('terminal.data', { id, data }),
@@ -2017,13 +2068,31 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       onExit: (id) =>
         rpcRegistry.publish('terminal.data', {
           id,
-          data: '\r\n[Shell exited — open a new terminal with +]\r\n',
+          data: id.startsWith('setup_')
+            ? signInExitMessage
+            : '\r\n[Shell exited — open a new terminal with +]\r\n',
         }),
     },
     ptyFactory,
   )
   shutdownTasks.push(() => terminals.close())
   contents.once('destroyed', () => void terminals.close())
+  const openSignInTerminal = async (
+    signIn: Parameters<typeof openProviderSetupTerminal>[0]['signIn'],
+  ): Promise<RpcResults['providers.setupTerminal']> => {
+    ptyModule = await loadPtyModule()
+    if (!ptyModule) return { ok: false, error: 'The terminal backend is unavailable.' }
+    const { pathEnv } = await resolveDetectionEnvironment()
+    // The host chooses the login program and its cwd. The renderer attaches
+    // to this PTY by id, while terminal.create stays scoped to project folders.
+    return openProviderSetupTerminal({
+      signIn,
+      terminals,
+      homeDir: homedir(),
+      platform: process.platform,
+      pathEnv,
+    })
+  }
   const browsers = new BrowserService(hostedBrowserGuestFactory(contents), (state) =>
     rpcRegistry.publish('browser.updated', state),
   )
@@ -2437,6 +2506,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         // front of the loopback listener; until then the panel says so rather
         // than showing a QR code that would resolve to the phone itself.
         clientOrigin: () => origins.clientOrigin(),
+        roomEndpoint: { path: ROOMS_PATH, handle: (req, res) => rooms.host.handle(req, res) },
         allowedOrigins: () => origins.allowedOrigins(),
         routeSigning: {
           secretBox: () => {
@@ -2467,6 +2537,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       { port: getSettingsStore().current.remote.port },
     )
   remoteRef = remote
+  registerRoomsRpc(r, rooms)
+  const pentest = createPentestService((event) => rpcRegistry.publish('pentest.events', event))
+  registerPentestRpc(r, pentest)
+  shutdownTasks.push(() => pentest.shutdown())
   r.register('machines.localSnapshot', (params) => remote.localSnapshot(params))
   const machines =
     machinesRef ??
@@ -2933,7 +3007,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   )
   r.register('providers.accounts.add', ({ kind, label }) => accounts.add(kind, label))
   r.register('providers.accounts.activate', ({ kind, id }) => accounts.activate(kind, id))
-  r.register('providers.accounts.signIn', ({ kind, id }) => accounts.signIn(kind, id))
+  r.register('providers.accounts.signIn', ({ kind, id }) =>
+    openSignInTerminal(() => accounts.signIn(kind, id)),
+  )
   r.register('providers.accounts.signOut', ({ kind, id }) => accounts.signOut(kind, id))
   r.register('providers.accounts.remove', ({ kind, id }) => accounts.remove(kind, id))
 
@@ -3127,26 +3203,17 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('theme.export', ({ id }) => themeLibrary.exportTheme(id))
   r.register('theme.remove', ({ id }) => themeLibrary.remove(id))
 
-  r.register('providers.setupTerminal', async ({ kind, methodId }) => {
-    ptyModule = await loadPtyModule()
-    if (!ptyModule) return { ok: false as const, error: 'The terminal backend is unavailable.' }
-    const result = await openProviderSetupTerminal({
-      signIn: async () => {
-        if (methodId === undefined && (kind === 'claude' || kind === 'codex'))
-          return accounts.signIn(kind, accounts.activeId(kind))
-        // Other agents: the login they advertise, exactly as `providers.login` listed it.
-        const { logins } = await resolveProviderLogins(kind, authProbeDeps, providerAuth)
-        const login = logins.find((entry) => methodId === undefined || entry.methodId === methodId)
-        if (login === undefined) return null
-        providerAuth.clear(kind)
-        return { title: login.name, command: login.command, args: login.args, env: login.env ?? {} }
-      },
-      terminals,
-      homeDir: homedir(),
-      platform: process.platform,
-    })
-    return result
-  })
+  r.register('providers.setupTerminal', ({ kind, methodId }) =>
+    openSignInTerminal(async () => {
+      if (methodId === undefined && (kind === 'claude' || kind === 'codex'))
+        return accounts.signIn(kind, accounts.activeId(kind))
+      const { logins } = await resolveProviderLogins(kind, authProbeDeps, providerAuth)
+      const login = logins.find((entry) => methodId === undefined || entry.methodId === methodId)
+      if (login === undefined) return null
+      providerAuth.clear(kind)
+      return { title: login.name, command: login.command, args: login.args, env: login.env ?? {} }
+    }),
+  )
 
   r.register('terminal.create', async (params) => {
     // Await the guarded loader so a slow native import delays creation instead
@@ -3787,8 +3854,13 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const terminalId = params.params['id']
       if (typeof terminalId === 'string') {
         const scrollback = terminals.replay(terminalId)
-        if (scrollback.length > 0) {
-          rpcRegistry.publish('terminal.data', { id: terminalId, data: scrollback })
+        // A login process can finish before Settings hands the tab to the dock.
+        const data =
+          terminalId.startsWith('setup_') && terminals.hasExited(terminalId)
+            ? scrollback + signInExitMessage
+            : scrollback
+        if (data.length > 0) {
+          rpcRegistry.sendTo(params.id, { id: terminalId, data })
         }
       }
     }

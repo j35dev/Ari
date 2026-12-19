@@ -695,6 +695,7 @@ function RemoteComposer({
           </div>
           <Button
             size="sm"
+            type="button"
             disabled={
               !can('session.steer') ||
               !draft.text.trim() ||
@@ -707,6 +708,7 @@ function RemoteComposer({
           </Button>
           <Button
             size="sm"
+            type="button"
             disabled={
               !can('session.queue') ||
               (!draft.text.trim() && !draft.attachments.length) ||

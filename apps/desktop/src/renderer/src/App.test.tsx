@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { OnboardingWorkspaceProps } from './features/onboarding/OnboardingGate'
-import type { BrowserTabState } from '@ari/contracts/rpc'
+import type { BrowserTabState, ProviderAccountRow } from '@ari/contracts/rpc'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1010,6 +1010,31 @@ describe('Shell split panes', () => {
     )
   })
 
+  it('opens multiple terminals in an empty split without starting a chat', async () => {
+    const base = invokeMock.getMockImplementation()!
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'session.list') return []
+      if (method === 'terminal.create') return { created: true }
+      if (method === 'terminal.resize') return { resized: true }
+      return base(method, params)
+    })
+    splitLayoutActions.split(splitLayoutSnapshot().focusedPaneId, 'right')
+    render(<App />)
+
+    const buttons = await screen.findAllByRole('button', { name: 'Open terminal' })
+    expect(buttons).toHaveLength(2)
+    await vi.waitFor(() => buttons.forEach((button) => expect(button).toBeEnabled()))
+    for (const button of buttons) fireEvent.click(button)
+
+    await vi.waitFor(() => {
+      const creates = invokeMock.mock.calls.filter(([method]) => method === 'terminal.create')
+      expect(creates).toHaveLength(2)
+      for (const [, params] of creates) expect(params).toMatchObject({ cwd: '/projects/ari' })
+      expect(creates[0]?.[1]).not.toEqual(creates[1]?.[1])
+    })
+    expect(invokeMock.mock.calls.some(([method]) => method === 'session.workspace')).toBe(false)
+  })
+
   it('leaves the pane chords alone while another view has the screen', async () => {
     render(<App />)
     await screen.findByText('Alpha', {}, { timeout: 10_000 })
@@ -1435,6 +1460,75 @@ describe('Starting a session with no project yet', () => {
     ).toBeInTheDocument()
     expect(within(rail).getByRole('button', { name: 'Add project' })).toBeInTheDocument()
     expect(invokeMock.mock.calls.some(([method]) => method === 'terminal.create')).toBe(false)
+  })
+
+  it('opens an added account’s sign-in terminal with no registered project', async () => {
+    resetTerminalDock()
+    const user = userEvent.setup()
+    const base = invokeMock.getMockImplementation()!
+    const defaultAccount: ProviderAccountRow = {
+      id: 'default',
+      label: 'Default',
+      active: true,
+      isDefault: true,
+      identity: { signedIn: true, email: null, plan: null },
+    }
+    const work: ProviderAccountRow = {
+      id: 'work',
+      label: 'Work',
+      active: false,
+      isDefault: false,
+      identity: { signedIn: false, email: null, plan: null },
+    }
+    const terminalId = 'setup_work'
+    invokeMock.mockImplementation(async (method, params) => {
+      switch (method) {
+        case 'settings.get':
+          return settingsSchema.parse({ version: 1 })
+        case 'providers.detect':
+          return [
+            {
+              kind: 'claude',
+              enabled: true,
+              installed: true,
+              binaryPath: 'C:\\cli\\claude.exe',
+              version: '2.1.0',
+              authStatus: 'authenticated',
+            },
+          ]
+        case 'providers.accounts':
+          return { supported: true, accounts: [defaultAccount] }
+        case 'providers.accounts.add':
+          return { supported: true, accounts: [defaultAccount, work] }
+        case 'providers.accounts.signIn':
+          return { ok: true, id: terminalId, title: 'Work sign-in', cwd: 'C:\\Users\\tester' }
+        case 'terminal.resize':
+          return { resized: true }
+        default:
+          return base(method, params)
+      }
+    })
+
+    render(<App />)
+    await screen.findByRole('button', { name: 'Add a project to start' }, { timeout: 10_000 })
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    await user.click(await screen.findByRole('option', { name: /Go to Settings/ }))
+    const sections = await screen.findByRole('navigation', { name: 'Settings sections' })
+    await user.click(within(sections).getByRole('button', { name: 'Providers' }))
+    await user.click(await screen.findByRole('button', { name: /^Claude,/ }))
+    await user.click(await screen.findByRole('button', { name: 'Add account' }))
+    await user.type(screen.getByLabelText('Account name'), 'Work{Enter}')
+
+    const rail = await screen.findByRole('complementary', { name: 'Terminal' })
+    expect(await within(rail).findByRole('button', { name: 'Work sign-in' })).toBeInTheDocument()
+    expect(invokeMock).toHaveBeenCalledWith('providers.accounts.signIn', { kind: 'claude', id: 'work' })
+    expect(rpcMocks.subscribe).toHaveBeenCalledWith(
+      'terminal.data',
+      { id: terminalId },
+      expect.any(Function),
+    )
+    expect(invokeMock).not.toHaveBeenCalledWith('terminal.create', expect.anything())
+    expect(invokeMock).not.toHaveBeenCalledWith('terminal.write', expect.anything())
   })
 })
 

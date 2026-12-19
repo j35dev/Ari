@@ -5,7 +5,7 @@ import { Button } from '@ari/ui/button'
 import { Spinner } from '@ari/ui/spinner'
 import { rpc } from '../../lib/rpc'
 import { requestTerminalTab } from '../terminal/terminal-requests'
-import { loginCommandLine, loginTabTitle } from './provider-login-command'
+import { loginTabTitle } from './provider-login-command'
 import type { AuthProbeResult } from './use-provider-auth'
 
 export interface ProviderSignInProps {
@@ -47,11 +47,16 @@ export function ProviderSignIn({ kind, result, onOpenTerminal, onDone }: Provide
     setBusy(true)
     setError(null)
     try {
-      const info = await rpc.invoke('app.info')
+      if (kind === 'ari-core') return
+      const terminal = await rpc.invoke('providers.setupTerminal', { kind, methodId: login.methodId })
+      if (!terminal.ok) {
+        setError(terminal.error)
+        return
+      }
       requestTerminalTab({
+        id: terminal.id,
         title: loginTabTitle(login),
-        cwd: info.homeDir,
-        command: loginCommandLine(login, info.platform, login.env),
+        cwd: terminal.cwd,
       })
       setLaunched(login.name)
       onOpenTerminal?.()

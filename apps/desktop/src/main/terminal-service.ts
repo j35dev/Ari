@@ -28,7 +28,8 @@ export interface PtySpawnOptions {
   windowsHide: boolean
 }
 
-export type PtyFactory = (file: string, args: string[], options: PtySpawnOptions) => PtyLike
+/** Windows cmd wrappers pass a pre-escaped command line; other processes pass argv. */
+export type PtyFactory = (file: string, args: string[] | string, options: PtySpawnOptions) => PtyLike
 
 export interface TerminalEvents {
   onData: (id: string, data: string) => void
@@ -115,7 +116,13 @@ export class TerminalService {
    * A specific program, not a shell. Sign-in uses this so keystrokes are
    * stdin for that program and cannot start another command.
    */
-  spawn(id: string, file: string, args: string[], cwd: string, env: Record<string, string>): void {
+  spawn(
+    id: string,
+    file: string,
+    args: string[] | string,
+    cwd: string,
+    env: Record<string, string>,
+  ): void {
     if (this.#closed) throw new Error('Ari is shutting down')
     if (this.#sessions.has(id)) return
     const pty = this.#spawnPty(file, args, {
@@ -192,6 +199,10 @@ export class TerminalService {
 
   replay(id: string): string {
     return this.#sessions.get(id)?.scrollback ?? ''
+  }
+
+  hasExited(id: string): boolean {
+    return this.#sessions.get(id)?.exited === true
   }
 
   has(id: string): boolean {

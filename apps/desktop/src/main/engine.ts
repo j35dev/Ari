@@ -5,6 +5,7 @@ import {
   type AttachmentRef,
   type QueuedMessage,
 } from '@ari/contracts/attachments'
+import { ControlFailure } from '@ari/contracts/agent-control'
 import type { Command, CommandReceipt } from '@ari/contracts/commands'
 import type { DriverKind } from '@ari/contracts/common'
 import { journalEventSchema, type JournalEvent } from '@ari/contracts/events'
@@ -18,7 +19,7 @@ import type { DispatchIds } from '@ari/engine/dispatcher'
 import type { UnstampedEvent } from '@ari/engine/projection'
 import type { SessionStore } from '@ari/engine/session-store'
 import { resolveSessionWorkspace } from '@ari/engine/workspace'
-import { controlPreamble } from '@ari/engine/control-preamble'
+import { controlPreamble, IMAGE_DISPLAY_GUIDANCE } from '@ari/engine/control-preamble'
 import { themeAuthoringPrompt } from '@ari/contracts/themes'
 import { helmReportRecipient } from '@ari/engine/helm'
 import { isHelmSession } from '@ari/contracts/helm'
@@ -41,6 +42,7 @@ import {
 import type { CoordinationMessage } from '@ari/contracts/coordination'
 import type { SessionCommands, SessionEventFrame } from '@ari/contracts/rpc'
 import { ARI_SLASH_COMMANDS } from '@ari/contracts/slash-commands'
+import { loadChatImages } from './chat-images'
 import { SessionCommandCache, routeSlashCommand, sessionCommands } from './slash-commands'
 
 const log = createLogger('desktop:engine')
@@ -225,7 +227,7 @@ export interface EngineDeps {
    * for tests: attachments resolve as unavailable and are named in text.
    */
   resolveAttachmentPath?: (id: string) => Promise<string | null>
-  /** Persists provider-emitted image bytes and returns the lightweight journal ref. */
+  /** Persists assistant image bytes and returns the lightweight journal ref. */
   stageOutputImage?: (image: {
     name: string
     mimeType: string
@@ -258,6 +260,7 @@ interface ActiveTurn {
    * queued so it still runs. `attachments` are the message's staged images.
    */
   steer: (text: string, attachments?: SessionAttachment[]) => Promise<boolean>
+  showImages: (images: AttachmentRef[], signal?: AbortSignal) => Promise<void>
   /**
    * Starts a fresh assistant message for whatever the adapter emits next. A
    * user message journaled mid-turn calls this so later output folds below it
@@ -316,6 +319,8 @@ export class Engine {
   readonly #commands = new Map<string, Promise<unknown>>()
   /** Each session's last provider command list, for the "/" menu and routing. */
   readonly #slash = new SessionCommandCache()
+  /** Sessions whose prompt preamble already carried the image-display guidance. */
+  readonly #imageGuidanceSent = new Set<string>()
   readonly #slashDiscovery = new Map<string, Promise<SessionCommands>>()
   #admission: Promise<unknown> = Promise.resolve()
   readonly #deps: EngineDeps
@@ -389,6 +394,30 @@ export class Engine {
   /** Current execution only; excludes journal history and provider disposal. */
   liveTurnId(sessionId: string): string | null {
     return this.#executingTurnIds.get(sessionId) ?? null
+  }
+
+  async showImages(
+    sessionId: string,
+    paths: string[],
+    signal?: AbortSignal,
+  ): Promise<{
+    images: AttachmentRef[]
+  }> {
+    const turn = this.#activeTurns.get(sessionId)
+    if (!turn || this.liveTurnId(sessionId) !== turn.turnId || this.#closing)
+      throw new ControlFailure('unavailable', 'Show images while the assistant is replying.')
+    const stage = this.#deps.stageOutputImage
+    if (!stage) throw new ControlFailure('unavailable', 'Image storage is unavailable.')
+    const { session } = await this.#deps.store.load(sessionId)
+    if (!session || session.archived)
+      throw new ControlFailure('scope_denied', 'Restore this chat before showing images.')
+    const files = await loadChatImages(paths, await this.workspace(session))
+    signal?.throwIfAborted()
+    const images = await Promise.all(files.map((file) => stage(file)))
+    return this.#chain(session.rootSessionId ?? sessionId, async () => {
+      await turn.showImages(images, signal)
+      return { images }
+    })
   }
 
   /** Live methods, never inferred from a replayed request or provider name. */
@@ -1273,12 +1302,22 @@ export class Engine {
       // A provider only expands a slash command that opens the prompt, so a
       // command turn goes out exactly as typed, without history or context.
       const command = slash.kind === 'rpc' || slash.kind === 'verbatim' ? slash.invocation : null
+      // The preamble carries the image guidance, but only a fresh provider
+      // context receives it. Feed it once to a resumed thread that never got
+      // it (for example one created before the guidance existed), then keep
+      // resumed user messages clean.
+      const needsImageHint = hasControl && !fresh && !this.#imageGuidanceSent.has(session.id)
+      const imageHint = needsImageHint ? `[Ari: ${IMAGE_DISPLAY_GUIDANCE}]` : null
       const body =
         command !== null
           ? prompt.trim()
-          : [handoff, context, inbox?.text ?? null, themeAuthoringPrompt(prompt)]
+          : [handoff, imageHint, context, inbox?.text ?? null, themeAuthoringPrompt(prompt)]
               .filter((part) => part !== null)
               .join('\n\n')
+      const deliveredGuidance =
+        hasControl &&
+        command === null &&
+        ((preamble !== null && !viaSystem) || imageHint !== null)
       const resolvedAttachments =
         attachments.length > 0 ? await this.#resolveAttachments(attachments) : []
       await waitForProviderRelease()
@@ -1303,6 +1342,7 @@ export class Engine {
         this.#abandonStartup(session.id, creating, contextSeq)
         throw new StartupStopped()
       }
+      if (deliveredGuidance) this.#imageGuidanceSent.add(session.id)
       adapter = created
       // Adapter creation accepted the prompt. Consumption still requires the recipient's ack.
       for (const id of inboxMessageIds) {
@@ -1378,6 +1418,7 @@ export class Engine {
     }
 
     let interrupted = false
+    let acceptingImages = true
     let messageId = newTypedId('msg')
     // A result joins the message holding its call, even across a split.
     const callMessageIds = new Map<string, string>()
@@ -1420,6 +1461,21 @@ export class Engine {
           throw e
         }
       },
+      showImages: async (images, signal) => {
+        await flush()
+        signal?.throwIfAborted()
+        if (
+          interrupted ||
+          !acceptingImages ||
+          this.liveTurnId(session.id) !== turnId ||
+          this.#closing
+        )
+          throw new ControlFailure(
+            'unavailable',
+            'The assistant turn ended before the images could be shown.',
+          )
+        await appendImages(images)
+      },
       splitMessage: () => {
         // Text still in the buffer was written before the split, so it is
         // journaled under the message it belongs to before the id rotates.
@@ -1455,6 +1511,13 @@ export class Engine {
       if (interrupted) return
       await this.#append(session.id, event)
     }
+
+    const appendImages = (images: AttachmentRef[]): Promise<void> =>
+      append({
+        type: 'assistant.parts.appended',
+        messageId,
+        parts: images.map(({ id, ...image }) => ({ type: 'image', attachmentId: id, ...image })),
+      })
 
     const flush = async (): Promise<void> => {
       if (flushTimer !== null) {
@@ -1499,11 +1562,7 @@ export class Engine {
           dataBase64,
         })
         if (attachment === undefined) throw new Error('image storage is unavailable')
-        await append({
-          type: 'assistant.parts.appended',
-          messageId,
-          parts: [{ type: 'image', attachmentId: attachment.id, ...attachment }],
-        })
+        await appendImages([attachment])
       } catch (error) {
         log.warn('provider image output could not be staged', {
           sessionId: session.id,
@@ -1733,6 +1792,7 @@ export class Engine {
       stopReason = 'error'
       errorMessage = String(e)
     } finally {
+      acceptingImages = false
       if (flushTimer !== null) clearTimeout(flushTimer)
     }
     // The reply reads as done as soon as it ends; the next turn still waits

@@ -30,6 +30,10 @@ extraResources:
   # only the host target into application data on first use.
   - from: resources/music-runtime.json
     to: music-runtime.json
+  # Unpacked MV3 extension that streams authorized browser traffic into the
+  # local capture server. Load it from chrome://extensions in Developer mode.
+  - from: resources/pentest-extension
+    to: pentest-extension
   # Runtime tray assets. Windows gets a multi-resolution ICO so the Ari mark
   # stays sharp at every notification-area DPI scale.
   - from: build/icon.ico

@@ -3,7 +3,6 @@ import type { DriverKind } from '@ari/contracts/common'
 import type { ProviderAccountRow, ProvidersUpdateFrame, RpcResults } from '@ari/contracts/rpc'
 import { rpc } from '../../lib/rpc'
 import { requestTerminalTab } from '../terminal/terminal-requests'
-import { loginCommandLine } from './provider-login-command'
 
 type Result = RpcResults['providers.accounts']
 
@@ -104,18 +103,19 @@ export function useProviderAccounts(
       setBusy(id)
       setError(null)
       try {
-        const [login, info] = await Promise.all([
-          rpc.invoke('providers.accounts.signIn', { kind, id }),
-          rpc.invoke('app.info'),
-        ])
-        if (login === null) {
-          setError('This provider’s CLI is not available to sign in with.')
+        const login = await rpc.invoke('providers.accounts.signIn', { kind, id })
+        if (!login.ok) {
+          if (live.current) setError(login.error)
+          return
+        }
+        if (!live.current) {
+          await rpc.invoke('terminal.kill', { id: login.id })
           return
         }
         requestTerminalTab({
+          id: login.id,
           title: login.title,
-          cwd: info.homeDir,
-          command: loginCommandLine(login, info.platform, login.env),
+          cwd: login.cwd,
         })
         setSigningIn(id)
         onOpenTerminal?.()

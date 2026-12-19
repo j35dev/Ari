@@ -119,6 +119,7 @@ import {
   assignSession,
   assignTerminal,
   activeSessionOf,
+  findLeaf,
   isBlankLeaf,
   leaves,
   paneCount,
@@ -154,11 +155,14 @@ import {
   useSidebarWidth,
 } from './shell/use-pane-width'
 import { WelcomePanel } from './features/welcome'
+import { RoomsWorkspace } from './features/rooms/RoomsWorkspace'
+import { PentestModeSwitch } from './features/pentest/PentestModeSwitch'
+import { PentestWorkspace } from './features/pentest/PentestWorkspace'
 import { OnboardingGate, type OnboardingWorkspaceProps } from './features/onboarding/OnboardingGate'
 import './features/transcript/transcript.css'
 
 type InspectorId =
-  Exclude<SidebarNavId, 'session' | 'settings' | 'usage' | 'github' | 'source-control'> | 'overview'
+  Exclude<SidebarNavId, 'session' | 'settings' | 'usage' | 'github' | 'source-control' | 'rooms'> | 'overview'
 
 /** Rail headings, and the accessible name of the rail itself. */
 const INSPECTOR_TITLES: Record<InspectorId, string> = {
@@ -216,10 +220,15 @@ function Shell({
   const reducedMotion = useReducedMotionConfig()
   const engineSettings = useEngineSettings()
   const ariaEnabled = engineSettings.settings?.experimental.ariaEnabled === true
+  const pentestMode = engineSettings.settings?.pentest.mode ?? 'normal'
+  const pentestActive = pentestMode === 'pentest'
+  const pentestActiveRef = useRef(pentestActive)
+  pentestActiveRef.current = pentestActive
   const ariaEnabledRef = useRef(ariaEnabled)
   ariaEnabledRef.current = ariaEnabled
   const [inspector, setInspector] = useState<InspectorId | null>(null)
-  const [fullPage, setFullPage] = useState<'changes' | 'source-control' | null>(null)
+  const [localTerminalForSession, setLocalTerminalForSession] = useState<string | null>(null)
+  const [fullPage, setFullPage] = useState<'changes' | 'source-control' | 'rooms' | null>(null)
   const [workspaceDialog, setWorkspaceDialog] = useState<'settings' | 'usage' | null>(null)
   const settingsOpen = workspaceDialog === 'settings'
   const usageOpen = workspaceDialog === 'usage'
@@ -298,6 +307,14 @@ function Shell({
   const activeSessionId = activeSessionOf(layout)
   const activeSessionScope = activeSessionId ? parseSessionViewKey(activeSessionId) : null
   const remoteActive = activeSessionScope?.kind === 'remote'
+  const remoteTerminalDock = remoteActive && localTerminalForSession !== activeSessionId
+  useEffect(() => {
+    if (
+      localTerminalForSession !== null &&
+      (inspector !== 'terminal' || localTerminalForSession !== activeSessionId)
+    )
+      setLocalTerminalForSession(null)
+  }, [inspector, activeSessionId, localTerminalForSession])
   // The session whose browser page the panel shows; read when an agent navigates.
   const revealSessionRef = useRef<string | undefined>(undefined)
   revealSessionRef.current = remoteActive ? undefined : (activeSessionId ?? undefined)
@@ -344,8 +361,14 @@ function Shell({
   const [galleryOpen, setGalleryOpen] = useState(false)
   // Offer pane commands while the panes are the active surface.
   const panesVisible =
-    !setupCovered && workspaceDialog === null && !hubOpen && !galleryOpen && fullPage === null
-  const tabsVisible = !setupCovered && workspaceDialog === null && !hubOpen && !galleryOpen
+    !setupCovered &&
+    !pentestActive &&
+    workspaceDialog === null &&
+    !hubOpen &&
+    !galleryOpen &&
+    fullPage === null
+  const tabsVisible =
+    !setupCovered && !pentestActive && workspaceDialog === null && !hubOpen && !galleryOpen
   const [composerFocusRequest, setComposerFocusRequest] = useState<{
     sessionId: string
     intent: SessionStartIntent
@@ -513,6 +536,17 @@ function Shell({
     setHubOpen(false)
   }, [])
 
+  // Pentest takes the stage below the titlebar; close anything stacked over it.
+  useEffect(() => {
+    if (!pentestActive) return
+    setWorkspaceDialog(null)
+    setHubOpen(false)
+    setGalleryOpen(false)
+    setFullPage(null)
+    setPaletteOpen(false)
+    setSearchOpen(false)
+  }, [pentestActive])
+
   const toggleTerminal = useCallback(() => {
     leaveWorkspaceTool()
     setFullPage(null)
@@ -664,6 +698,7 @@ function Shell({
   useEffect(() => {
     if (setupCovered) return
     const onKey = (e: KeyboardEvent): void => {
+      if (pentestActiveRef.current) return
       if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
         e.preventDefault()
         toggleSidebar()
@@ -1162,8 +1197,9 @@ function Shell({
   )
 
   useEffect(() => {
-    if (setupCovered || usageOpen) return
+    if (setupCovered || usageOpen || pentestActiveRef.current) return
     const onKey = (e: KeyboardEvent): void => {
+      if (pentestActiveRef.current) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setPaletteOpen((o) => !o)
@@ -1605,6 +1641,12 @@ function Shell({
       }
       setWorkspaceDialog(null)
       setHubOpen(false)
+      if (id === 'rooms') {
+        setInspector(null)
+        setBrowserAutoReveal(false)
+        setFullPage((page) => (page === 'rooms' ? null : 'rooms'))
+        return
+      }
       if (id === 'session') {
         setInspector(null)
         setFullPage(null)
@@ -1844,9 +1886,12 @@ function Shell({
     () => new Set(spaceStore.spaces.flatMap((space) => terminalIdsInPanes(space.layout))),
     [spaceStore.spaces],
   )
+  const defaultTerminalRoot =
+    (openProjects.find((project) => project.status === 'ok') ??
+      projects.find((project) => project.status === 'ok'))?.path ?? null
   const canOpenTerminalInPane = (paneId: string): boolean => {
     const key = terminalContextSessionOf(spaceStore, paneId)
-    if (key === null) return false
+    if (key === null) return defaultTerminalRoot !== null
     const scope = parseSessionViewKey(key)
     return (
       scope !== null &&
@@ -1859,13 +1904,14 @@ function Shell({
     (paneId: string) => {
       const store = spaceStoreSnapshot()
       const origin = store.spaces.find((space) =>
-        leaves(space.layout.root).some((pane) => pane.paneId === paneId),
+        leaves(space.layout.root).some((pane) => pane.paneId === paneId && isBlankLeaf(pane)),
       )
-      const key = origin === undefined ? null : terminalContextSessionOf(store, paneId)
+      if (origin === undefined) return
+      const key = terminalContextSessionOf(store, paneId)
       const scope = key === null ? null : parseSessionViewKey(key)
-      if (origin === undefined || key === null || scope === null) return
-      const client = createSessionClient(scope)
-      const reason = client.capabilityReason('terminal.create')
+      if (key !== null && scope === null) return
+      const client = scope === null ? null : createSessionClient(scope)
+      const reason = client?.capabilityReason('terminal.create')
       if (reason) {
         toast({ tone: 'info', title: reason })
         return
@@ -1873,21 +1919,26 @@ function Shell({
       void (async () => {
         try {
           const cwd =
-            scope.kind === 'remote'
+            scope?.kind === 'remote'
               ? '.'
-              : (await client.invoke('session.workspace', { sessionId: scope.sessionId })).path
-          if (!cwd || client.capabilityReason('terminal.create')) return
+              : scope !== null
+                ? (await rpc.invoke('session.workspace', { sessionId: scope.sessionId })).path
+                : defaultTerminalRoot
+          if (!cwd || client?.capabilityReason('terminal.create')) return
           // A late workspace result cannot replace a different pane or follow focus to another host.
           const current = spaceStoreSnapshot()
+          const space = current.spaces.find((space) => space.id === origin.id)
+          const pane = space ? findLeaf(space.layout.root, paneId) : null
           if (
-            current.spaces.find((space) => space.id === origin.id) === undefined ||
+            pane === null ||
+            !isBlankLeaf(pane) ||
             terminalContextSessionOf(current, paneId) !== key
           )
             return
           const id = openTerminalTab({
             title: 'Ari Terminal',
             cwd,
-            ...(scope.kind === 'remote' ? { owner: scope } : {}),
+            ...(scope?.kind === 'remote' ? { owner: scope } : {}),
           })
           spaceActions.update((store) => ({
             ...store,
@@ -1906,7 +1957,7 @@ function Shell({
         }
       })()
     },
-    [toast],
+    [defaultTerminalRoot, toast],
   )
 
   if (galleryOpen) {
@@ -1958,6 +2009,14 @@ function Shell({
         }
         gitScope={sourceControlScope}
         hideGit={workspaceToolOpen}
+        modeSwitch={
+          <PentestModeSwitch
+            mode={pentestMode}
+            onChange={(mode) => {
+              void engineSettings.update({ pentest: { mode } })
+            }}
+          />
+        }
         onReview={() => openSourceControl('changes')}
         onRequests={() => openSourceControl('requests')}
         panelOpen={inspector !== null}
@@ -2013,7 +2072,7 @@ function Shell({
       {/* The workspace stays visible and mounted beneath these dialogs. */}
       <SettingsDialog
         // Setup covers the whole window; settings waits underneath until it is done.
-        open={settingsOpen && !setupCovered}
+        open={settingsOpen && !setupCovered && !pentestActive}
         onOpenChange={(open) => setWorkspaceDialog(open ? 'settings' : null)}
         section={settingsSection}
         onSectionChange={setSettingsSection}
@@ -2025,13 +2084,14 @@ function Shell({
         onOpenSetup={onOpenSetup}
         workspacePath={sessionWorkspace?.path ?? null}
         onOpenTerminal={() => {
+          if (remoteActive) setLocalTerminalForSession(activeSessionId)
           setWorkspaceDialog(null)
           setFullPage(null)
           setInspector('terminal')
         }}
       />
       <UsageDialog
-        open={usageOpen && !setupCovered}
+        open={usageOpen && !setupCovered && !pentestActive}
         onOpenChange={(open) => setWorkspaceDialog(open ? 'usage' : null)}
       />
       {/* The hub covers the workspace rather than replacing it: the sidebar,
@@ -2046,7 +2106,7 @@ function Shell({
       <div
         className={`${workspaceToolOpen ? 'hidden' : 'flex'} min-h-0 flex-1`}
         hidden={workspaceToolOpen}
-        inert={workspaceToolOpen}
+        inert={workspaceToolOpen || pentestActive}
         onFocusCapture={(event) => {
           lastWorkspaceFocusRef.current = event.target
         }}
@@ -2266,7 +2326,30 @@ function Shell({
               aria-labelledby={`space-tab-${spaceStore.activeSpaceId}`}
               className="ari-stage ari-enter-rise min-h-0 flex-1"
             >
-              {fullPage === 'changes' || fullPage === 'source-control' ? (
+              {fullPage === 'rooms' ? (
+                <ErrorBoundary label="Rooms">
+                  <RoomsWorkspace
+                    projects={projects}
+                    onClose={() => setFullPage(null)}
+                    onOpenSettings={() => {
+                      setSettingsSection('remote')
+                      setWorkspaceDialog('settings')
+                    }}
+                    onAddProject={() => openProjectViaDialog()}
+                    onProjectsChanged={refreshProjects}
+                    onOpenCheckout={async (path, name) => {
+                      const project = await rpc.invoke('project.open', { path, name })
+                      refreshProjects()
+                      openSourceControl('changes', { view: 'changes', projectId: project.id })
+                    }}
+                    onOpenSession={(id) => {
+                      refreshSessions()
+                      selectSession(id)
+                      setFullPage(null)
+                    }}
+                  />
+                </ErrorBoundary>
+              ) : fullPage === 'changes' || fullPage === 'source-control' ? (
                 <ErrorBoundary label="Changes">
                   <SessionClientProvider
                     scope={changesClientScope ?? { kind: 'local', sessionId: '' }}
@@ -2577,10 +2660,14 @@ function Shell({
                     <div className="min-h-0 flex-1">
                       <ErrorBoundary label="Terminal">
                         <SessionClientProvider
-                          scope={activeSessionScope ?? { kind: 'local', sessionId: '' }}
+                          scope={
+                            activeSessionScope && (!remoteActive || remoteTerminalDock)
+                              ? activeSessionScope
+                              : { kind: 'local', sessionId: '' }
+                          }
                         >
                           <TerminalDock
-                            cwd={remoteActive ? '.' : shellRoot}
+                            cwd={remoteTerminalDock ? '.' : shellRoot}
                             paneTerminalIds={paneTerminalIds}
                             onAddProject={() => openProjectViaDialog()}
                             onClose={() => setInspector(null)}
@@ -2740,6 +2827,13 @@ function Shell({
           }}
         />
       )}
+      {pentestActive ? (
+        <PentestWorkspace
+          onExit={() => {
+            void engineSettings.update({ pentest: { mode: 'normal' } })
+          }}
+        />
+      ) : null}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { Gauge, Settings } from 'lucide-react'
+import { Gauge, Settings, UsersRound } from 'lucide-react'
 import { FocusPill } from '../features/focus'
 import { cx, iconButton, iconButtonActive } from '../lib/recipes'
 import type { SidebarNavId } from './Sidebar'
@@ -18,6 +18,16 @@ export function SidebarFooter({
 }) {
   return (
     <footer className="flex shrink-0 items-center gap-0.5 px-2.5 pb-2.5 pt-1.5">
+      <button
+        type="button"
+        aria-label="Rooms"
+        aria-pressed={activeTool === 'rooms'}
+        title="Rooms"
+        onClick={() => onSelectTool('rooms')}
+        className={cx(iconButton, activeTool === 'rooms' && iconButtonActive)}
+      >
+        <UsersRound size={16} strokeWidth={1.7} aria-hidden />
+      </button>
       <button
         type="button"
         aria-label="Settings"

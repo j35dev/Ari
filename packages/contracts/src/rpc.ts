@@ -2,7 +2,9 @@ import { z } from 'zod'
 import { triageRpcParams, type TriageRpcResults } from './triage'
 import { slackConfigureSchema, type SlackSnapshot, type SlackMutationResult } from './slack'
 import { machinesRpcParams, type MachinesRpcResults } from './machines'
+import { roomsRpcParams, type RoomsRpcResults } from './rooms'
 import { orchestrationParams, type OrchestrationResults } from './orchestration'
+import { pentestRpcParams, type PentestRpcResults } from './pentest'
 import { commandSchema } from './commands'
 import { MAX_ATTACHMENT_BASE64_CHARS, MAX_ATTACHMENTS } from './attachments'
 import type { AttachmentRef } from './attachments'
@@ -334,6 +336,7 @@ export const streamNames = [
   'app.navigate',
   'scm.changed',
   'slack.updates',
+  'pentest.events',
 ] as const
 export type StreamName = (typeof streamNames)[number]
 
@@ -810,6 +813,7 @@ export const rpcParams = {
   'slack.disconnect': z.undefined(),
   'slack.forget': z.undefined(),
   ...orchestrationParams,
+  ...pentestRpcParams,
   ping: z.undefined(),
   'app.info': z.undefined(),
   'app.navigation.consumer': z
@@ -989,6 +993,7 @@ export const rpcParams = {
   }),
   'window.minimize': z.undefined(),
   'window.toggleMaximize': z.undefined(),
+  'window.toggleFullScreen': z.undefined(),
   'window.close': z.undefined(),
   'window.captionMetrics': z.undefined(),
   'theme.apply': z.object({ themeId: themeIdSchema, customTheme: customThemeSchema.optional() }),
@@ -1227,6 +1232,7 @@ export const rpcParams = {
   'plan.get': z.object({ sessionId: z.string().min(1) }),
   'scripts.list': gitScopeSchema,
   ...machinesRpcParams,
+  ...roomsRpcParams,
   'remote.status': z.undefined(),
   /**
    * Turning remote access on is the act that starts the gateway and records
@@ -1298,7 +1304,12 @@ export const rpcParams = {
 
 export type RpcMethod = keyof typeof rpcParams
 
-export interface RpcResults extends OrchestrationResults, MachinesRpcResults, TriageRpcResults {
+export interface RpcResults
+  extends OrchestrationResults,
+    MachinesRpcResults,
+    RoomsRpcResults,
+    TriageRpcResults,
+    PentestRpcResults {
   'slack.get': SlackSnapshot
   'slack.configure': SlackMutationResult
   'slack.disconnect': SlackMutationResult
@@ -1424,16 +1435,8 @@ export interface RpcResults extends OrchestrationResults, MachinesRpcResults, Tr
   'providers.accounts.add': ProviderAccountsResult
   /** Makes an account the one new turns run as. */
   'providers.accounts.activate': ProviderAccountsResult
-  /**
-   * The provider's own sign-in command for one account, to run in a terminal
-   * tab with `env` set; null when the CLI is missing or has no sign-in.
-   */
-  'providers.accounts.signIn': {
-    title: string
-    command: string
-    args: string[]
-    env: Record<string, string>
-  } | null
+  /** Starts the provider's own sign-in terminal for the selected account. */
+  'providers.accounts.signIn': RpcResults['providers.setupTerminal']
   'providers.accounts.signOut': ProviderAccountsResult
   /** Forgets an extra account and deletes its home, sign-in included. */
   'providers.accounts.remove': ProviderAccountsResult
@@ -1574,6 +1577,7 @@ export interface RpcResults extends OrchestrationResults, MachinesRpcResults, Tr
   'ariCore.skills.trust': { trusted: boolean }
   'window.minimize': { done: boolean }
   'window.toggleMaximize': { maximized: boolean }
+  'window.toggleFullScreen': { done: boolean }
   'window.close': { done: boolean }
   /** How far a maximized window's right edge runs past the display edge, in px. */
   'window.captionMetrics': { overflow: number }
@@ -1584,7 +1588,9 @@ export interface RpcResults extends OrchestrationResults, MachinesRpcResults, Tr
   'theme.export': { theme: CustomTheme; assetData: Record<string, string> }
   'theme.remove': ThemeLibraryEvent
   'terminal.create': { created: boolean }
-  'providers.setupTerminal': { ok: true; id: string; cwd: string } | { ok: false; error: string }
+  'providers.setupTerminal':
+    | { ok: true; id: string; cwd: string; title: string }
+    | { ok: false; error: string }
   'terminal.write': { written: boolean }
   'terminal.resize': { resized: boolean }
   'terminal.kill': { killed: boolean }

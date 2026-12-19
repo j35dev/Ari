@@ -207,6 +207,7 @@ it('puts the control note in the system channel when the driver has one, else in
     await expect.poll(async () => (await store.load(sessionId)).activeTurnId).toBeNull()
     return seen[before] as AdapterSession
   }
+  let legacyEngine: Engine | undefined
   try {
     for (const driverKind of ['claude', 'codex'] as const)
       await store.append(driverKind, {
@@ -237,7 +238,31 @@ it('puts the control note in the system channel when the driver has one, else in
     expect(fresh.instructions).toBeUndefined()
     expect(fresh.prompt).toMatch(/^\[Ari control surface: .*\]\n\nFirst$/s)
     expect((await turn('codex', 'Second')).prompt).toBe('Second')
+
+    // A resumed thread from an earlier run has not seen the guidance yet: it
+    // rides the next prompt once, then later prompts stay clean.
+    await engine.shutdown()
+    legacyEngine = new Engine({
+      store,
+      registry,
+      publish: () => undefined,
+      resolveWorkspace: async () => dir,
+      runtimeEnvironment: async () => ({ ARI_ENV: '1' }),
+      git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
+    })
+    const before = seen.length
+    await legacyEngine.dispatch({ type: 'turn.start', sessionId: 'codex', text: 'Third', attachments: [] })
+    await legacyEngine.quiesce('codex')
+    await expect.poll(async () => (await store.load('codex')).activeTurnId).toBeNull()
+    expect(seen[before]?.prompt).toMatch(/^\[Ari: .*ari image show.*\]\n\nThird$/s)
+    const again = seen.length
+    await legacyEngine.dispatch({ type: 'turn.start', sessionId: 'codex', text: 'Fourth', attachments: [] })
+    await legacyEngine.quiesce('codex')
+    await expect.poll(async () => (await store.load('codex')).activeTurnId).toBeNull()
+    expect(seen[again]?.prompt).toBe('Fourth')
   } finally {
+    await engine.shutdown()
+    await legacyEngine?.shutdown()
     await store.closeJournal('claude')
     await store.closeJournal('codex')
     await rm(dir, { recursive: true, force: true, maxRetries: 3 })

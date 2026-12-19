@@ -51,6 +51,7 @@ const engineSettings: Settings = {
   notifications: { settleSound: true, desktop: true, discordPresence: true },
   permissions: { allowlist: ['git status'] },
   remote: { enabled: false, port: 8787, allowedOrigins: [] },
+  pentest: { mode: 'normal' },
   window: null,
 }
 

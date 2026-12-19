@@ -14,12 +14,17 @@ const fixture = await vi.hoisted(async () => {
     })
     destroyed = false
     minimized = false
+    fullScreen = false
     visible = false
     // Renderer state belongs to this window, not to the app fixture.
     draft = 'unfinished prompt'
     isDestroyed = () => this.destroyed
     isMinimized = () => this.minimized
+    isFullScreen = () => this.fullScreen
     isVisible = () => this.visible
+    setFullScreen = vi.fn((fullScreen: boolean) => {
+      this.fullScreen = fullScreen
+    })
     restore = vi.fn(() => {
       this.minimized = false
     })
@@ -89,6 +94,7 @@ const fixture = await vi.hoisted(async () => {
     shutdown,
     powerMonitor,
     firstPaint,
+    loadSettings: vi.fn(async (): Promise<void> => undefined),
     widgetClose: vi.fn(),
     widgetConfigure: vi.fn(async () => undefined),
     startUpdates: vi.fn(),
@@ -136,7 +142,7 @@ vi.mock('./rpc', () => ({
 vi.mock('./startup-gate', () => ({ afterFirstPaint: fixture.firstPaint }))
 vi.mock('./store', () => ({
   getSettingsStore: () => ({
-    load: async () => undefined,
+    load: fixture.loadSettings,
     current: { notifications: { discordPresence: false } },
   }),
 }))
@@ -156,7 +162,7 @@ let delivered: unknown[]
 async function boot(platform = 'win32') {
   vi.stubGlobal('process', { ...process, platform })
   await import('./index')
-  await Promise.resolve()
+  await vi.waitFor(() => expect(fixture.windows).toHaveLength(1))
   return fixture.windows[0]!
 }
 
@@ -184,6 +190,28 @@ afterEach(() => {
 })
 
 describe('main window lifetime', () => {
+  it('loads persisted settings before creating the main window', async () => {
+    let finishLoading!: () => void
+    fixture.loadSettings.mockReturnValueOnce(
+      new Promise<void>((resolve) => (finishLoading = resolve)),
+    )
+    const startup = boot()
+    await vi.waitFor(() => expect(fixture.loadSettings).toHaveBeenCalledOnce())
+    expect(fixture.createWindow).not.toHaveBeenCalled()
+    finishLoading()
+    await startup
+  })
+
+  it('toggles the native fullscreen state from the Linux title bar RPC', async () => {
+    const window = await boot('linux')
+    await expect(registry.invoke('window.toggleFullScreen', undefined)).resolves.toEqual({
+      done: true,
+    })
+    expect(window.setFullScreen).toHaveBeenLastCalledWith(true)
+    await registry.invoke('window.toggleFullScreen', undefined)
+    expect(window.setFullScreen).toHaveBeenLastCalledWith(false)
+  })
+
   it('routes renderer Close through the native close policy and preserves live subscriptions', async () => {
     const window = await boot()
     registry.subscribe({ id: 'live', name: 'session.events', params: {} })
