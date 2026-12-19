@@ -22,6 +22,7 @@ import {
   Search,
   SquarePen,
   Trash2,
+  Users,
   X,
 } from 'lucide-react'
 import { AriaMark } from '@ari/ui/aria-mark'
@@ -54,6 +55,12 @@ import { useStableHandlers } from './use-stable-handlers'
 import { useSessionCollapse } from './use-session-collapse'
 import { useSidebarView, type SidebarView } from './use-sidebar-view'
 import { BotRoster } from '../features/bots/BotRoster'
+import { CoworkSidebar } from '../features/cowork/CoworkSidebar'
+import {
+  leaveCoworkStage,
+  openCoworkThread,
+  useSessionThread,
+} from '../features/cowork/cowork-store'
 import { setBotsRoute } from '../features/bots/bots-store'
 import {
   archiveTargetIds,
@@ -302,6 +309,16 @@ function ActivityStatus({ activity }: { activity: SessionActivity }) {
   return <span title={status.hint}>{status.label}</span>
 }
 
+/** This session works for a shared team thread. */
+function TeamThreadMark() {
+  return (
+    <span title="Works in a team thread" className="flex shrink-0 text-fg-subtle">
+      <Users size={11} aria-hidden />
+      <span className="sr-only">In a team thread</span>
+    </span>
+  )
+}
+
 function SessionRow({
   session,
   hasChildren = false,
@@ -357,6 +374,7 @@ function SessionRow({
   const [draft, setDraft] = useState(session.title)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const menu = useContextMenu()
+  const teamThread = useSessionThread(session.id)
   const compact = variant !== 'card'
   const depth = lastAtDepth.length
   // Where the title starts: under the project name, one column in per level.
@@ -464,6 +482,7 @@ function SessionRow({
   const titleMarks = (
     <>
       {startedByAria ? <AriaMark size={12} className="shrink-0" title="Started by Aria" /> : null}
+      {teamThread ? <TeamThreadMark /> : null}
       {session.pinned ? <Pin size={11} aria-hidden className="shrink-0 text-fg-subtle" /> : null}
       {/* A session on another machine says which, in the same quiet ink as a pin. */}
       {host ? (
@@ -598,7 +617,9 @@ function SessionRow({
             <span
               className={cx(
                 'flex w-full min-w-0 items-center gap-1.5 text-[13px] transition-colors',
-                current ? 'font-medium text-fg' : 'font-normal text-fg-muted group-hover/row:text-fg',
+                current
+                  ? 'font-medium text-fg'
+                  : 'font-normal text-fg-muted group-hover/row:text-fg',
               )}
             >
               <span className="flex size-3.5 shrink-0 items-center justify-center">
@@ -611,6 +632,7 @@ function SessionRow({
                 )}
               </span>
               <span className="min-w-0 flex-1 truncate">{session.title}</span>
+              {teamThread ? <TeamThreadMark /> : null}
               {session.pinned ? (
                 <Pin size={11} aria-hidden className="shrink-0 text-fg-subtle" />
               ) : null}
@@ -702,6 +724,16 @@ function SessionRow({
                     onSelect: () => onOpenInSplit(session.id, 'below'),
                   },
                 ] as ContextMenuItem[])
+              : []),
+            ...(teamThread
+              ? [
+                  {
+                    id: 'team-thread',
+                    label: 'Open team thread',
+                    icon: Users,
+                    onSelect: () => openCoworkThread(teamThread.teamId, teamThread.threadId, true),
+                  } satisfies ContextMenuItem,
+                ]
               : []),
             {
               id: 'pin',
@@ -2000,6 +2032,8 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
 
   // The Bots view swaps into a dedicated Bots sidebar; a search still finds sessions.
   const showBots = view === 'bots' && trimmed === ''
+  // So does Team, for the shared team's projects and threads.
+  const showTeam = view === 'team' && trimmed === ''
 
   return (
     <>
@@ -2011,6 +2045,20 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
           aria-label="Bots"
         >
           <BotRoster onExit={() => setView('projects')} />
+        </nav>
+      ) : showTeam ? (
+        <nav
+          ref={navRef}
+          style={{ overflowAnchor: 'none' }}
+          className="flex min-h-0 flex-1 flex-col px-2.5 pb-2 pt-1"
+          aria-label="Team"
+        >
+          <CoworkSidebar
+            onExit={() => {
+              leaveCoworkStage()
+              setView('projects')
+            }}
+          />
         </nav>
       ) : (
         <>
@@ -2046,6 +2094,20 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
             >
               <BotsHubIcon className="shrink-0" />
               <span className="min-w-0 flex-1 truncate">Bots</span>
+            </button>
+            {/* Team is a place too: shared projects and threads with teammates. */}
+            <button
+              type="button"
+              aria-label="Team"
+              aria-pressed={view === 'team'}
+              onClick={() => {
+                setView('team')
+                setQuery('')
+              }}
+              className={cx(NAV_ROW_SHAPE, view === 'team' ? rowSelected : NAV_ROW_IDLE)}
+            >
+              <Users size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate">Team</span>
             </button>
           </div>
           {/* The list's shape and the one way to grow it. The switch steps aside

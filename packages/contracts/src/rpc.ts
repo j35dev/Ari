@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { triageRpcParams, type TriageRpcResults } from './triage'
 import { slackConfigureSchema, type SlackSnapshot, type SlackMutationResult } from './slack'
 import { machinesRpcParams, type MachinesRpcResults } from './machines'
+import { coworkRpcParams, type CoworkRpcResults } from './cowork'
+import { profileRpcParams, type ProfileRpcResults } from './profile'
 import { botIdSchema, botsRpcParams, teamIdSchema, type BotsRpcResults } from './bots'
 import { botComputerRpcParams, type BotComputerRpcResults } from './bot-computer'
 import { orchestrationParams, type OrchestrationResults } from './orchestration'
@@ -359,6 +361,8 @@ export const streamNames = [
   'app.navigate',
   'scm.changed',
   'slack.updates',
+  'cowork.updates',
+  'profile.updates',
 ] as const
 export type StreamName = (typeof streamNames)[number]
 
@@ -460,6 +464,12 @@ export const navigateFrameSchema = z.union([
   /** A bot's chat: its session is not in the session list, so the Bots space opens on the bot. */
   z.object({ botId: botIdSchema }).strict(),
   z.object({ teamId: teamIdSchema }).strict(),
+  /** A shared team: its thread when one is named, else its home. */
+  z
+    .object({
+      cowork: z.object({ teamId: navigationId, threadId: navigationId.nullable() }).strict(),
+    })
+    .strict(),
   z.object({ settingsSection: z.literal('speech') }).strict(),
   z
     .object({
@@ -1273,6 +1283,8 @@ export const rpcParams = {
   'plan.get': z.object({ sessionId: z.string().min(1) }),
   'scripts.list': gitScopeSchema,
   ...machinesRpcParams,
+  ...coworkRpcParams,
+  ...profileRpcParams,
   ...botsRpcParams,
   ...botComputerRpcParams,
   'remote.status': z.undefined(),
@@ -1350,6 +1362,8 @@ export interface RpcResults
   extends
     OrchestrationResults,
     MachinesRpcResults,
+    CoworkRpcResults,
+    ProfileRpcResults,
     BotsRpcResults,
     BotComputerRpcResults,
     TriageRpcResults {

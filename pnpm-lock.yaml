@@ -59,6 +59,25 @@ importers:
         specifier: ^4.1.11
         version: 4.1.11(@opentelemetry/api@1.10.0)(@types/node@26.2.0)(jsdom@30.0.1(@noble/hashes@2.3.0))(vite@8.2.2(@types/node@26.2.0)(esbuild@0.28.2)(jiti@2.7.0))
 
+  apps/cowork-server:
+    dependencies:
+      '@ari/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      ws:
+        specifier: ^8.22.2
+        version: 8.22.2
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
+      esbuild:
+        specifier: ^0.25.12
+        version: 0.25.12
+
   apps/desktop:
     dependencies:
       '@koromix/koffi-darwin-arm64':
@@ -173,6 +192,9 @@ importers:
       '@ari/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@ari/cowork-server':
+        specifier: workspace:*
+        version: link:../cowork-server
       '@ari/engine':
         specifier: workspace:*
         version: link:../../packages/engine

@@ -32,6 +32,8 @@
     "./project": "./src/project.ts",
     "./remote": "./src/remote.ts",
     "./machines": "./src/machines.ts",
+    "./cowork": "./src/cowork.ts",
+    "./profile": "./src/profile.ts",
     "./bots": "./src/bots.ts",
     "./bot-cards": "./src/bot-cards.ts",
     "./bot-format": "./src/bot-format.ts",

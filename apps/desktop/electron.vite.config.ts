@@ -59,6 +59,8 @@ export default defineConfig({
           'speech-worker': 'src/main/speech/worker.ts',
           'dictation-worker': 'src/main/speech/dictation-worker.ts',
           'audio-ducking-worker': 'src/main/speech/audio-ducking-worker.ts',
+          // The team server this computer can host, run in a utility process.
+          'cowork-host': 'src/main/cowork-host-worker.ts',
         },
       },
     },

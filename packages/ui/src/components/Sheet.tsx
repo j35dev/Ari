@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import type { Variants } from 'motion/react'
 import { transitions } from '../motion'
-import { layerRoot } from '../layer-root'
+import { ModalLayerContext, layerRoot } from '../layer-root'
 import { useOverlayRef } from '../overlay-registry'
 import { useOverlayFocus } from './use-overlay-focus'
 
@@ -128,55 +128,60 @@ export function SheetContent({
   const { open, setOpen, panelRef, titleId, descriptionId } = useSheetContext('Sheet.Content')
   const close = useCallback(() => setOpen(false), [setOpen])
 
-  useOverlayFocus({ active: open, panelRef, onEscape: close })
+  const [layer, setLayer] = useState<HTMLElement | null>(null)
+  useOverlayFocus({ active: open, panelRef, layer, onEscape: close })
   const scrimRef = useOverlayRef()
 
   return createPortal(
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          key="sheet-scrim"
-          ref={scrimRef}
-          className="fixed inset-0 z-overlay"
-          style={SCRIM_STYLE}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.14, ease: 'easeOut' }}
-          onPointerDown={(event) => {
-            if (event.target === event.currentTarget) setOpen(false)
-          }}
-        />
-      )}
-      {open && (
-        <motion.div
-          key="sheet-panel"
-          ref={(node) => {
-            panelRef.current = node
-          }}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={titleId}
-          aria-describedby={descriptionId}
-          tabIndex={-1}
-          initial="hidden"
-          animate="visible"
-          exit="exit"
-          variants={slideVariants[side]}
-          style={style}
-          className={[
-            PANEL_CLASS[side],
-            'z-overlay border-border-strong bg-surface-1 p-5 shadow-3 outline-none',
-            className,
-          ]
-            .filter(Boolean)
-            .join(' ')}
-          {...rest}
-        >
-          {children}
-        </motion.div>
-      )}
-    </AnimatePresence>,
+    <>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            key="sheet-scrim"
+            ref={scrimRef}
+            className="fixed inset-0 z-overlay"
+            style={SCRIM_STYLE}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14, ease: 'easeOut' }}
+            onPointerDown={(event) => {
+              if (event.target === event.currentTarget) setOpen(false)
+            }}
+          />
+        )}
+        {open && (
+          <motion.div
+            key="sheet-panel"
+            ref={(node) => {
+              panelRef.current = node
+            }}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            aria-describedby={descriptionId}
+            tabIndex={-1}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            variants={slideVariants[side]}
+            style={style}
+            className={[
+              PANEL_CLASS[side],
+              'z-overlay border-border-strong bg-surface-1 p-5 shadow-3 outline-none',
+              className,
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            {...rest}
+          >
+            <ModalLayerContext.Provider value={layer}>{children}</ModalLayerContext.Provider>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      {/* Menus opened from the panel, above it. */}
+      {open ? <div ref={setLayer} className="relative z-overlay" /> : null}
+    </>,
     layerRoot(),
   )
 }

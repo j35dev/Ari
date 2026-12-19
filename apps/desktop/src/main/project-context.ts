@@ -82,14 +82,14 @@ export function repositoryName(remote: string | null): string | null {
   return parts.length >= 2 && /^[\w.-]+\/[\w.-]+$/.test(name) ? name : null
 }
 
-async function originRemote(path: string, signal: AbortSignal): Promise<string | null> {
+export async function originRemote(path: string, signal?: AbortSignal): Promise<string | null> {
   try {
     const { stdout } = await execFileP('git', ['config', '--local', '--get', 'remote.origin.url'], {
       cwd: path,
       windowsHide: true,
       timeout: 750,
       maxBuffer: PREFIX_BYTES,
-      signal,
+      ...(signal ? { signal } : {}),
     })
     return stdout.trim() || null
   } catch {

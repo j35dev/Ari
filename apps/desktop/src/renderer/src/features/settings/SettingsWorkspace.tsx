@@ -21,6 +21,7 @@ import {
   Shield,
   SlidersHorizontal,
   Smartphone,
+  Users,
   X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -36,6 +37,7 @@ import { SlackSettings } from './SlackSettings'
 import { SpeechSettings } from './SpeechSettings'
 import { SnapshotsSettings } from './SnapshotsSettings'
 import { SourceControlSettings } from './SourceControlSettings'
+import { TeamSettings } from './TeamSettings'
 import { SETTINGS_COLUMN_WIDE_CLASS, SettingsPage } from './SettingsPage'
 import { SettingsSearch } from './SettingsSearch'
 import { cx, iconButton, row, rowSelected, sectionLabel } from '../../lib/recipes'
@@ -56,6 +58,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'source-control', label: 'Source control', icon: GitBranch, group: 'Code' },
   { id: 'remote', label: 'Mobile access', icon: Smartphone, group: 'Connections' },
   { id: 'machines', label: 'Machines', icon: Monitor, group: 'Connections' },
+  { id: 'team', label: 'Team', icon: Users, group: 'Connections' },
   { id: 'integrations', label: 'Integrations', icon: MessageSquare, group: 'Connections' },
   { id: 'experimental', label: 'Experimental', icon: FlaskConical, group: null },
   { id: 'advanced', label: 'Advanced', icon: SlidersHorizontal, group: null },
@@ -228,6 +231,7 @@ export function SettingsWorkspace({
                 onHosting={() => setSection('remote')}
               />
             ) : null}
+            {section === 'team' ? <TeamSettings /> : null}
             {section === 'keybindings' ? <KeybindingsSettings /> : null}
             {section === 'speech' ? <SpeechSettings /> : null}
             {section === 'snapshots' ? <SnapshotsSettings /> : null}

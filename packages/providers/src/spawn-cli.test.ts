@@ -337,6 +337,21 @@ describe('buildShellSpawnArgs', () => {
   })
 })
 
+describe('spawnCli working directory', () => {
+  it('points PWD at the folder the CLI runs in, not at the shell that started Ari', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'ari-pwd-'))
+    const child = spawnCli(process.execPath, ['-p', 'process.env.PWD + "|" + process.env.KEPT'], {
+      cwd,
+      env: { ...process.env, PWD: '/somewhere/else', KEPT: 'yes' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')))
+    await new Promise((resolve) => child.on('close', resolve))
+    expect(stdout.trim()).toBe(`${cwd}|yes`)
+  })
+})
+
 describe.runIf(process.platform === 'win32')('spawnCli with a real .ps1', () => {
   it('delivers a path with spaces and a multi-word prompt intact', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ari ps1 '))

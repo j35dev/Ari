@@ -1,0 +1,27 @@
+{
+  "name": "@ari/cowork-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ari team server: shared projects, threads, messages and tasks for teams working with their own agents.",
+  "license": "MIT",
+  "exports": {
+    "./host": "./src/host.ts"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "node --disable-warning=ExperimentalWarning dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ari/contracts": "workspace:*",
+    "ws": "^8.22.2",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.25.12"
+  }
+}

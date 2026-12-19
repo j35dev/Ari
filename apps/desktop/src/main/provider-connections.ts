@@ -20,6 +20,10 @@ const LABELS: Record<DriverKind, string> = {
   'ari-core': 'Ari Core',
 }
 
+export function driverLabelOf(kind: DriverKind): string {
+  return LABELS[kind]
+}
+
 /**
  * Detects one provider the way the user set it up: turned off, pinned to a
  * path, or found on PATH. Everything in the main process that needs a

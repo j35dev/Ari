@@ -157,6 +157,17 @@ import {
 import { useSessionCollapse } from './shell/use-session-collapse'
 import { leaveBotsView, setSidebarView, useSidebarView } from './shell/use-sidebar-view'
 import { BotsSpace, botsCrumbs } from './features/bots/BotsSpace'
+import { CoworkSpace, coworkCrumbs } from './features/cowork/CoworkSpace'
+import { CoworkTabs } from './features/cowork/CoworkTabs'
+import {
+  leaveCoworkStage,
+  onOpenCoworkSession,
+  openCoworkThread,
+  setActiveTeam,
+  toggleCoworkPanel,
+  useCowork,
+  useSessionThread,
+} from './features/cowork/cowork-store'
 import { setBotsRoute, toggleBotsPanel, useBotsState } from './features/bots/bots-store'
 import {
   DOCK_WIDTH_BOUNDS,
@@ -619,6 +630,7 @@ function Shell({
       if (!splitLayoutActions.reveal(id)) splitLayoutActions.assign(layout.focusedPaneId, id)
       // A session is not in the Bots space: opening one puts the session list back.
       leaveBotsView()
+      leaveCoworkStage()
       clearTransientInspector()
       leaveWorkspaceTool()
       setFullPage(null)
@@ -630,6 +642,7 @@ function Shell({
   // Clicking an OS notification asks to see the session it was about.
   const selectSessionRef = useRef(selectSession)
   selectSessionRef.current = selectSession
+  useEffect(() => onOpenCoworkSession((sessionId) => selectSessionRef.current(sessionId)), [])
   useEffect(
     () =>
       rpc.subscribe('app.navigate', {}, (payload) => {
@@ -641,6 +654,15 @@ function Shell({
           setHubOpen(false)
           setSettingsSection('speech')
           setWorkspaceDialog('settings')
+        } else if (!('kind' in frame) && 'cowork' in frame) {
+          navigationGeneration.current += 1
+          setWorkspaceDialog(null)
+          setHubOpen(false)
+          setFullPage(null)
+          const { teamId, threadId } = frame.cowork
+          if (threadId) openCoworkThread(teamId, threadId)
+          else setActiveTeam(teamId)
+          setSidebarView('team')
         } else if (!('kind' in frame) && ('botId' in frame || 'teamId' in frame)) {
           // Bot and team notifications open their conversations in the Bots space.
           navigationGeneration.current += 1
@@ -1147,6 +1169,14 @@ function Shell({
   // The Bots view owns the stage, unless a full page is over it.
   const botsShown = sidebarView === 'bots' && fullPage === null
   const botsChrome = useBotsState()
+  // So does Team, and a team thread's tab while the sidebar keeps listing sessions.
+  const coworkChrome = useCowork()
+  const teamShown =
+    (sidebarView === 'team' || (coworkChrome.onStage && sidebarView !== 'bots')) &&
+    fullPage === null
+  const activeSessionThread = useSessionThread(activeSessionId ?? '')
+  /** A place (Bots or Team) has the stage instead of the session spaces. */
+  const placeShown = botsShown || teamShown
   const navOrder = useMemo(
     () =>
       sidebarView === 'sessions'
@@ -1472,6 +1502,7 @@ function Shell({
       setProjectDrafts(next)
       if (reveal) {
         leaveBotsView()
+        leaveCoworkStage()
         splitLayoutActions.clear(paneId)
         setNewSessionRequest(null)
         leaveWorkspaceTool()
@@ -2047,12 +2078,27 @@ function Shell({
             : activeSessionScope
         }
         gitScope={sourceControlScope}
-        hideGit={workspaceToolOpen || botsShown}
+        hideGit={workspaceToolOpen || placeShown}
         onReview={() => openSourceControl('changes')}
         onRequests={() => openSourceControl('requests')}
-        place={botsShown && !workspaceToolOpen ? botsCrumbs(botsChrome) : undefined}
-        panelOpen={botsShown ? botsChrome.panelOpen : inspector !== null}
+        place={
+          workspaceToolOpen
+            ? undefined
+            : botsShown
+              ? botsCrumbs(botsChrome)
+              : teamShown
+                ? coworkCrumbs(coworkChrome)
+                : undefined
+        }
+        panelOpen={
+          botsShown ? botsChrome.panelOpen : teamShown ? coworkChrome.panelOpen : inspector !== null
+        }
         onTogglePanel={() => {
+          // In a team thread the toggle is for the thread's own panel.
+          if (teamShown) {
+            if (coworkChrome.route.kind === 'thread') toggleCoworkPanel()
+            return
+          }
           // In a bot's or a team's chat the toggle is for that chat's own panel.
           if (botsShown) {
             if (botsChrome.route.kind === 'chat' || botsChrome.route.kind === 'team')
@@ -2096,9 +2142,21 @@ function Shell({
           )
         }
         onExpandSidebar={sidebarOpen || workspaceToolOpen ? undefined : toggleSidebar}
+        teamThread={
+          activeSessionThread && !placeShown && !workspaceToolOpen
+            ? {
+                title:
+                  coworkChrome.snapshots[activeSessionThread.teamId]?.threads.find(
+                    (thread) => thread.id === activeSessionThread.threadId,
+                  )?.title ?? 'Team thread',
+                onOpen: () =>
+                  openCoworkThread(activeSessionThread.teamId, activeSessionThread.threadId, true),
+              }
+            : undefined
+        }
         projectLabel={
           // Aria's page names her itself; a workspace tool fills the window.
-          ariaActive || workspaceToolOpen || botsShown
+          ariaActive || workspaceToolOpen || placeShown
             ? undefined
             : (navigation.sidebarProjects.find(
                 (group) =>
@@ -2228,7 +2286,7 @@ function Shell({
                   const id = localProjectIdFor(groupId)
                   if (id) openProjectViaDialog(id)
                 }}
-                activeSessionId={activeSessionId}
+                activeSessionId={teamShown ? null : activeSessionId}
                 startedByAria={(id) => ariaStartedIds.has(id)}
                 activityOf={activityOf}
                 hostOf={(id) => navigation.hosts.get(id)}
@@ -2333,17 +2391,31 @@ function Shell({
             sidebarOpen ? '' : 'pl-[var(--ari-frame-gap)]'
           }`}
         >
-          <SpaceTabs
-            spaces={spaceStore.spaces}
-            activeSpaceId={spaceStore.activeSpaceId}
-            statusOf={(space) => spaceStatus(space, (id) => activityOf(id)?.phase)}
-            onSelect={spaceActions.select}
-            onCreate={createSpace}
-            onClose={spaceActions.close}
-            onRename={spaceActions.rename}
-            onReorder={spaceActions.move}
-            canCreate={spaceStore.spaces.length < MAX_SPACES}
-          />
+          {/* Spaces hold sessions; team threads kept as tabs follow them. The Team
+              view on its own needs neither. */}
+          {teamShown && coworkChrome.tabs.length === 0 ? null : (
+            <SpaceTabs
+              spaces={spaceStore.spaces}
+              activeSpaceId={teamShown ? '' : spaceStore.activeSpaceId}
+              extra={<CoworkTabs shown={teamShown} />}
+              hasExtra={coworkChrome.tabs.length > 0}
+              statusOf={(space) => spaceStatus(space, (id) => activityOf(id)?.phase)}
+              onSelect={(id) => {
+                if (teamShown) leaveBotsView()
+                leaveCoworkStage()
+                spaceActions.select(id)
+              }}
+              onCreate={() => {
+                if (teamShown) leaveBotsView()
+                leaveCoworkStage()
+                createSpace()
+              }}
+              onClose={spaceActions.close}
+              onRename={spaceActions.rename}
+              onReorder={spaceActions.move}
+              canCreate={spaceStore.spaces.length < MAX_SPACES}
+            />
+          )}
           {fullPage !== null ? (
             <div
               key={fullPage}
@@ -2401,13 +2473,18 @@ function Shell({
               />
             </ErrorBoundary>
           ) : null}
+          {teamShown ? (
+            <ErrorBoundary label="Team">
+              <CoworkSpace />
+            </ErrorBoundary>
+          ) : null}
           <div
-            className={`${fullPage === null && !botsShown ? 'flex' : 'hidden'} min-h-0 flex-1`}
-            hidden={fullPage !== null || botsShown}
-            inert={fullPage !== null || botsShown}
+            className={`${fullPage === null && !placeShown ? 'flex' : 'hidden'} min-h-0 flex-1`}
+            hidden={fullPage !== null || placeShown}
+            inert={fullPage !== null || placeShown}
           >
             <div
-              id={fullPage === null && !botsShown ? 'space-panel' : undefined}
+              id={fullPage === null && !placeShown ? 'space-panel' : undefined}
               role="tabpanel"
               aria-labelledby={`space-tab-${spaceStore.activeSpaceId}`}
               className="ari-stage min-h-0 min-w-0 flex-1"

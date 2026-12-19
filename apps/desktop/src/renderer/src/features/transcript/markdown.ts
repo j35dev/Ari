@@ -134,10 +134,57 @@ export const markdownProcessor = unified()
   .use(rehypeExternalTarget)
   .use(rehypeStringify)
 
+/**
+ * Leaves nothing in a teammate's text that acts on this machine: an image
+ * becomes a link to it (loading one tells its host who is reading), and only
+ * web and mail links stay links.
+ */
+function rehypeUntrusted(): (tree: HastNode) => void {
+  const visit = (node: HastNode): void => {
+    for (const child of node.children ?? []) {
+      if (child.type === 'element' && child.tagName === 'img') {
+        const { src, alt } = child.properties ?? {}
+        const label = typeof alt === 'string' && alt ? alt : 'Image'
+        child.tagName = 'a'
+        child.properties = { href: src }
+        child.children = [{ type: 'text', value: label } as HastNode]
+      }
+      if (child.type === 'element' && child.tagName === 'a') {
+        const href = child.properties?.['href']
+        child.properties = isExternalHref(href) ? { href } : {}
+      }
+      visit(child)
+    }
+  }
+  return (tree: HastNode) => visit(tree)
+}
+
+const sharedProcessor = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkBreaks)
+  .use(remarkRehype)
+  .use(rehypeUntrusted)
+  .use(rehypeSanitize, { ...defaultSchema, protocols: { href: ['http', 'https', 'mailto'] } })
+  .use(rehypeExternalTarget)
+  .use(rehypeStringify)
+
+/** Markdown written on someone else's machine, for a shared team thread. */
+export function renderSharedMarkdown(markdown: string): string {
+  return renderWith(sharedProcessor, markdown)
+}
+
 /** Renders markdown to safe HTML. Total: falls back to escaped text. */
 export function renderMarkdown(markdown: string): string {
+  return renderWith(markdownProcessor, markdown)
+}
+
+function renderWith(
+  processor: { processSync: (markdown: string) => unknown },
+  markdown: string,
+): string {
   try {
-    return String(markdownProcessor.processSync(markdown))
+    return String(processor.processSync(markdown))
   } catch {
     const div = markdown.replace(
       /[<>&"]/g,

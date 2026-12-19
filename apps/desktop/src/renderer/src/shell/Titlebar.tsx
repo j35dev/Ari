@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { FolderOpen, Maximize, Monitor, PanelLeftOpen, PanelRight } from 'lucide-react'
+import { FolderOpen, Maximize, Monitor, PanelLeftOpen, PanelRight, Users } from 'lucide-react'
 import { rpc } from '../lib/rpc'
-import { cx, iconButton, iconButtonActive } from '../lib/recipes'
+import { cx, iconButton, iconButtonActive, textButton } from '../lib/recipes'
 import { WidgetSlot } from '../features/widgets'
 
 type TitlebarPlatform = 'win32' | 'darwin' | 'linux' | 'other'
@@ -45,6 +45,7 @@ export function Titlebar({
   machineLabel,
   projectLabel,
   place,
+  teamThread,
 }: {
   /** The panel beside the session is showing. */
   panelOpen?: boolean
@@ -67,6 +68,8 @@ export function Titlebar({
   projectLabel?: string
   /** Where the stage is when it is not a session, outermost first: `Bots`, `Scout`. */
   place?: readonly string[]
+  /** The team thread the session answers in, and the way back to it. */
+  teamThread?: { title: string; onOpen: () => void }
 }) {
   const [platform] = useState<TitlebarPlatform>(detectPlatform)
   const [maximized, setMaximized] = useState(false)
@@ -133,6 +136,19 @@ export function Titlebar({
           <FolderOpen size={14} strokeWidth={1.7} aria-hidden className="shrink-0" />
           <span className="truncate">{projectLabel}</span>
         </span>
+      ) : null}
+
+      {teamThread && !minimal ? (
+        <button
+          type="button"
+          onClick={teamThread.onOpen}
+          title={`Open the team thread: ${teamThread.title}`}
+          className={cx(textButton, 'ml-1.5 max-w-64')}
+          style={NO_DRAG}
+        >
+          <Users size={14} strokeWidth={1.7} aria-hidden className="shrink-0" />
+          <span className="truncate">{teamThread.title}</span>
+        </button>
       ) : null}
 
       {place && place.length > 0 && !minimal ? (

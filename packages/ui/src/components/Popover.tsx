@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { autoUpdate, flip, offset, shift, useFloating } from '@floating-ui/react-dom'
 import type { Placement } from '@floating-ui/react-dom'
 import { menuInVariants } from '../motion'
-import { layerRoot } from '../layer-root'
+import { useMenuLayer } from '../layer-root'
 import { useOverlayRef } from '../overlay-registry'
 
 type Side = 'top' | 'bottom' | 'left' | 'right'
@@ -183,7 +183,7 @@ export interface PopoverContentProps extends Omit<
   bare?: boolean
 }
 
-/** Floating panel portaled to the layer root; animates in with the menu-in motion. */
+/** Floating panel portaled to the layer root, or to the modal it is in; animates in with the menu-in motion. */
 export function PopoverContent({
   side = 'bottom',
   align = 'center',
@@ -196,6 +196,7 @@ export function PopoverContent({
 }: PopoverContentProps) {
   const ctx = usePopoverContext('Popover.Content')
   const overlayRef = useOverlayRef()
+  const layer = useMenuLayer()
   const placement: Placement = align === 'center' ? side : `${side}-${align}`
 
   const { refs, floatingStyles } = useFloating({
@@ -231,7 +232,7 @@ export function PopoverContent({
         </motion.div>
       )}
     </AnimatePresence>,
-    layerRoot(),
+    layer,
   )
 }
 
