@@ -652,19 +652,28 @@ function SessionRow({
             </span>
             {/* The project gives way before the title loses a letter, and goes
                 whole: when it no longer fits it wraps onto a clipped second
-                line behind the zero-width first item, instead of being cut. */}
-            <span className={cx(CARD_META, 'ms-auto flex h-4 min-w-0 flex-[0_1000_auto] flex-wrap justify-end overflow-hidden')}>
-              <span aria-hidden className="h-4 w-0" />
-              <span className="max-w-[118px] shrink-0 truncate ps-2.5 leading-4">
-                {projectName ?? 'Unfiled'} <span aria-hidden className="opacity-60">·</span>
-              </span>
-            </span>
-            <span className={cx(CARD_META, 'flex shrink-0 items-center ps-1.5 leading-4 tabular-nums')}>
-              {activity !== undefined ? (
-                <ActivityStatus activity={activity} />
-              ) : (
-                formatRelativeTime(session.updatedAt)
+                line behind the zero-width first item, instead of being cut.
+                min-w-11 matches the two-icon hover cluster so a long title
+                truncates before the overlay instead of running under it. */}
+            <span
+              className={cx(
+                CARD_META,
+                'ms-auto flex h-4 min-w-11 flex-[0_1000_auto] items-center justify-end overflow-hidden',
               )}
+            >
+              <span className="flex h-4 min-w-0 flex-[0_1000_auto] flex-wrap justify-end overflow-hidden">
+                <span aria-hidden className="h-4 w-0" />
+                <span className="max-w-[118px] shrink-0 truncate ps-2.5 leading-4">
+                  {projectName ?? 'Unfiled'} <span aria-hidden className="opacity-60">·</span>
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center ps-1.5 leading-4 tabular-nums">
+                {activity !== undefined ? (
+                  <ActivityStatus activity={activity} />
+                ) : (
+                  formatRelativeTime(session.updatedAt)
+                )}
+              </span>
             </span>
           </>
         )}
