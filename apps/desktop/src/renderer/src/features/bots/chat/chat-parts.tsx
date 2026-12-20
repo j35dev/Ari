@@ -63,7 +63,7 @@ export function ChatPresence({
   mood: 'think' | 'work'
   /** What the bot is doing: its own words about the work, or a plain tool status. */
   activity?: string | null
-  /** A second, quieter line: pages read so far, elapsed time. */
+  /** A second, quieter line: the tool at work, pages read so far. */
   detail?: string | null
   showName?: boolean
 }) {
@@ -81,11 +81,11 @@ export function ChatPresence({
       aria-live="polite"
       aria-label={label}
     >
-      <BotAvatar look={bot.look} size={26} mood={mood} />
+      <BotAvatar look={bot.look} size={showName ? 26 : 34} mood={mood} />
       <span className={showName ? undefined : 'sr-only'}>{label}</span>
       {showName ? null : (
         <span aria-hidden className="bot-chat-presence-text">
-          <span className="bot-chat-presence-state">{state}</span>
+          <span className="bot-chat-presence-state ari-shimmer">{state}</span>
           {detail ? <span className="bot-chat-presence-detail">{detail}</span> : null}
         </span>
       )}

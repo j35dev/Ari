@@ -115,8 +115,11 @@ it('reports a failed preference save without removing the recovery path', async 
       <Probe />
     </ThemeProvider>,
   )
-  await waitFor(() => expect(recovery()?.getByText(/Could not save the theme choice/)).toBeTruthy())
+  await waitFor(() => expect(recovery()?.getByText(/theme choice was not saved/)).toBeTruthy())
   expect(recovery()!.getByText('Reset theme')).toBeInTheDocument()
+  // The note can always be put away, even while saves keep failing.
+  fireEvent.click(recovery()!.getByLabelText('Dismiss'))
+  expect(recovery()).toBeNull()
 })
 
 // Review of #543: a previewed theme made the bar invisible and stretched "Keep theme"
@@ -164,7 +167,6 @@ it('keeps the recovery bar out of reach of theme CSS', () => {
     expect(Array.from(bar.querySelectorAll('button'), (button) => button.textContent)).toEqual([
       'Keep theme',
       'Revert',
-      'Reset theme',
     ])
   } finally {
     style.remove()

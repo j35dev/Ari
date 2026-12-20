@@ -135,8 +135,9 @@ export class SettingsStore {
     let migrateDelegationApproval: boolean
     let migrateFullAuto: boolean
     try {
-      const parsed: unknown = JSON.parse(raw)
-      this.#current = settingsSchema.parse(parsed)
+      // Editors and PowerShell can write a byte-order mark JSON.parse rejects.
+      const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''))
+      this.#current = await this.#readable(parsed, raw)
       // A disk-only marker lets users opt back into first-per-root after this
       // one-time change without adding a migration flag to app preferences.
       migrateDelegationApproval =
@@ -247,6 +248,23 @@ export class SettingsStore {
     return this.#current
   }
 
+  /**
+   * The settings in a version-1 file. Values this build cannot read (one left by a
+   * newer or older build, or a hand edit) fall back to their defaults, with the file
+   * kept beside it first, so one bad value cannot block every later save.
+   */
+  async #readable(parsed: unknown, raw: string): Promise<Settings> {
+    const result = settingsSchema.safeParse(parsed)
+    if (result.success) return result.data
+    const salvaged = salvage(parsed)
+    if (!salvaged) throw result.error
+    await writeFile(`${this.#path}.bak`, raw, 'utf8')
+    log.warn('settings had values this build cannot read; using defaults for them', {
+      dropped: salvaged.dropped,
+    })
+    return salvaged.settings
+  }
+
   async save(settings: Settings): Promise<void> {
     await mkdir(join(this.#path, '..'), { recursive: true })
     const tmp = `${this.#path}.tmp`
@@ -262,4 +280,30 @@ export class SettingsStore {
     // Atomic on same-volume rename; readers never see a torn file.
     await rename(tmp, this.#path)
   }
+}
+
+/** Drops unreadable values one at a time; null when the file is not one this build may rewrite. */
+function salvage(parsed: unknown): { settings: Settings; dropped: string[] } | null {
+  if (!isRecord(parsed) || parsed['version'] !== 1) return null
+  const copy: Record<string, unknown> = structuredClone(parsed)
+  const dropped: string[] = []
+  for (let round = 0; round < 50; round++) {
+    const result = settingsSchema.safeParse(copy)
+    if (result.success) return { settings: result.data, dropped }
+    const path = result.error.issues[0]?.path ?? []
+    // A whole section of the wrong shape is not a stray value.
+    if (path.length < 2) return null
+    let parent: unknown = copy
+    for (const key of path.slice(0, -1)) parent = isRecord(parent) ? parent[String(key)] : undefined
+    const last = path.at(-1)!
+    if (Array.isArray(parent) && typeof last === 'number') parent.splice(last, 1)
+    else if (isRecord(parent) && String(last) in parent) delete parent[String(last)]
+    else return null
+    dropped.push(path.join('.'))
+  }
+  return null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
 }

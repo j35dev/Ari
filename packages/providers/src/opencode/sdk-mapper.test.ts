@@ -157,6 +157,89 @@ describe('classic OpenCode stream', () => {
     ]
     expect(out).toEqual([{ type: 'text-delta', text: 'answer', streamId: 'p_a' }])
   })
+
+  it('never reports a compaction summary as assistant text', () => {
+    const wire = new WireV1(fakeHttp().http)
+    const mapper = new OpencodeTurnMapper('ses_root')
+    const feed = (type: string, properties: unknown) =>
+      wire.normalize({ payload: { type, properties } }).flatMap((e) => mapper.map(e).events)
+    const compaction = {
+      id: 'msg_c',
+      sessionID: 'ses_root',
+      role: 'assistant',
+      mode: 'compaction',
+      agent: 'compaction',
+      summary: true,
+    }
+    const out = [
+      ...feed('message.updated', { sessionID: 'ses_root', info: compaction }),
+      ...feed('message.part.updated', {
+        part: {
+          id: 'p_c',
+          sessionID: 'ses_root',
+          messageID: 'msg_c',
+          type: 'text',
+          text: '',
+          time: { start: 1 },
+        },
+      }),
+      ...feed('message.part.delta', {
+        sessionID: 'ses_root',
+        messageID: 'msg_c',
+        partID: 'p_c',
+        field: 'text',
+        delta: '## Objective',
+      }),
+      ...feed('message.part.updated', {
+        part: {
+          id: 'p_c',
+          sessionID: 'ses_root',
+          messageID: 'msg_c',
+          type: 'text',
+          text: '## Objective\n\n## Work State',
+          time: { start: 1, end: 2 },
+        },
+      }),
+      ...feed('message.part.updated', {
+        part: {
+          id: 'p_cr',
+          sessionID: 'ses_root',
+          messageID: 'msg_c',
+          type: 'reasoning',
+          text: 'thinking about the summary',
+          time: { start: 1, end: 2 },
+        },
+      }),
+      // Its tokens are still spent and counted.
+      ...feed('message.part.updated', {
+        part: {
+          id: 'p_cf',
+          sessionID: 'ses_root',
+          messageID: 'msg_c',
+          type: 'step-finish',
+          reason: 'stop',
+          cost: 0.002,
+          tokens: { input: 50, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+        },
+      }),
+      ...feed('message.updated', {
+        sessionID: 'ses_root',
+        info: { id: 'msg_a', sessionID: 'ses_root', role: 'assistant' },
+      }),
+      ...feed('message.part.delta', {
+        sessionID: 'ses_root',
+        messageID: 'msg_a',
+        partID: 'p_a',
+        field: 'text',
+        delta: 'answer',
+      }),
+    ]
+    expect(out).toEqual([
+      { type: 'usage', inputTokens: 50, outputTokens: 10, cachedInputTokens: 0, costUsd: 0.002 },
+      { type: 'context-usage', usedTokens: 60, windowTokens: null },
+      { type: 'text-delta', text: 'answer', streamId: 'p_a' },
+    ])
+  })
 })
 
 describe('OpenCode 2 stream', () => {

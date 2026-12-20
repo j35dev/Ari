@@ -470,6 +470,37 @@ describe('SettingsStore', () => {
     },
   )
 
+  // A font another build added made the whole file unreadable, so no change could
+  // ever be saved again, theme resets included.
+  it('keeps a settings file with a value this build cannot read, and can save again', async () => {
+    const { writeFile } = await import('node:fs/promises')
+    const path = join(dir, 'settings.json')
+    const raw = JSON.stringify({
+      version: 1,
+      appearance: { themeId: 'redline', mode: 'redline', fontFamily: 'not-a-font' },
+      notifications: { settleSound: false },
+    })
+    await writeFile(path, raw, 'utf8')
+    const store = new SettingsStore({ dir })
+    const loaded = await store.load()
+    expect(loaded.appearance.mode).toBe('redline')
+    expect(loaded.appearance.fontFamily).toBe(defaultSettings.appearance.fontFamily)
+    expect(loaded.notifications.settleSound).toBe(false)
+    expect(await readFile(`${path}.bak`, 'utf8')).toBe(raw)
+    await store.update({ appearance: { mode: 'obsidian', themeId: 'obsidian' } })
+    expect((await new SettingsStore({ dir }).load()).appearance.mode).toBe('obsidian')
+  })
+
+  it('reads a settings file that starts with a byte-order mark', async () => {
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(
+      join(dir, 'settings.json'),
+      '\uFEFF' + JSON.stringify({ version: 1, notifications: { settleSound: false } }),
+      'utf8',
+    )
+    expect((await new SettingsStore({ dir }).load()).notifications.settleSound).toBe(false)
+  })
+
   it('does not mistake an unreadable settings path for a missing file', async () => {
     await mkdir(join(dir, 'settings.json'))
     const store = new SettingsStore({ dir })

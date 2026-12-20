@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useState, type CSSProperties } from 'react'
 import { ChevronRight, Clock, Folder, Image as ImageIcon, Square, Workflow } from 'lucide-react'
 import { writtenReply } from '@ari/contracts/aria-voice'
 import type { Bot } from '@ari/contracts/bots'
@@ -198,19 +198,6 @@ function SessionLink({
   )
 }
 
-/** Minutes and seconds since `since`, ticking once a second while shown. */
-function useElapsed(since: number | null, live: boolean): string | null {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!live || since === null) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [live, since])
-  if (!live || since === null) return null
-  const seconds = Math.max(0, Math.floor((now - since) / 1000))
-  return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`
-}
-
 function BotReply({
   group,
   bot,
@@ -266,11 +253,9 @@ function BotReply({
   )
   const narrating =
     lastNarration > lastSaid ? (group.pieces[lastNarration] as { text: string }).text : null
-  const elapsed = useElapsed(group.startedAt, group.live)
   const detail = [
     narrating ? group.toolStatus : null,
     group.sources.length > 0 ? `${plural(group.sources.length, 'page')} read` : null,
-    elapsed,
   ]
     .filter(Boolean)
     .join(' · ')

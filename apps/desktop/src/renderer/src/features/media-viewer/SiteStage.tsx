@@ -39,8 +39,15 @@ const DOCK_IDLE_MS = 2400
  * and a small dock floating below it to resize, reload, move it to the side
  * panel or close it.
  */
-export function SiteStage() {
+export function SiteStage({ activeSessionId }: { activeSessionId: string | null }) {
   const site = useOpenedSite()
+  // The page belongs to the chat it was opened from: moving to another
+  // session or space puts it away.
+  const opened = useRef(activeSessionId)
+  useEffect(() => {
+    if (opened.current !== activeSessionId) closeSite()
+    opened.current = activeSessionId
+  }, [activeSessionId])
   return (
     <AnimatePresence>
       {site ? <Stage key={`${site.path}:${site.modifiedAt}`} file={site} /> : null}

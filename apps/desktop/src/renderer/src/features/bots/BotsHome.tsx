@@ -15,6 +15,7 @@ import {
   runDetail,
   statusDot,
 } from '@ari/contracts/bot-format'
+import { applyBotOrder, useBotOrder } from './bot-order'
 import { BOTS_POLL_MS, errorText, refreshBots, setBotsRoute } from './bots-store'
 import { BotWash } from './BotWash'
 import { GlobalInbox } from './GlobalInbox'
@@ -131,6 +132,8 @@ export function BotsHome({
   const [routines, setRoutines] = useState<BotRoutine[]>([])
   const [timelineError, setTimelineError] = useState<string | null>(null)
   const [dialog, setDialog] = useState<'team' | 'marketplace' | null>(null)
+  // The cards follow the order the sidebar's bots were dragged into.
+  const botOrder = useBotOrder()
   const now = Date.now()
 
   useEffect(() => {
@@ -229,7 +232,7 @@ export function BotsHome({
           </div>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
-            {bots.map((view) => (
+            {applyBotOrder(bots, botOrder, (view) => view.bot.id).map((view) => (
               <BotCard key={view.bot.id} view={view} now={now} />
             ))}
           </div>

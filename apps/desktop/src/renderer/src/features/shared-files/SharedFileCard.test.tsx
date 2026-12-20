@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SharedFiles } from './SharedFileCard'
-import { closeSharedFile, useOpenedSharedFile } from './shared-file-store'
+import { closeSharedFile, SharedFileOpener, useOpenedSharedFile } from './shared-file-store'
 import { parseDelimited } from './delimited'
 import {
   closeImageViewer,
@@ -89,6 +89,42 @@ describe('SharedFiles', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'index' }))
     expect(screen.getByTestId('site')).toHaveTextContent('index.html')
     expect(screen.getByTestId('opened')).toHaveTextContent('')
+  })
+
+  it('opens through a surface’s own opener instead of the workspace panel', async () => {
+    invoke.mockImplementation(async (_method: string, params: { path: string }) =>
+      found(params.path),
+    )
+    const own = vi.fn()
+    render(
+      <>
+        <SharedFileOpener.Provider value={own}>
+          <SharedFiles source="shots/home.png" pending={false} />
+        </SharedFileOpener.Provider>
+        <Opened />
+      </>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'home' }))
+    expect(own).toHaveBeenCalledWith(expect.objectContaining({ name: 'home.png' }))
+    expect(screen.getByTestId('opened')).toBeEmptyDOMElement()
+  })
+
+  it('keeps images and web pages in a surface’s own opener', async () => {
+    invoke.mockImplementation(async (_method: string, params: { path: string }) =>
+      found(params.path),
+    )
+    const own = vi.fn()
+    render(
+      <>
+        <SharedFileOpener.Provider value={own}>
+          <SharedFiles source="site/index.html" pending={false} />
+        </SharedFileOpener.Provider>
+        <Viewer />
+      </>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'index' }))
+    expect(own).toHaveBeenCalledWith(expect.objectContaining({ name: 'index.html' }))
+    expect(screen.getByTestId('site')).toBeEmptyDOMElement()
   })
 
   it('uses the title the agent gave', async () => {

@@ -2633,7 +2633,7 @@ function Shell({
                 )
               })}
               <ErrorBoundary label="Web page">
-                <SiteStage />
+                <SiteStage activeSessionId={activeSessionId} />
               </ErrorBoundary>
             </div>
             {inspector ? (
