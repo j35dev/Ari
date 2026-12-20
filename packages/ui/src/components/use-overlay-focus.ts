@@ -19,6 +19,8 @@ export interface OverlayFocusOptions {
   active: boolean
   /** Ref to the panel that focus should be trapped within. */
   panelRef: RefObject<HTMLElement | null>
+  /** The panel and the menus opened from it; focus may be in either. */
+  layer: HTMLElement | null
   /** Called when Escape is pressed; must be referentially stable while open. */
   onEscape: () => void
 }
@@ -29,13 +31,15 @@ export interface OverlayFocusOptions {
  * Escape presses and restores focus to the previously focused element on
  * close or unmount.
  */
-export function useOverlayFocus({ active, panelRef, onEscape }: OverlayFocusOptions): void {
+export function useOverlayFocus({ active, panelRef, layer, onEscape }: OverlayFocusOptions): void {
   // Read through a ref so a new callback identity does not tear the effect
   // down and run it again: re-running would restore the pre-open focus and
   // then focus the first control, yanking the caret out of whatever the user
   // selected after opening.
   const escape = useRef(onEscape)
   escape.current = onEscape
+  const layerRef = useRef(layer)
+  layerRef.current = layer
 
   useEffect(() => {
     if (!active) return
@@ -48,11 +52,14 @@ export function useOverlayFocus({ active, panelRef, onEscape }: OverlayFocusOpti
     ;(focusables()[0] ?? panel)?.focus()
 
     const onKeyDown = (event: KeyboardEvent) => {
+      const openMenu = layerRef.current?.querySelector('[data-ari-part="popover"]')
       if (event.key === 'Escape') {
-        escape.current()
+        // The first press closes the menu on top, the next one this panel.
+        if (!openMenu) escape.current()
         return
       }
       if (event.key !== 'Tab') return
+      if (openMenu?.contains(document.activeElement)) return
       const items = focusables()
       if (items.length === 0) {
         event.preventDefault()

@@ -2,7 +2,9 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import { Dialog } from './Dialog'
 import { Popover } from './Popover'
+import { Sheet } from './Sheet'
 
 function Harness({
   onOpenChange,
@@ -144,5 +146,36 @@ describe('Popover', () => {
     expect(onOpenChange).toHaveBeenCalledWith(true)
     // The controlled close plays the exit animation before unmounting.
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it.each([
+    ['dialog', Dialog],
+    ['sheet', Sheet],
+  ])('opens above the %s it is in, and Escape closes it first', async (_name, Modal) => {
+    const user = userEvent.setup()
+    const onModal = vi.fn()
+    render(
+      <Modal open onOpenChange={onModal}>
+        <Modal.Content>
+          <Modal.Title>Agent</Modal.Title>
+          <AnchoredMenu />
+        </Modal.Content>
+      </Modal>,
+    )
+    await user.click(screen.getByRole('button', { name: 'Chip' }))
+
+    const menu = screen.getByRole('listbox', { name: 'Choices' })
+    const panel = screen.getByRole('dialog', { name: 'Agent' })
+    // Inside the modal's own layer, and painted after its panel.
+    expect(menu.closest('.z-overlay')).not.toBeNull()
+    expect(panel).not.toContainElement(menu)
+    expect(panel.compareDocumentPosition(menu)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+
+    await user.keyboard('{Escape}')
+    expect(onModal).not.toHaveBeenCalled()
+    await waitFor(() => expect(menu).not.toBeInTheDocument())
+
+    await user.keyboard('{Escape}')
+    expect(onModal).toHaveBeenCalledWith(false)
   })
 })

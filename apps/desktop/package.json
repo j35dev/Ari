@@ -55,6 +55,7 @@
     "@anthropic-ai/claude-agent-sdk": "0.3.330",
     "@ari/ari-core": "workspace:*",
     "@ari/contracts": "workspace:*",
+    "@ari/cowork-server": "workspace:*",
     "@ari/engine": "workspace:*",
     "@ari/providers": "workspace:*",
     "@ari/remote-client": "workspace:*",

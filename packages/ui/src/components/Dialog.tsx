@@ -3,7 +3,7 @@ import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode, RefObject } from 
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { menuInVariants } from '../motion'
-import { layerRoot } from '../layer-root'
+import { ModalLayerContext, layerRoot } from '../layer-root'
 import { useOverlayRef } from '../overlay-registry'
 import { useOverlayFocus } from './use-overlay-focus'
 
@@ -114,8 +114,16 @@ export function DialogContent({
   const { open, setOpen, panelRef, titleId, descriptionId } = useDialogContext('Dialog.Content')
   const close = useCallback(() => setOpen(false), [setOpen])
 
-  useOverlayFocus({ active: open, panelRef, onEscape: close })
-  const scrimRef = useOverlayRef()
+  const [layer, setLayer] = useState<HTMLElement | null>(null)
+  useOverlayFocus({ active: open, panelRef, layer, onEscape: close })
+  const overlayRef = useOverlayRef()
+  const scrimRef = useCallback(
+    (node: HTMLElement | null) => {
+      overlayRef(node)
+      setLayer(node)
+    },
+    [overlayRef],
+  )
 
   return createPortal(
     <AnimatePresence>
@@ -155,7 +163,7 @@ export function DialogContent({
               .join(' ')}
             {...rest}
           >
-            {children}
+            <ModalLayerContext.Provider value={layer}>{children}</ModalLayerContext.Provider>
           </motion.div>
         </motion.div>
       )}

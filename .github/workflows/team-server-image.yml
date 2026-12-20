@@ -1,0 +1,61 @@
+# Pushing a v* tag builds the team server image (apps/cowork-server/Dockerfile)
+# for amd64 and arm64 and publishes it to GitHub Container Registry as
+# ghcr.io/<owner>/ari-team-server. Run it by hand for a dry run: same build, no push.
+name: team-server-image
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # The build stage runs natively; only the small runtime stage needs arm64.
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/ari-team-server
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') }}
+            type=sha
+          labels: |
+            org.opencontainers.image.title=Ari team server
+            org.opencontainers.image.description=Shared projects, threads and tasks for Ari teams. Agents never run here.
+
+      - name: Sign in to GitHub Container Registry
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build, and publish on a tag
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/cowork-server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ startsWith(github.ref, 'refs/tags/') }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -33,7 +33,7 @@ function pickFile(file: File): FilePick {
   return { document: { name: file.name, path } }
 }
 
-function transferFiles(transfer: DataTransfer): File[] {
+export function transferFiles(transfer: DataTransfer): File[] {
   const files = Array.from(transfer.files ?? [])
   return files.length > 0
     ? files
@@ -42,7 +42,7 @@ function transferFiles(transfer: DataTransfer): File[] {
       )
 }
 
-function hasFileDrag(transfer: DataTransfer): boolean {
+export function hasFileDrag(transfer: DataTransfer): boolean {
   return transfer.types.includes('Files')
 }
 

@@ -218,14 +218,24 @@ export function argsWithWindowsHandoffBudget(
  * powershell.exe for .ps1 scripts — so arbitrary prompt text can
  * never be parsed as a command line.
  *
+ * `PWD` follows `cwd`: Node leaves it at whatever shell started Ari, and some
+ * CLIs (OpenCode) believe it over their real working directory.
+ *
  * Returns the non-null-stream shape every driver uses (callers pass pipe
  * stdio); the wrapped paths are cast to match since they spawn the same way.
  */
 export function spawnCli(
   binaryPath: string,
   args: string[],
-  options: SpawnOptions,
+  spawnOptions: SpawnOptions,
 ): ChildProcessWithoutNullStreams {
+  const options =
+    spawnOptions.cwd === undefined
+      ? spawnOptions
+      : {
+          ...spawnOptions,
+          env: { ...(spawnOptions.env ?? process.env), PWD: String(spawnOptions.cwd) },
+        }
   if (!needsWindowsShell(binaryPath)) {
     // Callers always pass pipe stdio; the non-null-stream overload applies.
     return spawn(binaryPath, args, options) as ChildProcessWithoutNullStreams

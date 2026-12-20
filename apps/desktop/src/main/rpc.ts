@@ -1,5 +1,5 @@
 import { open, readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, hostname, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   app,
@@ -28,6 +28,14 @@ import type { ProvidersUpdateFrame } from '@ari/contracts/rpc'
 import type { AppUpdateFrame } from '@ari/contracts/rpc'
 import type { Settings } from '@ari/contracts/settings'
 import { createLogger } from '@ari/shared/logger'
+import { CoworkService, registerCoworkRpc } from './cowork'
+import { registerCoworkHostRpc } from './cowork-host'
+import { createCoworkHost } from './cowork-host-electron'
+import { CoworkProfiles } from './cowork-profile'
+import { ActivityLog, ProfileStore } from './profile'
+import { CoworkAgents } from './cowork-agents'
+import { CoworkFiles } from './cowork-files'
+import { assignedNotice, coworkNotice } from './cowork-notices'
 import { IPC_METHODS, isTrustedIpcSender } from './ipc-methods'
 import { Engine } from './engine'
 import { RemoteService } from './remote'
@@ -86,7 +94,7 @@ import { triageLog, runTriageChecks, stopTriageChecks, saveTriageBuild } from '.
 declare const __ARI_BUILD_COMMIT__: string | null
 import { createExternalTaskHost } from './external/task-host'
 import { SlackService } from './integrations/slack/service'
-import { ProjectContextCache, ProjectSelection } from './project-context'
+import { ProjectContextCache, ProjectSelection, originRemote } from './project-context'
 import { WalkCache } from './file-index'
 import {
   commit as gitCommit,
@@ -223,7 +231,7 @@ import {
 import { resolveAcpLaunch, probeLaunch, probeSessionMeta } from '@ari/providers/acp/launches'
 import { openProviderSetupTerminal } from './provider-setup'
 import { ProviderAccounts } from './provider-accounts'
-import { detectConnection, unavailableReason } from './provider-connections'
+import { detectConnection, driverLabelOf, unavailableReason } from './provider-connections'
 import { forgetVersions } from '@ari/providers/detector'
 import { providerEnvironment, setProviderEnvironment } from './provider-env'
 import type { AcpLaunch, AcpMcpServer } from '@ari/providers/acp/connection'
@@ -710,6 +718,9 @@ let enrichGeneration = 0
 let enrichInFlight: Promise<RpcResults['providers.detect']> | null = null
 
 let providerUpdatesRef: ProviderUpdates | null = null
+/** The person's profile and activity, once the team services are built. */
+let profileRef: ProfileStore | null = null
+let activityRef: ActivityLog | null = null
 const providerProbes = new ProviderProbes()
 
 const updateChecker = createUpdateChecker({
@@ -1886,7 +1897,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const roster = helmBotsBlock(
         bots.map(({ bot, status }) => ({ botId: bot.id, name: bot.name, role: bot.role, status })),
       )
-      return roster === null ? snapshot : `${snapshot}\n\n${roster}`
+      const name = (await profileRef?.name().catch(() => '')) ?? ''
+      const who = name ? `\n\nThe user's name is ${name}.` : ''
+      return roster === null ? `${snapshot}${who}` : `${snapshot}\n\n${roster}${who}`
     },
     deliversResults: () => {
       const { enabled, autoDeliverResults } = getSettingsStore().current.delegation
@@ -3009,6 +3022,201 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   void slack.startSaved().catch(() => log.warn('Slack connection did not start'))
   shutdownTasks.push(() => slack.close())
 
+  const coworkFiles: CoworkFiles = new CoworkFiles({
+    dir: join(app.getPath('userData'), 'cowork', 'files'),
+    upload: (teamId, name, bytes) => cowork.uploadFile(teamId, name, bytes),
+    download: (teamId, fileId) => cowork.downloadFile(teamId, fileId),
+    stage: (files) => attachmentStore.stage(files),
+  })
+  void coworkFiles.prune().catch(() => undefined)
+
+  // This person's agents, at work for their teams as ordinary sessions.
+  const coworkAgents: CoworkAgents = new CoworkAgents({
+    path: join(app.getPath('userData'), 'cowork', 'agents.json'),
+    machine: hostname().replace(/\.local$/, '') || 'this computer',
+    snapshot: (teamId) => cowork.current(teamId),
+    op: (teamId, body) => cowork.op(teamId, body),
+    store: getSessionStore(),
+    dispatch: (command) => engine.dispatch(command),
+    createSession: (params, selection) => createSession(sessionDeps, params, selection),
+    workingChildren: async (sessionId) =>
+      (await (await controlReady).service.tasks(sessionId, true)).filter(
+        (task) => !['result_available', 'not_started'].includes(task.workState),
+      ).length,
+    workspace: (session) => engine.workspace(session),
+    projects: async () => {
+      await getProjectStore().load()
+      return getProjectStore().list()
+    },
+    remote: originRemote,
+    describe: ({ driverKind, modelId }) => ({
+      name: driverLabelOf(driverKind),
+      model:
+        modelsFor(driverKind).find(
+          (model) => model.id === modelId || model.aliases?.includes(modelId ?? ''),
+        )?.label ?? null,
+    }),
+    defaults: async () => {
+      await settingsReady()
+      const settings = getSettingsStore().current
+      const detected = await probeAllDetections()
+      const driverKind = driverKindSchema.parse(
+        settings.sessions.defaultDriverKind ??
+          detected.find((row) => row.binaryPath !== null && row.kind !== 'ari-core')?.kind ??
+          'ari-core',
+      )
+      return {
+        driverKind,
+        modelId: agentDefaultModel(driverKind),
+        effort: null,
+        permissionMode: settings.sessions.defaultPermissionMode,
+      }
+    },
+    tree: async (path) => {
+      const { GitService } = await import('@ari/engine/git')
+      const tree = await new GitService().worktreeTree(path)
+      return tree.ok ? tree.value : null
+    },
+    changed: async (path, from, to) => {
+      const { RepositoryGit } = await import('@ari/engine/git')
+      const stat = await new RepositoryGit(path).run(['diff', '--numstat', from, to, '--'])
+      let additions = 0
+      let deletions = 0
+      for (const line of stat.ok ? stat.value.split('\n') : []) {
+        const [added, removed] = line.split('\t')
+        // Binary files count as "-".
+        additions += Number(added) || 0
+        deletions += Number(removed) || 0
+      }
+      return { additions, deletions }
+    },
+    onLinks: (links) => rpcRegistry.publish('cowork.updates', { kind: 'links', links }),
+    files: coworkFiles,
+  })
+
+  // Teams this Ari has joined: one live connection to each team's server.
+  const cowork = new CoworkService({
+    path: join(app.getPath('userData'), 'cowork', 'teams.json'),
+    secrets: () => {
+      if (!safeStorage.isEncryptionAvailable()) return null
+      if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
+        return null
+      return safeStorageBox(safeStorage)
+    },
+    onUpdate: (update) => rpcRegistry.publish('cowork.updates', update),
+    onOnline: (teamId) => {
+      void coworkProfiles.sync(teamId)
+      void coworkAgents
+        .online(teamId)
+        .catch((error: unknown) => log.warn('team runs not recovered', { error: String(error) }))
+    },
+    onEvent: (teamId, event, snapshot, before) => {
+      if (event.kind === 'run')
+        void coworkAgents
+          .runChanged(teamId, event.run)
+          .catch((error: unknown) => log.warn('team run not stopped', { error: String(error) }))
+      const notice = coworkNotice(event, snapshot) ?? assignedNotice(event, before, snapshot)
+      if (!notice || !notifier.options.enabled() || notifier.options.focused()) return
+      const key = `cowork:${teamId}:${notice.threadId ?? ''}`
+      liveNotifications.get(key)?.close()
+      const notification = new Notification({
+        title: notice.title,
+        body: notice.body,
+        silent: true,
+      })
+      notification.on('click', () => {
+        const window = contents.isDestroyed() ? null : BrowserWindow.fromWebContents(contents)
+        if (!window) return
+        if (window.isMinimized()) window.restore()
+        window.show()
+        window.focus()
+        rpcRegistry.publish('app.navigate', {
+          cowork: { teamId, threadId: notice.threadId },
+        } satisfies NavigateFrame)
+      })
+      notification.on('close', () => {
+        if (liveNotifications.get(key) === notification) liveNotifications.delete(key)
+      })
+      liveNotifications.set(key, notification)
+      notification.show()
+    },
+  })
+  registerCoworkRpc(
+    r,
+    cowork,
+    coworkAgents,
+    coworkFiles,
+    (path, reveal) =>
+      openLocalFileLink(
+        path,
+        () => Promise.resolve(null),
+        {
+          openPath: (target) => shell.openPath(target),
+          showItemInFolder: (target) => shell.showItemInFolder(target),
+        },
+        { reveal },
+      ),
+    () => void activityRef?.bump('team'),
+  )
+  const profileDir = join(app.getPath('userData'), 'profile')
+  const profile: ProfileStore = new ProfileStore({
+    dir: profileDir,
+    teams: () => cowork.list().length,
+    changed: (view) => {
+      rpcRegistry.publish('profile.updates', view)
+      void coworkProfiles.sync()
+    },
+  })
+  const activity = new ActivityLog({
+    path: join(profileDir, 'activity.json'),
+    sessionsStarted: async () =>
+      (await getSessionStore().listSessions())
+        .filter((row) => !row.createdBy || row.createdBy.kind === 'human')
+        .flatMap((row) => (row.createdAt ? [row.createdAt] : [])),
+  })
+  activityRef = activity
+  const coworkProfiles: CoworkProfiles = new CoworkProfiles({
+    teams: () => cowork.list(),
+    current: (teamId) => cowork.current(teamId),
+    rename: (teamId, name) => cowork.op(teamId, { op: 'member.rename', name }),
+    setPicture: (teamId, data) => cowork.setPicture(teamId, data),
+    readPicture: (teamId, memberId) => cowork.readPicture(teamId, memberId),
+    profile,
+    dir: join(app.getPath('userData'), 'cowork', 'pictures'),
+  })
+  profileRef = profile
+  r.register('profile.get', () => profile.get())
+  r.register('profile.save', (params) => profile.setName(params.name))
+  r.register('profile.picture.set', (params) =>
+    profile.setPicture(Buffer.from(params.dataBase64, 'base64')),
+  )
+  r.register('profile.picture.clear', () => profile.clearPicture())
+  r.register('profile.activity', () => activity.days())
+  r.register('cowork.member.picture', (params) =>
+    coworkProfiles.picture(params.teamId, params.memberId, params.sha256),
+  )
+  void coworkAgents.start().catch(() => log.warn('Team agents did not start'))
+  void cowork.start().catch(() => log.warn('Team connections did not start'))
+  // The team server this computer can host, started with Ari while hosting is on.
+  const coworkHost = createCoworkHost({
+    userData: app.getPath('userData'),
+    secrets: () => {
+      if (!safeStorage.isEncryptionAvailable()) return null
+      if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
+        return null
+      return safeStorageBox(safeStorage)
+    },
+    service: cowork,
+    onChange: (host) => rpcRegistry.publish('cowork.updates', { kind: 'host', host }),
+  })
+  registerCoworkHostRpc(r, coworkHost)
+  void coworkHost.start().catch(() => log.warn('Team server hosting did not start'))
+  shutdownTasks.push(() => {
+    coworkAgents.dispose()
+    cowork.dispose()
+    coworkHost.dispose()
+  })
+
   // Metadata only, as the remote host answers: the transcript arrives on
   // session.events, and sending every message twice doubled each open.
   r.register('session.load', async (params) => {
@@ -3242,6 +3450,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('command.dispatch', async (params) => {
     const command = params.command
     const result = await engine.dispatch(command)
+    if (result.accepted && (command.type === 'turn.start' || command.type === 'message.enqueue'))
+      void activityRef?.bump('prompts')
+    if (result.accepted && command.type === 'session.create') void activityRef?.bump('sessions')
     if (result.accepted && command.type === 'session.update' && command.archived !== undefined) {
       await cascadeArchive(command.sessionId, command.archived)
     }
@@ -4169,6 +4380,17 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         rpcRegistry.publish('app.updates', frame satisfies AppUpdateFrame)
       }
     }
+    if (params.name === 'cowork.updates')
+      return cowork.start().then(() => {
+        rpcRegistry.publish('cowork.updates', { kind: 'connections', connections: cowork.list() })
+        rpcRegistry.publish('cowork.updates', { kind: 'links', links: coworkAgents.links() })
+        return { subscribed: true }
+      })
+    if (params.name === 'profile.updates')
+      return (profileRef?.get() ?? Promise.resolve(null)).then((view) => {
+        if (view) rpcRegistry.publish('profile.updates', view)
+        return { subscribed: true }
+      })
     if (params.name === 'slack.updates')
       return slack.snapshot().then((snapshot) => {
         rpcRegistry.publish('slack.updates', snapshot)

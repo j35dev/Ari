@@ -140,6 +140,12 @@ export const SETTINGS_SEARCH_INDEX = [
       'computer computers remote host tailnet tailscale pairing code discover reconnect offline terminal workstation',
   },
   {
+    section: 'settings-team',
+    label: 'Host a team server',
+    keywords:
+      'team teammates host server share invite cloudflare tunnel internet network lan address port',
+  },
+  {
     section: 'settings-remote',
     label: 'Mobile access',
     keywords: 'phone mobile remote gateway pair qr pairing device revoke invitation serve connect',

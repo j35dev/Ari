@@ -1,0 +1,39 @@
+# An always-on Ari team server with automatic HTTPS. See README.md in this folder.
+#   echo "TEAM_DOMAIN=team.example.com" > .env
+#   docker compose up -d
+#   docker compose logs team     # the signup token, printed on first start
+services:
+  team:
+    image: ghcr.io/j35dev/ari-team-server:latest
+    restart: unless-stopped
+    environment:
+      # Caddy sits in front, so rate limits should see the caller, not Caddy.
+      ARI_COWORK_TRUST_PROXY: '1'
+      # Leave unset to get a generated token (in the log and in /data/signup-token),
+      # or choose your own:
+      # ARI_COWORK_SIGNUP_TOKEN: pick-a-long-secret
+    volumes:
+      - team-data:/data
+    expose:
+      - '7420'
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - team
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      TEAM_DOMAIN: ${TEAM_DOMAIN:?Put TEAM_DOMAIN=your.domain in a .env file next to this one}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  team-data:
+  caddy-data:
+  caddy-config:

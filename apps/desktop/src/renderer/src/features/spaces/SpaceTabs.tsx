@@ -3,7 +3,7 @@ import { motion, useReducedMotionConfig } from 'motion/react'
 import { ChevronLeft, ChevronRight, Pencil, Plus, X } from 'lucide-react'
 import { EASE_OUT_EXPO } from '@ari/ui/motion'
 import { ContextMenu, useContextMenu, type ContextMenuItem } from '../../shell/ContextMenu'
-import type { DragEvent, KeyboardEvent } from 'react'
+import type { DragEvent, KeyboardEvent, ReactNode } from 'react'
 import { MAX_SPACES, type Space } from './spaces'
 import type { SpaceStatus } from './space-status'
 import './space-tabs.css'
@@ -23,6 +23,10 @@ export interface SpaceTabsProps {
   onReorder?: (spaceId: string, beforeId: string | null) => void
   /** False at the tab ceiling, where "+" would be refused anyway. */
   canCreate: boolean
+  /** Tabs of another kind, after the spaces: team threads kept open. */
+  extra?: ReactNode
+  /** `extra` has something in it, so even a lone space is told apart from it. */
+  hasExtra?: boolean
 }
 
 /**
@@ -60,6 +64,8 @@ export function SpaceTabs({
   onRename,
   onReorder,
   canCreate,
+  extra,
+  hasExtra = false,
 }: SpaceTabsProps) {
   const reducedMotion = useReducedMotionConfig()
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -196,6 +202,7 @@ export function SpaceTabs({
       >
         {spaces.map((space, index) => {
           const selected = space.id === activeSpaceId
+          const marked = selected && (spaces.length > 1 || hasExtra)
           const editing = editingId === space.id
           const status = statusOf?.(space) ?? null
           return (
@@ -215,7 +222,8 @@ export function SpaceTabs({
                 aria-selected={selected}
                 aria-controls="space-panel"
                 aria-label={space.name}
-                tabIndex={selected ? 0 : -1}
+                // With a team thread on the stage no space is selected; the strip stays reachable.
+                tabIndex={selected || (activeSpaceId === '' && index === 0) ? 0 : -1}
                 title={status === null ? space.name : `${space.name} — ${STATUS_LABEL[status]}`}
                 draggable={!editing}
                 onContextMenu={(event) => menu.open(space.id, event)}
@@ -237,15 +245,13 @@ export function SpaceTabs({
                   setDropBeforeId(before ? space.id : (spaces[index + 1]?.id ?? null))
                 }}
                 className={`group relative isolate flex h-[26px] w-full min-w-0 items-center gap-2 rounded-lg pe-2 ps-2.5 text-[13px] outline-none transition-colors ${
-                  selected && spaces.length > 1
-                    ? 'text-fg'
-                    : 'text-fg-muted hover:bg-fg/5 hover:text-fg'
+                  marked ? 'text-fg' : 'text-fg-muted hover:bg-fg/5 hover:text-fg'
                 } focus-visible:ring-2 focus-visible:ring-accent-ring ${
                   draggingId === space.id ? 'opacity-40' : ''
                 }`}
               >
                 {/* A lone space has nothing to be told apart from: no marker. */}
-                {selected && spaces.length > 1 ? (
+                {marked ? (
                   <motion.span
                     layoutId="space-tab-active"
                     aria-hidden
@@ -324,6 +330,8 @@ export function SpaceTabs({
           />
         ) : null}
       </div>
+
+      {extra}
 
       <div className="flex h-7 shrink-0 items-center pl-1">
         <button

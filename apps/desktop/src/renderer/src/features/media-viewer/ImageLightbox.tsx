@@ -72,7 +72,8 @@ function Lightbox({ items, index }: { items: GalleryItem[]; index: number }) {
   const title = item.title ?? fileDisplayTitle(item.name)
   const many = items.length > 1
 
-  useOverlayFocus({ active: true, panelRef, onEscape: closeImageViewer })
+  // The viewer opens no menus of its own, so Escape always closes it.
+  useOverlayFocus({ active: true, panelRef, layer: null, onEscape: closeImageViewer })
 
   const go = useCallback(
     (step: number) => {

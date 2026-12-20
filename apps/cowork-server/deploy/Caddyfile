@@ -1,0 +1,9 @@
+# Caddy gets and renews the HTTPS certificate for TEAM_DOMAIN by itself.
+{$TEAM_DOMAIN} {
+	encode zstd gzip
+	# Team files are up to 20 MB each.
+	request_body {
+		max_size 21MB
+	}
+	reverse_proxy team:7420
+}
