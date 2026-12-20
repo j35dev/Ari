@@ -84,6 +84,9 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
 - **Sub-agents you can follow.** Native sub-agents and delegated child sessions get their own
   transcripts instead of a wall of nested output.
 - **Machines.** Pair another computer over Tailscale and run projects, agents and terminals there.
+- **Teams.** Work with teammates and the agents each of them brings in shared threads with a task
+  board. Host the open-source team server from Ari in one click, share it over a Cloudflare tunnel,
+  or run it always-on with Docker; agents stay on each member's own machine.
 - **Bots and teams.** Give each bot its own chat, computer browser, knowledge folder, memory, and
   routines with zero-token change watchers and bot-to-bot chaining. Review cards from every bot in
   the Global Inbox on desktop or mobile, bring bots together in teams, attach images and documents,
