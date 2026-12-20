@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Clock, MoreHorizontal } from 'lucide-react'
 import type { BotMood, BotView } from '@ari/contracts/bots'
 import { parseQuestionPayload } from '@ari/contracts/questions'
@@ -9,7 +9,9 @@ import { formatApprovalToolName } from '../../approvals/ApprovalCard'
 import { BotAvatar, botTint } from '@ari/ui/bot-avatar'
 import { ModelBadge } from '../BotBrain'
 import { dayClock, moodOf } from '@ari/contracts/bot-format'
+import { SharedFileOpener, type OpenedSharedFile } from '../../shared-files/shared-file-store'
 import { useBotDetails } from '../bot-details'
+import { openBotsPanel } from '../bots-store'
 import { BotComposer } from './BotComposer'
 import { BotPanel, type NeedsYou } from './BotPanel'
 import { BotThread, type WorkingSession } from './BotThread'
@@ -227,6 +229,16 @@ function Conversation({
       : []),
   ]
   const handed = useMemo(() => chatCards(items), [items])
+  // A file or screenshot the bot shares opens in this bot's own panel, not the
+  // workspace's side panel. Closing the panel lets it go.
+  const [preview, setPreview] = useState<OpenedSharedFile | null>(null)
+  const openPreview = useCallback((file: OpenedSharedFile) => {
+    setPreview(file)
+    openBotsPanel()
+  }, [])
+  useEffect(() => {
+    if (!panelOpen) setPreview(null)
+  }, [panelOpen])
   const empty = items.length === 0 && !asking
   // A typed reply answers a question that takes free text.
   const freeText =
@@ -234,7 +246,7 @@ function Conversation({
     parseQuestionPayload(session.question.prompt, session.question.choicesJson).kind === 'free-text'
 
   return (
-    <>
+    <SharedFileOpener.Provider value={openPreview}>
       <Stage view={view} mood={mood} onOpenProfile={onOpenProfile}>
         <div ref={viewport} onScroll={onScroll} className="ari-scroll bot-chat-viewport">
           <div ref={content} className="bot-chat-column" data-empty={empty ? '' : undefined}>
@@ -293,10 +305,11 @@ function Conversation({
           details={details}
           needsYou={needsYou}
           handed={handed}
+          preview={preview}
           projectNameOf={projectNameOf}
           onOpenSession={onOpenSession}
         />
       ) : null}
-    </>
+    </SharedFileOpener.Provider>
   )
 }

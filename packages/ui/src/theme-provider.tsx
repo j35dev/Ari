@@ -292,9 +292,27 @@ function useMediaQuery(query: string): boolean {
   return matched
 }
 
-const RECOVERY_CSS = `aside{all:initial;position:fixed;inset:48px 16px auto auto;margin:0;z-index:2147483647;display:flex;align-items:center;gap:10px;box-sizing:border-box;max-width:calc(100vw - 32px);padding:10px 12px;border:1px solid #526174;border-radius:10px;background:#101826;color:#f4f8ff;font:13px/1.5 system-ui,sans-serif;box-shadow:0 8px 24px #00000066}
-button{all:initial;padding:5px 10px;border:1px solid #526174;border-radius:6px;background:#233044;color:#f4f8ff;font:inherit;cursor:pointer}
-button:focus-visible{outline:2px solid #f4f8ff;outline-offset:2px}`
+/**
+ * The bar wears a bundled palette (the active one, or the one a custom theme is
+ * built on), so it looks like Ari's own toasts but no theme data can make it
+ * unreadable. Literal values only: page variables are theme-controlled.
+ */
+function recoveryCss(c: Theme['colors']): string {
+  return `aside{all:initial;position:fixed;inset:48px 16px auto auto;margin:0;z-index:2147483647;box-sizing:border-box;width:320px;max-width:calc(100vw - 32px);padding:12px;border:1px solid ${c['border-strong']};border-radius:12px;background:${c['surface-1']};color:${c.fg};font:13px/20px "Geist Variable",Geist,system-ui,sans-serif;box-shadow:${c['shadow-3']};display:flex;align-items:flex-start;gap:10px}
+.dot{flex:none;width:6px;height:6px;margin-top:7px;border-radius:50%;background:${c.accent}}
+.dot.warn{background:${c.warning}}
+.body{flex:1;min-width:0}
+.title{display:block;font-weight:500}
+.detail{display:block;margin-top:2px;font-size:12px;line-height:18px;color:${c['fg-muted']}}
+.actions{display:flex;gap:6px;margin-top:10px}
+button{all:initial;box-sizing:border-box;padding:4px 10px;border-radius:8px;font:500 12px/18px "Geist Variable",Geist,system-ui,sans-serif;color:${c.fg};background:${c['surface-2']};cursor:pointer}
+button:hover{background:${c['surface-3']}}
+button.primary{background:${c.accent};color:${c['fg-on-accent']}}
+button.primary:hover{background:${c['accent-hover']}}
+button.close{flex:none;padding:2px;width:24px;height:24px;display:flex;align-items:center;justify-content:center;background:none;color:${c['fg-subtle']}}
+button.close:hover{background:${c['surface-2']};color:${c.fg}}
+button:focus-visible{outline:2px solid ${c['accent-ring']};outline-offset:1px}`
+}
 
 /** The top layer paints above everything the page draws, including a theme's overlays. */
 function showOnTop(element: HTMLElement | null): void {
@@ -571,7 +589,11 @@ export function ThemeProvider({
           the top layer, so theme CSS can neither restyle the bar nor paint over it. */}
       {(preview || saveError) &&
         createPortal(
-          <Shielded css={RECOVERY_CSS}>
+          <Shielded
+            css={recoveryCss(
+              themes[custom?.base ?? (isThemeId(theme.id) ? theme.id : defaultThemeId)].colors,
+            )}
+          >
             <aside
               ref={showOnTop}
               popover="manual"
@@ -580,32 +602,60 @@ export function ThemeProvider({
             >
               {preview ? (
                 <>
-                  <span role="status">
-                    Previewing {preview.name} · {seconds}s
-                  </span>
-                  <button
-                    onClick={() => {
-                      setPrefs((current) => ({
-                        ...current,
-                        mode: preview.id,
-                        activeCustomTheme: preview,
-                      }))
-                      setPreview(null)
-                    }}
-                  >
-                    Keep theme
-                  </button>
-                  <button onClick={() => setPreview(null)}>Revert</button>
+                  <span className="dot" />
+                  <div className="body" role="status">
+                    <span className="title">Previewing {preview.name}</span>
+                    <span className="detail">
+                      Goes back to your theme in {seconds}s unless you keep it.
+                    </span>
+                    <div className="actions">
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          setPrefs((current) => ({
+                            ...current,
+                            mode: preview.id,
+                            activeCustomTheme: preview,
+                          }))
+                          setPreview(null)
+                        }}
+                      >
+                        Keep theme
+                      </button>
+                      <button onClick={() => setPreview(null)}>Revert</button>
+                    </div>
+                  </div>
                 </>
-              ) : null}
-              {saveError && (
-                <span role="status">
-                  Could not save the theme choice. Check available disk space and try again.
-                </span>
+              ) : (
+                <>
+                  <span className="dot warn" />
+                  <div className="body" role="status">
+                    <span className="title">Your theme choice was not saved</span>
+                    <span className="detail">
+                      It stays on for now, but Ari may open with another theme next time.
+                    </span>
+                    <div className="actions">
+                      <button title="Ctrl/⌘+Alt+Shift+T" onClick={resetTheme}>
+                        Reset theme
+                      </button>
+                    </div>
+                  </div>
+                  <button
+                    className="close"
+                    aria-label="Dismiss"
+                    onClick={() => setSaveError(false)}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                      <path
+                        d="M3 3l6 6M9 3l-6 6"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </button>
+                </>
               )}
-              <button title="Ctrl/⌘+Alt+Shift+T" onClick={resetTheme}>
-                Reset theme
-              </button>
             </aside>
           </Shielded>,
           document.body,

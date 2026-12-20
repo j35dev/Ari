@@ -1,7 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { BotRoutine, BotView } from '@ari/contracts/bots'
 import { cx, quietButton, sectionLabel, tab, tabSelected } from '../../../lib/recipes'
 import { FileExplorer } from '../../files/FileExplorer'
+import { SharedFilePreview } from '../../shared-files/SharedFilePreview'
+import type { OpenedSharedFile } from '../../shared-files/shared-file-store'
+import { ErrorBoundary } from '../../../shell/ErrorBoundary'
 import { BotComputer } from '../computer/BotComputer'
 import type { BotDetails } from '../bot-details'
 import { BotKnowledgeCard } from '../BotKnowledge'
@@ -10,7 +13,7 @@ import type { DatedCard } from './chat-items'
 import { InboxTab } from './InboxTab'
 import { useBotCards } from './use-bot-cards'
 
-type PanelTab = 'overview' | 'inbox' | 'computer' | 'routines' | 'memory' | 'files'
+type PanelTab = 'overview' | 'preview' | 'inbox' | 'computer' | 'routines' | 'memory' | 'files'
 
 export interface NeedsYou {
   key: string
@@ -32,6 +35,7 @@ export function BotPanel({
   details,
   needsYou,
   handed = [],
+  preview = null,
   projectNameOf,
   onOpenSession,
 }: {
@@ -40,15 +44,23 @@ export function BotPanel({
   needsYou: readonly NeedsYou[]
   /** Every card the bot handed over in the chat, newest first; the Inbox shows once there is one. */
   handed?: readonly DatedCard[]
+  /** The file or screenshot last opened from the chat; its Preview tab shows while there is one. */
+  preview?: OpenedSharedFile | null
   projectNameOf: (projectId: string) => string | null
   onOpenSession: (sessionId: string) => void
 }) {
-  const [active, setActive] = useState<PanelTab>('overview')
+  const [picked, setActive] = useState<PanelTab>(preview ? 'preview' : 'overview')
+  const active = picked === 'preview' && !preview ? 'overview' : picked
+  // Opening a file from the chat brings its preview forward.
+  useEffect(() => {
+    if (preview) setActive('preview')
+  }, [preview])
   const [editing, setEditing] = useState<BotRoutine | 'new' | null>(null)
   const cards = useBotCards(view.bot.id)
   const open = handed.filter((entry) => !cards.get(entry.card.id)?.status).length
   const tabs: { id: PanelTab; label: string; count?: number }[] = [
     { id: 'overview', label: 'Overview' },
+    ...(preview ? [{ id: 'preview' as const, label: 'Preview' }] : []),
     ...(handed.length > 0 ? [{ id: 'inbox' as const, label: 'Inbox', count: open }] : []),
     { id: 'computer', label: 'Computer' },
     { id: 'routines', label: 'Routines', count: details.routines.length },
@@ -157,6 +169,12 @@ export function BotPanel({
             <h3 className={GROUP}>Remembers</h3>
             <FactList facts={details.facts} />
           </section>
+        </div>
+      ) : active === 'preview' && preview ? (
+        <div role="tabpanel" aria-label="Preview" className="min-h-0 flex-1">
+          <ErrorBoundary label="Preview">
+            <SharedFilePreview file={preview} />
+          </ErrorBoundary>
         </div>
       ) : active === 'inbox' ? (
         <div role="tabpanel" aria-label="Inbox" className="flex min-h-0 flex-1 flex-col">

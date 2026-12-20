@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { useContext, useMemo, type ReactNode } from 'react'
 import { ExternalLink, FolderOpen, Pause, Play } from 'lucide-react'
 import { fileDisplayTitle, fileKindOf, type FileKindInfo } from '@ari/ui/file-kinds'
 import { parseSharedFiles, type SharedFileRef } from '@ari/ui/visualization-markdown'
@@ -6,7 +6,7 @@ import { cx, rowAction } from '../../lib/recipes'
 import { useSessionClient } from '../session/session-client'
 import { useAudioTrack } from './audio-tracks'
 import { FileKindIcon, fileCaption, fileTint, formatDuration } from './file-visuals'
-import { openLocalFile, openSharedFile, type ResolvedSharedFile } from './shared-file-store'
+import { openLocalFile, SharedFileOpener, type ResolvedSharedFile } from './shared-file-store'
 import './shared-files.css'
 import { useSharedFile } from './use-shared-file'
 
@@ -38,6 +38,7 @@ export function SharedFiles({ source, pending }: { source: string; pending: bool
 
 function SharedFileCard({ file }: { file: SharedFileRef }) {
   const client = useSessionClient()
+  const openSharedFile = useContext(SharedFileOpener)
   const local = client.scope.kind === 'local'
   const sessionId = local && client.scope.sessionId ? client.scope.sessionId : null
   const name = baseName(file.path)

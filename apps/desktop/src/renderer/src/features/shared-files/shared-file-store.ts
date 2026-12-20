@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { createContext, useSyncExternalStore } from 'react'
 import type { RpcResults } from '@ari/contracts/rpc'
 import { rpc } from '../../lib/rpc'
 
@@ -24,6 +24,12 @@ export function openSharedFile(file: OpenedSharedFile): void {
   opened = file
   emit()
 }
+
+/**
+ * Where a shared file card opens its file. Sessions use the workspace's side
+ * panel; a surface with its own panel (a bot's chat) provides its own opener.
+ */
+export const SharedFileOpener = createContext<(file: OpenedSharedFile) => void>(openSharedFile)
 
 export function closeSharedFile(): void {
   if (opened === null) return

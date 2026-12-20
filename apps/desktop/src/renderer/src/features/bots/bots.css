@@ -272,21 +272,23 @@
   min-width: 0;
 }
 
-.bot-chat-direct .bot-chat-answer,
-.bot-chat-direct .bot-chat-presence {
+.bot-chat-direct .bot-chat-answer {
   padding: var(--bot-chat-reply-padding) var(--bot-chat-reply-inset);
   border-radius: var(--ari-radius-xl);
 }
 
-.bot-chat-direct .bot-chat-answer:has(> .ari-md > p:only-child),
-.bot-chat-direct .bot-chat-presence {
+.bot-chat-direct .bot-chat-answer:has(> .ari-md > p:only-child) {
   justify-self: start;
   max-width: 100%;
   background: var(--bot-chat-reply-surface);
 }
 
+/* The working row sits on the page itself: no pill, the face and its words a size up. */
 .bot-chat-direct .bot-chat-presence {
-  min-height: calc(1lh + 2 * var(--bot-chat-reply-padding));
+  justify-self: start;
+  max-width: 100%;
+  gap: 12px;
+  padding: 4px var(--bot-chat-reply-inset);
 }
 
 .bot-chat-reply:not(:has(> :not([hidden]))) {
@@ -740,16 +742,12 @@
   overflow: auto;
 }
 
-/* ───────── live status: the bot's own words, then pages read and time ───────── */
+/* ───────── live status: the bot's own words, then pages read ───────── */
 
 .bot-chat-presence-text {
   display: grid;
   min-width: 0;
   gap: 1px;
-}
-
-.bot-chat-presence-state {
-  color: var(--ari-fg-muted);
 }
 
 .bot-chat-presence-detail {
@@ -759,9 +757,28 @@
   font-variant-numeric: tabular-nums;
 }
 
-.bot-chat-direct .bot-chat-presence[data-detail] {
-  border-radius: var(--ari-radius-lg);
-  padding-block: 6px;
+.bot-chat-direct .bot-chat-presence > .bot-face {
+  width: 34px;
+}
+
+.bot-chat-direct .bot-chat-presence-text {
+  gap: 2px;
+}
+
+.bot-chat-direct .bot-chat-presence-state {
+  font-size: var(--bot-chat-text, var(--ari-text-md));
+  line-height: 1.35;
+}
+
+.bot-chat-direct .bot-chat-presence-detail {
+  font-size: var(--ari-text-sm);
+}
+
+/* The app's own reduced-motion switch stills the light sweep too. */
+:root[data-ari-reduced-motion] .bot-chat-presence-state.ari-shimmer {
+  animation: none;
+  color: inherit;
+  background: none;
 }
 
 /* ───────── the work receipt that replaced "53 steps" ───────── */
