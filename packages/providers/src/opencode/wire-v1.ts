@@ -39,6 +39,12 @@ export class WireV1 implements OpencodeWire {
    * as a text part too; only assistant parts are the agent's output.
    */
   readonly #roles = new Map<string, 'user' | 'assistant'>()
+  /**
+   * Compaction messages, from `message.updated`: OpenCode asks its model for a
+   * context hand-off ("Work State", "Relevant Files", ...). They are assistant
+   * messages, but their text is internal, not a reply to show the user.
+   */
+  readonly #compaction = new Set<string>()
 
   constructor(private readonly http: OcHttp) {}
 
@@ -74,13 +80,18 @@ export class WireV1 implements OpencodeWire {
           // Bounded: only the messages of recent turns matter.
           if (this.#roles.size > 2000) this.#roles.delete(this.#roles.keys().next().value!)
         }
+        if (id && isCompactionMessage(info)) {
+          this.#compaction.add(id)
+          if (this.#compaction.size > 2000)
+            this.#compaction.delete(this.#compaction.keys().next().value!)
+        }
         return []
       }
       case 'message.part.delta': {
         const partID = str(props['partID'])
         const delta = str(props['delta'])
         if (!partID || !delta || props['field'] !== 'text') return []
-        if (this.#roles.get(str(props['messageID']) ?? '') === 'user') return []
+        if (this.#hidden(str(props['messageID']) ?? '')) return []
         return [{ type: this.#parts.get(partID) ?? 'text', sessionID, partID, delta }]
       }
       case 'message.part.updated':
@@ -147,6 +158,10 @@ export class WireV1 implements OpencodeWire {
     }
   }
 
+  #hidden(messageID: string): boolean {
+    return this.#roles.get(messageID) === 'user' || this.#compaction.has(messageID)
+  }
+
   #part(part: Record<string, unknown>): OcEvent[] {
     const sessionID = str(part['sessionID']) ?? ''
     const partID = str(part['id']) ?? ''
@@ -156,10 +171,12 @@ export class WireV1 implements OpencodeWire {
         const kind = part['type']
         if (part['synthetic'] === true || part['ignored'] === true) return []
         const time = asRecord(part['time'])
-        const role = this.#roles.get(str(part['messageID']) ?? '')
+        const messageID = str(part['messageID']) ?? ''
+        const role = this.#roles.get(messageID)
         // A user part: known by its message, or (role not yet seen) by having
         // no timing, which only parts the model streamed carry.
-        if (role === 'user' || (role === undefined && kind === 'text' && time === null)) return []
+        if (this.#hidden(messageID) || (role === undefined && kind === 'text' && time === null))
+          return []
         if (time?.['end'] !== undefined) this.#parts.delete(partID)
         else this.#parts.set(partID, kind)
         const text = str(part['text']) ?? ''
@@ -382,6 +399,11 @@ export class WireV1 implements OpencodeWire {
     const defaultModel = str(asRecord(config)?.['model'])
     return { models, defaultModelId: defaultModel ?? null }
   }
+}
+
+/** OpenCode marks its compaction summary messages as `mode`/`agent` `compaction`, `summary: true`. */
+function isCompactionMessage(info: Record<string, unknown>): boolean {
+  return info['mode'] === 'compaction' || info['agent'] === 'compaction' || info['summary'] === true
 }
 
 /** One catalog row; variants become the model's effort levels, as OpenCode's ACP shows them. */
