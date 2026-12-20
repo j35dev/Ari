@@ -1,10 +1,12 @@
-import { useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import { FileText, Plus, X } from 'lucide-react'
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from '@ari/contracts/attachments'
 import type { BotDocument } from '@ari/contracts/bots'
 import { iconButton, rowAction } from '../../../lib/recipes'
 import { AttachmentStrip } from '../../composer/AttachmentStrip'
 import { osFilePath } from '../../composer/drag-file'
+import { noteFileDropUse, registerFileDropTarget } from '../../../lib/file-drop'
+import type { FileDropTarget } from '../../../lib/file-drop'
 import { ChatNotice } from './chat-parts'
 
 export interface ChatFiles {
@@ -53,6 +55,14 @@ export function useChatAttachments(disabled = false) {
   const [dragging, setDragging] = useState(false)
   const depth = useRef(0)
   const count = draft.images.length + draft.documents.length
+  // Files dropped anywhere in the window come here when this chat is the nearest.
+  const root = useRef<HTMLDivElement | null>(null)
+  const addRef = useRef<(files: readonly File[]) => void>(() => undefined)
+  const dropTarget = useMemo<FileDropTarget>(
+    () => ({ element: () => root.current, receive: (files) => addRef.current(files) }),
+    [],
+  )
+  useEffect(() => registerFileDropTarget(dropTarget), [dropTarget])
 
   const add = (files: FileList | readonly File[]): void => {
     if (disabled || files.length === 0) return
@@ -76,6 +86,8 @@ export function useChatAttachments(disabled = false) {
       return { images, documents, error }
     })
   }
+
+  addRef.current = add
 
   const removeSent = (sent: ChatFiles): void => {
     setDraft((current) => ({
@@ -137,7 +149,15 @@ export function useChatAttachments(disabled = false) {
         error: null,
         documents: current.documents.filter((_, at) => at !== index),
       })),
-    events: { onPaste, onDragEnter, onDragOver, onDragLeave, onDrop },
+    events: {
+      ref: root,
+      onFocus: () => noteFileDropUse(dropTarget),
+      onPaste,
+      onDragEnter,
+      onDragOver,
+      onDragLeave,
+      onDrop,
+    },
   }
 }
 

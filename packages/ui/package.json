@@ -46,6 +46,7 @@
     "./popover": "./src/components/Popover.tsx",
     "./tooltip": "./src/components/Tooltip.tsx",
     "./dialog": "./src/components/Dialog.tsx",
+    "./overlay-focus": "./src/components/use-overlay-focus.ts",
     "./sheet": "./src/components/Sheet.tsx",
     "./select": "./src/components/Select.tsx",
     "./toast": "./src/components/Toast.tsx",

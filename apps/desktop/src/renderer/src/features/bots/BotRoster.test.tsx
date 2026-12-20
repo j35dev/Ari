@@ -22,10 +22,65 @@ function serve(bots: unknown, teams: unknown): void {
   })
 }
 
+const quill = viewFixture(
+  { status: 'idle', line: null, lineAt: null },
+  { id: 'bot_quill01', name: 'Quill' },
+)
+
 beforeEach(() => {
   invoke.mockReset()
   resetBotsStore()
+  localStorage.clear()
+  vi.restoreAllMocks()
 })
+
+const order = (): (string | null)[] =>
+  within(screen.getByRole('list', { name: 'Bots' }))
+    .getAllByRole('listitem')
+    .map((row) => row.getAttribute('data-ari-bot-row'))
+
+/** jsdom lays nothing out: each bot row is 44px tall, stacked in DOM order. */
+function stubRowGeometry(): void {
+  const ROW = 44
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    let top = 0
+    let height = 1000
+    if (this.hasAttribute('data-ari-bot-row')) {
+      const rows = [...(this.parentElement?.children ?? [])]
+      const offset = parseFloat(/translateY\(([^)]+)\)/.exec(this.style.transform)?.[1] ?? '0')
+      top = rows.indexOf(this) * ROW + offset
+      height = ROW
+    }
+    return {
+      top,
+      bottom: top + height,
+      left: 0,
+      right: 260,
+      width: 260,
+      height,
+      x: 0,
+      y: top,
+      toJSON: () => ({}),
+    } as DOMRect
+  })
+}
+
+const pointer = (type: string, target: EventTarget, y: number, buttons: number): void => {
+  act(() => {
+    target.dispatchEvent(
+      new window.PointerEvent(type, {
+        bubbles: true,
+        clientX: 100,
+        clientY: y,
+        button: 0,
+        buttons,
+        pointerId: 1,
+      }),
+    )
+  })
+}
 
 describe('BotRoster', () => {
   it('lists the bots, then the teams under their own caption', async () => {
@@ -66,6 +121,57 @@ describe('BotRoster', () => {
     expect(await screen.findByText(/No bots yet/)).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Unknown method bots.list')
     expect(screen.queryByRole('heading', { name: 'Teams' })).toBeNull()
+  })
+
+  it('drags a bot to a new place and keeps that order', async () => {
+    serve([scout, forge, quill], [])
+    const { unmount } = render(<BotRoster />)
+    await screen.findByRole('button', { name: /Quill/ })
+    expect(order()).toEqual(['bot_scout01', 'bot_forge01', 'bot_quill01'])
+    stubRowGeometry()
+
+    // Scout (0–44) is lifted past Quill's midpoint (110) and let go.
+    pointer('pointerdown', screen.getByRole('button', { name: /Scout/ }), 20, 1)
+    for (const y of [40, 80, 120]) pointer('pointermove', window, y, 1)
+    pointer('pointerup', window, 120, 0)
+
+    expect(order()).toEqual(['bot_forge01', 'bot_quill01', 'bot_scout01'])
+    // A drag never also opens the chat it started on.
+    expect(botsState().route).toEqual({ kind: 'home' })
+    unmount()
+
+    // The order is a saved preference: the roster comes back in it.
+    resetBotsStore()
+    render(<BotRoster />)
+    await screen.findByRole('button', { name: /Quill/ })
+    expect(order()).toEqual(['bot_forge01', 'bot_quill01', 'bot_scout01'])
+  })
+
+  it('moves the focused bot with Alt+Arrow keys and keeps focus on it', async () => {
+    serve([scout, forge, quill], [])
+    render(<BotRoster />)
+    const forgeRow = await screen.findByRole('button', { name: /Forge/ })
+    forgeRow.focus()
+    await userEvent.keyboard('{Alt>}{ArrowUp}{/Alt}')
+    expect(order()).toEqual(['bot_forge01', 'bot_scout01', 'bot_quill01'])
+    expect(screen.getByRole('button', { name: /Forge/ })).toHaveFocus()
+    await userEvent.keyboard('{Alt>}{ArrowDown}{ArrowDown}{/Alt}')
+    expect(order()).toEqual(['bot_scout01', 'bot_quill01', 'bot_forge01'])
+    // Already last: nothing moves.
+    await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}')
+    expect(order()).toEqual(['bot_scout01', 'bot_quill01', 'bot_forge01'])
+    expect(botsState().route).toEqual({ kind: 'home' })
+  })
+
+  it('does not reorder a filtered roster', async () => {
+    serve([scout, forge, quill], [])
+    render(<BotRoster />)
+    await userEvent.type(await screen.findByRole('searchbox', { name: 'Filter bots' }), 'o')
+    const forgeRow = screen.getByRole('button', { name: /Forge/ })
+    expect(forgeRow).not.toHaveAttribute('aria-keyshortcuts')
+    forgeRow.focus()
+    await userEvent.keyboard('{Alt>}{ArrowUp}{/Alt}')
+    expect(order()).toEqual(['bot_scout01', 'bot_forge01'])
   })
 
   it('keeps the last roster when a later read fails, and clears the error on recovery', async () => {

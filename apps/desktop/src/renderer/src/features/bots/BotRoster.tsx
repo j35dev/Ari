@@ -1,9 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { motion } from 'motion/react'
 import { ArrowLeft, Inbox, Plus, Search } from 'lucide-react'
 import type { BotView, TeamView } from '@ari/contracts/bots'
+import { transitions } from '@ari/ui/motion'
 import { cx, iconButton, sectionLabel } from '../../lib/recipes'
 import { BotAvatar, TeamMark } from '@ari/ui/bot-avatar'
 import { ago, botLine, moodOf, statusDot } from '@ari/contracts/bot-format'
+import { PROJECT_DRAG_SLOP_PX, useProjectDrag } from '../../shell/use-project-drag'
+import { applyBotOrder, moveBot, useBotOrder } from './bot-order'
 import { setBotsRoute, useBots, type BotsRoute } from './bots-store'
 
 const ROW =
@@ -19,13 +23,50 @@ function selects(route: BotsRoute, id: string): boolean {
   )
 }
 
-function BotRow({ view, selected, now }: { view: BotView; selected: boolean; now: number }) {
+function BotRow({
+  view,
+  selected,
+  now,
+  reorder,
+}: {
+  view: BotView
+  selected: boolean
+  now: number
+  /** Drag and Alt+Arrow reordering; absent while the roster is filtered. */
+  reorder?: {
+    onPointerDown: (event: React.PointerEvent) => void
+    onMove: (delta: -1 | 1) => void
+  }
+}) {
   const dot = statusDot(view)
+  // A press that travelled became a drag: its release must not also open the chat.
+  const pressOrigin = useRef<{ x: number; y: number } | null>(null)
   return (
     <button
       type="button"
       aria-current={selected ? 'page' : undefined}
-      onClick={() => setBotsRoute({ kind: 'chat', botId: view.bot.id })}
+      aria-keyshortcuts={reorder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+      onClick={(event) => {
+        const origin = pressOrigin.current
+        pressOrigin.current = null
+        if (
+          origin &&
+          Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > PROJECT_DRAG_SLOP_PX
+        )
+          return
+        setBotsRoute({ kind: 'chat', botId: view.bot.id })
+      }}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || !reorder) return
+        pressOrigin.current = { x: event.clientX, y: event.clientY }
+        reorder.onPointerDown(event)
+      }}
+      onKeyDown={(event) => {
+        if (!reorder || !event.altKey) return
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+        event.preventDefault()
+        reorder.onMove(event.key === 'ArrowUp' ? -1 : 1)
+      }}
       className={cx(ROW, selected && SELECTED)}
     >
       <BotAvatar look={view.bot.look} size={28} mood={moodOf(view)} />
@@ -115,10 +156,52 @@ function TeamRow({
  * navigation, inline bot search, your bots, and teams.
  */
 export function BotRoster({ onExit }: { onExit?: () => void }) {
-  const { bots, teams, error, route } = useBots()
+  const { bots: listed, teams, error, route } = useBots()
+  const savedOrder = useBotOrder()
+  const bots = useMemo(
+    () => (listed === null ? null : applyBotOrder(listed, savedOrder, (view) => view.bot.id)),
+    [listed, savedOrder],
+  )
   const [filter, setFilter] = useState('')
   const now = Date.now()
   const needle = filter.trim().toLowerCase()
+  const ids = bots?.map((view) => view.bot.id) ?? []
+
+  // Pointer reordering, the same lift-and-commit drag as the sidebar's
+  // projects (see use-project-drag): the row follows the pointer in place,
+  // a bar marks where it lands, and one commit saves the new order.
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const rowRefs = useRef(new Map<string, HTMLElement>())
+  const drag = useProjectDrag({
+    order: ids,
+    rowAt: (id) => rowRefs.current.get(id) ?? null,
+    scrollRef,
+    onCommit: (id, beforeId) => moveBot(ids, id, beforeId),
+  })
+  // Runs every render on purpose: a no-op unless a drop just committed.
+  useLayoutEffect(() => {
+    drag.settleAfterCommit()
+  })
+  // Alt+Arrow moves keep the keyboard on the row that moved.
+  const refocus = useRef<string | null>(null)
+  useEffect(() => {
+    const id = refocus.current
+    if (id === null) return
+    refocus.current = null
+    rowRefs.current.get(id)?.querySelector('button')?.focus()
+  })
+  const moveBy = (id: string, delta: -1 | 1): void => {
+    const index = ids.indexOf(id)
+    const target = index + delta
+    if (index === -1 || target < 0 || target >= ids.length) return
+    refocus.current = id
+    moveBot(ids, id, delta < 0 ? (ids[target] ?? null) : (ids[target + 1] ?? null))
+  }
+  const draggedIndex = drag.draggingId === null ? -1 : ids.indexOf(drag.draggingId)
+  // Where the drop lands, as the dragged row's new index; null hides the bar.
+  const dropIndex =
+    drag.targetIndex !== null && drag.targetIndex !== draggedIndex ? drag.targetIndex : null
+
   const filteredBots =
     bots === null
       ? null
@@ -205,7 +288,7 @@ export function BotRoster({ onExit }: { onExit?: () => void }) {
         </label>
       ) : null}
 
-      <div className="ari-scroll min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} className="ari-scroll min-h-0 flex-1 overflow-y-auto">
         {filteredBots === null ? (
           <p className="px-2.5 py-6 text-center text-xs text-fg-subtle">Loading bots…</p>
         ) : filteredBots.length === 0 ? (
@@ -218,11 +301,65 @@ export function BotRoster({ onExit }: { onExit?: () => void }) {
               Your bots
             </h3>
             <ul aria-label="Bots" className="flex flex-col gap-0.5">
-              {filteredBots.map((view) => (
-                <li key={view.bot.id}>
-                  <BotRow view={view} selected={selects(route, view.bot.id)} now={now} />
-                </li>
-              ))}
+              {filteredBots.map((view, index) => {
+                const id = view.bot.id
+                const raised = drag.draggingId === id || drag.settlingId === id
+                // The bar rides the edge the dragged row crosses: this row's top
+                // when it moves up, its bottom when it moves down.
+                const barAt =
+                  dropIndex === index && draggedIndex !== -1
+                    ? dropIndex < draggedIndex
+                      ? 'top'
+                      : 'bottom'
+                    : null
+                return (
+                  <motion.li
+                    key={id}
+                    ref={(element: HTMLLIElement | null) => {
+                      if (element === null) rowRefs.current.delete(id)
+                      else rowRefs.current.set(id, element)
+                    }}
+                    data-ari-bot-row={id}
+                    layout={
+                      drag.draggingId === null && drag.settlingId === null ? 'position' : false
+                    }
+                    transition={transitions.resort}
+                    style={{
+                      y: raised ? drag.y : 0,
+                      zIndex: raised ? 'var(--ari-z-pane-chrome)' : undefined,
+                    }}
+                    // Lifted rows are solid, so the row they pass over cannot show through.
+                    className={cx(
+                      'relative rounded-lg',
+                      drag.draggingId === id && 'bg-surface-2 shadow-2',
+                    )}
+                  >
+                    {barAt !== null ? (
+                      <span
+                        aria-hidden
+                        data-drop-indicator={barAt}
+                        className={cx(
+                          'pointer-events-none absolute inset-x-1 z-base h-0.5 rounded-full bg-accent',
+                          barAt === 'top' ? '-top-[2px]' : '-bottom-[2px]',
+                        )}
+                      />
+                    ) : null}
+                    <BotRow
+                      view={view}
+                      selected={selects(route, id)}
+                      now={now}
+                      reorder={
+                        needle === ''
+                          ? {
+                              onPointerDown: (event) => drag.start(id, event),
+                              onMove: (delta) => moveBy(id, delta),
+                            }
+                          : undefined
+                      }
+                    />
+                  </motion.li>
+                )
+              })}
             </ul>
           </>
         )}
