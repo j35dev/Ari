@@ -1,9 +1,11 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Activity, createElement } from 'react'
 import type { Message } from '@ari/contracts/message'
 import { TranscriptView } from './TranscriptView'
+import { ImageLightbox } from '../media-viewer/ImageLightbox'
+import { closeImageViewer } from '../media-viewer/media-viewer-store'
 
 vi.mock('./attachment-urls', () => ({
   attachmentDataUrl: () => Promise.resolve('data:image/png;base64,aGk='),
@@ -16,7 +18,10 @@ if (!Element.prototype.scrollTo) {
 }
 Element.prototype.getBoundingClientRect = () => ({ height: 64 }) as DOMRect
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  closeImageViewer()
+})
 
 function message(id: string): Message {
   return {
@@ -407,43 +412,47 @@ describe('TranscriptView image output', () => {
     )
   })
 
-  it('opens a full-size preview with an original-file download', async () => {
+  it('opens images in the viewer and steps through every image in the chat', async () => {
     const user = userEvent.setup()
+    const image = (id: string, name: string): Message => ({
+      ...message(id),
+      role: 'assistant',
+      parts: [{ type: 'image', attachmentId: `att_${id}`, name, mimeType: 'image/png', size: 2 }],
+    })
     render(
-      createElement(TranscriptView, {
-        sessionId: 'sess_1',
-        messages: [
-          {
-            ...message('generated'),
-            role: 'assistant',
-            parts: [
-              {
-                type: 'image',
-                attachmentId: 'att_generated',
-                name: 'generated.png',
-                mimeType: 'image/png',
-                size: 2,
-              },
-            ],
-          },
-        ],
-      }),
+      createElement(
+        'div',
+        null,
+        createElement(TranscriptView, {
+          sessionId: 'sess_1',
+          messages: [image('first', 'first.png'), image('second', 'second.png')],
+        }),
+        createElement(ImageLightbox),
+      ),
     )
 
-    await user.click(await screen.findByRole('button', { name: 'Open generated.png' }))
+    await user.click(await screen.findByRole('button', { name: 'Open second.png' }))
 
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'Full-size generated.png' })).toHaveAttribute(
+    const viewer = screen.getByRole('dialog', { name: 'Image: second' })
+    expect(viewer).toHaveTextContent('2 of 2')
+    expect(await within(viewer).findByRole('img', { name: 'second' })).toHaveAttribute(
       'src',
       'data:image/png;base64,aGk=',
     )
-    expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute(
+    expect(within(viewer).getByRole('link', { name: 'Download' })).toHaveAttribute(
       'download',
-      'generated.png',
+      'second.png',
     )
+    expect(within(viewer).getByRole('button', { name: 'Next image' })).toBeDisabled()
 
-    await user.click(screen.getByRole('button', { name: 'Close image preview' }))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(within(viewer).getByRole('button', { name: 'Previous image' }))
+    expect(screen.getByRole('dialog', { name: 'Image: first' })).toHaveTextContent('1 of 2')
+
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('dialog', { name: 'Image: second' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })
 

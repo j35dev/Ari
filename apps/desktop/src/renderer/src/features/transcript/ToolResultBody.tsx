@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
-import { ChevronDown, ChevronUp, X } from 'lucide-react'
-import { Dialog } from '@ari/ui/dialog'
-import { iconButton } from '../../lib/recipes'
+import { ChevronDown, ChevronUp } from 'lucide-react'
+import { useOpenImage } from '../media-viewer/gallery'
 import { DiffViewer } from '../diffs'
 import { CodeBlock } from './CodeBlock'
 import { CopyButton } from './CopyButton'
@@ -168,36 +167,25 @@ function McpContentBody({ items, expanded }: { items: McpContentItem[]; expanded
   )
 }
 
-/** A bounded thumbnail; the full image opens in a preview dialog. */
+/** A bounded thumbnail; the full image opens in the image viewer. */
 function McpImage({ dataUrl, label }: { dataUrl: string; label: string }) {
-  const [open, setOpen] = useState(false)
+  const openImage = useOpenImage()
   return (
     <div className={`${SECTION} p-3`}>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() =>
+          openImage({
+            key: `url:${dataUrl.length}:${dataUrl.slice(-48)}`,
+            name: label,
+            source: { kind: 'url', url: dataUrl },
+          })
+        }
         aria-label="Open image"
-        className="block max-w-full overflow-hidden rounded-md border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+        className="block max-w-full cursor-zoom-in overflow-hidden rounded-md border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
       >
         <img src={dataUrl} alt={label} className="max-h-60 max-w-full object-contain" />
       </button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        {/* The panel is the shared dialog surface; the image sits in a well below its header. */}
-        <Dialog.Content size="lg">
-          <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border pl-4 pr-2.5">
-            <div className="min-w-0 flex-1">
-              <Dialog.Title className="truncate">{label}</Dialog.Title>
-              <Dialog.Description className="sr-only">Tool result image preview</Dialog.Description>
-            </div>
-            <Dialog.Close aria-label="Close image preview" className={iconButton}>
-              <X size={16} aria-hidden="true" />
-            </Dialog.Close>
-          </div>
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-surface-0 p-4">
-            <img src={dataUrl} alt={label} className="max-h-full max-w-full object-contain" />
-          </div>
-        </Dialog.Content>
-      </Dialog>
     </div>
   )
 }

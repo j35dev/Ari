@@ -1,4 +1,4 @@
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1241,103 +1241,68 @@ describe('Composer file drag-drop', () => {
     return Object.assign(new File(['x'], name, { type }), { path })
   }
 
-  it('inserts a dropped non-image OS file as a prompt path', async () => {
+  function drop(target: Element, files: File[]) {
+    fireEvent.drop(target, { dataTransfer: { types: ['Files'], files, getData: () => '' } })
+  }
+
+  it('attaches a dropped file instead of writing its path, and sends the path', async () => {
     const user = userEvent.setup()
-    render(<Composer onSend={vi.fn()} />)
+    const onSend = vi.fn()
+    render(<Composer onSend={onSend} />)
     const input = screen.getByLabelText('Message')
-    await user.type(input, 'look at ')
+    await user.type(input, 'look at')
 
-    fireEvent.drop(input, {
-      dataTransfer: {
-        types: ['Files'],
-        files: [osFile('notes.txt', 'text/plain', 'D:\\docs\\notes.txt')],
-        getData: () => '',
-      },
-    })
+    drop(input, [osFile('notes.txt', 'text/plain', 'D:\\docs\\notes.txt')])
 
-    expect(input).toHaveValue('look at D:\\docs\\notes.txt ')
-    expect(screen.queryByRole('list', { name: 'Attached images' })).not.toBeInTheDocument()
+    expect(input).toHaveValue('look at')
+    expect(screen.getByText('notes.txt').closest('[title]')).toHaveAttribute(
+      'title',
+      'D:\\docs\\notes.txt',
+    )
+    await user.type(input, '{Enter}')
+    expect(onSend).toHaveBeenCalledWith('look at\n\nD:\\docs\\notes.txt', [])
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument()
   })
 
-  it('replaces selected text when a file path is inserted', async () => {
+  it('sends attached files alone, quoting paths with spaces and quotes', async () => {
     const user = userEvent.setup()
-    render(<Composer onSend={vi.fn()} />)
-    const input = screen.getByLabelText<HTMLTextAreaElement>('Message')
-    await user.type(input, 'look at this')
-    input.focus()
-    input.setSelectionRange(8, 12)
-
-    fireEvent.drop(input, {
-      dataTransfer: {
-        types: ['Files'],
-        files: [osFile('notes.txt', 'text/plain', 'D:\\docs\\notes.txt')],
-        getData: () => '',
-      },
-    })
-
-    expect(input).toHaveValue('look at D:\\docs\\notes.txt ')
-  })
-
-  it('escapes quotes in dropped paths instead of stripping them', () => {
-    render(<Composer onSend={vi.fn()} />)
+    const onSend = vi.fn()
+    render(<Composer onSend={onSend} />)
     const input = screen.getByLabelText('Message')
 
-    fireEvent.drop(input, {
-      dataTransfer: {
-        types: ['Files'],
-        files: [osFile('odd.md', 'text/markdown', '/home/u/a"b.md')],
-        getData: () => '',
-      },
-    })
+    drop(input, [
+      osFile('plan.md', 'text/markdown', 'D:\\my docs\\plan.md'),
+      osFile('odd.md', 'text/markdown', '/home/u/a"b.md'),
+    ])
 
-    expect(input).toHaveValue('"/home/u/a\\"b.md" ')
+    expect(input).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    expect(onSend).toHaveBeenCalledWith('"D:\\my docs\\plan.md" "/home/u/a\\"b.md"', [])
   })
 
-  it('quotes paths that themselves start and end with quotes', () => {
-    render(<Composer onSend={vi.fn()} />)
-    const input = screen.getByLabelText('Message')
-
-    fireEvent.drop(input, {
-      dataTransfer: {
-        types: ['Files'],
-        files: [osFile('q.md', 'text/markdown', '/home/u/"quoted".md')],
-        getData: () => '',
-      },
-    })
-
-    expect(input).toHaveValue('"/home/u/\\"quoted\\".md" ')
-  })
-
-  it('quotes dropped paths containing spaces', () => {
-    render(<Composer onSend={vi.fn()} />)
-    const input = screen.getByLabelText('Message')
-
-    fireEvent.drop(input, {
-      dataTransfer: {
-        types: ['Files'],
-        files: [osFile('plan.md', 'text/markdown', 'D:\\my docs\\plan.md')],
-        getData: () => '',
-      },
-    })
-
-    expect(input).toHaveValue('"D:\\my docs\\plan.md" ')
-  })
-
-  it('attaches images while inserting non-image paths from one drop', () => {
+  it('attaches images and files from one drop', () => {
     render(<Composer onSend={vi.fn()} />)
     const input = screen.getByLabelText('Message')
     const image = new File([new Uint8Array(8)], 'shot.png', { type: 'image/png' })
 
-    fireEvent.drop(input, {
-      dataTransfer: {
-        types: ['Files'],
-        files: [image, osFile('notes.txt', 'text/plain', 'D:\\docs\\notes.txt')],
-        getData: () => '',
-      },
-    })
+    drop(input, [image, osFile('notes.txt', 'text/plain', 'D:\\docs\\notes.txt')])
 
-    expect(screen.getByRole('list', { name: 'Attached images' })).toBeInTheDocument()
-    expect(input).toHaveValue('D:\\docs\\notes.txt ')
+    const list = screen.getByRole('list', { name: 'Attachments' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+    expect(input).toHaveValue('')
+  })
+
+  it('removes an attached file', async () => {
+    const user = userEvent.setup()
+    render(<Composer onSend={vi.fn()} />)
+    drop(screen.getByLabelText('Message'), [
+      osFile('notes.txt', 'text/plain', 'D:\\docs\\notes.txt'),
+    ])
+
+    await user.click(screen.getByRole('button', { name: 'Remove notes.txt' }))
+
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument()
   })
 
   it('prefers the preload bridge path over the bare file name', () => {
@@ -1346,21 +1311,21 @@ describe('Composer file drag-drop', () => {
     holder.ari = { ...bridged, filePath: () => 'D:\\real\\from-os.txt' }
     try {
       render(<Composer onSend={vi.fn()} />)
-      const input = screen.getByLabelText('Message')
-      const file = new File(['x'], 'from-os.txt', { type: 'text/plain' })
+      drop(screen.getByLabelText('Message'), [
+        new File(['x'], 'from-os.txt', { type: 'text/plain' }),
+      ])
 
-      fireEvent.drop(input, {
-        dataTransfer: { types: ['Files'], files: [file], getData: () => '' },
-      })
-
-      expect(input).toHaveValue('D:\\real\\from-os.txt ')
+      expect(screen.getByText('from-os.txt').closest('[title]')).toHaveAttribute(
+        'title',
+        'D:\\real\\from-os.txt',
+      )
     } finally {
       if (bridged === undefined) delete holder.ari
       else holder.ari = bridged
     }
   })
 
-  it('inserts a pasted non-image OS file as a prompt path', () => {
+  it('attaches a pasted file from this PC', () => {
     render(<Composer onSend={vi.fn()} />)
     const input = screen.getByLabelText('Message')
     const files = Object.assign([osFile('notes.txt', 'text/plain', 'D:\\docs\\notes.txt')], {
@@ -1370,8 +1335,31 @@ describe('Composer file drag-drop', () => {
 
     fireEvent.paste(input, { clipboardData: { files } })
 
-    expect(input).toHaveValue('D:\\docs\\notes.txt ')
-    expect(screen.queryByRole('list', { name: 'Attached images' })).not.toBeInTheDocument()
+    expect(input).toHaveValue('')
+    expect(screen.getByText('notes.txt')).toBeInTheDocument()
+  })
+
+  it('attaches a file dropped anywhere in the window', () => {
+    // jsdom lays nothing out; the drop target only takes composers on screen.
+    const rects = vi
+      .spyOn(Element.prototype, 'getClientRects')
+      .mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList)
+    try {
+      render(
+        <>
+          <p>Transcript</p>
+          <Composer onSend={vi.fn()} />
+        </>,
+      )
+      const image = new File([new Uint8Array(8)], 'shot.png', { type: 'image/png' })
+
+      drop(screen.getByText('Transcript'), [image, osFile('notes.txt', 'text/plain', 'D:\\n.txt')])
+
+      expect(screen.getByRole('list', { name: 'Attachments' })).toBeInTheDocument()
+      expect(screen.getByText('n.txt')).toBeInTheDocument()
+    } finally {
+      rects.mockRestore()
+    }
   })
 })
 

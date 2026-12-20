@@ -2,8 +2,14 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SharedFiles } from './SharedFileCard'
-import { closeSharedFile, useOpenedSharedFile } from './shared-file-store'
+import { closeSharedFile, SharedFileOpener, useOpenedSharedFile } from './shared-file-store'
 import { parseDelimited } from './delimited'
+import {
+  closeImageViewer,
+  closeSite,
+  useImageViewer,
+  useOpenedSite,
+} from '../media-viewer/media-viewer-store'
 
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/rpc', () => ({ rpc: { invoke } }))
@@ -11,6 +17,17 @@ vi.mock('../../lib/rpc', () => ({ rpc: { invoke } }))
 function Opened() {
   const file = useOpenedSharedFile()
   return <output data-testid="opened">{file ? `${file.name}|${file.title ?? ''}` : ''}</output>
+}
+
+function Viewer() {
+  const gallery = useImageViewer()
+  const site = useOpenedSite()
+  return (
+    <>
+      <output data-testid="viewer">{gallery?.items[gallery.index]?.key ?? ''}</output>
+      <output data-testid="site">{site?.name ?? ''}</output>
+    </>
+  )
 }
 
 const found = (path: string) => ({
@@ -25,6 +42,8 @@ const found = (path: string) => ({
 beforeEach(() => {
   invoke.mockReset()
   closeSharedFile()
+  closeImageViewer()
+  closeSite()
 })
 
 describe('SharedFiles', () => {
@@ -50,6 +69,62 @@ describe('SharedFiles', () => {
       path: 'C:/work/out/BKRM_V9_Daily_Update_2026-11-18.docx',
       reveal: true,
     })
+  })
+
+  it('opens an image in the viewer and a web page on the stage, not the side panel', async () => {
+    invoke.mockImplementation(async (method: string, params: { path: string }) =>
+      method === 'sharedFile.resolve' ? found(params.path) : { opened: true },
+    )
+    render(
+      <>
+        <SharedFiles source={'out/hero.png\nsite/index.html'} pending={false} />
+        <Opened />
+        <Viewer />
+      </>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'hero' }))
+    expect(screen.getByTestId('viewer')).toHaveTextContent('file:out/hero.png')
+    expect(screen.getByTestId('opened')).toHaveTextContent('')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'index' }))
+    expect(screen.getByTestId('site')).toHaveTextContent('index.html')
+    expect(screen.getByTestId('opened')).toHaveTextContent('')
+  })
+
+  it('opens through a surface’s own opener instead of the workspace panel', async () => {
+    invoke.mockImplementation(async (_method: string, params: { path: string }) =>
+      found(params.path),
+    )
+    const own = vi.fn()
+    render(
+      <>
+        <SharedFileOpener.Provider value={own}>
+          <SharedFiles source="shots/home.png" pending={false} />
+        </SharedFileOpener.Provider>
+        <Opened />
+      </>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'home' }))
+    expect(own).toHaveBeenCalledWith(expect.objectContaining({ name: 'home.png' }))
+    expect(screen.getByTestId('opened')).toBeEmptyDOMElement()
+  })
+
+  it('keeps images and web pages in a surface’s own opener', async () => {
+    invoke.mockImplementation(async (_method: string, params: { path: string }) =>
+      found(params.path),
+    )
+    const own = vi.fn()
+    render(
+      <>
+        <SharedFileOpener.Provider value={own}>
+          <SharedFiles source="site/index.html" pending={false} />
+        </SharedFileOpener.Provider>
+        <Viewer />
+      </>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'index' }))
+    expect(own).toHaveBeenCalledWith(expect.objectContaining({ name: 'index.html' }))
+    expect(screen.getByTestId('site')).toBeEmptyDOMElement()
   })
 
   it('uses the title the agent gave', async () => {

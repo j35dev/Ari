@@ -30,6 +30,8 @@ import { SidebarFooter } from './shell/SidebarFooter'
 import { WidgetSlot } from './features/widgets'
 import { PanelTabs, type PanelTab } from './shell/PanelTabs'
 import { SharedFilePreview } from './features/shared-files/SharedFilePreview'
+import { ImageLightbox } from './features/media-viewer/ImageLightbox'
+import { SiteStage } from './features/media-viewer/SiteStage'
 import { closeSharedFile, useOpenedSharedFile } from './features/shared-files/shared-file-store'
 import { outlineButton } from './lib/recipes'
 import { ScopedTitlebar } from './shell/ScopedTitlebar'
@@ -2616,6 +2618,9 @@ function Shell({
                   </div>
                 )
               })}
+              <ErrorBoundary label="Web page">
+                <SiteStage activeSessionId={activeSessionId} />
+              </ErrorBoundary>
             </div>
             {inspector ? (
               <>
@@ -2794,6 +2799,9 @@ function Shell({
           }}
         />
       ) : null}
+      <ErrorBoundary label="Image viewer">
+        <ImageLightbox />
+      </ErrorBoundary>
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

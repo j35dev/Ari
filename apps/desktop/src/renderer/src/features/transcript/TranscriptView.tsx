@@ -10,10 +10,9 @@ import {
   useState,
   type WheelEvent,
 } from 'react'
-import { ArrowDown, Check, Copy, Download, Maximize2, Pencil, X } from 'lucide-react'
-import { Dialog } from '@ari/ui/dialog'
+import { ArrowDown, Check, Copy, Maximize2, Pencil } from 'lucide-react'
 import { Skeleton } from '@ari/ui/skeleton'
-import { iconButton, outlineButton } from '../../lib/recipes'
+import { iconButton } from '../../lib/recipes'
 import { pinnedAfterScroll } from './transcript-pin'
 import { splitBlocks } from './splitBlocks'
 import { groupBlocks, rowTurnId } from './groupBlocks'
@@ -36,6 +35,8 @@ import { ProviderSwitchDivider } from './ProviderSwitchDivider'
 import { useLazyRows } from './use-lazy-rows'
 import { attachmentDataUrl } from './attachment-urls'
 import { useSessionClient } from '../session/session-client'
+import { GalleryProvider, useOpenImage } from '../media-viewer/gallery'
+import { attachmentKey } from '../media-viewer/media-viewer-store'
 import { WorkingPhaseContext, type WorkingPhase } from '../moment/working-phase'
 import type {
   DelegatedChild,
@@ -227,6 +228,8 @@ export function TranscriptView({
   // placed among the grouped rows afterwards and leave those rows untouched.
   const blocksRef = useRef<TranscriptBlock[]>([])
   const groupedRef = useRef<GroupedRow[]>([])
+  const client = useSessionClient()
+  const transcriptBlocks = useCallback(() => blocksRef.current, [])
   const rows = useMemo<TranscriptRow[]>(() => {
     const visible = messages.some(isAgentWake)
       ? messages.filter((message) => !isAgentWake(message))
@@ -508,142 +511,144 @@ export function TranscriptView({
   if (!loading) historyLoadedRef.current = true
 
   return (
-    <div
-      className="ari-reading-lane relative flex h-full min-h-0 flex-col"
-      data-chat-style={chatStyle}
-    >
-      <h2 className="sr-only">Messages</h2>
-      {header}
+    <GalleryProvider blocks={transcriptBlocks} client={client}>
       <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        onWheel={handleWheel}
-        role="log"
-        aria-label="Conversation transcript"
-        // Not a live region: a screen reader would re-announce every streamed
-        // flush. The working status below announces instead.
-        aria-live="off"
-        className="ari-scroll ari-transcript-scroll min-h-0 flex-1 overflow-y-auto pb-8 pt-6"
-        data-session={sessionId}
+        className="ari-reading-lane relative flex h-full min-h-0 flex-col"
+        data-chat-style={chatStyle}
       >
-        <div ref={innerRef} className="ari-chat-column">
-          {rows.map((row, index) => {
-            const mounted = lazyRows.isMounted(row.key)
-            const active =
-              mounted &&
-              running &&
-              (index === activeIndex ||
-                (row.kind === 'tool-group' &&
-                  rowTurnId(row) !== null &&
-                  rowTurnId(row) === activeTurnId &&
-                  row.calls.some(
-                    (call) =>
-                      !call.callId ||
-                      !row.resultsByCallId.get(call.callId) ||
-                      row.resultsByCallId.get(call.callId)?.isPartial === true,
-                  )))
-            return (
-              <TranscriptRowFrame
-                key={row.key}
-                rowKey={row.key}
-                index={index}
-                turnEnd={turnEnds.get(row.key)}
-                estimate={mounted ? undefined : estimateRowSize(row)}
-                observe={lazyRows.observe}
-                entrance={freshRows.has(row.key) ? freshRows : undefined}
-                onSettleEntrance={settleEntrance}
-              >
-                {mounted ? (
-                  <TranscriptRowView
-                    row={row}
-                    modelLabel={
-                      row.kind === 'provider-switch' && row.switch.modelId !== null
-                        ? modelLabel?.(row.switch.driverKind, row.switch.modelId)
-                        : undefined
-                    }
-                    sessionId={sessionId}
-                    index={index}
-                    sessionTitle={sessionTitle}
-                    onOpenSession={onOpenSession}
-                    onEditUserMessage={onEditUserMessage}
-                    // Only the newest answer's footer row regenerates; handing the
-                    // callback to every row would re-render all of them whenever
-                    // it changes, which is every flush.
-                    onRegenerate={
-                      row.kind === 'markdown' &&
-                      row.isLastOfMessage === true &&
-                      row.messageId === lastAssistantMessageId
-                        ? onRegenerate
-                        : undefined
-                    }
-                    onQuote={onQuoteAssistant}
-                    quoteText={
-                      !active && row.kind === 'markdown' && row.isLastOfMessage && row.messageId
-                        ? quoteTextFor(assistantMessages?.get(row.messageId))
-                        : undefined
-                    }
-                    readAloud={readAloud}
-                    regenerateDisabled={regenerateDisabled}
-                    active={active}
-                    reveal={bornLive.has(row.key)}
-                    terminal={chatStyle === 'terminal'}
-                    onDiffComment={onDiffComment}
-                    onRetryTurnDiff={onRetryTurnDiff}
-                    onUndoTurn={onUndoTurn}
-                    undoDisabled={running}
-                  />
-                ) : null}
-              </TranscriptRowFrame>
-            )
-          })}
+        <h2 className="sr-only">Messages</h2>
+        {header}
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          onWheel={handleWheel}
+          role="log"
+          aria-label="Conversation transcript"
+          // Not a live region: a screen reader would re-announce every streamed
+          // flush. The working status below announces instead.
+          aria-live="off"
+          className="ari-scroll ari-transcript-scroll min-h-0 flex-1 overflow-y-auto pb-8 pt-6"
+          data-session={sessionId}
+        >
+          <div ref={innerRef} className="ari-chat-column">
+            {rows.map((row, index) => {
+              const mounted = lazyRows.isMounted(row.key)
+              const active =
+                mounted &&
+                running &&
+                (index === activeIndex ||
+                  (row.kind === 'tool-group' &&
+                    rowTurnId(row) !== null &&
+                    rowTurnId(row) === activeTurnId &&
+                    row.calls.some(
+                      (call) =>
+                        !call.callId ||
+                        !row.resultsByCallId.get(call.callId) ||
+                        row.resultsByCallId.get(call.callId)?.isPartial === true,
+                    )))
+              return (
+                <TranscriptRowFrame
+                  key={row.key}
+                  rowKey={row.key}
+                  index={index}
+                  turnEnd={turnEnds.get(row.key)}
+                  estimate={mounted ? undefined : estimateRowSize(row)}
+                  observe={lazyRows.observe}
+                  entrance={freshRows.has(row.key) ? freshRows : undefined}
+                  onSettleEntrance={settleEntrance}
+                >
+                  {mounted ? (
+                    <TranscriptRowView
+                      row={row}
+                      modelLabel={
+                        row.kind === 'provider-switch' && row.switch.modelId !== null
+                          ? modelLabel?.(row.switch.driverKind, row.switch.modelId)
+                          : undefined
+                      }
+                      sessionId={sessionId}
+                      index={index}
+                      sessionTitle={sessionTitle}
+                      onOpenSession={onOpenSession}
+                      onEditUserMessage={onEditUserMessage}
+                      // Only the newest answer's footer row regenerates; handing the
+                      // callback to every row would re-render all of them whenever
+                      // it changes, which is every flush.
+                      onRegenerate={
+                        row.kind === 'markdown' &&
+                        row.isLastOfMessage === true &&
+                        row.messageId === lastAssistantMessageId
+                          ? onRegenerate
+                          : undefined
+                      }
+                      onQuote={onQuoteAssistant}
+                      quoteText={
+                        !active && row.kind === 'markdown' && row.isLastOfMessage && row.messageId
+                          ? quoteTextFor(assistantMessages?.get(row.messageId))
+                          : undefined
+                      }
+                      readAloud={readAloud}
+                      regenerateDisabled={regenerateDisabled}
+                      active={active}
+                      reveal={bornLive.has(row.key)}
+                      terminal={chatStyle === 'terminal'}
+                      onDiffComment={onDiffComment}
+                      onRetryTurnDiff={onRetryTurnDiff}
+                      onUndoTurn={onUndoTurn}
+                      undoDisabled={running}
+                    />
+                  ) : null}
+                </TranscriptRowFrame>
+              )
+            })}
+          </div>
+
+          {activity}
+          {loading && rows.length === 0 ? (
+            <div className="ari-chat-column flex flex-col gap-4" aria-hidden="true">
+              {LOADING_ROW_WIDTHS.map((width) => (
+                <Skeleton key={width} h={14} style={{ width }} />
+              ))}
+            </div>
+          ) : null}
+
+          <span className="sr-only" role="status">
+            {running ? 'Agent is replying' : ranHereRef.current ? 'Reply finished' : ''}
+          </span>
+
+          {working ? (
+            <div className="ari-chat-column mt-2 flex h-6 items-center" aria-live="polite">
+              <WorkingPhaseContext.Provider value={workingPhase}>
+                {working}
+              </WorkingPhaseContext.Provider>
+            </div>
+          ) : null}
+
+          {!loading && rows.length === 0 && !working ? (
+            <div className="flex h-full items-center justify-center text-sm text-fg-subtle">
+              No messages yet — say hello.
+            </div>
+          ) : null}
         </div>
 
-        {activity}
-        {loading && rows.length === 0 ? (
-          <div className="ari-chat-column flex flex-col gap-4" aria-hidden="true">
-            {LOADING_ROW_WIDTHS.map((width) => (
-              <Skeleton key={width} h={14} style={{ width }} />
-            ))}
-          </div>
-        ) : null}
-
-        <span className="sr-only" role="status">
-          {running ? 'Agent is replying' : ranHereRef.current ? 'Reply finished' : ''}
-        </span>
-
-        {working ? (
-          <div className="ari-chat-column mt-2 flex h-6 items-center" aria-live="polite">
-            <WorkingPhaseContext.Provider value={workingPhase}>
-              {working}
-            </WorkingPhaseContext.Provider>
-          </div>
-        ) : null}
-
-        {!loading && rows.length === 0 && !working ? (
-          <div className="flex h-full items-center justify-center text-sm text-fg-subtle">
-            No messages yet — say hello.
-          </div>
+        {!atBottom && rows.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => {
+              const el = scrollRef.current
+              atBottomRef.current = true
+              readingAtRef.current = null
+              setAtBottom(true)
+              if (el) scrollToBottom(el, 'smooth')
+            }}
+            aria-label="Jump to latest"
+            className="ari-jump-latest absolute bottom-5 left-1/2 z-pane-chrome inline-flex h-8 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-border-strong bg-surface-1 px-3 text-[13px] font-medium text-fg-muted shadow-2 transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+          >
+            <ArrowDown size={14} aria-hidden="true" />
+            <span className="ari-jump-latest-label">Jump to latest</span>
+          </button>
         ) : null}
       </div>
-
-      {!atBottom && rows.length > 0 ? (
-        <button
-          type="button"
-          onClick={() => {
-            const el = scrollRef.current
-            atBottomRef.current = true
-            readingAtRef.current = null
-            setAtBottom(true)
-            if (el) scrollToBottom(el, 'smooth')
-          }}
-          aria-label="Jump to latest"
-          className="ari-jump-latest absolute bottom-5 left-1/2 z-pane-chrome inline-flex h-8 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-border-strong bg-surface-1 px-3 text-[13px] font-medium text-fg-muted shadow-2 transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
-        >
-          <ArrowDown size={14} aria-hidden="true" />
-          <span className="ari-jump-latest-label">Jump to latest</span>
-        </button>
-      ) : null}
-    </div>
+    </GalleryProvider>
   )
 }
 
@@ -907,8 +912,8 @@ function renderRowBody({
  */
 function ImageRow({ images, right }: { images: TranscriptImage[]; right: boolean }) {
   const client = useSessionClient()
+  const openImage = useOpenImage()
   const [urls, setUrls] = useState<Record<string, string | null>>({})
-  const [selected, setSelected] = useState<TranscriptImage | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -924,91 +929,63 @@ function ImageRow({ images, right }: { images: TranscriptImage[]; right: boolean
   }, [images, client, client.authorizationEpoch])
 
   if (images.length === 0) return null
-  const selectedUrl = selected === null ? null : urls[selected.attachmentId]
   return (
-    <>
-      <div className={`my-2 flex ${right ? 'justify-end' : 'justify-start'}`}>
-        <div
-          role="list"
-          aria-label={right ? 'Attached images' : 'Generated images'}
-          className="flex max-w-[85%] flex-wrap gap-2"
-        >
-          {images.map((image) => {
-            const url = urls[image.attachmentId]
-            const frame = right ? 'h-20 w-20 rounded-lg' : 'max-h-[28rem] max-w-full rounded-lg'
-            return (
-              <div
-                key={image.attachmentId}
-                role="listitem"
-                title={image.name}
-                className={`group relative overflow-hidden border border-border bg-surface-0 ${frame}`}
-              >
-                {url === undefined ? (
-                  <div className="h-full w-full" aria-label={`Loading ${image.name}`} />
-                ) : url === null ? (
-                  <div className="flex h-full w-full items-center justify-center break-all px-1.5 text-center text-xs text-fg-subtle">
-                    {image.name}
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setSelected(image)}
-                    aria-label={`Open ${image.name}`}
-                    className={`relative block overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring ${frame}`}
-                  >
-                    <img
-                      src={url}
-                      alt={image.name}
-                      className={
-                        right
-                          ? 'h-full w-full object-cover'
-                          : 'max-h-[28rem] max-w-full object-contain'
-                      }
-                    />
-                    <span className="absolute inset-0 flex items-center justify-center bg-surface-0/50 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
-                      <span className="flex h-7 items-center gap-1.5 rounded-md border border-border-strong bg-surface-1 px-2.5 text-[13px] font-medium text-fg">
-                        <Maximize2 size={14} aria-hidden="true" />
-                        Open
-                      </span>
+    <div className={`my-2 flex ${right ? 'justify-end' : 'justify-start'}`}>
+      <div
+        role="list"
+        aria-label={right ? 'Attached images' : 'Generated images'}
+        className="flex max-w-[85%] flex-wrap gap-2"
+      >
+        {images.map((image) => {
+          const url = urls[image.attachmentId]
+          const frame = right ? 'h-20 w-20 rounded-lg' : 'max-h-[28rem] max-w-full rounded-lg'
+          return (
+            <div
+              key={image.attachmentId}
+              role="listitem"
+              title={image.name}
+              className={`group relative overflow-hidden border border-border bg-surface-0 ${frame}`}
+            >
+              {url === undefined ? (
+                <div className="h-full w-full" aria-label={`Loading ${image.name}`} />
+              ) : url === null ? (
+                <div className="flex h-full w-full items-center justify-center break-all px-1.5 text-center text-xs text-fg-subtle">
+                  {image.name}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openImage({
+                      key: attachmentKey(image.attachmentId),
+                      name: image.name,
+                      source: { kind: 'attachment', attachmentId: image.attachmentId, client },
+                    })
+                  }
+                  aria-label={`Open ${image.name}`}
+                  className={`relative block cursor-zoom-in overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring ${frame}`}
+                >
+                  <img
+                    src={url}
+                    alt={image.name}
+                    className={`transition-transform duration-300 ease-out group-hover:scale-[1.015] ${
+                      right
+                        ? 'h-full w-full object-cover'
+                        : 'max-h-[28rem] max-w-full object-contain'
+                    }`}
+                  />
+                  {right ? null : (
+                    <span className="absolute right-2 top-2 grid size-7 place-items-center rounded-md bg-black/45 text-white opacity-0 backdrop-blur-sm transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+                      <Maximize2 size={14} aria-hidden="true" />
                     </span>
-                  </button>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      </div>
-
-      <Dialog open={selected !== null} onOpenChange={(open) => !open && setSelected(null)}>
-        {/* The panel is the shared dialog surface; the image sits in a well below its header. */}
-        <Dialog.Content size="lg">
-          <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2.5">
-            <div className="min-w-0 flex-1">
-              <Dialog.Title className="truncate">{selected?.name ?? 'Image'}</Dialog.Title>
-              <Dialog.Description className="sr-only">Full-size image preview</Dialog.Description>
+                  )}
+                </button>
+              )}
             </div>
-            {selected !== null && typeof selectedUrl === 'string' ? (
-              <a href={selectedUrl} download={selected.name} className={outlineButton}>
-                <Download size={14} aria-hidden="true" />
-                Download
-              </a>
-            ) : null}
-            <Dialog.Close aria-label="Close image preview" className={iconButton}>
-              <X size={16} aria-hidden="true" />
-            </Dialog.Close>
-          </div>
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-surface-0 p-4">
-            {selected !== null && typeof selectedUrl === 'string' ? (
-              <img
-                src={selectedUrl}
-                alt={`Full-size ${selected.name}`}
-                className="max-h-full max-w-full object-contain"
-              />
-            ) : null}
-          </div>
-        </Dialog.Content>
-      </Dialog>
-    </>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 

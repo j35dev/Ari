@@ -44,6 +44,9 @@ import { promptHistory, stepPromptHistory } from './prompt-history'
 import { createPasteId, decidePasteFile } from './paste-as-file'
 import { useDrafts } from './use-drafts'
 import { clearComposerFocus, noteComposerFocus } from './composer-focus'
+import { useFileRefs } from './file-refs'
+import { noteFileDropUse, registerFileDropTarget } from '../../lib/file-drop'
+import type { FileDropTarget } from '../../lib/file-drop'
 import { SpeechButton, type SpeechState } from './SpeechButton'
 import { roundButton } from './round-button'
 import { captureTextTarget, detachTextTarget } from '../speech/target'
@@ -298,6 +301,7 @@ export function Composer({
   const overlayRef = useRef<HTMLDivElement>(null)
   const { images, intents, addFiles, removeAt, removeIntentAt, replace, clear } =
     useImageAttachments(sessionId)
+  const fileRefs = useFileRefs(sessionId)
   const draftIntent = useSessionDraftIntent(sessionId ?? '')
   // A closed pane must not keep receiving browser picks.
   useEffect(() => {
@@ -333,6 +337,7 @@ export function Composer({
     !attentionRequired &&
     text.trim().length === 0 &&
     intents.length === 0 &&
+    fileRefs.paths.length === 0 &&
     recoveries.length === 0 &&
     !draftIntent.delivery &&
     !draftIntent.reattachRequired &&
@@ -577,9 +582,17 @@ export function Composer({
   }, [recoveries, sendPending, text, intents.length, onRecover])
 
   const send = useCallback(() => {
-    const trimmed = text.trim()
-    if ((trimmed.length === 0 && intents.length === 0) || disabled || sendPending || missingImages)
+    const typed = text.trim()
+    if (
+      (typed.length === 0 && intents.length === 0 && fileRefs.paths.length === 0) ||
+      disabled ||
+      sendPending ||
+      missingImages
+    )
       return
+    // Attached files reach the agent as quoted paths after the message.
+    const quoted = fileRefs.paths.map(quotePathForPrompt).join(' ')
+    const trimmed = quoted ? (typed ? `${typed}\n\n${quoted}` : quoted) : typed
     // A command Ari cannot run stays in the field with the reason, instead of
     // reaching the model as plain text. The engine refuses it as well.
     const invocation = parseSlashCommand(trimmed)
@@ -601,7 +614,7 @@ export function Composer({
         )
         return
       }
-      if (intents.length > 0 || images.length > 0) {
+      if (intents.length > 0 || images.length > 0 || fileRefs.paths.length > 0) {
         setCommandIssue(
           'Open triage without attachments, then add screenshots in its conversation. Your attachments have been kept.',
         )
@@ -629,6 +642,7 @@ export function Composer({
     setText('')
     setCaret(0)
     clear()
+    fileRefs.clear()
     reply?.onClear()
     if (sessionId) updateSessionDraftIntent(sessionId, (prev) => ({ ...prev, delivery: undefined }))
     requestAnimationFrame(() => textareaRef.current?.focus())
@@ -646,6 +660,7 @@ export function Composer({
     clear,
     setText,
     commands,
+    fileRefs,
     reply,
   ])
 
@@ -720,23 +735,43 @@ export function Composer({
     [sessionId, client.viewKey],
   )
 
+  /** Dropped or pasted files: pictures attach as images, anything else as a file. */
+  const receiveFiles = useCallback(
+    (files: File[]) => {
+      const images = files.filter((file) => file.type.startsWith('image/'))
+      const others = files.filter((file) => !file.type.startsWith('image/'))
+      if (images.length > 0) addFiles(images)
+      if (others.length > 0 && remote)
+        setInputIssue(
+          'Files from this PC cannot be referenced on a remote machine. Paste image bytes or text instead.',
+        )
+      else if (others.length > 0) fileRefs.add(others.map(osFilePath))
+    },
+    [addFiles, remote, fileRefs],
+  )
+
+  const shellRef = useRef<HTMLDivElement>(null)
+  const disabledRef = useRef(disabled)
+  disabledRef.current = disabled
+  const receiveRef = useRef(receiveFiles)
+  receiveRef.current = receiveFiles
+  const dropTarget = useMemo<FileDropTarget>(
+    () => ({
+      element: () => shellRef.current,
+      receive: (files) => {
+        if (!disabledRef.current) receiveRef.current(files)
+      },
+    }),
+    [],
+  )
+  useEffect(() => registerFileDropTarget(dropTarget), [dropTarget])
+
   const handlePaste = useCallback(
     (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
       if (e.clipboardData.files.length > 0) {
         e.preventDefault()
-        const files = Array.from(e.clipboardData.files)
-        const images = files.filter((file) => file.type.startsWith('image/'))
-        const others = files.filter((file) => !file.type.startsWith('image/'))
-        if (images.length > 0) addFiles(images)
-        // OS file pastes (e.g. copy + paste from Explorer) land as prompt paths.
-        if (others.length > 0 && remote)
-          setInputIssue(
-            'Files from this PC cannot be referenced on a remote machine. Paste image bytes or text instead.',
-          )
-        else if (others.length > 0) {
-          const insert = `${others.map((file) => quotePathForPrompt(osFilePath(file))).join(' ')} `
-          insertAtCaret(e.currentTarget, caret, insert)
-        }
+        // OS file pastes (e.g. copy + paste from Explorer) attach like drops.
+        receiveFiles(Array.from(e.clipboardData.files))
         return
       }
       const pasted = e.clipboardData.getData('text/plain')
@@ -852,22 +887,10 @@ export function Composer({
       }
       if (e.dataTransfer.files.length > 0) {
         e.preventDefault()
-        const files = Array.from(e.dataTransfer.files)
-        const images = files.filter((file) => file.type.startsWith('image/'))
-        const others = files.filter((file) => !file.type.startsWith('image/'))
-        if (images.length > 0) addFiles(images)
-        // OS file drops outside the image path land as prompt paths.
-        if (others.length > 0 && remote)
-          setInputIssue(
-            'Files from this PC cannot be referenced on a remote machine. Paste image bytes or text instead.',
-          )
-        else if (others.length > 0) {
-          const insert = `${others.map((file) => quotePathForPrompt(osFilePath(file))).join(' ')} `
-          insertAtCaret(e.currentTarget, caret, insert)
-        }
+        receiveFiles(Array.from(e.dataTransfer.files))
       }
     },
-    [addFiles, caret, client, insertAtCaret, remote, scopedRemote],
+    [caret, client, receiveFiles, remote, scopedRemote],
   )
 
   const handleDragOver = useCallback((e: React.DragEvent<HTMLTextAreaElement>) => {
@@ -1056,9 +1079,11 @@ export function Composer({
         </div>
       ) : null}
       <div
+        ref={shellRef}
         onFocus={() => {
           setFocused(true)
           noteComposerFocus(sessionId)
+          noteFileDropUse(dropTarget)
         }}
         onBlur={handleShellBlur}
         onMouseDown={handleShellMouseDown}
@@ -1110,12 +1135,18 @@ export function Composer({
           </div>
         ) : null}
         {(intents.length > 0 ||
+          fileRefs.paths.length > 0 ||
           draftIntent.reattachRequired ||
           draftIntent.delivery ||
           draftIntent.storageIssue ||
           textStorageIssue) && (
           <div className="flex flex-col gap-1.5 px-[18px] pt-3.5">
-            <AttachmentStrip images={images} onRemove={removeAt} />
+            <AttachmentStrip
+              images={images}
+              onRemove={removeAt}
+              files={fileRefs.paths}
+              onRemoveFile={fileRefs.removeAt}
+            />
             {draftIntent.reattachRequired ? (
               <p role="status" className="text-xs text-fg-subtle">
                 Saved attachment context is unreadable. Reattach expected images before sending.{' '}
@@ -1254,7 +1285,7 @@ export function Composer({
             aria-label="Send message"
             onClick={send}
             disabled={
-              (text.trim().length === 0 && intents.length === 0) ||
+              (text.trim().length === 0 && intents.length === 0 && fileRefs.paths.length === 0) ||
               disabled ||
               sendPending ||
               missingImages
@@ -1442,7 +1473,10 @@ export function Composer({
               running={running}
               onSend={send}
               onStop={onStop}
-              canSend={!missingImages && (text.trim().length > 0 || intents.length > 0)}
+              canSend={
+                !missingImages &&
+                (text.trim().length > 0 || intents.length > 0 || fileRefs.paths.length > 0)
+              }
               pending={sendPending}
               // The round button is finishing the dictation; only a live
               // turn's Stop stays beside it.

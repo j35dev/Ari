@@ -51,7 +51,7 @@ import { useProjectDrag } from './use-project-drag'
 import { useProjectExpand } from './use-project-expand'
 import { useStableHandlers } from './use-stable-handlers'
 import { useSessionCollapse } from './use-session-collapse'
-import { useSidebarView, type SidebarView } from './use-sidebar-view'
+import { leaveBotsView, useSidebarView, type SidebarView } from './use-sidebar-view'
 import { BotRoster } from '../features/bots/BotRoster'
 import { setBotsRoute } from '../features/bots/bots-store'
 import {
@@ -2007,7 +2007,7 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
           className="flex min-h-0 flex-1 flex-col px-2.5 pb-2 pt-1"
           aria-label="Bots"
         >
-          <BotRoster onExit={() => setView('projects')} />
+          <BotRoster onExit={leaveBotsView} />
         </nav>
       ) : (
         <>

@@ -2,6 +2,8 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { isClippable, looksLikeUnifiedDiff, ToolResultBody } from './ToolResultBody'
+import { ImageLightbox } from '../media-viewer/ImageLightbox'
+import { closeImageViewer } from '../media-viewer/media-viewer-store'
 
 const SAMPLE_DIFF = [
   'diff --git a/src/app.ts b/src/app.ts',
@@ -91,11 +93,14 @@ describe('ToolResultBody MCP content', () => {
   it('renders an MCP image as a thumbnail that opens a larger preview', async () => {
     const user = userEvent.setup()
     const { container } = render(
-      <ToolResultBody
-        resultJson={JSON.stringify({
-          content: [{ type: 'image', data: PNG_BASE64, mimeType: 'image/png' }],
-        })}
-      />,
+      <>
+        <ToolResultBody
+          resultJson={JSON.stringify({
+            content: [{ type: 'image', data: PNG_BASE64, mimeType: 'image/png' }],
+          })}
+        />
+        <ImageLightbox />
+      </>,
     )
     const thumbnail = screen.getByRole('img', { name: 'Image' })
     expect(thumbnail).toHaveAttribute('src', `data:image/png;base64,${PNG_BASE64}`)
@@ -103,8 +108,9 @@ describe('ToolResultBody MCP content', () => {
     expect(container.textContent).not.toContain(PNG_BASE64)
 
     await user.click(screen.getByRole('button', { name: 'Open image' }))
-    expect(screen.getByRole('button', { name: 'Close image preview' })).toBeInTheDocument()
-    expect(screen.getAllByRole('img', { name: 'Image' })).toHaveLength(2)
+    expect(screen.getByRole('dialog', { name: 'Image: Image' })).toBeInTheDocument()
+    expect(await screen.findAllByRole('img', { name: 'Image' })).toHaveLength(2)
+    closeImageViewer()
   })
 
   it('renders an Anthropic-shaped image block the same way', () => {
