@@ -267,6 +267,16 @@ describe('cowork server', () => {
     maya.close()
   })
 
+  it('voids open invites when an owner removes someone', async () => {
+    const maya = await Client.connect(await createTeam())
+    const link = await invite(maya)
+    const jay = await join(link, 'Jay')
+    await maya.request({ op: 'member.remove', memberId: jay.memberId })
+    await expect(join(link, 'Jay again')).rejects.toThrow()
+    await join(await invite(maya), 'Kim')
+    maya.close()
+  })
+
   it('numbers tasks per project and frees a removed member’s tasks', async () => {
     const maya = await Client.connect(await createTeam())
     const jayCreds = await join(await invite(maya), 'Jay')

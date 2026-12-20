@@ -140,8 +140,13 @@ export class CoworkFiles {
       }
       const name = coworkFileName(file.name)
       const slot = file.sha256.slice(0, 8)
-      await mkdir(join(root, slot), { recursive: true })
-      await writeFile(join(root, slot, name), await readFile(kept))
+      const dir = join(root, slot)
+      await mkdir(dir, { recursive: true })
+      // A committed link at the slot or the file would carry the write outside.
+      if ((await realpath(dir)) !== dir) throw new Error('The folder for team files is a link.')
+      const target = join(dir, name)
+      await rm(target, { force: true })
+      await writeFile(target, await readFile(kept), { flag: 'wx' })
       handed.push({ file, path: [...AGENT_DIR, slot, name].join('/') })
     }
     return handed

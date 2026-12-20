@@ -117,6 +117,17 @@ describe('team files on this machine', () => {
     expect(await readdir(join(outside, 'team'))).toEqual([])
   })
 
+  it('does not follow a link committed in place of a file slot', async () => {
+    const work = join(root, 'work')
+    const outside = join(root, 'outside')
+    const brief = shared('a', 'brief.md', Buffer.from('# Brief'))
+    await mkdir(join(work, '.ari', 'team'), { recursive: true })
+    await mkdir(outside)
+    await symlink(outside, join(work, '.ari', 'team', brief.sha256.slice(0, 8)), 'junction')
+    await expect(files().hand('t', [brief], work)).rejects.toThrow('is a link')
+    expect(await readdir(outside)).toEqual([])
+  })
+
   it('drops old downloads', async () => {
     const team = files()
     const old = shared('a', 'old.md', Buffer.from('old'))

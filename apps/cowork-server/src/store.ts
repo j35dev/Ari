@@ -582,7 +582,8 @@ export class CoworkStore {
   /**
    * Owners remove anyone, and anyone can remove themselves (leave). The last
    * owner stays while there are people to look after; the last person out
-   * closes the team, invites included.
+   * closes the team, invites included. Removing someone also voids the
+   * team's open invites.
    */
   removeMember(teamId: string, actorId: string, memberId: string): void {
     const actor = this.member(teamId, actorId)
@@ -598,7 +599,8 @@ export class CoworkStore {
       if (owners.length <= 1) throw new CoworkError('The last owner cannot leave the team.')
     }
     this.#tx(() => {
-      if (alone) this.#run('DELETE FROM invites WHERE team_id = ?', teamId)
+      // Invite links can be reused, so a removed person's link must not let them back in.
+      if (alone || actorId !== memberId) this.#run('DELETE FROM invites WHERE team_id = ?', teamId)
       this.#run('UPDATE members SET removed = 1 WHERE id = ? AND team_id = ?', memberId, teamId)
       this.#run(
         "UPDATE tasks SET assignee_id = NULL, agent = 0 WHERE team_id = ? AND assignee_id = ? AND status != 'done'",
