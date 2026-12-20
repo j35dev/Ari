@@ -469,7 +469,14 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         : readRemoteTurnFile(workspace, model, String(params['turnId']), String(params['path']))
     }
     if (!deps.desktop) return null
-    if (op === 'scm.desktop.summary') return deps.desktop.scm.summary(sessionId)
+    if (op === 'scm.desktop.summary') {
+      // Older desktops read this reply against a strict schema that predates
+      // the line totals, so a remote summary leaves them out.
+      const result = await deps.desktop.scm.summary(sessionId)
+      if (!result.ok) return result
+      const { additions: _additions, deletions: _deletions, ...summary } = result.value
+      return { ok: true, value: summary }
+    }
     if (op === 'scm.desktop.status') {
       const result = await deps.desktop.scm.status(sessionId)
       if (!result.ok) return result

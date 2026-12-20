@@ -39,13 +39,12 @@ function selectionHosts(entry: ProjectDraftEntry, projects: Project[], metadata:
   ].filter((host) => !entry.lead || host.id === 'local')
 }
 
-export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCreated, onClose }: {
+export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCreated }: {
   entry: ProjectDraftEntry
   projects: Project[]
   defaults: SessionDefaults
   createLocal: (projectId: string, defaults: Partial<SessionDefaults>) => Promise<string>
   onCreated: (scope: SessionScope, seed?: ComposerSeed) => void
-  onClose: () => void
 }) {
   const metadata = useMachines()
   const latest = useRef({ metadata, projects, defaults, createLocal })
@@ -84,7 +83,7 @@ export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCre
   const autoReady = metadata.inventoryReady
   return <ProjectDraft draftId={entry.id} group={entry.group} hosts={hosts} initialHostId={entry.initialHostId}
     autoEnabled={metadata.preferences.autoEnabled} autoReady={autoReady} lastManualHostId={metadata.preferences.projectHosts[entry.groupId]}
-    clientFor={clientFor} defaultFor={defaultFor} refreshHosts={refreshHosts} onCreated={onCreated} onClose={onClose}
+    clientFor={clientFor} defaultFor={defaultFor} refreshHosts={refreshHosts} onCreated={onCreated}
     onRememberHost={(hostId) => { void rpc.invoke('machines.rememberProjectHost', { projectKey: entry.groupId, machineId: hostId })
       .then(() => metadata.refreshInventory()).catch(() => undefined) }} />
 }

@@ -136,7 +136,7 @@ function Fixture() {
         <main className="min-w-0 flex-1">
           {draft ? navigation.groups[0] && metadata.localModels && <ProjectDraftPane
             entry={{ id: 'fixture-draft', groupId: navigation.groups[0].id, group: navigation.groups[0], spaceId: 'fixture-space', paneId: 'fixture-pane' }}
-            projects={[localProject]} defaults={defaults} createLocal={() => Promise.reject(new Error('Screenshot refuses mutations'))} onCreated={() => {}} onClose={() => {}} /> :
+            projects={[localProject]} defaults={defaults} createLocal={() => Promise.reject(new Error('Screenshot refuses mutations'))} onCreated={() => {}} /> :
             <SessionView sessionId={scope.sessionId} scope={scope} defaults={defaults} onDefaultsChange={() => {}} />}
         </main>
       </div>}

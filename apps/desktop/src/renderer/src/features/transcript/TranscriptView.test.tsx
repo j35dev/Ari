@@ -522,6 +522,19 @@ describe('TranscriptView regenerate action', () => {
     expect(screen.queryByRole('button', { name: 'Regenerate response' })).not.toBeInTheDocument()
   })
 
+  it('shows a sent quote reply as a quote card over the message', () => {
+    const reply: Message = {
+      ...message('r1'),
+      parts: [{ type: 'text', text: '> Hi! What would\n> you like?\n\nFix the tabs' }],
+    }
+    render(createElement(TranscriptView, { sessionId: 'sess_1', messages: [reply] }))
+
+    const bubble = document.querySelector('.ari-user-bubble') as HTMLElement
+    expect(bubble.querySelector('blockquote')).toHaveTextContent('Hi! What would you like?')
+    expect(bubble).not.toHaveTextContent('>')
+    expect(bubble).toHaveTextContent('Fix the tabs')
+  })
+
   it('quotes every assistant reply from all of its text parts', async () => {
     const user = userEvent.setup()
     const onQuoteAssistant = vi.fn()

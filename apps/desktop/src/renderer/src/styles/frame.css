@@ -85,13 +85,42 @@
   border-radius: 50%;
   border: 1.5px dashed var(--ari-fg-subtle);
 }
-.ari-status[data-status='attention']::before {
+/* Attention and error are drawn, like every other mark here, never a filled
+   dot: a ring holding "!" or "x", in the accent or danger tone. Both layers
+   share the one grid cell. */
+.ari-status[data-status='attention'] {
+  color: var(--ari-accent);
+}
+.ari-status[data-status='error'] {
+  color: var(--ari-danger);
+}
+.ari-status[data-status='attention']::before,
+.ari-status[data-status='error']::before {
   content: '';
-  width: 7px;
-  height: 7px;
+  grid-area: 1 / 1;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  background: var(--ari-accent);
-  box-shadow: 0 0 0 3px var(--ari-accent-subtle);
+  border: 1.5px solid currentColor;
+}
+.ari-status[data-status='attention']::after {
+  content: '';
+  grid-area: 1 / 1;
+  width: 1.5px;
+  height: 6px;
+  border-radius: 1px;
+  /* The stroke, a gap, then the point. */
+  background: linear-gradient(currentColor 0 58%, transparent 58% 75%, currentColor 75%);
+}
+.ari-status[data-status='error']::after {
+  content: '';
+  grid-area: 1 / 1;
+  width: 6px;
+  height: 6px;
+  background:
+    linear-gradient(currentColor, currentColor) center / 1.5px 100% no-repeat,
+    linear-gradient(currentColor, currentColor) center / 100% 1.5px no-repeat;
+  transform: rotate(45deg);
 }
 .ari-status[data-status='done']::before {
   content: '';
@@ -102,13 +131,6 @@
   border-bottom: 1.5px solid var(--ari-fg-subtle);
   transform: rotate(-45deg);
 }
-.ari-status[data-status='error']::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ari-danger);
-}
 /* Interrupted: the stop square. */
 .ari-status[data-status='stopped']::before {
   content: '';
@@ -117,34 +139,14 @@
   border-radius: 1.5px;
   background: var(--ari-fg-subtle);
 }
-/* Nothing happening, or nothing left: a faint point that holds the column. */
+/* Nothing happening, or nothing left: a faint dash that holds the column. */
 .ari-status[data-status='idle']::before {
   content: '';
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
+  width: 7px;
+  height: 1.5px;
+  border-radius: 1px;
   background: var(--ari-fg-subtle);
-  opacity: 0.6;
-}
-
-/* The working dot on a space tab: a stepped pulse, for the same reason. */
-.ari-working-pulse {
-  animation: ari-working-pulse 2s steps(8) infinite;
-}
-
-@keyframes ari-working-pulse {
-  50% {
-    opacity: 0.5;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ari-working-pulse {
-    animation: none;
-  }
-}
-[data-ari-reduced-motion] .ari-working-pulse {
-  animation: none;
+  opacity: 0.7;
 }
 
 @keyframes ari-status-spin {

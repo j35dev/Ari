@@ -8,7 +8,6 @@ import {
   Check,
   ChevronRight,
   FolderOpen,
-  GitBranch,
   Import as ImportIcon,
   Monitor,
   MoreHorizontal,
@@ -155,8 +154,12 @@ const BUCKET_ROW = `flex h-[32px] min-w-0 flex-1 items-center gap-2.5 rounded-lg
 /** 32px session row; its left padding carries the indent. */
 const COMPACT_ROW = `flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-2.5 text-left text-[13px] transition-colors ${FOCUS_RING}`
 
-/** Cards read title-first, with quiet project/provider metadata underneath. */
-const CARD_ROW = `flex min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors ${FOCUS_RING}`
+/** Sessions-view rows: one line of provider, title, project and age. */
+const CARD_ROW = `flex h-8 min-w-0 flex-1 items-center rounded-lg px-2.5 text-left text-[13px] transition-colors ${FOCUS_RING}`
+
+/** The quiet project and age of a Sessions-view row; they make way for the hover actions. */
+const CARD_META =
+  'text-[11px] text-fg-subtle/70 transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0'
 
 /** Ink for a row that is neither selected nor current; the wash follows the whole row. */
 const ROW_IDLE = 'text-fg-muted group-hover/row:bg-fg/[0.045] group-hover/row:text-fg'
@@ -579,7 +582,11 @@ function SessionRow({
           onSelect(session.id)
         }}
         onContextMenu={(e) => menu.open(session.id, e)}
-        title={projectName ?? undefined}
+        title={
+          compact
+            ? (projectName ?? undefined)
+            : [projectName ?? 'Unfiled', session.branch].filter(Boolean).join(' · ')
+        }
         className={cx(compact ? COMPACT_ROW : CARD_ROW, current ? rowSelected : ROW_IDLE)}
         style={compact ? { paddingLeft: indent } : undefined}
       >
@@ -613,64 +620,51 @@ function SessionRow({
           </>
         ) : (
           <>
-            {/* Title first (primary scan line), with status mark and quiet age. */}
+            {/* One line: who runs it (or the live mark while it has something
+                to say), the title, then project and age on the right. The
+                branch rides in the tooltip. */}
+            <span
+              className="me-2 flex size-3.5 shrink-0 items-center justify-center [&>span]:bg-transparent"
+              title={
+                activity === undefined && session.driverKind
+                  ? driverLabel(session.driverKind)
+                  : undefined
+              }
+            >
+              {activity !== undefined ? (
+                <SessionActivityMark activity={activity} />
+              ) : session.driverKind ? (
+                <ProviderLogo kind={session.driverKind} size={13} />
+              ) : (
+                <span aria-hidden className="ari-status" data-status="idle" />
+              )}
+            </span>
             <span
               className={cx(
-                'flex w-full min-w-0 items-center gap-1.5 text-[13px] transition-colors',
-                current
-                  ? 'font-medium text-fg'
-                  : 'font-normal text-fg-muted group-hover/row:text-fg',
+                'min-w-0 flex-[0_1_auto] truncate transition-colors',
+                current ? 'font-medium text-fg' : 'text-fg-muted group-hover/row:text-fg',
               )}
             >
-              <span className="flex size-3.5 shrink-0 items-center justify-center">
-                {activity !== undefined ? (
-                  <SessionActivityMark activity={activity} />
-                ) : startedByAria ? (
-                  <AriaMark size={12} title="Started by Aria" />
-                ) : (
-                  <span aria-hidden className="ari-status" data-status="idle" />
-                )}
-              </span>
-              <span className="min-w-0 flex-1 truncate">{session.title}</span>
-              {teamThread ? <TeamThreadMark /> : null}
-              {session.pinned ? (
-                <Pin size={11} aria-hidden className="shrink-0 text-fg-subtle" />
-              ) : null}
-              <span className="flex shrink-0 items-center gap-1.5 text-[11px] font-normal tabular-nums text-fg-subtle/75 transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0">
-                {activity !== undefined ? (
-                  <ActivityStatus activity={activity} />
-                ) : (
-                  formatRelativeTime(session.updatedAt)
-                )}
-              </span>
-              {host ? (
-                <span className="sr-only">
-                  On {host.name}
-                  {host.status === 'connected' ? '' : `, ${host.status}`}
-                </span>
-              ) : null}
+              {session.title}
             </span>
-            {/* Quiet secondary metadata indented under the title. */}
-            <span className="flex w-full min-w-0 items-center gap-1.5 pl-5 text-[11px] text-fg-subtle/70">
-              {host ? <span className="max-w-20 shrink-0 truncate">{host.name} /</span> : null}
-              <span className="min-w-0 shrink truncate">{projectName ?? 'Unfiled'}</span>
-              {session.driverKind ? (
-                <span
-                  className="flex shrink-0 opacity-65 [&>span]:bg-transparent"
-                  title={driverLabel(session.driverKind)}
-                >
-                  <ProviderLogo kind={session.driverKind} size={11} />
-                </span>
-              ) : null}
-              {session.branch ? (
-                <span
-                  className="flex min-w-0 shrink-[2] items-center gap-1"
-                  title={session.workspacePath ?? session.branch}
-                >
-                  <GitBranch size={10} aria-hidden className="shrink-0 opacity-65" />
-                  <span className="min-w-0 truncate">{session.branch}</span>
-                </span>
-              ) : null}
+            <span className="ms-1.5 flex shrink-0 items-center gap-1.5 empty:hidden">
+              {titleMarks}
+            </span>
+            {/* The project gives way before the title loses a letter, and goes
+                whole: when it no longer fits it wraps onto a clipped second
+                line behind the zero-width first item, instead of being cut. */}
+            <span className={cx(CARD_META, 'ms-auto flex h-4 min-w-0 flex-[0_1000_auto] flex-wrap justify-end overflow-hidden')}>
+              <span aria-hidden className="h-4 w-0" />
+              <span className="max-w-[118px] shrink-0 truncate ps-2.5 leading-4">
+                {projectName ?? 'Unfiled'} <span aria-hidden className="opacity-60">·</span>
+              </span>
+            </span>
+            <span className={cx(CARD_META, 'flex shrink-0 items-center ps-1.5 leading-4 tabular-nums')}>
+              {activity !== undefined ? (
+                <ActivityStatus activity={activity} />
+              ) : (
+                formatRelativeTime(session.updatedAt)
+              )}
             </span>
           </>
         )}
@@ -680,7 +674,7 @@ function SessionRow({
           same menu; this is just the discoverable affordance. It takes over the
           timestamp slot while the row is hovered. Archive is a one-press
           sibling so parking a chat does not take a trip through the menu. */}
-      <div className={cx(ROW_ACTION_CLUSTER, !compact && 'top-[7px]')}>
+      <div className={ROW_ACTION_CLUSTER}>
         {!session.archived && !selecting ? (
           <button
             type="button"

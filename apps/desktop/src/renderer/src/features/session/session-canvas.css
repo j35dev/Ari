@@ -70,26 +70,43 @@
 }
 
 @container (max-width: 400px) {
-  .ari-status-capsule-duration {
-    display: none;
-  }
-
   /* The arrow alone; the button keeps its accessible name. */
   .ari-jump-latest-label {
     display: none;
   }
 }
 
-/* Effort and permission chips show their word; a narrow pane shows the mark. */
+/* The composer's model, effort and permission chips share one pill; a short
+   hairline sits between each chip that renders (effort can be absent). */
+.ari-composer-controls > * + * {
+  position: relative;
+  margin-inline-start: 1px;
+}
+
+.ari-composer-controls > * + *::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -1px;
+  top: 50%;
+  width: 1px;
+  height: 14px;
+  translate: 0 -50%;
+  background: var(--ari-border-strong);
+  pointer-events: none;
+}
+
+/* Effort and permission chips lead with their mark, sized to the model chip's
+   logo; a narrow pane keeps only the mark. */
 .ari-picker-glyph {
-  display: none;
+  display: inline-flex;
+}
+
+.ari-picker-glyph svg {
+  width: 13px;
+  height: 13px;
 }
 
 @container (max-width: 340px) {
-  .ari-picker-glyph {
-    display: inline-flex;
-  }
-
   .ari-picker-label {
     display: none;
   }

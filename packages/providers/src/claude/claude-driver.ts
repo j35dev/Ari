@@ -851,6 +851,55 @@ export class ClaudeDriver implements Driver {
   }
 }
 
+/**
+ * One short completion for Ari's own housekeeping (session titles): a single
+ * turn with no tools, MCP servers, settings files or saved session, so the
+ * user's hooks, CLAUDE.md and history never see it. Resolves the reply text;
+ * rejects on failure or after `timeoutMs`.
+ */
+export async function claudeOneShot(
+  binaryPath: string,
+  request: {
+    system: string
+    prompt: string
+    model: string
+    cwd: string
+    env: Record<string, string | undefined>
+    timeoutMs?: number
+  },
+): Promise<string> {
+  const { query } = await import('@anthropic-ai/claude-agent-sdk')
+  const abortController = new AbortController()
+  const timer = setTimeout(() => abortController.abort(), request.timeoutMs ?? 30_000)
+  try {
+    const run = query({
+      prompt: request.prompt,
+      options: {
+        cwd: request.cwd,
+        pathToClaudeCodeExecutable: claudeSdkExecutable(binaryPath),
+        model: request.model,
+        systemPrompt: request.system,
+        tools: [],
+        mcpServers: {},
+        strictMcpConfig: true,
+        settingSources: [],
+        maxTurns: 1,
+        persistSession: false,
+        env: request.env,
+        abortController,
+      },
+    })
+    for await (const message of run) {
+      if (message.type !== 'result') continue
+      if (message.subtype === 'success' && !message.is_error) return message.result
+      throw new Error(`Claude one-shot ended with ${message.subtype}`)
+    }
+    throw new Error('Claude one-shot ended without a result')
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Read-only SDK control queries: no prompt, no model tokens, no ACP process. */
 export async function withClaudeQuery<T>(
   binaryPath: string,

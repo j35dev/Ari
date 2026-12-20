@@ -33,7 +33,7 @@ import {
 import { deleteSessionDraftText, dropDraftTextMemory } from '../composer/use-drafts'
 import { SessionKeepAlive } from './SessionKeepAlive'
 import { keepAliveActions } from './session-keep-alive'
-import { ContextMeter, formatCompactTokens, formatTurnDuration } from './SessionStatusCapsule'
+import { ContextMeter, formatCompactTokens } from './SessionStatusCapsule'
 import { TRIAGE_EVENT } from '../triage/events'
 
 // jsdom implements neither ResizeObserver nor element scrolling; TranscriptView's
@@ -1135,6 +1135,21 @@ describe('SessionView context meter', () => {
       if (method === 'providers.models') return []
       if (method === 'endpoints.list') return []
       if (method === 'command.dispatch') return { accepted: true }
+      if (method === 'scm.summary')
+        return {
+          ok: true,
+          value: {
+            branch: 'ari/tabs',
+            changedFiles: 2,
+            additions: 12,
+            deletions: 3,
+            upstream: null,
+            ahead: 0,
+            behind: 0,
+            hasRemote: false,
+            operation: null,
+          },
+        }
       throw new Error(`unexpected method: ${String(method)}`)
     })
     rpcMocks.subscribe.mockImplementation(
@@ -1151,6 +1166,18 @@ describe('SessionView context meter', () => {
   afterEach(() => {
     sessionListener = null
     vi.clearAllMocks()
+  })
+
+  it('hangs the branch and its uncommitted lines from the composer, without turn counts', async () => {
+    renderView()
+    await screen.findByLabelText('Message')
+
+    emitUsage()
+
+    expect(await screen.findByTitle('ari/tabs')).toHaveTextContent('ari/tabs')
+    expect(screen.getByTitle('Uncommitted: 12 lines added, 3 removed')).toBeInTheDocument()
+    expect(screen.getByText('75% cached')).toBeInTheDocument()
+    expect(screen.queryByText(/\d+ turns?$/)).not.toBeInTheDocument()
   })
 
   function emitUsage(): void {
@@ -1196,10 +1223,9 @@ describe('SessionView context meter', () => {
     emitSessionEvent({ seq: 1, at: 1, sessionId: 'sess_1', type: 'turn.started', turnId: 'turn_1' })
     emitContext(2, 33_587, 200_000)
 
-    expect(await screen.findByLabelText('Context used: 33.6K of 200K')).toHaveTextContent(
-      '17% context',
-    )
-    expect(screen.getByText('1 turn')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('img', { name: 'Context: 33.6K of 200K tokens (17%)' }),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/↑|↓/)).not.toBeInTheDocument()
   })
 
@@ -1210,7 +1236,7 @@ describe('SessionView context meter', () => {
     emitUsage()
 
     await screen.findByText('↑ 62.6K')
-    expect(screen.queryByLabelText(/Context used/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: /^Context:/ })).not.toBeInTheDocument()
   })
 
   it('tracks the latest context reading rather than a running token total', async () => {
@@ -1223,9 +1249,9 @@ describe('SessionView context meter', () => {
 
     expect(await screen.findByTitle('Context: 33.6K tokens')).toBeInTheDocument()
     // No window, so no share of one: the reading stands alone.
-    expect(screen.getByLabelText('Context used: 33.6K')).toHaveTextContent('33.6K context')
+    expect(screen.getByRole('img', { name: 'Context: 33.6K tokens' })).toHaveTextContent('33.6K')
     expect(screen.queryByText(/\d[KM]?\s*\/\s*\d/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/%/)).not.toBeInTheDocument()
+    expect(document.querySelector('.ari-status-capsule-fill')).toBeNull()
   })
 
   it('keeps the window the provider reported across readings that omit it', async () => {
@@ -1235,9 +1261,9 @@ describe('SessionView context meter', () => {
     emitContext(1, 33_587, 200_000)
     emitContext(2, 41_000, null)
 
-    expect(await screen.findByLabelText('Context used: 41K of 200K')).toHaveTextContent(
-      '21% context',
-    )
+    expect(
+      await screen.findByRole('img', { name: 'Context: 41K of 200K tokens (21%)' }),
+    ).toBeInTheDocument()
   })
 
   it('shows used / window when the session model carries a context hint', async () => {
@@ -1279,9 +1305,9 @@ describe('SessionView context meter', () => {
 
     emitContext(1, 105_000, null)
 
-    expect(await screen.findByLabelText('Context used: 105K of 200K')).toHaveTextContent(
-      '53% context',
-    )
+    expect(
+      await screen.findByRole('img', { name: 'Context: 105K of 200K tokens (53%)' }),
+    ).toBeInTheDocument()
   })
 })
 
@@ -1305,19 +1331,15 @@ describe('context meter helpers', () => {
     expect(formatCompactTokens(3_412_900)).toBe('3.4M')
   })
 
-  it('formats turn latency in seconds, then minutes', () => {
-    expect(formatTurnDuration(52_800)).toBe('52.8s')
-    expect(formatTurnDuration(59_700)).toBe('1m 00s')
-    expect(formatTurnDuration(125_400)).toBe('2m 05s')
-  })
-
   it('renders a numeric-only reading without a window and a ring with one', () => {
     const { container: bare } = render(<ContextMeter used={42} contextWindow={null} />)
-    expect(bare.textContent).toBe('42 context')
+    expect(bare.textContent).toBe('42')
     expect(bare.querySelector('[aria-hidden]')).toBeNull()
     const { container } = render(<ContextMeter used={50_000} contextWindow={200_000} />)
-    expect(container.textContent).toBe('25% context')
-    expect(container.querySelector('[aria-label="Context used: 50K of 200K"]')).not.toBeNull()
+    expect(container.textContent).toBe('')
+    expect(
+      container.querySelector('[aria-label="Context: 50K of 200K tokens (25%)"]'),
+    ).not.toBeNull()
     expect(container.querySelector('[aria-hidden]')).not.toBeNull()
   })
 })

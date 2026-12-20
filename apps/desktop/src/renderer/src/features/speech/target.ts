@@ -47,18 +47,21 @@ export function captureTextTarget(
   const focus = (event: FocusEvent): void => {
     if (event.target !== input) focusLost()
   }
+  // Minimizing or switching apps blurs the field but leaves it the active
+  // element; only focus moving elsewhere in the page loses the target.
+  const blur = (): void => {
+    if (document.activeElement !== input) focusLost()
+  }
   input.addEventListener('input', invalidate)
-  input.addEventListener('blur', focusLost)
+  input.addEventListener('blur', blur)
   input.addEventListener(TARGET_DETACHED, focusLost)
   document.addEventListener('focusin', focus)
-  window.addEventListener('blur', focusLost)
   const cancel = (): void => {
     valid = false
     input.removeEventListener('input', invalidate)
-    input.removeEventListener('blur', focusLost)
+    input.removeEventListener('blur', blur)
     input.removeEventListener(TARGET_DETACHED, focusLost)
     document.removeEventListener('focusin', focus)
-    window.removeEventListener('blur', focusLost)
   }
   return {
     cancel,

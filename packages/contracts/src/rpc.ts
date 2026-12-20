@@ -740,6 +740,12 @@ export type SourceControlResult<T> =
 export interface GitSummary {
   branch: string | null
   changedFiles: number
+  /**
+   * Uncommitted lines added and removed against HEAD, new files included.
+   * Absent on older engines and where there is no HEAD to compare with.
+   */
+  additions?: number
+  deletions?: number
   upstream: string | null
   ahead: number
   behind: number
