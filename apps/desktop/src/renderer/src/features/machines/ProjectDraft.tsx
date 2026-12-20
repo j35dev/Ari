@@ -18,8 +18,7 @@ import {
 import { ComposerDock } from '../session/ComposerDock'
 import { DitherScene } from '../scene/DitherScene'
 import { MachinePicker, type DraftMachineSelection } from './MachinePicker'
-import { X } from 'lucide-react'
-import { iconButton, outlineButton } from '../../lib/recipes'
+import { outlineButton } from '../../lib/recipes'
 import { TextPicker, sentenceCase } from '../session/TextPicker'
 import { ModeMark } from '../session/mode-mark'
 import { modeEntries, modeEntryKey, selectedModeEntry } from '../session/permission-modes'
@@ -108,7 +107,6 @@ export function ProjectDraft({
   autoReady = true,
   onRememberHost,
   onCreated,
-  onClose,
 }: {
   draftId: string
   group: RepositoryGroup
@@ -122,7 +120,6 @@ export function ProjectDraft({
   defaultFor: (hostId: string, projectId: string) => ProjectAgent | null
   onRememberHost: (hostId: string) => void
   onCreated: (scope: SessionScope, seed?: ComposerSeed) => void
-  onClose: () => void
 }) {
   const [restored] = useState(() => {
     try {
@@ -581,17 +578,6 @@ export function ProjectDraft({
       {/* The same scene as any empty session: a draft is one, before it is sent. */}
       <DitherScene kind="session" className="ari-session-scene" />
       {/* The project is named in the titlebar, as for any session; the scene stays clear. */}
-      <div className="ari-chat-column relative flex h-11 shrink-0 items-center justify-end">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close draft"
-          title="Close draft"
-          className={iconButton}
-        >
-          <X size={16} strokeWidth={1.7} aria-hidden />
-        </button>
-      </div>
       <div className="min-h-0 flex-1" />
       <ComposerDock
         centered

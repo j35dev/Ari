@@ -1448,7 +1448,7 @@ function Shell({
             initialHostId,
             lead,
           }
-      // One draft per pane: earlier drafts here are parked, as Close draft does.
+      // One draft per pane: earlier drafts here are parked.
       // A second owner made the send refuse the pane and fall back to a stale draft.
       const next = [
         ...projectDrafts
@@ -1901,20 +1901,6 @@ function Shell({
         onCreated={(scope, seed) => {
           if (seed) setDraftHandoff({ entry, scope, seed })
           else finishProjectDraft(entry, scope)
-        }}
-        onClose={() => {
-          const next = projectDrafts.map((draft) =>
-            draft.id === entry.id ? { ...draft, paneId: `parked:${draft.id}` } : draft,
-          )
-          try {
-            writeProjectDrafts(next)
-            setProjectDrafts(next)
-          } catch {
-            toast({
-              tone: 'warning',
-              title: 'The draft could not be parked. Its content remains here.',
-            })
-          }
         }}
       />
     )

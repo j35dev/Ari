@@ -95,8 +95,6 @@ describe('first-send shell draft ownership', () => {
     render(<App />)
     const user = await chooseDraft()
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Half-written idea')
-    await user.click(screen.getByRole('button', { name: 'Close draft' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Close draft' })).toBeNull())
     await chooseDraft()
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Half-written idea')
     expect(calls('session.create')).toHaveLength(0)
@@ -135,7 +133,6 @@ describe('first-send shell draft ownership', () => {
       hostId: 'local', projectId: PROJECT.id, text: originalText, phase,
       scope: phase === 'create' ? null : { kind: 'local', sessionId: 'sess_old' } })
     localStorage.setItem(key, receipt)
-    await user.click(screen.getByRole('button', { name: 'Close draft' }))
 
     await chooseDraft()
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('')
@@ -233,7 +230,7 @@ describe('first-send shell draft ownership', () => {
     expect(rpc.invoke).toHaveBeenCalledWith('session.load', { sessionId: 'sess_first' })
     expect(activeSessionOf(splitLayoutSnapshot())).toBeNull()
   })
-  it.each(['space', 'session', 'park'] as const)('keeps late completion from replacing new %s ownership', async (change) => {
+  it.each(['space', 'session'] as const)('keeps late completion from replacing new %s ownership', async (change) => {
     const creation = deferred<{ sessionId: string }>()
     const base = rpc.invoke.getMockImplementation()!
     rpc.invoke.mockImplementation((method, params) => method === 'session.create' ? creation.promise : base(method, params))
@@ -246,7 +243,6 @@ describe('first-send shell draft ownership', () => {
     if (change === 'session') {
       await user.click(screen.getByText('Other session'))
     }
-    if (change === 'park') await user.click(screen.getByRole('button', { name: 'Close draft' }))
     const before = activeSessionOf(splitLayoutSnapshot())
     await act(async () => creation.resolve(record(calls('session.create')[0]![1] as SessionCreateParams)))
     await waitFor(() => expect(calls('command.dispatch')).toHaveLength(1))

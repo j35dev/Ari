@@ -40,7 +40,7 @@ beforeEach(() => {
   props = { draftId: 'draft-one', group, hosts: [host('local'), host('host-a'), host('host-b')],
     refreshHosts: vi.fn(async () => props.hosts),
     autoEnabled: false, clientFor: () => client, defaultFor: () => pick, onRememberHost: vi.fn(),
-    onCreated: vi.fn(), onClose: vi.fn() }
+    onCreated: vi.fn() }
 })
 const start = async () => {
   const user = userEvent.setup()
