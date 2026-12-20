@@ -3,10 +3,17 @@ import { ExternalLink, FolderOpen, Pause, Play } from 'lucide-react'
 import { fileDisplayTitle, fileKindOf, type FileKindInfo } from '@ari/ui/file-kinds'
 import { parseSharedFiles, type SharedFileRef } from '@ari/ui/visualization-markdown'
 import { cx, rowAction } from '../../lib/recipes'
+import { useOpenImage } from '../media-viewer/gallery'
+import { fileKey, openSite } from '../media-viewer/media-viewer-store'
 import { useSessionClient } from '../session/session-client'
 import { useAudioTrack } from './audio-tracks'
 import { FileKindIcon, fileCaption, fileTint, formatDuration } from './file-visuals'
-import { openLocalFile, SharedFileOpener, type ResolvedSharedFile } from './shared-file-store'
+import {
+  openLocalFile,
+  openSharedFile as openWorkspaceFile,
+  SharedFileOpener,
+  type ResolvedSharedFile,
+} from './shared-file-store'
 import './shared-files.css'
 import { useSharedFile } from './use-shared-file'
 
@@ -48,13 +55,29 @@ function SharedFileCard({ file }: { file: SharedFileRef }) {
   const found = resolution.found === true ? resolution : null
   const problem = resolution.found === false ? resolution.reason : null
 
+  const openImage = useOpenImage()
+  // Images and web pages want the room: the viewer over the app, the stage
+  // over the chat. Everything else reads fine in the side panel. A surface
+  // with its own opener (a bot's chat) keeps every kind in its own panel.
+  const ownOpener = openSharedFile !== openWorkspaceFile
   const open = found
-    ? () =>
-        openSharedFile({
+    ? () => {
+        const opened = {
           ...found,
           ...(file.title ? { title: file.title } : {}),
           ...(sessionId ? { sessionId } : {}),
-        })
+        }
+        if (ownOpener) openSharedFile(opened)
+        else if (info.kind === 'image')
+          openImage({
+            key: fileKey(file.path),
+            name,
+            ...(file.title ? { title: file.title } : {}),
+            source: { kind: 'file', path: file.path, sessionId },
+          })
+        else if (info.kind === 'html') openSite(opened)
+        else openSharedFile(opened)
+      }
     : undefined
 
   return (
