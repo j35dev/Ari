@@ -3,10 +3,12 @@ import { useSyncExternalStore } from 'react'
 /**
  * The order the user dragged the Sessions view's cards into. Sessions not in
  * it yet (new ones) lead, newest first; the rest keep the place they were
- * given even when they get new activity. A preference for this machine, so
- * localStorage, cheap to lose.
+ * given until they are prompted again, when they rejoin the top by recency.
+ * A preference for this machine, so localStorage, cheap to lose.
  */
 const KEY = 'ari.sidebar.sessionOrder.v1'
+/** When the arrangement was last saved; activity after it outranks it. */
+const SAVED_AT_KEY = 'ari.sidebar.sessionOrder.savedAt.v1'
 /** Enough for any real sidebar; older entries fall off the end. */
 const LIMIT = 1000
 
@@ -40,11 +42,29 @@ function writeSessionOrder(order: readonly string[]): void {
   const next = order.slice(0, LIMIT)
   try {
     localStorage.setItem(KEY, JSON.stringify(next))
+    localStorage.setItem(SAVED_AT_KEY, String(Date.now()))
   } catch {
     /* Quota or privacy failures only cost the arrangement. */
   }
   cached = { raw: stored(), order: next }
   for (const listener of listeners) listener()
+}
+
+/**
+ * When the arrangement was saved. One saved before this was recorded counts
+ * from now on first read, so an update does not scatter it at once.
+ */
+export function sessionOrderSavedAt(): number {
+  try {
+    const raw = localStorage.getItem(SAVED_AT_KEY)
+    const at = raw === null ? Number.NaN : Number(raw)
+    if (Number.isFinite(at)) return at
+    const now = Date.now()
+    if (readSessionOrder().length > 0) localStorage.setItem(SAVED_AT_KEY, String(now))
+    return now
+  } catch {
+    return Number.POSITIVE_INFINITY
+  }
 }
 
 /** Drops the parsed copy; storage stays the source of truth either way. */
@@ -54,17 +74,21 @@ export function resetSessionOrderCache(): void {
 
 /**
  * Puts recency-sorted `sessions` in the saved order: unplaced sessions first
- * in their recency order, then the placed ones as arranged.
+ * in their recency order, then the placed ones as arranged. A placed session
+ * prompted after the arrangement was saved (`savedAt`) is unplaced again: the
+ * newest prompt always leads.
  */
-export function applySessionOrder<T extends { id: string }>(
+export function applySessionOrder<T extends { id: string; updatedAt: number }>(
   sessions: readonly T[],
   order: readonly string[],
+  savedAt = Number.POSITIVE_INFINITY,
 ): T[] {
   if (order.length === 0) return [...sessions]
   const rank = new Map(order.map((id, index) => [id, index]))
-  const unplaced = sessions.filter((session) => !rank.has(session.id))
+  const isPlaced = (session: T): boolean => rank.has(session.id) && session.updatedAt <= savedAt
+  const unplaced = sessions.filter((session) => !isPlaced(session))
   const placed = sessions
-    .filter((session) => rank.has(session.id))
+    .filter(isPlaced)
     .sort((a, b) => rank.get(a.id)! - rank.get(b.id)!)
   return [...unplaced, ...placed]
 }

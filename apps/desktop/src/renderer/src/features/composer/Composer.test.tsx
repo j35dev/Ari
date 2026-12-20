@@ -730,6 +730,36 @@ describe('Composer draft seeding', () => {
     expect(input).toHaveFocus()
     expect(input.selectionStart).toBe('hello > quoted\n'.length)
   })
+
+  it('shows a quote reply as a card and sends it over the typed message', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    const onClear = vi.fn()
+    render(
+      <Composer
+        onSend={onSend}
+        reply={{ quote: '> Hi! What would\n> you like?', label: 'Claude', onClear }}
+      />,
+    )
+    expect(screen.getByText('Replying to Claude')).toBeInTheDocument()
+    // The card shows the quoted words, not the markdown marks.
+    expect(screen.getByText(/Hi! What would/)).toHaveTextContent('Hi! What would you like?')
+    const input = screen.getByLabelText<HTMLTextAreaElement>('Message')
+    expect(input).toHaveValue('')
+    await waitFor(() => expect(input).toHaveFocus())
+
+    await user.type(input, 'Fix the tabs{Enter}')
+    expect(onSend).toHaveBeenCalledWith('> Hi! What would\n> you like?\n\nFix the tabs', [])
+    expect(onClear).toHaveBeenCalledOnce()
+  })
+
+  it('drops a quote reply from its cancel button', async () => {
+    const user = userEvent.setup()
+    const onClear = vi.fn()
+    render(<Composer onSend={vi.fn()} reply={{ quote: '> hi', label: 'Codex', onClear }} />)
+    await user.click(screen.getByRole('button', { name: 'Cancel reply' }))
+    expect(onClear).toHaveBeenCalledOnce()
+  })
 })
 
 describe('Composer image attachments', () => {

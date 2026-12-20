@@ -1,5 +1,5 @@
 import { open, readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   app,
@@ -101,6 +101,7 @@ import { SessionNotifier } from './session-notifier'
 import { ResumeSchedule, routineHost } from './resume-schedule'
 import { controlCliApproval } from '@ari/engine/control-cli'
 import { helmBotsBlock, helmSnapshot } from '@ari/engine/helm'
+import { modelTitleStrategy } from '@ari/engine/title'
 import type { SessionListEntry } from '@ari/engine/session-store'
 import { ManagedWorkspaces } from '@ari/engine/git'
 import { isHelmSession } from '@ari/contracts/helm'
@@ -165,6 +166,7 @@ import { DriverRegistry } from '@ari/providers/registry'
 import {
   ClaudeDriver,
   ClaudeCliDriver,
+  claudeOneShot,
   claudeSessionPool,
   type ClaudeMcpServers,
   withClaudeQuery,
@@ -746,6 +748,27 @@ function mergeUpdateFields(
       latestVersion: match.latestVersion,
       updateAvailable: match.updateAvailable,
     }
+  })
+}
+
+/**
+ * Session titles come from Claude Haiku through the installed Claude Code,
+ * signed in as the active Claude account. Without a usable Claude Code this
+ * rejects, and the title strategy falls back to tidying the prompt.
+ */
+async function titleWithClaude(system: string, prompt: string): Promise<string> {
+  const claude = (await rawDetections()).find((detection) => detection.kind === 'claude')
+  if (!claude?.binaryPath || claude.authStatus === 'unauthenticated') {
+    throw new Error('Claude Code is not available for titles')
+  }
+  const environment = await resolveDetectionEnvironment()
+  return claudeOneShot(claude.binaryPath, {
+    system,
+    prompt,
+    model: 'haiku',
+    // Neutral ground: no project CLAUDE.md or hooks near the titling call.
+    cwd: tmpdir(),
+    env: { ...processEnvWithPath(environment.pathEnv), ...providerEnvironment('claude') },
   })
 }
 
@@ -1797,6 +1820,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     store: getSessionStore(),
     registry: driverRegistry,
     publish: publishSessionEvent,
+    titleStrategy: modelTitleStrategy(titleWithClaude),
     releaseProviderConnection: releaseProviderConnections,
     backgroundAdapter: (sessionId) =>
       qoderSessionPool.controls(sessionId) ?? claudeSessionPool.controls(sessionId),

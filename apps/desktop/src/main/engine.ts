@@ -36,7 +36,7 @@ import {
   providerTurnContext,
   type ProviderTurnContext,
 } from '@ari/engine/provider-context'
-import { deterministicTitleStrategy, firstReply, isAutoTitle } from '@ari/engine/title'
+import { deterministicTitleStrategy, firstReply, isAutoTitle, isThinPrompt } from '@ari/engine/title'
 import type { TitleStrategy } from '@ari/engine/title'
 import { newTypedId } from '@ari/shared/ids'
 import { createLogger } from '@ari/shared/logger'
@@ -2117,24 +2117,41 @@ export class Engine {
   #onFirstSettle(sessionId: string, completedTurnId: string | null): void {
     if (this.#titleSettled.has(sessionId)) return
     this.#titleSettled.add(sessionId)
-    void this.#generateTitle(sessionId, completedTurnId).catch((e) => {
-      log.debug('title generation skipped', { sessionId, error: String(e) })
-    })
+    void this.#generateTitle(sessionId, completedTurnId)
+      .then((attempted) => {
+        // Only greetings so far: the next settled turn gets to name it.
+        if (!attempted) this.#titleSettled.delete(sessionId)
+      })
+      .catch((e) => {
+        log.debug('title generation skipped', { sessionId, error: String(e) })
+      })
   }
 
-  async #generateTitle(sessionId: string, completedTurnId: string | null): Promise<void> {
+  /**
+   * Names the session after its first prompt that asks for something.
+   * Resolves false when every prompt so far was a greeting or nudge, so a
+   * later turn can try again; true once titling was decided either way.
+   */
+  async #generateTitle(sessionId: string, completedTurnId: string | null): Promise<boolean> {
     const model = await this.#deps.store.load(sessionId)
     const session = model.session
-    const firstPrompt = model.messages.find((m) => m.role === 'user')
-    if (!session || !firstPrompt || session.parentSessionId) return
-    const prompt = firstPrompt.parts.find((p) => p.type === 'text')?.text ?? ''
-    if (!isAutoTitle(session.title, prompt)) return
+    if (!session || session.parentSessionId) return true
+    const prompts = model.messages
+      .filter((m) => m.role === 'user')
+      .map((m) => m.parts.find((p) => p.type === 'text')?.text ?? '')
+    const prompt = prompts.find((text) => !isThinPrompt(text))
+    if (prompt === undefined) return false
+    if (!isAutoTitle(session.title, prompts)) return true
     const response =
       completedTurnId === null ? undefined : firstReply(model.messages, completedTurnId)
     const strategy = this.#deps.titleStrategy ?? deterministicTitleStrategy
     const title = await strategy.generate({ prompt, response, currentTitle: session.title })
-    if (title === null || title.length === 0 || title === session.title) return
+    if (title === null || title.length === 0 || title === session.title) return true
+    // The model answers in seconds; a rename made meanwhile wins.
+    const latest = (await this.#deps.store.load(sessionId)).session
+    if (!latest || latest.title !== session.title) return true
     await this.#append(sessionId, { type: 'session.updated', title })
+    return true
   }
 
   /** Live tail: replays the journal, then forwards appended events. */

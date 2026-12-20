@@ -204,6 +204,10 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
     case 'user.message.added':
       next.messages = [...next.messages, event.message]
       next.streamingMessageId = null
+      // A session's age and its place in the lists follow its latest prompt,
+      // not the moment it was created.
+      if (next.session && event.at > next.session.updatedAt)
+        next.session = { ...next.session, updatedAt: event.at }
       break
 
     case 'assistant.parts.appended': {
@@ -491,6 +495,9 @@ export function applyEventToDraft(draft: SessionReadModel, event: JournalEvent):
       draft.lastSeq = Math.max(draft.lastSeq, event.seq)
       draft.messages.push({ ...event.message, parts: [...event.message.parts] })
       draft.streamingMessageId = null
+      // Same as applyEvent: the latest prompt dates the session.
+      if (draft.session && event.at > draft.session.updatedAt)
+        draft.session = { ...draft.session, updatedAt: event.at }
       return draft
     case 'assistant.parts.appended': {
       draft.lastSeq = Math.max(draft.lastSeq, event.seq)

@@ -45,6 +45,19 @@ it.each(['focus', 'blur', 'caret', 'edit', 'disabled', 'readonly', 'session', 'r
     expect(field.value).toBe(before)
   },
 )
+it('keeps its target when the whole window loses focus', async () => {
+  const field = input()
+  let lost = false
+  const target = captureTextTarget(field, () => {
+    lost = true
+  })
+  // A window blur leaves the field the active element.
+  field.dispatchEvent(new FocusEvent('blur'))
+  window.dispatchEvent(new FocusEvent('blur'))
+  expect(lost).toBe(false)
+  await target.insert('new')
+  expect(field.value).toBe('before new after')
+})
 it('rejects a detached composer even if its textarea is still mounted and focused', async () => {
   const field = input()
   const target = captureTextTarget(field)

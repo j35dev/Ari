@@ -1,14 +1,5 @@
-import type { CSSProperties, ReactNode } from 'react'
-import { formatElapsed } from '../moment'
-
-/**
- * Turn latency for the meta line: 52.8s, then 2m 05s once it passes a minute.
- * Sub-minute keeps the decimal because a fast turn's difference lives there.
- */
-export function formatTurnDuration(ms: number): string {
-  const seconds = Math.round(ms / 1000)
-  return seconds < 60 ? `${(ms / 1000).toFixed(1)}s` : formatElapsed(seconds)
-}
+import { createContext, useContext, type CSSProperties, type ReactNode } from 'react'
+import { GitBranch, Monitor } from 'lucide-react'
 
 /** Compact token formatting for the meter: 200K, 1M, 12.5K, 999. */
 export function formatCompactTokens(n: number): string {
@@ -29,11 +20,11 @@ export function contextTone(pct: number | null): 'accent' | 'warning' | 'danger'
 }
 
 /**
- * Context-window meter: a small ring and the share of the window in use. The
- * token counts behind the percentage stay in the tooltip and the accessible
- * name. Without a known window only the used count shows — the denominator is
- * the provider's own reading, else the session model's catalog hint, and
- * inventing one would make the ring lie about headroom.
+ * Context-window meter, beside the composer's microphone: a small ring for
+ * the share of the window in use, the counts behind it in the tooltip and the
+ * accessible name. Without a known window it shows the used count instead —
+ * the denominator is the provider's own reading, else the session model's
+ * catalog hint, and inventing one would make the ring lie about headroom.
  */
 export function ContextMeter({
   used,
@@ -47,14 +38,16 @@ export function ContextMeter({
       ? Math.min(100, Math.round((used / contextWindow) * 100))
       : null
   const tone = contextTone(pct)
+  const label =
+    contextWindow !== null
+      ? `Context: ${formatCompactTokens(used)} of ${formatCompactTokens(contextWindow)} tokens (${pct}%)`
+      : `Context: ${formatCompactTokens(used)} tokens`
   return (
     <span
-      className="flex items-center gap-1.5"
-      title={
-        contextWindow !== null
-          ? `Context: ${formatCompactTokens(used)} of ${formatCompactTokens(contextWindow)} tokens (${pct}%)`
-          : `Context: ${formatCompactTokens(used)} tokens`
-      }
+      role="img"
+      aria-label={label}
+      title={label}
+      className="flex h-7 shrink-0 items-center justify-center px-1.5 text-[11.5px] tabular-nums text-fg-subtle"
     >
       {pct !== null ? (
         // A custom property, not a width: a fresh reading retargets the ring
@@ -65,86 +58,97 @@ export function ContextMeter({
           data-tone={tone === 'accent' ? undefined : tone}
           style={{ '--ari-context-fill': pct } as CSSProperties}
         />
-      ) : null}
-      <span
-        aria-label={`Context used: ${formatCompactTokens(used)}${contextWindow !== null ? ` of ${formatCompactTokens(contextWindow)}` : ''}`}
-      >
-        {pct !== null ? `${pct}% context` : `${formatCompactTokens(used)} context`}
-      </span>
+      ) : (
+        formatCompactTokens(used)
+      )}
     </span>
   )
 }
 
 function Divider() {
-  return <span aria-hidden="true" className="ari-status-divider h-3 w-px shrink-0 bg-border" />
+  return (
+    <span aria-hidden="true" className="ari-status-divider h-3 w-px shrink-0 bg-border-strong" />
+  )
 }
 
 export interface SessionStatusCapsuleProps {
-  /** Turns begun in this session, including the live one. */
-  turnCount: number
-  /** How long the last settled turn took; null until one settles. */
-  lastDurationMs: number | null
+  /**
+   * The computer running the session ("This PC", or a host with its state);
+   * null where there is only one computer to name.
+   */
+  machine: string | null
+  /** The session's checkout, from the cheap Git summary; null when unknown. */
+  branch: string | null
+  /** Uncommitted lines against HEAD; absent when the summary carries none. */
+  additions?: number
+  deletions?: number
   /** Session totals, summed over every `usage.recorded`. */
   inputTokens: number
   cachedInputTokens: number
   outputTokens: number
-  /** The provider's latest context reading; null until it sends one. */
-  context: { usedTokens: number; windowTokens: number | null } | null
-  /** Provider window, else the session model's catalog hint. */
-  contextWindow: number | null
   /** Blank welcome canvas: the line belongs to a conversation, not the intro. */
   hidden: boolean
 }
 
 /**
- * The session's vital signs as one quiet line under the composer: how many
- * turns, how long the last one took, what the session has spent, and at the
- * right how much of the context window is in use.
+ * The session's status as a tab hung from the composer's bottom edge — the
+ * queued-messages tab mirrored: where the work sits (branch and uncommitted
+ * lines), what the session has spent, and at the right how much of that was
+ * served from cache. The context ring lives in the composer itself.
  *
  * Every figure is a cumulative total or a latest-reading snapshot — never a
- * live stopwatch. A running turn's elapsed time belongs to the transcript's
- * working glyph, beside the work it measures; a second timer here would tick
- * against it.
- *
- * Shows nothing before the first turn and the first context reading. Its slot
- * is kept rather than unmounted, so the line holds its height — the first turn
- * of a session fades into place instead of shoving the composer up. It is
+ * live stopwatch; a running turn's time belongs to the transcript. It is
  * display-only, so it never enters the tab order, and it carries no live
  * region — streamed readings would otherwise be announced as they arrive.
  */
 export function SessionStatusCapsule({
-  turnCount,
-  lastDurationMs,
+  machine,
+  branch,
+  additions,
+  deletions,
   inputTokens,
   cachedInputTokens,
   outputTokens,
-  context,
-  contextWindow,
   hidden,
 }: SessionStatusCapsuleProps) {
-  const spent = inputTokens + outputTokens
-  const blank = hidden || (turnCount === 0 && context === null)
-
+  if (hidden) return null
   const segments: ReactNode[] = []
-  if (turnCount > 0) {
+  if (machine !== null) {
     segments.push(
-      <span key="turns" className="ari-status-capsule-turns flex shrink-0 items-center gap-3">
-        <span>
-          {turnCount} turn{turnCount === 1 ? '' : 's'}
-        </span>
-        {lastDurationMs !== null ? (
+      <span
+        key="machine"
+        className="flex min-w-0 shrink items-center gap-1.5 text-fg-muted"
+        title={`Running on ${machine}`}
+      >
+        <Monitor size={12} strokeWidth={2} aria-hidden className="shrink-0" />
+        <span className="truncate">{machine}</span>
+      </span>,
+    )
+  }
+  const changed = additions !== undefined && deletions !== undefined && additions + deletions > 0
+  if (branch !== null || changed) {
+    segments.push(
+      <span key="git" className="flex min-w-0 items-center gap-3">
+        {branch !== null ? (
+          <span className="flex min-w-0 items-center gap-1.5 text-fg-muted" title={branch}>
+            <GitBranch size={12} strokeWidth={2} aria-hidden className="shrink-0" />
+            <span className="truncate">{branch}</span>
+          </span>
+        ) : null}
+        {changed ? (
           <span
-            className="ari-status-capsule-duration"
-            title={`Last turn took ${formatTurnDuration(lastDurationMs)}`}
+            className="ari-status-capsule-lines flex shrink-0 gap-1"
+            title={`Uncommitted: ${additions} line${additions === 1 ? '' : 's'} added, ${deletions} removed`}
           >
-            {formatTurnDuration(lastDurationMs)}
+            <span className="text-success">+{additions.toLocaleString('en-US')}</span>
+            <span className="text-danger">−{deletions.toLocaleString('en-US')}</span>
           </span>
         ) : null}
       </span>,
     )
   }
   // Some agents report a context reading but no token totals.
-  if (spent > 0) {
+  if (inputTokens + outputTokens > 0) {
     segments.push(
       <span key="tokens" className="ari-status-capsule-tokens flex shrink-0 items-center gap-3">
         <span
@@ -162,6 +166,11 @@ export function SessionStatusCapsule({
       </span>,
     )
   }
+  const cachedPct =
+    inputTokens > 0 && cachedInputTokens > 0
+      ? Math.min(100, Math.round((cachedInputTokens / inputTokens) * 100))
+      : null
+  if (segments.length === 0 && cachedPct === null) return null
 
   const body: ReactNode[] = []
   for (const [i, segment] of segments.entries()) {
@@ -170,21 +179,47 @@ export function SessionStatusCapsule({
   }
 
   return (
-    <div
-      className={`ari-chat-column shrink-0 pb-2.5 pt-1.5 transition-opacity duration-[var(--ari-dur-panel)] ${blank ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
-      aria-hidden={blank || undefined}
-    >
-      <div className="ari-status-capsule flex min-h-5 items-center gap-3 whitespace-nowrap px-3 text-[11.5px] tabular-nums text-fg-subtle/75">
-        {body}
-        {/* Headroom comes from the provider's own reading of the window. Summing
-            the turns' tokens instead would count each re-read of the
-            conversation again and miss everything served from cache. */}
-        {context !== null ? (
-          <span className="ms-auto flex shrink-0">
-            <ContextMeter used={context.usedTokens} contextWindow={contextWindow} />
-          </span>
-        ) : null}
-      </div>
+    <div className="ari-status-capsule mx-3.5 flex h-[30px] items-center gap-3 whitespace-nowrap rounded-b-[14px] border border-t-0 border-border-strong bg-bg px-3.5 text-[11.5px] tabular-nums text-fg-subtle">
+      {body}
+      {cachedPct !== null ? (
+        <span
+          className="ari-status-capsule-cached ms-auto shrink-0"
+          title={`${cachedInputTokens.toLocaleString('en-US')} of ${inputTokens.toLocaleString('en-US')} input tokens read from cache`}
+        >
+          {cachedPct}% cached
+        </span>
+      ) : null}
     </div>
   )
 }
+
+/** Everything the composer's status tab and context ring read. */
+export interface SessionStatus extends SessionStatusCapsuleProps {
+  /** The provider's latest context reading; null until it sends one. */
+  context: { usedTokens: number } | null
+  /** Provider window, else the session model's catalog hint. */
+  contextWindow: number | null
+}
+
+/**
+ * Carries the session's figures past the composer, whose element is built
+ * once and kept: a fresh token reading re-renders the tab and the ring that
+ * read this, never the editor around them.
+ */
+export const SessionStatusContext = createContext<SessionStatus | null>(null)
+
+function SessionStatusTab() {
+  const status = useContext(SessionStatusContext)
+  return status === null ? null : <SessionStatusCapsule {...status} />
+}
+
+/** Shown from the first context reading: a reading means a conversation exists. */
+function SessionContextMeter() {
+  const status = useContext(SessionStatusContext)
+  if (status === null || status.context === null) return null
+  return <ContextMeter used={status.context.usedTokens} contextWindow={status.contextWindow} />
+}
+
+/** Constant elements, so handing them to the composer never changes its props. */
+export const SESSION_STATUS_TAB = <SessionStatusTab />
+export const SESSION_CONTEXT_METER = <SessionContextMeter />

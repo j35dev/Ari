@@ -121,6 +121,9 @@ describe('snapshot-backed Git review', { timeout: 60_000 }, () => {
     expect(summary.value).toEqual({
       branch: 'main',
       changedFiles: 2,
+      // One line added to app.ts, one in the new fresh.ts; ignored.txt not counted.
+      additions: 2,
+      deletions: 0,
       upstream: null,
       ahead: 0,
       behind: 0,
@@ -128,6 +131,27 @@ describe('snapshot-backed Git review', { timeout: 60_000 }, () => {
       operation: null,
     })
     expect(git(root, 'rev-parse', 'HEAD')).toMatch(/^[a-f0-9]{40}$/)
+  })
+
+  it('counts deleted lines and leaves binary new files out of the line totals', async () => {
+    const root = await repository()
+    await writeFile(join(root, 'app.ts'), '')
+    await writeFile(join(root, 'notes.md'), 'a\nb\nc')
+    await writeFile(join(root, 'blob.bin'), Buffer.from([0, 1, 2]))
+    const summary = await new GitReviewService(root).summary()
+    if (!summary.ok) throw new Error(summary.error.message)
+    expect(summary.value).toMatchObject({ changedFiles: 3, additions: 3, deletions: 1 })
+  })
+
+  it('leaves line totals out before the first commit', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ari-review-'))
+    roots.push(root)
+    git(root, 'init', '-b', 'main')
+    await writeFile(join(root, 'first.ts'), 'first\n')
+    const summary = await new GitReviewService(root).summary()
+    if (!summary.ok) throw new Error(summary.error.message)
+    expect(summary.value.changedFiles).toBe(1)
+    expect(summary.value).not.toHaveProperty('additions')
   })
 
   it('separates staged and unstaged scopes without changing the real index or HEAD', async () => {

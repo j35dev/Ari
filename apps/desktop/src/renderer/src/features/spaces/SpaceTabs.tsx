@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { motion, useReducedMotionConfig } from 'motion/react'
 import { ChevronLeft, ChevronRight, Pencil, Plus, X } from 'lucide-react'
 import { EASE_OUT_EXPO } from '@ari/ui/motion'
@@ -6,6 +6,7 @@ import { ContextMenu, useContextMenu, type ContextMenuItem } from '../../shell/C
 import type { DragEvent, KeyboardEvent } from 'react'
 import { MAX_SPACES, type Space } from './spaces'
 import type { SpaceStatus } from './space-status'
+import './space-tabs.css'
 
 /** Payload type for the tab drag, kept off the pane drags' namespaces. */
 const SPACE_MIME = 'application/x-ari-space-id'
@@ -25,12 +26,13 @@ export interface SpaceTabsProps {
 }
 
 /**
- * The dot colour and motion per activity phase. The state is also spelled out in
- * the tab's tooltip and its "working" pulse, so colour is never the only cue.
+ * The status glyph per activity phase, from the shared vocabulary: the
+ * transcript's spinner while a session works, the ringed "!" when one waits on
+ * the user. The state is also spelled out in the tab's tooltip.
  */
-const STATUS_CLASS: Record<Exclude<SpaceStatus, null>, string> = {
-  working: 'bg-accent ari-working-pulse',
-  attention: 'bg-warning',
+const STATUS_GLYPH: Record<Exclude<SpaceStatus, null>, string> = {
+  working: 'working',
+  attention: 'attention',
 }
 
 const STATUS_LABEL: Record<Exclude<SpaceStatus, null>, string> = {
@@ -39,12 +41,14 @@ const STATUS_LABEL: Record<Exclude<SpaceStatus, null>, string> = {
 }
 
 /**
- * The strip of space tabs above the pane area. It is the same shape as the
- * terminal rail's tabs and the design-system `Tabs`: a role="tablist" of tabs
- * with a shared active indicator that slides between them. Unlike that
- * component each tab carries a close affordance and can be renamed in place,
- * and the strip stays mounted across the whole workspace rather than owning its
- * panels — the pane area below is one region, not one per tab.
+ * The strip of space tabs above the pane area: wide tabs on the frame, the
+ * active one filled, hairlines between the rest. Like browser tabs they
+ * share the strip, each starting wide and shrinking as spaces are added, so
+ * the strip never scrolls. A role="tablist" of tabs with a shared active
+ * indicator that slides between them; each tab carries a close affordance and
+ * can be renamed in place, and the strip stays mounted across the whole
+ * workspace rather than owning its panels — the pane area below is one region,
+ * not one per tab.
  */
 export function SpaceTabs({
   spaces,
@@ -64,14 +68,6 @@ export function SpaceTabs({
   const listRef = useRef<HTMLDivElement>(null)
   const menu = useContextMenu()
   const menuSpace = spaces.find((space) => space.id === menu.openFor) ?? null
-
-  // Keep the selected tab in view when it changes from the keyboard or a jump,
-  // so a strip that has scrolled does not hide the tab the user just chose.
-  // jsdom has no scrollIntoView, hence the optional call.
-  useEffect(() => {
-    const selected = listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')
-    selected?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  }, [activeSpaceId])
 
   const focusTab = (index: number): void => {
     const tabs = listRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')
@@ -184,7 +180,9 @@ export function SpaceTabs({
   }
 
   return (
-    <div className="flex h-8 shrink-0 items-start">
+    // The tabs sit straight on the frame with a clear gap over the stage; a
+    // track of their own crowded the stage's rounded top edge.
+    <div className="flex h-[34px] shrink-0 items-center pb-1">
       <div
         ref={listRef}
         role="tablist"
@@ -194,7 +192,7 @@ export function SpaceTabs({
           if (draggingId !== null) event.preventDefault()
         }}
         onDrop={onDrop}
-        className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex min-w-0 items-center"
       >
         {spaces.map((space, index) => {
           const selected = space.id === activeSpaceId
@@ -207,7 +205,9 @@ export function SpaceTabs({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={animation}
-              className="relative flex h-7 shrink-0 items-center"
+              // Starts at 184px and gives way evenly as spaces are added. A width,
+              // not a flex-basis, so the strip's own fit-content size counts it.
+              className="ari-space-tab relative flex h-[26px] w-[184px] min-w-14 shrink items-center"
             >
               <div
                 role="tab"
@@ -236,10 +236,10 @@ export function SpaceTabs({
                   const before = event.clientX < rect.left + rect.width / 2
                   setDropBeforeId(before ? space.id : (spaces[index + 1]?.id ?? null))
                 }}
-                className={`group relative isolate flex h-7 max-w-44 min-w-0 items-center gap-1.5 rounded-md px-2.5 text-[13px] outline-none transition-colors ${
+                className={`group relative isolate flex h-[26px] w-full min-w-0 items-center gap-2 rounded-lg pe-2 ps-2.5 text-[13px] outline-none transition-colors ${
                   selected && spaces.length > 1
                     ? 'text-fg'
-                    : 'text-fg-subtle hover:bg-fg/5 hover:text-fg'
+                    : 'text-fg-muted hover:bg-fg/5 hover:text-fg'
                 } focus-visible:ring-2 focus-visible:ring-accent-ring ${
                   draggingId === space.id ? 'opacity-40' : ''
                 }`}
@@ -250,15 +250,13 @@ export function SpaceTabs({
                     layoutId="space-tab-active"
                     aria-hidden
                     transition={animation}
-                    className="absolute inset-0 -z-10 rounded-md bg-fg/9"
+                    // The same quiet fill as the sidebar's Projects / Sessions switch.
+                    className="ari-theme-selected absolute inset-0 -z-10 rounded-lg bg-fg/[0.07]"
                   />
                 ) : null}
 
                 {status !== null ? (
-                  <span
-                    aria-hidden
-                    className={`size-1.5 shrink-0 rounded-full ${STATUS_CLASS[status]}`}
-                  />
+                  <span aria-hidden className="ari-status" data-status={STATUS_GLYPH[status]} />
                 ) : null}
 
                 {editing ? (
@@ -322,7 +320,7 @@ export function SpaceTabs({
               setDropBeforeId(null)
             }}
             onDrop={onDrop}
-            className="h-7 min-w-6 flex-1 self-center"
+            className="h-[26px] min-w-6 flex-1 self-center"
           />
         ) : null}
       </div>

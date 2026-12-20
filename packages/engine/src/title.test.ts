@@ -1,13 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   MAX_TITLE_LENGTH,
+  TITLE_SYSTEM_PROMPT,
+  capTitle,
+  cleanModelTitle,
   deriveSliceTitle,
   deterministicTitleStrategy,
   firstReply,
-  generateAutoTitle,
   generateQualityTitle,
   isAutoTitle,
+  isThinPrompt,
+  modelTitleStrategy,
   replyText,
+  titleModelInput,
 } from './title'
 import type { TitleStrategy } from './title'
 import type { Message } from '@ari/contracts/message'
@@ -100,36 +105,79 @@ describe('deterministicTitleStrategy', () => {
   })
 })
 
-describe('generateAutoTitle', () => {
-  it('prefers a substantive assistant response over the prompt', () => {
-    expect(generateAutoTitle('fix it', 'Fixed the login redirect loop.')).toBe(
-      'Fixed the login redirect loop',
-    )
-  })
-
-  it('falls back to the prompt when the response is a short ack', () => {
-    expect(generateAutoTitle('can you fix the login redirect loop please', 'ok')).toBe(
-      'Fix the login redirect loop please',
-    )
-    expect(generateAutoTitle('can you fix the login redirect loop please', '')).toBe(
-      'Fix the login redirect loop please',
-    )
-  })
-
-  it('falls back to the prompt when no response is given', () => {
-    expect(generateAutoTitle('Add retry logic to the fetch client')).toBe(
-      'Add retry logic to the fetch client',
-    )
-  })
-
-  it('exposes the response through the bundled strategy', async () => {
+describe('deterministic titles', () => {
+  it('names the session after the request, never the narrating reply', async () => {
     await expect(
       deterministicTitleStrategy.generate({
-        prompt: 'fix it',
-        response: 'Refactored the parser module to stream results.',
-        currentTitle: 'fix it',
+        prompt: 'can you fix the login redirect loop please',
+        response: "I'll start by reading the auth guard.",
+        currentTitle: 'can you fix the login redirect loop please',
       }),
-    ).resolves.toBe('Refactored the parser module to stream results')
+    ).resolves.toBe('Fix the login redirect loop please')
+  })
+
+  it('cuts long titles at a word boundary', () => {
+    const title = capTitle('Make the space tabs shrink to fit the window like browser tabs do')
+    expect(title).toBe('Make the space tabs shrink to fit the window…')
+    expect(title.length).toBeLessThanOrEqual(MAX_TITLE_LENGTH)
+  })
+})
+
+describe('isThinPrompt', () => {
+  it('treats greetings, nudges, one short word and commands as thin', () => {
+    for (const prompt of ['hi', 'Hi!', 'hello', 'ok', 'continue', 'thanks!', '', '  ', 'fix', '/compact'])
+      expect(isThinPrompt(prompt), prompt).toBe(true)
+  })
+
+  it('keeps anything that asks for something', () => {
+    for (const prompt of ['fix the tabs', 'hi, can you fix the tabs?', 'internationalization', 'why is the build failing'])
+      expect(isThinPrompt(prompt), prompt).toBe(false)
+  })
+})
+
+describe('isAutoTitle across prompts', () => {
+  it('matches the slice of any prompt and a tidied greeting', () => {
+    expect(isAutoTitle('fix the tabs', ['hi', 'fix the tabs'])).toBe(true)
+    // Older builds turned "hi" into "Hi"; that title is still automatic.
+    expect(isAutoTitle('Hi', ['hi', 'fix the tabs'])).toBe(true)
+    expect(isAutoTitle('Tab strip polish', ['hi', 'fix the tabs'])).toBe(false)
+  })
+})
+
+describe('modelTitleStrategy', () => {
+  const request = { prompt: 'can you make the space tabs shrink like browser tabs', currentTitle: 'x' }
+
+  it('uses the model title, cleaned of quotes, labels and punctuation', async () => {
+    const complete = vi.fn(() => Promise.resolve('Title: "space tabs shrink to fit."\n'))
+    await expect(modelTitleStrategy(complete).generate(request)).resolves.toBe(
+      'Space tabs shrink to fit',
+    )
+    expect(complete).toHaveBeenCalledWith(TITLE_SYSTEM_PROMPT, expect.stringContaining('space tabs'))
+  })
+
+  it('falls back to the tidied request when the model fails or rambles', async () => {
+    const fallback = 'Make the space tabs shrink like browser tabs'
+    await expect(
+      modelTitleStrategy(() => Promise.reject(new Error('offline'))).generate(request),
+    ).resolves.toBe(fallback)
+    await expect(
+      modelTitleStrategy(() =>
+        Promise.resolve('Sure! Here is a short title that I think describes the session well for you'),
+      ).generate(request),
+    ).resolves.toBe(fallback)
+  })
+
+  it('hands the model the request and the start of the reply', () => {
+    expect(titleModelInput({ ...request, response: 'Reading SpaceTabs.tsx' })).toBe(
+      "Developer's request:\ncan you make the space tabs shrink like browser tabs\n\nStart of the agent's reply:\nReading SpaceTabs.tsx",
+    )
+  })
+})
+
+describe('cleanModelTitle', () => {
+  it('rejects empty answers', () => {
+    expect(cleanModelTitle('   ')).toBeNull()
+    expect(cleanModelTitle('""')).toBeNull()
   })
 })
 

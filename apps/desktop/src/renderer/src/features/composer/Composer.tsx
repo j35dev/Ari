@@ -9,7 +9,8 @@ import {
   useState,
 } from 'react'
 import { motion } from 'motion/react'
-import { ArrowUp, Bookmark, CornerUpRight, Pencil, Square, Trash2, X } from 'lucide-react'
+import { ArrowUp, Bookmark, Pencil, Reply, Square, Trash2, X } from 'lucide-react'
+import { unquote, withReplyQuote } from '../transcript/reply-quote'
 import type { AttachmentRef } from '@ari/contracts/attachments'
 import type { MessageOrigin } from '@ari/contracts/message'
 import { transitions } from '@ari/ui/motion'
@@ -170,6 +171,18 @@ export interface ComposerProps {
    */
   above?: React.ReactNode
   /**
+   * The session's status, hung from the composer's bottom edge. The node
+   * draws its own tab, so one with nothing to say renders nothing.
+   */
+  footer?: React.ReactNode
+  /** A small readout beside the microphone: the context window in use. */
+  meter?: React.ReactNode
+  /**
+   * The reply being answered, shown as a reply card inside the box. The next
+   * send carries it as a blockquote over the typed message, then clears it.
+   */
+  reply?: { quote: string; label: string; onClear: () => void }
+  /**
    * Something docked above the composer needs an answer (question panel,
    * approval cards). Attention outranks the {@link Composer} resting state:
    * the composer never folds to its compact bar under a card that is waiting
@@ -244,6 +257,9 @@ export function Composer({
   sessionId,
   dictationTargetKey,
   above,
+  footer,
+  meter,
+  reply,
   attentionRequired = false,
   centered = false,
   history,
@@ -327,7 +343,8 @@ export function Composer({
     !draftIntent.reattachRequired &&
     !draftIntent.storageIssue &&
     !textStorageIssue &&
-    !sendPending
+    !sendPending &&
+    !reply
 
   /** Puts the caret back in the field and lets focus open the composer. */
   const focusField = useCallback(() => {
@@ -617,14 +634,16 @@ export function Composer({
         updateSessionDraftIntent(sessionId, (prev) => ({ ...prev, delivery: undefined }))
       return
     }
+    const message = reply ? withReplyQuote(reply.quote, trimmed) : trimmed
     const accepted = intents.some((image) => image.ref)
-      ? onSend(trimmed, [...images], intents)
-      : onSend(trimmed, [...images])
+      ? onSend(message, [...images], intents)
+      : onSend(message, [...images])
     if (accepted === false) return
     setText('')
     setCaret(0)
     clear()
     fileRefs.clear()
+    reply?.onClear()
     if (sessionId) updateSessionDraftIntent(sessionId, (prev) => ({ ...prev, delivery: undefined }))
     requestAnimationFrame(() => textareaRef.current?.focus())
   }, [
@@ -642,7 +661,14 @@ export function Composer({
     setText,
     commands,
     fileRefs,
+    reply,
   ])
+
+  // Choosing a reply puts the caret in the field, ready to answer it.
+  const replyQuote = reply?.quote
+  useEffect(() => {
+    if (replyQuote) textareaRef.current?.focus()
+  }, [replyQuote])
 
   /**
    * Inserts text at the live caret (event target wins over stale state),
@@ -1003,14 +1029,16 @@ export function Composer({
                   </span>
                 ) : null}
                 {onSteerQueued && (!message.origin || message.origin.kind === 'human') ? (
+                  // Words, not a bare arrow: the one action here that sends.
                   <button
                     type="button"
-                    aria-label={`Steer queued message ${index + 1} into the current turn`}
-                    title="Steer into the current turn"
+                    aria-label={`Send now: steer queued message ${index + 1} into the current turn`}
+                    title="Send into the current turn now"
                     onClick={() => onSteerQueued(message)}
-                    className={rowAction}
+                    className="me-0.5 flex h-6 shrink-0 items-center gap-1 rounded-md bg-fg/[0.06] pe-2 ps-1.5 text-[12px] font-medium text-fg-muted transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
                   >
-                    <CornerUpRight size={14} strokeWidth={1.75} aria-hidden />
+                    <ArrowUp size={12} strokeWidth={2} aria-hidden />
+                    Send now
                   </button>
                 ) : null}
                 {onEditQueued &&
@@ -1079,6 +1107,33 @@ export function Composer({
             />
           </div>
         )}
+        {reply ? (
+          // A messaging-app reply card: who is being answered and the start of
+          // what they said, with a way to drop it before sending.
+          <div className="px-3 pt-3">
+            <div className="flex items-start gap-2.5 rounded-[10px] bg-fg/[0.05] py-1.5 pe-1 ps-2.5">
+              <span aria-hidden className="my-0.5 w-0.5 self-stretch rounded-full bg-accent" />
+              <div className="min-w-0 flex-1 py-0.5">
+                <p className="flex items-center gap-1 text-[11.5px] font-medium text-fg-muted">
+                  <Reply size={12} aria-hidden />
+                  Replying to {reply.label}
+                </p>
+                <p className="line-clamp-2 whitespace-pre-line text-[12.5px] leading-snug text-fg-subtle">
+                  {unquote(reply.quote)}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Cancel reply"
+                title="Cancel reply"
+                onClick={reply.onClear}
+                className={rowAction}
+              >
+                <X size={13} aria-hidden />
+              </button>
+            </div>
+          </div>
+        ) : null}
         {(intents.length > 0 ||
           fileRefs.paths.length > 0 ||
           draftIntent.reattachRequired ||
@@ -1247,6 +1302,7 @@ export function Composer({
                 : 'ms-auto flex shrink-0 items-center gap-0.5 self-end'
             }
           >
+            {meter && !dictating ? meter : null}
             <div
               ref={setStashAnchor}
               className={
@@ -1429,6 +1485,7 @@ export function Composer({
           </div>
         </div>
       </div>
+      {footer}
       {belowControls && <div className="pt-2">{belowControls}</div>}
       {inputIssue && (
         <p role="status" className="pt-2 text-xs text-fg-subtle">
