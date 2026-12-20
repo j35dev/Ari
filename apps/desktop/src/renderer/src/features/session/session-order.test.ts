@@ -4,9 +4,10 @@ import {
   moveSession,
   readSessionOrder,
   resetSessionOrderCache,
+  sessionOrderSavedAt,
 } from './session-order'
 
-const rows = (...ids: string[]) => ids.map((id) => ({ id }))
+const rows = (...ids: string[]) => ids.map((id) => ({ id, updatedAt: 0 }))
 const ids = (list: { id: string }[]) => list.map((row) => row.id)
 
 beforeEach(() => {
@@ -27,6 +28,29 @@ describe('applySessionOrder', () => {
       'b',
       'c',
     ])
+  })
+
+  it('lifts an arranged session back to the top once it is prompted again', () => {
+    const sessions = [
+      { id: 'b', updatedAt: 500 },
+      { id: 'a', updatedAt: 90 },
+      { id: 'c', updatedAt: 80 },
+    ]
+    // Arranged a, b, c at t=100; b was prompted at t=500, after that.
+    expect(ids(applySessionOrder(sessions, ['a', 'b', 'c'], 100))).toEqual(['b', 'a', 'c'])
+  })
+})
+
+describe('sessionOrderSavedAt', () => {
+  it('stamps a drag, and dates an older arrangement from its first read', () => {
+    const before = Date.now()
+    moveSession(['a', 'b'], 'b', 'a', 'before')
+    expect(sessionOrderSavedAt()).toBeGreaterThanOrEqual(before)
+
+    localStorage.removeItem('ari.sidebar.sessionOrder.savedAt.v1')
+    const first = sessionOrderSavedAt()
+    expect(first).toBeGreaterThanOrEqual(before)
+    expect(sessionOrderSavedAt()).toBe(first)
   })
 })
 

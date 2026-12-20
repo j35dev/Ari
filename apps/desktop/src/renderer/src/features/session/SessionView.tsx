@@ -1636,18 +1636,15 @@ function SessionViewContent({
     [sessionId],
   )
 
-  // Quote splices a blockquote at the caret and keeps whatever is already drafted.
+  // Quote replies the way a messaging app does: a reply card sits in the
+  // composer above whatever is drafted, and goes out with the next send.
+  // Keyed to the view so a reply never follows the user into another session.
+  const [replyQuote, setReplyQuote] = useState<{ quote: string; key: string } | null>(null)
   const handleQuoteAssistant = useCallback(
-    (quote: string) => {
-      setComposerSeed((prev) => ({
-        text: quote,
-        nonce: (prev?.nonce ?? 0) + 1,
-        mode: 'insert',
-        sessionId: viewKey,
-      }))
-    },
-    [sessionId],
+    (quote: string) => setReplyQuote({ quote, key: viewKey }),
+    [viewKey],
   )
+  const clearReply = useCallback(() => setReplyQuote(null), [])
 
   // M19.4 regenerate/retry: the prompt to re-run is the most recent user
   // message's text plus its staged image refs (null when the transcript has
@@ -2131,6 +2128,11 @@ function SessionViewContent({
         history={sentPrompts}
         footer={SESSION_STATUS_TAB}
         meter={SESSION_CONTEXT_METER}
+        reply={
+          replyQuote?.key === viewKey
+            ? { quote: replyQuote.quote, label: nativeProviderLabel, onClear: clearReply }
+            : undefined
+        }
         above={
           // A plan approval is answered in the side panel, so it mounts no
           // QuestionPanel and must not raise the strip on its own — an
@@ -2305,6 +2307,10 @@ function SessionViewContent({
       fileSuggestions,
       composerAttentionRequired,
       sentPrompts,
+      replyQuote,
+      viewKey,
+      nativeProviderLabel,
+      clearReply,
       childSessions,
       pendingQuestion,
       pendingPlan,

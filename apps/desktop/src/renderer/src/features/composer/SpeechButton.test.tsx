@@ -141,7 +141,15 @@ it('consumes Enter during transcription and releases the composer when it loses 
       }),
   )
   const insert = vi.fn()
-  render(<SpeechButton captureTarget={() => ({ insert, cancel() {} })} />)
+  let lose!: () => void
+  render(
+    <SpeechButton
+      captureTarget={(onFocusLost) => {
+        lose = onFocusLost
+        return { insert, cancel() {} }
+      }}
+    />,
+  )
   fireEvent.click(screen.getByRole('button'))
   await screen.findByRole('button', { name: 'Stop dictation' })
   fireEvent.keyDown(window, { key: 'Enter' })
@@ -149,10 +157,21 @@ it('consumes Enter during transcription and releases the composer when it loses 
   const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })
   window.dispatchEvent(enter)
   expect(enter.defaultPrevented).toBe(true)
-  fireEvent.blur(window)
+  act(() => lose())
   resolve({ text: 'late result' })
   await waitFor(() => expect(screen.getByRole('button')).not.toBeDisabled())
   expect(insert).not.toHaveBeenCalled()
+})
+
+it('keeps listening when the window loses focus', async () => {
+  mocks.ready = true
+  render(<SpeechButton captureTarget={() => ({ cancel() {}, async insert() {} })} />)
+  fireEvent.click(screen.getByRole('button'))
+  await screen.findByRole('button', { name: 'Stop dictation' })
+  fireEvent.blur(window)
+  expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeInTheDocument()
+  expect(mocks.stop).not.toHaveBeenCalled()
+  expect(mocks.cancel).not.toHaveBeenCalled()
 })
 
 it('does not acquire a microphone when another capture owns the lease', async () => {

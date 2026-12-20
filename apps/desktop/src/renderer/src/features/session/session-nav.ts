@@ -2,7 +2,7 @@ import type { SessionSummary } from '@ari/contracts/rpc'
 import { sessionTree } from './session-tree'
 import { collapsedSessions } from '../../shell/use-session-collapse'
 import { visibleProjects, visibleSessions } from '../aria/visibility'
-import { applySessionOrder, readSessionOrder } from './session-order'
+import { applySessionOrder, readSessionOrder, sessionOrderSavedAt } from './session-order'
 
 /**
  * The ad-hoc project id, doubling as the sidebar's Unfiled group: it collects
@@ -92,6 +92,7 @@ export interface SessionInboxSplit {
 export function inboxSplit(
   sessions: SessionSummary[],
   order: readonly string[] = readSessionOrder(),
+  savedAt: number = sessionOrderSavedAt(),
 ): SessionInboxSplit {
   const pinned: SessionSummary[] = []
   const active: SessionSummary[] = []
@@ -102,8 +103,12 @@ export function inboxSplit(
   }
   pinned.sort(byRecency)
   active.sort(byRecency)
-  // Cards the user dragged keep their place; new ones lead by recency.
-  return { pinned: applySessionOrder(pinned, order), active: applySessionOrder(active, order) }
+  // Cards the user dragged keep their place until prompted again; new and
+  // freshly prompted ones lead by recency.
+  return {
+    pinned: applySessionOrder(pinned, order, savedAt),
+    active: applySessionOrder(active, order, savedAt),
+  }
 }
 
 /**

@@ -586,7 +586,7 @@ describe('SessionsUnderProjects', () => {
     expect(card('c').querySelector('[data-drop-indicator="after"]')).not.toBeNull()
     fireEvent.drop(card('c'), { dataTransfer })
     expect(order()).toEqual(['b', 'c', 'a'])
-    // New activity on `a` would make it newest again; the arrangement holds.
+    // Prompting `a` after the arrangement lifts it back to the top; the rest hold.
     rerender(
       <SessionsUnderProjects
         {...props}
@@ -597,7 +597,7 @@ describe('SessionsUnderProjects', () => {
         ]}
       />,
     )
-    expect(order()).toEqual(['b', 'c', 'a'])
+    expect(order()).toEqual(['a', 'b', 'c'])
   })
 
   it('renders inbox cards with project, status, branch and provider', async () => {
@@ -623,24 +623,24 @@ describe('SessionsUnderProjects', () => {
     expect(active).toHaveTextContent('Ari')
     expect(active).toHaveTextContent('Session card')
     expect(active).toHaveTextContent('Approval')
-    expect(active).toHaveTextContent('feat/session-inbox')
+    // The branch rides in the row's tooltip, beside the project.
+    expect(within(active).getByTitle('Ari · feat/session-inbox')).toBeInTheDocument()
+    // The live mark takes the provider logo's place while the session waits.
     expect(within(active).getByRole('status', { name: 'Waiting for you' })).toBeInTheDocument()
-    expect(within(active).getByTitle('Claude')).toBeInTheDocument()
+    expect(within(active).queryByTitle('Claude')).not.toBeInTheDocument()
   })
 
-  it('gives the title first on a session card, then quiet project and agent metadata', async () => {
+  it('lays a session card out on one line: agent, title, then the quiet project', async () => {
     const user = userEvent.setup()
     renderSidebar([session('card', 0, 'proj-1', { branch: 'feat/x', driverKind: 'claude' })])
     await user.click(screen.getByRole('button', { name: 'Sessions' }))
 
     const card = screen.getByText('Session card').closest('button') as HTMLElement
-    const [first, second] = Array.from(card.children) as HTMLElement[]
-    // First line: title and age. Second: quiet project, agent, and branch metadata.
-    expect(first).toHaveTextContent('Session card')
-    expect(first).not.toHaveTextContent('Ari')
-    expect(second).toHaveTextContent('Ari')
-    expect(second).toHaveTextContent('feat/x')
-    expect(within(second!).getByTitle('Claude')).toBeInTheDocument()
+    const [agent, title] = Array.from(card.children) as HTMLElement[]
+    expect(agent).toHaveAttribute('title', 'Claude')
+    expect(title).toHaveTextContent('Session card')
+    expect(card).toHaveTextContent('Ari')
+    expect(card).toHaveAttribute('title', 'Ari · feat/x')
     // A card names its project in words; it carries no project mark of its own.
     expect(card.querySelector('[data-context-mark]')).toBeNull()
   })

@@ -167,12 +167,10 @@ export function SpeechButton({
     return () => clearInterval(tick)
   }, [state])
 
+  // No window blur handler: dictation keeps listening while Ari is minimized
+  // or in the background, and stops only on Enter, Esc, the button, or the
+  // composer losing focus inside the app.
   useLayoutEffect(() => {
-    const blur = (): void => {
-      if (!active.current) return
-      recover(active.current)
-      setState('idle')
-    }
     const key = (event: KeyboardEvent): void => {
       const attempt = active.current
       if (!attempt) return
@@ -188,12 +186,8 @@ export function SpeechButton({
       }
     }
     window.addEventListener('keydown', key, true)
-    window.addEventListener('blur', blur)
-    return () => {
-      window.removeEventListener('keydown', key, true)
-      window.removeEventListener('blur', blur)
-    }
-  }, [discard, recover, stop])
+    return () => window.removeEventListener('keydown', key, true)
+  }, [discard, stop])
 
   const start = async (): Promise<void> => {
     if (active.current || disabled || !status.ready) return

@@ -1,4 +1,4 @@
-/* The space strip: wide tabs in one shared track (see SpaceTabs.tsx). */
+/* The space strip: wide tabs on the frame (see SpaceTabs.tsx). */
 
 /* A hairline between neighbouring tabs, dropped beside the raised or hovered
    one so the divider never runs into a tab's own edge. */
@@ -18,12 +18,4 @@
 .ari-space-tab:hover::before,
 .ari-space-tab:hover + .ari-space-tab::before {
   opacity: 0;
-}
-
-/* The active tab stands up out of the track: a darker tile with an edge. */
-.ari-space-tab-active {
-  background: color-mix(in oklab, var(--ari-fg) 10%, var(--ari-bg));
-  box-shadow:
-    inset 0 0 0 1px var(--ari-border-strong),
-    var(--ari-shadow-1);
 }

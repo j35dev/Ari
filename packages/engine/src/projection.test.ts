@@ -25,6 +25,24 @@ function ev(seq: number, partial: UnstampedEvent): JournalEvent {
 }
 
 describe('session projection', () => {
+  it('dates a session by its latest prompt, not its creation', () => {
+    const prompt = (id: string) => ({
+      id,
+      sessionId: session.id,
+      turnId: null,
+      role: 'user' as const,
+      parts: [{ type: 'text' as const, text: id }],
+      createdAt: 0,
+    })
+    const state = projectEvents([
+      ev(0, { type: 'session.created', session }),
+      ev(1, { type: 'user.message.added', message: prompt('first') }),
+      ev(5000, { type: 'user.message.added', message: prompt('next day') }),
+    ])
+    expect(state.session?.createdAt).toBe(1000)
+    expect(state.session?.updatedAt).toBe(6000)
+  })
+
   it('retains only a running native child’s approval after parent settlement, until the child stops', () => {
     const state = projectEvents([
       ev(1, { type: 'turn.started', turnId: 'turn' }),

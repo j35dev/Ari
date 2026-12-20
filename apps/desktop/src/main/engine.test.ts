@@ -19,6 +19,7 @@ import type {
 } from '@ari/providers/driver'
 import { SessionStore } from '@ari/engine/session-store'
 import {
+  cleanModelTitle,
   deterministicTitleStrategy,
   type TitleRequest,
   type TitleStrategy,
@@ -2870,9 +2871,9 @@ describe('engine end-to-end with scripted driver', () => {
     expect((await store.load(sessionId)).session?.title).toBe('Fix the login redirect loop please')
   }, 10000)
 
-  it('names the session from the assistant response with prompt fallback', async () => {
+  it('names the session from the prompt, not the reply, by default', async () => {
     const registry = new DriverRegistry()
-    registry.register(scriptedDriver({ echo: 'Fixed the login redirect loop.' }))
+    registry.register(scriptedDriver({ echo: 'Sure! Let me take a look at that.' }))
     const engine = new Engine({
       store,
       registry,
@@ -2886,15 +2887,16 @@ describe('engine end-to-end with scripted driver', () => {
       title: 'New session',
     })
 
-    await engine.dispatch({ type: 'turn.start', sessionId, text: 'fix it' } as Command)
+    const prompt = 'can you fix the login redirect loop please'
+    await engine.dispatch({ type: 'turn.start', sessionId, text: prompt } as Command)
     const startedAt = Date.now()
     while (true) {
       const model = await store.load(sessionId)
-      if (model.session?.title === 'Fixed the login redirect loop') break
-      if (Date.now() - startedAt > 30000) throw new Error('AI response title never landed')
+      if (model.session?.title === 'Fix the login redirect loop please') break
+      if (Date.now() - startedAt > 30000) throw new Error('prompt title never landed')
       await new Promise((r) => setTimeout(r, 20))
     }
-    expect((await store.load(sessionId)).session?.title).toBe('Fixed the login redirect loop')
+    expect((await store.load(sessionId)).session?.title).toBe('Fix the login redirect loop please')
   }, 10000)
 
   it('never generates a title off an error-settled turn', async () => {
@@ -3072,6 +3074,11 @@ describe('session title source', () => {
   const settles = (sessionId: string): number =>
     published.filter((p) => p.sessionId === sessionId && p.event.type === 'turn.settled').length
 
+  /** Titles from the reply the engine hands a model strategy, to see what that reply is. */
+  const replyTitles: TitleStrategy = {
+    generate: (request) => Promise.resolve(cleanModelTitle(request.response ?? '')),
+  }
+
   it('joins streamed deltas into the title without injecting separators', async () => {
     const engine = engineFor(
       turnsDriver([
@@ -3082,6 +3089,7 @@ describe('session title source', () => {
           { type: 'text-delta', text: '.' },
         ],
       ]),
+      replyTitles,
     )
     const sessionId = 'sess_title_deltas'
     await untitledSession(sessionId)
@@ -3240,6 +3248,7 @@ describe('session title source', () => {
           { type: 'text-delta', text: ' redirect loop.' },
         ],
       ]),
+      replyTitles,
     )
     const sessionId = 'sess_title_notice'
     await untitledSession(sessionId)
@@ -3256,6 +3265,7 @@ describe('session title source', () => {
         [{ type: 'error', message: 'Not logged in · Please run /login', rawJson: null }],
         [{ type: 'text-delta', text: 'Fixed the login redirect loop.' }],
       ]),
+      replyTitles,
     )
     const sessionId = 'sess_title_retry'
     await untitledSession(sessionId)

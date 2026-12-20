@@ -24,6 +24,7 @@ import { ErrorNote } from './ErrorNote'
 import { NoticeNote } from './NoticeNote'
 import { CommandChip } from './CommandChip'
 import { parseSlashCommand } from '@ari/contracts/slash-commands'
+import { splitReplyQuote } from './reply-quote'
 import { ActivityBurst } from './ActivityBurst'
 import { TurnDiffCard } from './TurnDiffCard'
 import type { TurnDiffValue } from './types'
@@ -1057,6 +1058,8 @@ function UserBubble({
   const [copied, setCopied] = useState(false)
   // A slash command reads as a command, not as a chat message.
   const command = useMemo(() => parseSlashCommand(text), [text])
+  // A quote reply shows its quote as a card over the message it answers.
+  const reply = useMemo(() => splitReplyQuote(text), [text])
   const copy = async (): Promise<void> => {
     try {
       await navigator.clipboard.writeText(text)
@@ -1095,7 +1098,16 @@ function UserBubble({
         <CommandChip command={command} />
       ) : (
         <div className="ari-user-bubble ari-chat-copy ml-1 min-w-0 max-w-[76%] whitespace-pre-wrap break-words rounded-[18px] bg-surface-2 px-4 py-2 text-fg">
-          {text}
+          {reply ? (
+            <>
+              <blockquote className="-mx-2 mb-1.5 mt-0.5 line-clamp-3 border-s-2 border-accent ps-2.5 text-[0.9em] text-fg-muted">
+                {reply.quote}
+              </blockquote>
+              {reply.body}
+            </>
+          ) : (
+            text
+          )}
         </div>
       )}
     </div>

@@ -10,7 +10,7 @@ import {
   type DistributiveOmit,
   type SessionReadModel,
 } from './projection'
-import { deriveSliceTitle } from './title'
+import { deriveSliceTitle, isThinPrompt } from './title'
 import { canSwitchProvider } from '@ari/contracts/helm'
 import { hasProviderContext } from '@ari/contracts/session'
 
@@ -332,10 +332,11 @@ function startTurn(
       reason: null,
     },
   ]
-  // Auto-title: first prompt names an untouched session (T3 behavior).
+  // Auto-title: the first prompt that asks for something names an untouched
+  // session; a greeting or "continue" leaves it unnamed for the next one.
   // A spawned child already has the title its parent chose. Replacing it with
   // the prompt would throw away the only name a person sees.
-  if (!session.parentSessionId && session.title === 'New session' && text.trim().length > 0) {
+  if (!session.parentSessionId && session.title === 'New session' && !isThinPrompt(text)) {
     events.push({
       type: 'session.updated',
       title: deriveSliceTitle(text),

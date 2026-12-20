@@ -41,8 +41,8 @@ const STATUS_LABEL: Record<Exclude<SpaceStatus, null>, string> = {
 }
 
 /**
- * The strip of space tabs above the pane area: wide tabs in one shared track,
- * the active one raised, hairlines between the rest. Like browser tabs they
+ * The strip of space tabs above the pane area: wide tabs on the frame, the
+ * active one filled, hairlines between the rest. Like browser tabs they
  * share the strip, each starting wide and shrinking as spaces are added, so
  * the strip never scrolls. A role="tablist" of tabs with a shared active
  * indicator that slides between them; each tab carries a close affordance and
@@ -180,7 +180,9 @@ export function SpaceTabs({
   }
 
   return (
-    <div className="flex h-8 shrink-0 items-start">
+    // The tabs sit straight on the frame with a clear gap over the stage; a
+    // track of their own crowded the stage's rounded top edge.
+    <div className="flex h-[34px] shrink-0 items-center pb-1">
       <div
         ref={listRef}
         role="tablist"
@@ -190,7 +192,7 @@ export function SpaceTabs({
           if (draggingId !== null) event.preventDefault()
         }}
         onDrop={onDrop}
-        className="flex min-w-0 items-center rounded-[10px] bg-fg/[0.04] p-0.5"
+        className="flex min-w-0 items-center"
       >
         {spaces.map((space, index) => {
           const selected = space.id === activeSpaceId
@@ -248,7 +250,8 @@ export function SpaceTabs({
                     layoutId="space-tab-active"
                     aria-hidden
                     transition={animation}
-                    className="ari-space-tab-active absolute inset-0 -z-10 rounded-lg"
+                    // The same quiet fill as the sidebar's Projects / Sessions switch.
+                    className="ari-theme-selected absolute inset-0 -z-10 rounded-lg bg-fg/[0.07]"
                   />
                 ) : null}
 
