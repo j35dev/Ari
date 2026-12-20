@@ -21,11 +21,7 @@ import { delegatedChildren, type SpawnRecord } from './delegation-view'
 import { EffortGlyph, effortLevels } from './effort-level'
 import { PICKER, PickerOption, sentenceCase } from './TextPicker'
 import { ModeMark } from './mode-mark'
-import {
-  modeEntries,
-  selectedModeEntry,
-  type DiscoveredModeOption,
-} from './permission-modes'
+import { modeEntries, selectedModeEntry, type DiscoveredModeOption } from './permission-modes'
 import { driverLabel } from '../composer/agent-mark'
 import { useTurnResume } from './use-turn-resume'
 import type { SessionActivity } from './session-activity'
@@ -93,7 +89,14 @@ import { useEngineSettings } from '../settings/useEngineSettings'
 import { PlanPanel } from './PlanPanel'
 import { ParentSessionLink, paneOriginLink } from './ParentSessionLink'
 import { ComposerDock } from './ComposerDock'
-import { SessionStatusCapsule } from './SessionStatusCapsule'
+import {
+  SESSION_CONTEXT_METER,
+  SESSION_STATUS_TAB,
+  SessionStatusContext,
+  type SessionStatus,
+} from './SessionStatusCapsule'
+import { useSourceControl } from '../changes/use-source-control'
+import { useMachines } from '../machines/use-machines'
 import { historyJournal, type HistoryJournal } from './history-journal'
 import {
   transcriptStore,
@@ -581,6 +584,26 @@ function SessionViewContent({
     return contextTokensFromHint(model?.contextHint)
   }, [catalogModels, defaults.driverKind, defaults.modelId])
   const contextWindow = telemetry.context?.windowTokens ?? catalogWindow
+  // The cheap branch read the titlebar uses: a local session waits for its
+  // workspace, as the titlebar does; a host's session is read through the host.
+  const git = useSourceControl(
+    remote || workspaceInfo?.sessionId === sessionId ? { sessionId } : null,
+    'summary',
+  ).summary
+  // Named only where there is a choice of computers: with no hosts set up,
+  // "This PC" under every composer would say nothing.
+  const { machines } = useMachines()
+  const clientScope = rpc.scope
+  const host =
+    clientScope.kind === 'remote'
+      ? machines.find((item) => item.id === clientScope.machineId)
+      : undefined
+  const machineLabel =
+    clientScope.kind === 'remote'
+      ? `${host?.name ?? 'Remote machine'}${host?.status === 'connected' ? '' : ` · ${host?.status ?? 'unavailable'}`}`
+      : machines.length > 0
+        ? 'This PC'
+        : null
   const modelLabel = useCallback(
     (kind: DriverKind, id: string) =>
       catalogModels
@@ -2043,6 +2066,34 @@ function SessionViewContent({
     [queued, sessionTitle],
   )
 
+  const status = useMemo<SessionStatus>(
+    () => ({
+      machine: machineLabel,
+      branch: git?.branch ?? null,
+      additions: git?.additions,
+      deletions: git?.deletions,
+      inputTokens: telemetry.inputTokens,
+      cachedInputTokens: telemetry.cachedInputTokens,
+      outputTokens: telemetry.outputTokens,
+      context: telemetry.context,
+      contextWindow,
+      // The welcome canvas is an intro, not a conversation with figures yet.
+      hidden: centered,
+    }),
+    [
+      machineLabel,
+      git?.branch,
+      git?.additions,
+      git?.deletions,
+      telemetry.inputTokens,
+      telemetry.cachedInputTokens,
+      telemetry.outputTokens,
+      telemetry.context,
+      contextWindow,
+      centered,
+    ],
+  )
+
   // The composer is built only when something it shows changes: a session
   // view re-render (telemetry, child snapshots) must not re-render the editor
   // and its chips, nor re-measure the dock's layout animation around it.
@@ -2078,6 +2129,8 @@ function SessionViewContent({
         onCommandMenu={loadCommands}
         attentionRequired={composerAttentionRequired}
         history={sentPrompts}
+        footer={SESSION_STATUS_TAB}
+        meter={SESSION_CONTEXT_METER}
         above={
           // A plan approval is answered in the side panel, so it mounts no
           // QuestionPanel and must not raise the strip on its own — an
@@ -2188,26 +2241,29 @@ function SessionViewContent({
               title={updateReason ?? undefined}
               className="contents"
             >
-              <ModelSelector
-                hostCatalog={remote ? hostCatalog : undefined}
-                driverKind={defaults.driverKind}
-                modelId={defaults.modelId}
-                onChange={changeModel}
-                lockedTo={providerLocked ? defaults.driverKind : null}
-              />
-              <EffortChip
-                driverKind={defaults.driverKind}
-                modelId={defaults.modelId}
-                effort={defaults.effort}
-                onChange={changeEffort}
-                disabledReason={updateReason}
-              />
-              <PermissionModeChip
-                driverKind={defaults.driverKind}
-                mode={defaults.permissionMode}
-                onChange={changePermissionMode}
-                disabledReason={updateReason}
-              />
+              {/* One shared pill for the run settings, hairlines between them. */}
+              <div className="ari-composer-controls flex min-w-0 items-center rounded-lg bg-fg/[0.06]">
+                <ModelSelector
+                  hostCatalog={remote ? hostCatalog : undefined}
+                  driverKind={defaults.driverKind}
+                  modelId={defaults.modelId}
+                  onChange={changeModel}
+                  lockedTo={providerLocked ? defaults.driverKind : null}
+                />
+                <EffortChip
+                  driverKind={defaults.driverKind}
+                  modelId={defaults.modelId}
+                  effort={defaults.effort}
+                  onChange={changeEffort}
+                  disabledReason={updateReason}
+                />
+                <PermissionModeChip
+                  driverKind={defaults.driverKind}
+                  mode={defaults.permissionMode}
+                  onChange={changePermissionMode}
+                  disabledReason={updateReason}
+                />
+              </div>
             </fieldset>
             {managedWorkspace ? (
               <span
@@ -2524,20 +2580,8 @@ function SessionViewContent({
           aria={helm}
           ariaState={ariaStatus?.state}
         >
-          {composer}
+          <SessionStatusContext.Provider value={status}>{composer}</SessionStatusContext.Provider>
         </ComposerDock>
-        {/* The last thing in the column: a quiet line under the composer, on
-            the composer's own measure. */}
-        <SessionStatusCapsule
-          turnCount={telemetry.turnCount}
-          lastDurationMs={telemetry.lastDurationMs}
-          inputTokens={telemetry.inputTokens}
-          cachedInputTokens={telemetry.cachedInputTokens}
-          outputTokens={telemetry.outputTokens}
-          context={telemetry.context}
-          contextWindow={contextWindow}
-          hidden={centered}
-        />
       </div>
       {pendingPlan !== null ? (
         <PlanReviewRail

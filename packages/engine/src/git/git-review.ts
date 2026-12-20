@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type {
   GitComparison,
@@ -19,6 +19,58 @@ export interface ReviewEndpoints {
   head?: string
 }
 
+interface LineCounts {
+  additions: number
+  deletions: number
+}
+
+/** Totals of `git diff --numstat -z --no-renames`; binary rows ("-") count nothing. */
+function sumNumstat(raw: string): LineCounts {
+  const totals = { additions: 0, deletions: 0 }
+  for (const row of raw.split('\0')) {
+    const [added, deleted] = row.split('\t')
+    const a = Number(added)
+    const d = Number(deleted)
+    if (Number.isInteger(a) && Number.isInteger(d)) {
+      totals.additions += a
+      totals.deletions += d
+    }
+  }
+  return totals
+}
+
+/** Past these, a new file is left out of the count rather than read. */
+const UNTRACKED_COUNT_LIMIT = 200
+const UNTRACKED_BYTES_LIMIT = 1024 * 1024
+
+/**
+ * Git's diff leaves new files out, yet an agent's new file is most of what
+ * it changed. Their lines count as added: text files only, within a bounded
+ * read, so a large drop of generated files cannot stall the summary.
+ */
+async function addUntrackedLines(
+  totals: LineCounts,
+  cwd: string,
+  paths: readonly string[],
+): Promise<LineCounts> {
+  const counts = await Promise.all(
+    paths.slice(0, UNTRACKED_COUNT_LIMIT).map(async (path) => {
+      try {
+        const file = resolve(cwd, path)
+        if ((await stat(file)).size > UNTRACKED_BYTES_LIMIT) return 0
+        const text = await readFile(file)
+        if (text.includes(0)) return 0
+        let lines = 0
+        for (const byte of text) if (byte === 10) lines++
+        return text.length > 0 && text[text.length - 1] !== 10 ? lines + 1 : lines
+      } catch {
+        return 0
+      }
+    }),
+  )
+  return { ...totals, additions: totals.additions + counts.reduce((sum, n) => sum + n, 0) }
+}
+
 /** Snapshot-backed review queries; reading changes never mutates HEAD or the user's index. */
 export class GitReviewService {
   readonly git: RepositoryGit
@@ -33,18 +85,28 @@ export class GitReviewService {
 
   /** Cheap scope-filtered status for persistent chrome; never hashes snapshots or reads history. */
   async summary(signal?: AbortSignal): Promise<Result<GitSummary, SourceControlError>> {
-    const [raw, remotes] = await Promise.all([
+    const [raw, remotes, tracked] = await Promise.all([
       this.git.run(
         ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--', '.'],
         { signal },
       ),
       this.git.run(['remote'], { signal }),
+      // No HEAD yet (a fresh repository) fails this; the counts are then left out.
+      this.git.run(['diff', 'HEAD', '--numstat', '-z', '--no-renames', '--', '.'], { signal }),
     ])
     if (!raw.ok) return raw
     const status = parseRepositoryStatus(raw.value)
+    const lines = tracked.ok
+      ? addUntrackedLines(
+          sumNumstat(tracked.value),
+          this.cwd,
+          status.files.filter((file) => file.kind === 'untracked').map((file) => file.path),
+        )
+      : null
     return ok({
       branch: status.branch,
       changedFiles: status.files.length,
+      ...(lines === null ? {} : await lines),
       upstream: status.upstream,
       ahead: status.ahead,
       behind: status.behind,

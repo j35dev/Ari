@@ -167,6 +167,13 @@ export interface ComposerProps {
    */
   above?: React.ReactNode
   /**
+   * The session's status, hung from the composer's bottom edge. The node
+   * draws its own tab, so one with nothing to say renders nothing.
+   */
+  footer?: React.ReactNode
+  /** A small readout beside the microphone: the context window in use. */
+  meter?: React.ReactNode
+  /**
    * Something docked above the composer needs an answer (question panel,
    * approval cards). Attention outranks the {@link Composer} resting state:
    * the composer never folds to its compact bar under a card that is waiting
@@ -241,6 +248,8 @@ export function Composer({
   sessionId,
   dictationTargetKey,
   above,
+  footer,
+  meter,
   attentionRequired = false,
   centered = false,
   history,
@@ -1216,6 +1225,7 @@ export function Composer({
                 : 'ms-auto flex shrink-0 items-center gap-0.5 self-end'
             }
           >
+            {meter && !dictating ? meter : null}
             <div
               ref={setStashAnchor}
               className={
@@ -1395,6 +1405,7 @@ export function Composer({
           </div>
         </div>
       </div>
+      {footer}
       {belowControls && <div className="pt-2">{belowControls}</div>}
       {inputIssue && (
         <p role="status" className="pt-2 text-xs text-fg-subtle">
