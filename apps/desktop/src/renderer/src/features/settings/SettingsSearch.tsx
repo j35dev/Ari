@@ -134,6 +134,11 @@ export const SETTINGS_SEARCH_INDEX = [
     keywords: 'discord rich presence playing activity profile status friends',
   },
   {
+    section: 'settings-advanced',
+    label: 'Keep the computer awake',
+    keywords: 'sleep power suspend battery idle standby agent working',
+  },
+  {
     section: 'settings-machines',
     label: 'Machines',
     keywords:

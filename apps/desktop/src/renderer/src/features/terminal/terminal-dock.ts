@@ -133,7 +133,9 @@ function persist(next: TerminalDockState, required = false): void {
             ? { creationAttempted: tab.creationAttempted === true }
             : {}),
         })),
-        activeId: tabs.some((tab) => tab.id === next.activeId) ? next.activeId : (tabs[0]?.id ?? null),
+        activeId: tabs.some((tab) => tab.id === next.activeId)
+          ? next.activeId
+          : (tabs[0]?.id ?? null),
       }),
     )
   } catch (error) {
@@ -199,6 +201,15 @@ export function openTerminalTab(tab: TerminalTabRequest & { owner?: TerminalOwne
   }
   commit({ tabs: [...state.tabs, titled], activeId: id })
   return id
+}
+
+/** Adds and focuses a tab for a shell the main process already started. */
+export function adoptTerminalTab(tab: { id: string; title: string; cwd: string }): void {
+  if (findTerminalTab(tab.id)) return
+  commit({
+    tabs: [...state.tabs, { ...tab, title: uniqueTabTitle(tab.title, state.tabs) }],
+    activeId: tab.id,
+  })
 }
 
 function nextTerminalId(owner: TerminalOwner): string {

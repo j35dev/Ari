@@ -37,6 +37,7 @@ import { attachmentDataUrl } from './attachment-urls'
 import { useSessionClient } from '../session/session-client'
 import { GalleryProvider, useOpenImage } from '../media-viewer/gallery'
 import { attachmentKey } from '../media-viewer/media-viewer-store'
+import { TranscriptFind } from '../find/TranscriptFind'
 import { WorkingPhaseContext, type WorkingPhase } from '../moment/working-phase'
 import type {
   DelegatedChild,
@@ -463,6 +464,11 @@ export function TranscriptView({
   // has to land on the tail at once rather than at the next resize.
   useLayoutEffect(snapTail, [snapTail, atBottom, hasWorking])
 
+  const stopFollowing = useCallback((): void => {
+    atBottomRef.current = false
+    setAtBottom(false)
+  }, [])
+
   const handleWheel = (event: WheelEvent<HTMLDivElement>): void => {
     if (event.deltaY >= 0 || !atBottomRef.current) return
     atBottomRef.current = false
@@ -517,6 +523,15 @@ export function TranscriptView({
         data-chat-style={chatStyle}
       >
         <h2 className="sr-only">Messages</h2>
+        <TranscriptFind
+          sessionId={sessionId}
+          rows={rows}
+          hidden={hidden}
+          scrollRef={scrollRef}
+          columnRef={innerRef}
+          mountRow={lazyRows.mount}
+          onJump={stopFollowing}
+        />
         {header}
         <div
           ref={scrollRef}

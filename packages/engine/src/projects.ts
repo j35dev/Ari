@@ -452,6 +452,11 @@ export class ProjectStore {
     })
   }
 
+  /** Sets the command run in each new worktree of the project; blank clears it. */
+  async setSetupCommand(id: string, command: string): Promise<Project | null> {
+    return this.#patch(id, { setupCommand: command.trim() || undefined })
+  }
+
   /**
    * Moves a project within the registry — the stored array order *is* the
    * sidebar order. `beforeId` inserts ahead of that project (closed ones

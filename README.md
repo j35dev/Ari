@@ -74,9 +74,16 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
 **And the rest of the workbench:**
 
 - **Review and ship.** A Changes panel with split or unified diffs, then commit, push and open a
-  pull request from the titlebar. Pull requests and issues are listed through the GitHub CLI.
+  pull request from the titlebar. Claude can write the commit message from the files you picked.
+  Pull requests and issues are listed through the GitHub CLI.
 - **Files and terminals.** A project file explorer with an editor. Open a terminal in the side
-  panel or in any split pane before starting a chat, even with no project open.
+  panel or in any split pane before starting a chat, even with no project open. A project's menu
+  opens its folder in VS Code, Cursor, Zed and other installed editors, and holds a setup command
+  (such as `pnpm install`) that runs when a session you start gets its own worktree.
+- **Find and diagrams.** <kbd>Ctrl/Cmd</kbd> <kbd>F</kbd> searches the conversation or the
+  terminal, and Mermaid diagrams in a reply are drawn in your theme's colors.
+- **Awake while it works.** The computer does not go to sleep while an agent is running; turn this
+  off in Settings → Advanced.
 - **Files shared in chat.** Ask an agent to share a file it made. Open its card to preview it beside
   the chat, or play audio from the card.
 - **A composer that keeps up.** `@file` mentions, each provider's own `/` commands, a prompt

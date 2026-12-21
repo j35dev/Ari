@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   activateTerminalTab,
+  adoptTerminalTab,
   bindRemoteTerminalTab,
   closeTerminalTab,
   forgetMachineTerminals,
@@ -31,6 +32,16 @@ describe('terminal-dock', () => {
     expect(first).not.toBe(second)
     expect(activeId).toBe(second)
     expect(tabs[1]).toMatchObject({ title: 'my-app: dev', cwd: '/repo', command: 'pnpm dev' })
+  })
+
+  it('adopts a shell the main process started, once', () => {
+    openTerminalTab({ title: 'Ari Terminal', cwd: '/repo' })
+    const setup = { id: 'term_setup_s1', title: 'Worktree setup', cwd: '/worktree' }
+    adoptTerminalTab(setup)
+    adoptTerminalTab(setup)
+    expect(terminalDockState().tabs).toHaveLength(2)
+    expect(terminalDockState().tabs[1]).toEqual(setup)
+    expect(terminalDockState().activeId).toBe(setup.id)
   })
 
   it('dedupes repeated titles instead of showing two identical tabs', () => {

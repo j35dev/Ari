@@ -102,6 +102,9 @@ import { TriageDialog } from './features/triage/TriageDialog'
 import { projectAgentSchema, type ProjectAgent } from '@ari/contracts/project'
 import { TRIAGE_EVENT, requestTriage } from './features/triage/events'
 import { useCommands } from './features/palette/useCommands'
+import { requestFind } from './features/find/find-requests'
+import { useEditors } from './features/projects/use-editors'
+import { WorktreeSetupDialog } from './features/projects/WorktreeSetupDialog'
 import { ContentSearchOverlay } from './features/search'
 import { AwakenSplash, AWAKEN_MAX_MS } from './features/moment'
 import { useSessionActivity } from './features/session/use-session-activity'
@@ -388,6 +391,8 @@ function Shell({
     [activeSessionId],
   )
   const [importProjectId, setImportProjectId] = useState<string | null>(null)
+  const [setupProjectId, setSetupProjectId] = useState<string | null>(null)
+  const { editors, openEditor } = useEditors()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   /**
@@ -1088,6 +1093,16 @@ function Shell({
   }, [remoteActive, toast])
 
   const commands = useCommands({
+    editors:
+      remoteActive || activeSessionId === null
+        ? undefined
+        : editors.map((editor) => ({
+            ...editor,
+            open: () => {
+              openEditor({ sessionId: activeSessionId }, editor)
+              setPaletteOpen(false)
+            },
+          })),
     onOpenTriage: () => requestTriage(),
     onOpenAria: ariaEnabled
       ? () => {
@@ -1287,6 +1302,10 @@ function Shell({
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         setSearchOpen((o) => !o)
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        if (!paletteOpen && !searchOpen && !settingsOpen && requestFind(activeSessionId))
+          e.preventDefault()
       }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
@@ -2230,6 +2249,12 @@ function Shell({
                   const id = localProjectIdFor(groupId)
                   if (id) setImportProjectId(id)
                 }}
+                editorLabel={editors[0]?.label}
+                onOpenInEditor={(groupId) => {
+                  const projectId = localProjectIdFor(groupId)
+                  if (projectId && editors[0]) openEditor({ projectId }, editors[0])
+                }}
+                onWorktreeSetup={(groupId) => setSetupProjectId(localProjectIdFor(groupId))}
                 onRevealProject={(groupId) => {
                   const projectId = localProjectIdFor(groupId)
                   if (!projectId) return
@@ -2860,6 +2885,18 @@ function Shell({
         </main>
       </div>
 
+      {setupProjectId !== null ? (
+        <WorktreeSetupDialog
+          project={
+            projects.find((project) => project.id === setupProjectId) ?? {
+              id: setupProjectId,
+              name: 'this project',
+            }
+          }
+          onSaved={refreshProjects}
+          onClose={() => setSetupProjectId(null)}
+        />
+      ) : null}
       {importProjectId !== null ? (
         <SessionImportDialog
           open

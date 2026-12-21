@@ -132,6 +132,8 @@ import { KOKORO_ID } from './speech/voice-model'
 import { SpeechService } from './speech/service'
 import { grantSpeechMicrophone } from './speech/permissions'
 import { createPullRequest } from './gh-pr'
+import { writeCommitMessage } from './commit-message'
+import { installedEditors, openInEditor } from './editors'
 import { listHubItems, viewHubItem } from './github-hub'
 import {
   getEndpointStore,
@@ -763,21 +765,21 @@ function mergeUpdateFields(
 }
 
 /**
- * Session titles come from Claude Haiku through the installed Claude Code,
+ * Session titles and commit messages come from Claude Haiku through the installed Claude Code,
  * signed in as the active Claude account. Without a usable Claude Code this
  * rejects, and the title strategy falls back to tidying the prompt.
  */
-async function titleWithClaude(system: string, prompt: string): Promise<string> {
+async function askHaiku(system: string, prompt: string): Promise<string> {
   const claude = (await rawDetections()).find((detection) => detection.kind === 'claude')
   if (!claude?.binaryPath || claude.authStatus === 'unauthenticated') {
-    throw new Error('Claude Code is not available for titles')
+    throw new Error('Claude Code is not available')
   }
   const environment = await resolveDetectionEnvironment()
   return claudeOneShot(claude.binaryPath, {
     system,
     prompt,
     model: 'haiku',
-    // Neutral ground: no project CLAUDE.md or hooks near the titling call.
+    // Neutral ground: no project CLAUDE.md or hooks near this call.
     cwd: tmpdir(),
     env: { ...processEnvWithPath(environment.pathEnv), ...providerEnvironment('claude') },
   })
@@ -1831,7 +1833,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     store: getSessionStore(),
     registry: driverRegistry,
     publish: publishSessionEvent,
-    titleStrategy: modelTitleStrategy(titleWithClaude),
+    titleStrategy: modelTitleStrategy(askHaiku),
     releaseProviderConnection: releaseProviderConnections,
     backgroundAdapter: (sessionId) =>
       qoderSessionPool.controls(sessionId) ?? claudeSessionPool.controls(sessionId),
@@ -2917,7 +2919,15 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     (await getSessionStore().listSessions()).filter((row) => !isBotSession(row)),
   )
 
-  r.register('session.create', (params) => createSession(sessionDeps, params))
+  r.register('session.create', async (params) => {
+    const created = await createSession(sessionDeps, params)
+    // The session exists either way; a setup shell that fails to open is only logged.
+    const setupTerminal = await startWorktreeSetup(created.sessionId).catch((error: unknown) => {
+      log.warn('worktree setup did not start', { error: String(error) })
+      return null
+    })
+    return setupTerminal ? { ...created, setupTerminal } : created
+  })
 
   const triageRoot = join(app.getPath('userData'), 'triage')
   void saveTriageBuild(
@@ -3686,6 +3696,23 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     }),
   )
 
+  /** Runs the project's setup command in a shell of a session's own new worktree. */
+  async function startWorktreeSetup(
+    sessionId: string,
+  ): Promise<RpcResults['session.create']['setupTerminal'] | null> {
+    const { session } = await getSessionStore().load(sessionId)
+    if (session?.workspace?.kind !== 'managed-worktree') return null
+    const command = getProjectStore().get(session.projectId)?.setupCommand
+    if (!command) return null
+    const mod = await loadPtyModule()
+    if (!mod) throw new Error('terminal backend unavailable')
+    ptyModule = mod
+    const id = `term_setup_${sessionId}`
+    const cwd = session.workspace.path
+    if (terminals.create(id, cwd)) terminals.write(id, `${command}\r`)
+    return { id, cwd, command }
+  }
+
   const terminalCreations = new Map<string, Promise<RpcResults['terminal.create']>>()
   r.register('terminal.create', async ({ id, cwd }) => {
     const pending = terminalCreations.get(id)
@@ -3805,6 +3832,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     getProjectStore().setDefaultAgent(params.id, params.value),
   )
 
+  r.register('project.setSetupCommand', async (params) =>
+    getProjectStore().setSetupCommand(params.id, params.command),
+  )
+
   r.register('project.remove', async (params) => {
     const project = getProjectStore().get(params.id)
     const removed = await getProjectStore().remove(params.id)
@@ -3844,6 +3875,18 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('shell.revealPath', async (params) => {
     shell.showItemInFolder(await jailPath(params.path))
     return { revealed: true }
+  })
+
+  r.register('editors.list', async () => {
+    const { pathEnv } = await resolveDetectionEnvironment()
+    return { editors: await installedEditors(pathEnv) }
+  })
+  r.register('editors.open', async (params) => {
+    const [folder, { pathEnv }] = await Promise.all([
+      resolveScopeRoot(params),
+      resolveDetectionEnvironment(),
+    ])
+    return openInEditor(params.editor, folder, processEnvWithPath(pathEnv), pathEnv)
   })
 
   // Renderer-side link clicks land here: the sandbox cannot call shell
@@ -4067,6 +4110,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     requestRoot: join(app.getPath('userData'), 'request-worktrees'),
   })
   sourceControl.register()
+  r.register('scm.commitMessage', (params) =>
+    sourceControl.withReview(params, (review) =>
+      writeCommitMessage(review, params.paths, askHaiku),
+    ),
+  )
   const sourceControlLive = new SourceControlLive(r, sourceControl, {
     draftPullRequests: () => getSettingsStore().current.sourceControl.draftPullRequests,
     busy: async (root) => {

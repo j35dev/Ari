@@ -8,6 +8,8 @@ import { createMarkdownStream, type MarkdownStream } from './markdown-stream'
 import { morphNode } from './morph-dom'
 import { useSmoothText } from './use-smooth-text'
 import { closeOpenInline } from './close-inline'
+import { MermaidDiagram } from './MermaidDiagram'
+import { splitMermaid } from './mermaid-parts'
 
 /**
  * Longest code block re-highlighted on every flush. Past this a flush would
@@ -276,6 +278,35 @@ const MarkdownText = memo(function MarkdownText({
   )
 })
 
+/** Prose with its finished Mermaid fences drawn; the rest is one incremental text block. */
+function ProseText({
+  text,
+  streaming,
+  onContent,
+}: {
+  text: string
+  streaming: boolean
+  onContent?: () => void
+}) {
+  const parts = useMemo(() => splitMermaid(text), [text])
+  const drawn = parts.some((part) => part.kind === 'mermaid')
+  useLayoutEffect(() => {
+    if (drawn) onContent?.()
+  }, [drawn, onContent])
+  if (!drawn) return <MarkdownText text={text} streaming={streaming} onContent={onContent} />
+  return parts.map((part, i) =>
+    part.kind === 'mermaid' ? (
+      <MermaidDiagram
+        key={i}
+        source={part.text}
+        fallback={<MarkdownText text={`~~~~~~mermaid\n${part.text}\n~~~~~~`} />}
+      />
+    ) : (
+      <MarkdownText key={i} text={part.text} streaming={streaming} onContent={onContent} />
+    ),
+  )
+}
+
 /**
  * Visual fences are React-owned; ordinary Markdown retains its incremental DOM
  * renderer.
@@ -309,12 +340,12 @@ export const MarkdownBlock = memo(function MarkdownBlock({
   }, [hasVisualization, onContent])
 
   if (parts.length === 1 && parts[0]?.kind === 'markdown')
-    return <MarkdownText text={shown} streaming={live} onContent={onContent} />
+    return <ProseText text={shown} streaming={live} onContent={onContent} />
   return (
     <div className="ari-visual-reply">
       {parts.map((part, i) =>
         part.kind === 'markdown' ? (
-          <MarkdownText key={i} text={part.text} streaming={live} onContent={onContent} />
+          <ProseText key={i} text={part.text} streaming={live} onContent={onContent} />
         ) : part.kind === 'file' ? (
           <SharedFiles key={i} source={part.source} pending={live && !part.complete} />
         ) : (

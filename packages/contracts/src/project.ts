@@ -82,6 +82,8 @@ export const projectSchema = z.object({
   /** True while the project occupies a sidebar group; false = known but closed. */
   open: z.boolean().default(false),
   defaultAgent: projectAgentSchema.nullable().optional(),
+  /** Typed by the user; runs in a terminal when a session gets its own worktree. */
+  setupCommand: z.string().trim().min(1).max(2000).optional(),
 })
 export type StoredProject = z.infer<typeof projectSchema>
 

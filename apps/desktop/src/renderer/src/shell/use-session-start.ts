@@ -3,6 +3,7 @@ import type { SessionSummary } from '@ari/contracts/rpc'
 import { createLogger } from '@ari/shared/logger'
 import { useToast, type ToastOptions } from '@ari/ui/toast'
 import { rpc } from '../lib/rpc'
+import { adoptTerminalTab } from '../features/terminal/terminal-dock'
 import type { SessionDefaults } from '../App'
 import type { SessionStartIntent } from './session-start-focus'
 
@@ -208,6 +209,15 @@ export function useSessionStart(options: {
         if (typeof result?.sessionId !== 'string' || result.sessionId.length === 0)
           throw new Error('Session creation acknowledgement unavailable.')
         sessionId = result.sessionId
+        if (result.setupTerminal) {
+          const { id, cwd, command } = result.setupTerminal
+          adoptTerminalTab({ id, cwd, title: 'Worktree setup' })
+          toast({
+            tone: 'info',
+            title: 'Setting up the worktree',
+            description: `Running ${command} in the terminal.`,
+          })
+        }
       }
       if (!mounted.current) {
         attempt.intent.dispose()
