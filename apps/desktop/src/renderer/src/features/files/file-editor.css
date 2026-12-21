@@ -44,9 +44,3 @@
   text-align: right;
   user-select: none;
 }
-
-/* Shiki paints its dark palette by default; light schemes take the light one
-   it ships alongside. */
-[data-ari-scheme='light'] .ari-code-highlight span {
-  color: var(--shiki-light) !important;
-}

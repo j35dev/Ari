@@ -139,7 +139,7 @@ describe('Titlebar workspace tools', () => {
     try {
       const { container } = render(<Titlebar onTogglePanel={() => undefined} />)
       const spacer = () =>
-        container.querySelector('header[data-ari-part="titlebar"] > div.shrink-0')
+        container.querySelector('header[data-ari-part="titlebar"] > div > div.shrink-0:last-child')
       // 138px of buttons plus the 30px the maximized window runs past the display.
       await waitFor(() => {
         expect(spacer()).toHaveStyle({ width: '168px' })

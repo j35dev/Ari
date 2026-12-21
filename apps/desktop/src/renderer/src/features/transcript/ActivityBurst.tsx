@@ -11,8 +11,8 @@ import type { ToolGroupRow, TranscriptBlock } from './types'
 /** How long a row that just went quiet stays open before it folds away. */
 const CLOSE_HOLD_MS = 300
 
-/** The single hairline an opened burst's steps hang on. */
-const STEP_RAIL = 'ml-2 mt-0.5 border-l border-border-strong/75 pl-4'
+/** Opened steps hang on the turn's own run line; the terminal style, which has none, draws one. */
+const STEP_RAIL = 'ari-step-rail mt-0.5'
 
 /**
  * Holds `live` for a beat after the turn stops running. A settled turn that
@@ -304,9 +304,14 @@ function ExploreSegment({
         onClick={() => setOpenOverride((previous) => !(previous ?? working))}
         aria-expanded={open}
         aria-label={`${working ? 'Exploring' : 'Explored'} ${tally}${failed ? ', error' : ''}`}
-        className="group -mx-2 flex h-8 w-[calc(100%+1rem)] min-w-0 items-center gap-2.5 rounded-lg px-2 text-left text-[13.5px] text-fg-muted transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
+        className="group relative -mx-2 flex h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] text-fg-muted transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
       >
-        <FolderSearch size={14} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+        <FolderSearch
+          size={13.5}
+          className="ari-run-node shrink-0 text-fg-subtle"
+          data-live={working || undefined}
+          aria-hidden="true"
+        />
         <span className={`shrink-0 font-medium ${working ? 'ari-shimmer' : ''}`}>
           {working ? 'Exploring' : 'Explored'}
         </span>

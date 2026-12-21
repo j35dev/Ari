@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode, RefObject } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { AriaMark } from '@ari/ui/aria-mark'
 import { transitions } from '@ari/ui/motion'
+import { formatRelativeTime } from '../../shell/relative-time'
 import { SCENE_GONE_BY } from '../scene/dither'
 
 /** The centred dock sits this far below the middle, as a share of the stage:
@@ -37,6 +38,9 @@ export const ComposerDock = memo(function ComposerDock({
   canvasRef,
   reducedMotion,
   onStart,
+  heading = 'Make room for your next idea.',
+  recents = [],
+  onOpenRecent,
   aria = false,
   ariaState = 'idle',
   children,
@@ -45,6 +49,11 @@ export const ComposerDock = memo(function ComposerDock({
   canvasRef: RefObject<HTMLDivElement | null>
   reducedMotion: boolean
   onStart: (prompt: string) => void
+  /** What the empty stage says above the composer. */
+  heading?: string
+  /** Sessions to pick up again. With none, first prompts stand in their place. */
+  recents?: readonly { id: string; title: string; updatedAt: number }[]
+  onOpenRecent?: (sessionId: string) => void
   /** This is Aria's chat: her mark and name stand in for the heading. */
   aria?: boolean
   ariaState?: ComponentProps<typeof AriaMark>['state']
@@ -56,6 +65,7 @@ export const ComposerDock = memo(function ComposerDock({
   const [measured, setMeasured] = useState(false)
   const prefersReducedMotion = useReducedMotion()
   const instant = reducedMotion || prefersReducedMotion === true
+  const resumable = recents.length > 0 && onOpenRecent !== undefined
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -115,28 +125,52 @@ export const ComposerDock = memo(function ComposerDock({
             <h2 className="ari-pixel text-[40px] leading-[0.95] text-fg">Aria</h2>
           </div>
         ) : (
-          <h2 className="ari-session-heading text-fg">Make room for your next idea.</h2>
+          <h2 className="ari-session-heading text-fg">{heading}</h2>
         )}
       </motion.div>
       {children}
       <motion.div
-        className="ari-session-starters absolute inset-x-0 top-full flex flex-wrap justify-start gap-2 pt-3"
+        className={`ari-session-starters absolute inset-x-0 top-full ${
+          resumable ? 'pt-5' : 'flex flex-wrap justify-start gap-2 pt-3'
+        }`}
         aria-hidden={!centered}
         inert={!centered}
         initial={false}
         animate={{ opacity: centered ? 1 : 0, y: centered ? 0 : 6 }}
         transition={instant ? { duration: 0 } : transitions.fadeUp}
       >
-        {starters.map((starter) => (
-          <button
-            key={starter.label}
-            type="button"
-            onClick={() => onStart(starter.prompt)}
-            className="inline-flex h-8 items-center whitespace-nowrap rounded-full border border-border bg-surface-1/85 px-3.5 text-[13px] text-fg-muted shadow-1 transition-colors hover:border-border-strong hover:bg-surface-1 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
-          >
-            {starter.label}
-          </button>
-        ))}
+        {resumable ? (
+          <section aria-label="Pick up where you left off" className="-mx-2">
+            <h3 className="px-2 pb-1 text-[12.5px] font-medium text-fg-subtle">
+              Pick up where you left off
+            </h3>
+            {recents.map((session) => (
+              <button
+                key={session.id}
+                type="button"
+                onClick={() => onOpenRecent?.(session.id)}
+                className="flex h-9 w-full min-w-0 items-center gap-3 rounded-lg px-2 text-left text-[13.5px] text-fg-muted transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+              >
+                <span className="min-w-0 flex-1 truncate">{session.title}</span>
+                <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
+                  {formatRelativeTime(session.updatedAt)}
+                </span>
+              </button>
+            ))}
+          </section>
+        ) : null}
+        {resumable
+          ? null
+          : starters.map((starter) => (
+              <button
+                key={starter.label}
+                type="button"
+                onClick={() => onStart(starter.prompt)}
+                className="inline-flex h-8 items-center whitespace-nowrap rounded-full border border-border bg-surface-1/85 px-3.5 text-[13px] text-fg-muted shadow-1 transition-colors hover:border-border-strong hover:bg-surface-1 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+              >
+                {starter.label}
+              </button>
+            ))}
       </motion.div>
     </motion.div>
   )

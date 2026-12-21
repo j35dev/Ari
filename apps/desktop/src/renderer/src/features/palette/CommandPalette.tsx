@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { Search } from 'lucide-react'
@@ -46,6 +46,21 @@ export interface CommandPaletteProps {
 }
 
 /**
+ * The caption above a row that starts a group: sessions, then commands. Typed
+ * results are ranked together, so they have no groups.
+ */
+function headingAt(
+  results: readonly PaletteCommand[],
+  index: number,
+  query: string,
+): string | null {
+  if (query.trim() !== '' || !results.some((command) => command.session)) return null
+  const session = results[index]?.session === true
+  if (index > 0 && (results[index - 1]?.session === true) === session) return null
+  return session ? 'Recent' : 'Commands'
+}
+
+/**
  * Global command palette (M2.7): centered overlay with a fuzzy-filtered
  * command list. Owns its keyboard behavior via a capture-phase window
  * listener — ArrowUp/ArrowDown cycle the highlight, Enter runs the active
@@ -77,7 +92,8 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
 
   // Keep the highlighted row visible inside the scrolling results list.
   useEffect(() => {
-    listRef.current?.children[activeIndex]?.scrollIntoView?.({ block: 'nearest' })
+    const row = listRef.current?.querySelectorAll('[role="option"]')[activeIndex]
+    row?.scrollIntoView?.({ block: 'nearest' })
   }, [activeIndex])
 
   const latest = useRef({ results, activeIndex, onClose })
@@ -131,7 +147,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
           ref={overlayRef}
           onClick={() => onClose()}
           className="fixed inset-0 z-overlay flex justify-center"
-          style={{ background: 'color-mix(in oklab, black 45%, transparent)' }}
+          style={{ background: 'var(--ari-scrim)' }}
         >
           <motion.div
             initial="hidden"
@@ -155,7 +171,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                 ref={inputRef}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Type a command…"
+                placeholder="Find a session or run a command…"
                 aria-label="Search commands"
                 spellCheck={false}
                 className={PALETTE_INPUT_CLASS}
@@ -170,34 +186,49 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
               {results.map((command, index) => {
                 const active = index === activeIndex
                 const Icon = command.icon
+                const heading = headingAt(results, index, query)
                 return (
-                  <li
-                    key={command.id}
-                    id={`${idBase}-option-${command.id}`}
-                    role="option"
-                    aria-selected={active}
-                    onMouseMove={() => setActiveIndex(index)}
-                    onClick={() => {
-                      onClose()
-                      command.run()
-                    }}
-                    className={cx(PALETTE_ROW_CLASS, active && PALETTE_ROW_ACTIVE_CLASS)}
-                  >
-                    {Icon ? (
-                      <span
-                        className={cx(
-                          'flex size-4 shrink-0 items-center justify-center',
-                          active ? 'text-fg-muted' : 'text-fg-subtle',
-                        )}
+                  <Fragment key={command.id}>
+                    {heading ? (
+                      <li
+                        role="presentation"
+                        className="px-2.5 pb-1 pt-2 text-xs font-medium text-fg-subtle [&:not(:first-child)]:mt-2"
                       >
-                        <Icon size={16} strokeWidth={1.7} />
-                      </span>
+                        {heading}
+                      </li>
                     ) : null}
-                    <span className="min-w-0 flex-1 truncate">{command.label}</span>
-                    {command.hint ? (
-                      <kbd className={PALETTE_SHORTCUT_CLASS}>{command.hint}</kbd>
-                    ) : null}
-                  </li>
+                    <li
+                      id={`${idBase}-option-${command.id}`}
+                      role="option"
+                      aria-selected={active}
+                      onMouseMove={() => setActiveIndex(index)}
+                      onClick={() => {
+                        onClose()
+                        command.run()
+                      }}
+                      className={cx(PALETTE_ROW_CLASS, active && PALETTE_ROW_ACTIVE_CLASS)}
+                    >
+                      {Icon ? (
+                        <span
+                          className={cx(
+                            'flex size-4 shrink-0 items-center justify-center',
+                            active ? 'text-fg-muted' : 'text-fg-subtle',
+                          )}
+                        >
+                          <Icon size={16} strokeWidth={1.7} />
+                        </span>
+                      ) : null}
+                      <span className="min-w-0 flex-1 truncate">{command.label}</span>
+                      {command.detail ? (
+                        <span className="max-w-[40%] shrink-0 truncate text-xs text-fg-subtle">
+                          {command.detail}
+                        </span>
+                      ) : null}
+                      {command.hint ? (
+                        <kbd className={PALETTE_SHORTCUT_CLASS}>{command.hint}</kbd>
+                      ) : null}
+                    </li>
+                  </Fragment>
                 )
               })}
               {results.length === 0 ? (

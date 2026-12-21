@@ -62,6 +62,7 @@ import {
   openCoworkThread,
   useSessionThread,
 } from '../features/cowork/cowork-store'
+import { resolveChord } from '../features/settings/KeybindingsSettings'
 import { setBotsRoute } from '../features/bots/bots-store'
 import {
   archiveTargetIds,
@@ -70,6 +71,7 @@ import {
   selectionRoots,
   sessionTree,
 } from '../features/session/session-tree'
+import { formatRelativeTime } from './relative-time'
 import {
   ContextMenu,
   anchorBelow,
@@ -143,8 +145,6 @@ const NAV_ROW_SHAPE = `group/nav flex h-[32px] w-full min-w-0 items-center gap-2
 
 /** The row at rest; a selected row swaps this hover wash for {@link rowSelected}. */
 const NAV_ROW_IDLE = 'text-fg-muted hover:bg-fg/[0.045] hover:text-fg'
-
-const NAV_ROW = `${NAV_ROW_SHAPE} ${NAV_ROW_IDLE}`
 
 /**
  * 34px bucket header: a project, Unfiled, the Archived shelf. The wash hangs
@@ -246,19 +246,6 @@ export function SidebarHeader({
       </div>
     </div>
   )
-}
-
-/** Compact relative time for session rows: now · 5m · 3h · 2d · date. */
-export function formatRelativeTime(timestamp: number, now = Date.now()): string {
-  const deltaMs = Math.max(0, now - timestamp)
-  const minutes = Math.floor(deltaMs / 60_000)
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d`
-  return new Date(timestamp).toLocaleDateString()
 }
 
 /** The card's right-hand status: phase → one quiet word and the full hint. */
@@ -2085,15 +2072,14 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
               type="button"
               data-new-session-trigger
               aria-label="New session"
-              title="New session (Mod+N)"
+              title={`New session (${resolveChord('Mod+N').join('+')})`}
               onClick={(e) => onNewSession?.(anchorBelow(e.currentTarget))}
-              className={NAV_ROW}
+              className={cx(NAV_ROW_SHAPE, 'mb-1 bg-fg/[0.07] font-medium text-fg hover:bg-fg/[0.1]')}
             >
               <SquarePen size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />
               <span className="min-w-0 flex-1 truncate">New session</span>
-              {/* The shortcut is a hint, not a control: quiet text, shown on reach. */}
-              <span className="shrink-0 text-xs text-fg-subtle opacity-0 transition-opacity group-hover/nav:opacity-100 group-focus-visible/nav:opacity-100">
-                Mod+N
+              <span aria-hidden className="shrink-0 text-xs font-normal text-fg-subtle">
+                {resolveChord('Mod+N').join(' ')}
               </span>
             </button>
             {/* Bots is a place, not a list order: its own row, and always the way
@@ -2130,7 +2116,7 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
           </div>
           {/* The list's shape and the one way to grow it. The switch steps aside
               while a search flattens the list; Bots has no project to add. */}
-          <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1.5 pt-1.5">
+          <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1 pt-4">
             {trimmed === '' ? (
               <SidebarViewSwitch view={view} onChange={setView} />
             ) : (
@@ -2265,8 +2251,8 @@ function BotsHubIcon({ className }: { className?: string }) {
 }
 
 /**
- * Projects / Sessions: two equal halves of one quiet track, the current one
- * lifted in full ink. Neither is pressed while the Bots row is.
+ * Projects / Sessions: the list's own heading, as two words. The current one is
+ * in full ink. Neither is pressed while the Bots row is.
  */
 function SidebarViewSwitch({
   view,
@@ -2284,8 +2270,8 @@ function SidebarViewSwitch({
         aria-pressed={selected}
         onClick={() => onChange(id)}
         className={cx(
-          `min-w-0 truncate rounded-[5px] text-[12.5px] leading-6 transition-colors ${FOCUS_RING}`,
-          selected ? 'ari-theme-selected bg-fg/9 text-fg' : 'text-fg-subtle hover:text-fg-muted',
+          `min-w-0 truncate rounded-md px-2.5 text-[12.5px] leading-7 transition-colors ${FOCUS_RING}`,
+          selected ? 'font-medium text-fg' : 'text-fg-subtle hover:text-fg-muted',
         )}
       >
         {label}
@@ -2296,7 +2282,7 @@ function SidebarViewSwitch({
     <div
       role="group"
       aria-label="Sidebar view"
-      className="grid h-7 min-w-0 flex-1 grid-cols-2 gap-0.5 rounded-md bg-fg/4 p-0.5"
+      className="flex h-7 min-w-0 flex-1 items-center"
     >
       {tab('projects', 'Projects')}
       {tab('sessions', 'Sessions')}

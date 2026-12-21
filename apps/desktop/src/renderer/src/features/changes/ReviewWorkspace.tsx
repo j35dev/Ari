@@ -28,6 +28,8 @@ export interface ReviewWorkspaceProps {
   /** Why pull requests and turn reverts are off here (remote machines); null when on. */
   administrationReason?: string | null
   onCheckedOut?: (path: string) => Promise<void> | void
+  /** Names the review when it fills the stage; docked, the panel's tab already does. */
+  title?: string
   /** The panel's own tools (project, expand/dock, close), at the right end of the header. */
   tools?: ReactNode
 }
@@ -94,6 +96,7 @@ function ScopedReview({
   onViewChange,
   administrationReason = null,
   onCheckedOut,
+  title,
   tools,
 }: ReviewWorkspaceProps & { scope: GitScope }) {
   const rpc = useToolSessionClient(scope.sessionId)
@@ -314,8 +317,17 @@ function ScopedReview({
 
   const toggleClass = (on: boolean) => cx(iconButton, on && iconButtonActive)
   const header = (
-    <header className="flex h-10 shrink-0 items-center gap-0.5 border-b border-border pl-2 pr-1.5">
-      <h2 className="sr-only">{label}</h2>
+    <header
+      className={cx(
+        'flex shrink-0 items-center gap-0.5 border-b border-border pr-1.5',
+        title ? 'h-12 pl-4' : 'h-10 pl-2',
+      )}
+    >
+      {title ? (
+        <h1 className="mr-1.5 text-[15px] font-semibold text-fg">{title}</h1>
+      ) : (
+        <h2 className="sr-only">{label}</h2>
+      )}
       <ScopeMenu
         label={scopeLabel}
         tooltip={

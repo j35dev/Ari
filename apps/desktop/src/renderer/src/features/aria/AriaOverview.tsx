@@ -160,7 +160,7 @@ export function AriaOverview({
                       )}
                       <span
                         className={`col-span-2 col-start-2 truncate text-[13px] ${
-                          item.state === 'attention' ? 'text-accent' : 'text-fg-subtle'
+                          item.state === 'attention' ? 'text-warning' : 'text-fg-subtle'
                         }`}
                       >
                         {item.detail}

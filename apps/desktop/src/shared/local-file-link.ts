@@ -1,4 +1,6 @@
 export const LOCAL_FILE_PREFIX = '#ari-file='
+/** A source file named in a reply, relative to the session's workspace: opens in Files. */
+export const WORKSPACE_FILE_PREFIX = '#ari-workspace-file='
 
 export function localPathKind(path: string): 'windows' | 'posix' | 'relative' | null {
   if (!path || path.includes('\0') || path.startsWith('\\') || /^[\\/]{2}/.test(path)) return null

@@ -29,6 +29,11 @@ export interface ModeEntry {
   nativeCurrent?: boolean
 }
 
+/** Ari maps a harness's plan mode to `ask`, whose hint would describe the wrong thing. */
+function isPlanMode(option: DiscoveredModeOption): boolean {
+  return /^plan\b/i.test(option.label) || /^plan\b/i.test(option.id)
+}
+
 /**
  * Picker rows for a session's permission mode: per Ari mode, the harness's own
  * modes (codex `yolo`, claude `bypassPermissions`, antigravity `accept-edits`)
@@ -48,7 +53,9 @@ export function modeEntries(discovered: readonly DiscoveredModeOption[]): ModeEn
       entries.push({
         value: fallback.value,
         label: sentenceCase(option.label),
-        hint: option.description ?? fallback.hint,
+        hint:
+          option.description ??
+          (isPlanMode(option) ? 'Look around and propose a plan; change nothing' : fallback.hint),
         nativeId: option.id,
         nativeCurrent: option.current === true,
       })

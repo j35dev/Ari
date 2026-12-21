@@ -1,12 +1,16 @@
 import { useId } from 'react'
 import type { ReactNode } from 'react'
 
-/** Rounded surface that holds settings rows, divided by hairlines. */
+/**
+ * A group of settings rows: a ruled list on the page's own ground, not a box.
+ * It runs 16px past the column on both sides, so the rows' padding lands their
+ * text on the page's left edge, under the title.
+ */
 export const SETTINGS_CARD_CLASS =
-  'ari-theme-settings-card rounded-xl border border-border bg-surface-1 divide-y divide-border'
+  'ari-theme-settings-card -mx-4 border-y border-border divide-y divide-border'
 
-/** The caption above a group: 13px, medium, quiet. */
-export const SETTINGS_CAPTION_CLASS = 'text-[13px] font-medium text-fg-subtle'
+/** The heading of a group. */
+export const SETTINGS_CAPTION_CLASS = 'text-[15px] font-semibold leading-6 text-fg'
 
 /** Secondary copy inside settings: row descriptions, notes, empty states. */
 export const SETTINGS_HINT_CLASS = 'text-[13px] leading-5 text-fg-subtle'
@@ -37,7 +41,7 @@ export interface SettingsSectionProps {
   className?: string
 }
 
-/** A caption, an optional one-line description, then a card of rows. */
+/** A heading, an optional one-line description, then a ruled list of rows. */
 export function SettingsSection({
   title,
   description,

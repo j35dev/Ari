@@ -19,10 +19,11 @@ import { applyBotOrder, useBotOrder } from './bot-order'
 import { BOTS_POLL_MS, errorText, refreshBots, setBotsRoute } from './bots-store'
 import { BotWash } from './BotWash'
 import { GlobalInbox } from './GlobalInbox'
+import { BOT_STARTERS } from './NewBot'
 import { MarketplaceDialog } from './extensions/MarketplaceDialog'
 import { NewTeamDialog } from './teams/NewTeamDialog'
 
-const CAPTION = 'mb-2 text-[13px] font-medium text-fg-subtle'
+const CAPTION = 'mb-2.5 text-[15px] font-semibold text-fg'
 const LINE = 'flex h-[38px] items-center gap-3 border-t border-border text-sm'
 
 export interface TimelineRow {
@@ -98,7 +99,7 @@ function BotCard({ view, now }: { view: BotView; now: number }) {
       <span
         className={cx(
           'mt-3.5 flex w-full items-center gap-1.5 text-[12.5px]',
-          view.status === 'needs-you' ? 'text-accent' : 'text-fg-muted',
+          view.status === 'needs-you' ? 'text-warning' : 'text-fg-muted',
         )}
       >
         {view.line === null && view.nextRunAt !== null ? (
@@ -172,7 +173,7 @@ export function BotsHome({
   return (
     <section aria-label="Bots" className="ari-stage flex min-w-0 flex-1 flex-col">
       <BotWash colour={bots[0]?.bot.look.colour ?? 0} tall />
-      <div className="ari-scroll relative min-h-0 flex-1 overflow-y-auto px-12 pb-10 pt-10">
+      <div className="ari-scroll relative min-h-0 flex-1 overflow-y-auto px-12 pb-10 pt-[88px]">
         <header className="mb-[30px] flex flex-wrap items-end gap-x-4 gap-y-3">
           <h1 className="ari-pixel text-[40px] leading-[0.95] text-fg">Bots</h1>
           <p className="mb-[3px] text-sm text-fg-muted">
@@ -182,7 +183,7 @@ export function BotsHome({
               <>
                 {status.working === 0 ? 'All quiet' : `${status.working} working`}
                 {status.needsYou > 0 ? (
-                  <span className="text-accent">
+                  <span className="text-warning">
                     {status.needsYou === 1 ? ', 1 needs you' : `, ${status.needsYou} need you`}
                   </span>
                 ) : null}
@@ -199,13 +200,15 @@ export function BotsHome({
             >
               Marketplace
             </button>
-            <button
-              type="button"
-              onClick={() => setDialog('team')}
-              className={cx(outlineButton, 'h-[30px] px-3')}
-            >
-              New team
-            </button>
+            {bots.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setDialog('team')}
+                className={cx(outlineButton, 'h-[30px] px-3')}
+              >
+                New team
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => setBotsRoute({ kind: 'new' })}
@@ -223,13 +226,30 @@ export function BotsHome({
         ) : null}
 
         {bots.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border-strong px-6 py-10 text-center">
-            <p className="text-sm font-medium text-fg">No bots yet</p>
-            <p className="mx-auto mt-1 max-w-sm text-[13px] text-fg-subtle">
-              Make a reviewer, a release hand or a watcher. Each gets its own chat, memory and
-              routines.
-            </p>
-          </div>
+          <section aria-labelledby="bots-starters">
+            <h2 id="bots-starters" className={CAPTION}>
+              Start with one of these
+            </h2>
+            <ul className="grid border-t border-border sm:grid-cols-2 sm:gap-x-10">
+              {BOT_STARTERS.map((starter) => (
+                <li key={starter.name} className="border-b border-border">
+                  <button
+                    type="button"
+                    onClick={() => setBotsRoute({ kind: 'new', starter: starter.name })}
+                    className="group -mx-2.5 flex w-[calc(100%+20px)] items-center gap-4 rounded-lg px-2.5 py-3.5 text-left transition-colors hover:bg-fg/[0.045] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                  >
+                    <BotAvatar look={starter.look} size={44} className="shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-[15px] font-medium text-fg">{starter.name}</span>
+                      <span className="mt-0.5 block text-[13px] text-fg-subtle">
+                        {starter.role}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
             {applyBotOrder(bots, botOrder, (view) => view.bot.id).map((view) => (
@@ -240,82 +260,85 @@ export function BotsHome({
 
         <GlobalInbox />
 
-        <div className="mt-[34px] grid gap-12 lg:grid-cols-[1.6fr_1fr]">
-          <section aria-labelledby="bots-today">
-            <h2 id="bots-today" className={CAPTION}>
-              Today
-            </h2>
-            {timeline.length === 0 ? (
-              <p className="border-t border-border py-3 text-[13px] text-fg-subtle">
-                {timelineError ?? 'Nothing has run today, and nothing is scheduled.'}
-              </p>
-            ) : (
-              <ul>
-                {timeline.map((row) => {
-                  const look = lookOf(row.botId)
-                  return (
-                    <li key={row.key} className={LINE}>
-                      <span className="w-11 shrink-0 font-mono text-[12.5px] text-fg-subtle">
-                        {clock(row.at)}
-                      </span>
-                      {look ? <BotAvatar look={look} size={20} /> : <span className="size-5" />}
-                      <span
-                        className={cx(
-                          'min-w-0 truncate font-medium',
-                          row.upcoming ? 'text-fg-muted' : 'text-fg',
-                        )}
-                      >
-                        {row.name}
-                      </span>
-                      <span className="ml-auto max-w-[50%] shrink-0 truncate text-[13px] text-fg-subtle">
-                        {row.detail}
-                      </span>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </section>
-          <section aria-labelledby="bots-teams">
-            <h2 id="bots-teams" className={CAPTION}>
-              Teams
-            </h2>
-            {teams.length === 0 ? (
-              <p className="border-t border-border py-3 text-[13px] text-fg-subtle">
-                No teams yet. A team is a shared chat for a few bots.
-              </p>
-            ) : (
-              <ul>
-                {teams.map((view) => {
-                  const members = view.team.botIds.flatMap((id) => {
-                    const member = bots.find((entry) => entry.bot.id === id)
-                    return member ? [member.bot] : []
-                  })
-                  return (
-                    <li key={view.team.id}>
-                      <button
-                        type="button"
-                        onClick={() => setBotsRoute({ kind: 'team', teamId: view.team.id })}
-                        className={cx(
-                          LINE,
-                          'w-full text-left transition-colors hover:bg-fg/5 focus-visible:bg-fg/5 focus-visible:outline-none',
-                        )}
-                      >
-                        <TeamMark colours={members.map((bot) => bot.look.colour)} size={22} />
-                        <span className="min-w-0 truncate font-medium text-fg">
-                          {view.team.name}
+        {/* With no bots there is no day and no team to report on. */}
+        {bots.length === 0 && timelineError === null ? null : (
+          <div className="mt-[34px] grid gap-12 lg:grid-cols-[1.6fr_1fr]">
+            <section aria-labelledby="bots-today">
+              <h2 id="bots-today" className={CAPTION}>
+                Today
+              </h2>
+              {timeline.length === 0 ? (
+                <p className="border-t border-border py-3 text-[13px] text-fg-subtle">
+                  {timelineError ?? 'Nothing has run today, and nothing is scheduled.'}
+                </p>
+              ) : (
+                <ul>
+                  {timeline.map((row) => {
+                    const look = lookOf(row.botId)
+                    return (
+                      <li key={row.key} className={LINE}>
+                        <span className="w-11 shrink-0 font-mono text-[12.5px] text-fg-subtle">
+                          {clock(row.at)}
                         </span>
-                        <span className="ml-auto max-w-[60%] shrink-0 truncate text-[13px] text-fg-subtle">
-                          {members.map((bot) => bot.name).join(', ')}
+                        {look ? <BotAvatar look={look} size={20} /> : <span className="size-5" />}
+                        <span
+                          className={cx(
+                            'min-w-0 truncate font-medium',
+                            row.upcoming ? 'text-fg-muted' : 'text-fg',
+                          )}
+                        >
+                          {row.name}
                         </span>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </section>
-        </div>
+                        <span className="ml-auto max-w-[50%] shrink-0 truncate text-[13px] text-fg-subtle">
+                          {row.detail}
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
+            <section aria-labelledby="bots-teams">
+              <h2 id="bots-teams" className={CAPTION}>
+                Teams
+              </h2>
+              {teams.length === 0 ? (
+                <p className="border-t border-border py-3 text-[13px] text-fg-subtle">
+                  No teams yet. A team is a shared chat for a few bots.
+                </p>
+              ) : (
+                <ul>
+                  {teams.map((view) => {
+                    const members = view.team.botIds.flatMap((id) => {
+                      const member = bots.find((entry) => entry.bot.id === id)
+                      return member ? [member.bot] : []
+                    })
+                    return (
+                      <li key={view.team.id}>
+                        <button
+                          type="button"
+                          onClick={() => setBotsRoute({ kind: 'team', teamId: view.team.id })}
+                          className={cx(
+                            LINE,
+                            'w-full text-left transition-colors hover:bg-fg/5 focus-visible:bg-fg/5 focus-visible:outline-none',
+                          )}
+                        >
+                          <TeamMark colours={members.map((bot) => bot.look.colour)} size={22} />
+                          <span className="min-w-0 truncate font-medium text-fg">
+                            {view.team.name}
+                          </span>
+                          <span className="ml-auto max-w-[60%] shrink-0 truncate text-[13px] text-fg-subtle">
+                            {members.map((bot) => bot.name).join(', ')}
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
+          </div>
+        )}
       </div>
       <NewTeamDialog
         open={dialog === 'team'}

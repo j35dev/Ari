@@ -328,7 +328,7 @@ describe('SessionView question panel', () => {
     expect(screen.queryByTestId('scene')).not.toBeInTheDocument()
     const sentence = screen.getByText(/2 sessions working/)
     expect(sentence).toHaveTextContent('2 sessions working, 1 needs you.')
-    expect(screen.getByText('1 needs you')).toHaveClass('text-accent')
+    expect(screen.getByText('1 needs you')).toHaveClass('text-warning')
     expect(screen.getAllByRole('heading', { name: 'Aria' })).toHaveLength(1)
 
     rerender(view({ state: 'idle', working: 0, attention: 0 }))

@@ -28,6 +28,20 @@ describe('CommandPalette', () => {
     expect(screen.getByText('Go to Settings')).toBeInTheDocument()
   })
 
+  it('separates recent sessions from commands until something is typed', async () => {
+    const user = userEvent.setup()
+    const commands: PaletteCommand[] = [
+      { id: 'session.a', label: 'Go fix the cart', session: true, run: vi.fn() },
+      ...makeCommands(),
+    ]
+    render(<CommandPalette open onClose={vi.fn()} commands={commands} />)
+    expect(screen.getByText('Recent')).toBeInTheDocument()
+    expect(screen.getByText('Commands')).toBeInTheDocument()
+    expect(screen.getAllByRole('option')).toHaveLength(4)
+    await user.type(screen.getByLabelText('Search commands'), 'go')
+    expect(screen.queryByText('Recent')).toBeNull()
+  })
+
   it('renders the kbd hint chip on items that declare one', () => {
     render(<CommandPalette open onClose={vi.fn()} commands={makeCommands()} />)
     expect(screen.getByText('G S').tagName).toBe('KBD')

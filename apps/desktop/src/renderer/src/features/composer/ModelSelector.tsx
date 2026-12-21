@@ -716,8 +716,12 @@ export function ModelSelector({
             </div>
           ) : null}
 
-          {/* A fixed height: switching agents must not make the panel jump. */}
-          <div ref={listRef} className="ari-scroll h-[15.5rem] overflow-y-auto pt-1">
+          {/* A fixed height: switching agents must not make the panel jump. With
+              one agent there is nothing to switch, so the panel fits its list. */}
+          <div
+            ref={listRef}
+            className={`ari-scroll overflow-y-auto pt-1 ${lockedTo === null ? 'h-[15.5rem]' : 'max-h-[15.5rem]'}`}
+          >
             {searching ? (
               <div id={listboxId} role="listbox" aria-label="Search results">
                 {visibleCount === 0

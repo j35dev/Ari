@@ -39,14 +39,21 @@ describe('spaceStatus', () => {
     expect(spaceStatus(spaceWith(['sA']), phaseOf({ sA: 'working' }))).toBe('working')
   })
 
-  it('marks a paused, finished or failed session as needing attention', () => {
-    for (const phase of ['paused', 'done', 'error'] as const) {
+  it('marks a finished session as done, not as a problem', () => {
+    expect(spaceStatus(spaceWith(['sA']), phaseOf({ sA: 'done' }))).toBe('done')
+    expect(spaceStatus(spaceWith(['sA', 'sB']), phaseOf({ sA: 'done', sB: 'error' }))).toBe(
+      'attention',
+    )
+  })
+
+  it('marks a paused or failed session as needing attention', () => {
+    for (const phase of ['paused', 'error'] as const) {
       expect(spaceStatus(spaceWith(['sA']), phaseOf({ sA: phase }))).toBe('attention')
     }
   })
 
   it('lets attention outrank work still in flight', () => {
-    expect(spaceStatus(spaceWith(['sA', 'sB']), phaseOf({ sA: 'working', sB: 'done' }))).toBe(
+    expect(spaceStatus(spaceWith(['sA', 'sB']), phaseOf({ sA: 'working', sB: 'paused' }))).toBe(
       'attention',
     )
   })

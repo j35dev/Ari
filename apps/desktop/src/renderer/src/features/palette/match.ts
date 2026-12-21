@@ -38,16 +38,22 @@ export function score(query: string, label: string): number {
   return 0
 }
 
+/** Sessions listed before anything is typed; the rest are found by name. */
+export const RECENT_SESSIONS = 5
+
 /**
  * Filter and rank commands for a palette query. An empty query returns every
- * command in registry order; otherwise matches are sorted by score
- * descending, ties keeping registry order.
+ * command in registry order, with only the latest sessions; otherwise matches
+ * are sorted by score descending, ties keeping registry order.
  */
-export function matchCommands<T extends { label: string }>(
+export function matchCommands<T extends { label: string; session?: true }>(
   commands: readonly T[],
   query: string,
 ): T[] {
-  if (query.trim() === '') return [...commands]
+  if (query.trim() === '') {
+    let sessions = 0
+    return commands.filter((command) => !command.session || ++sessions <= RECENT_SESSIONS)
+  }
   return commands
     .map((command) => ({ command, rank: score(query, command.label) }))
     .filter(({ rank }) => rank > 0)

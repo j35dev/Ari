@@ -2,8 +2,10 @@ import { DEFAULT_PERMISSION_MODE } from '@ari/contracts/common'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import type { ProjectAgent } from '@ari/contracts/project'
+import type { SessionSummary } from '@ari/contracts/rpc'
 import { projectAgentSchema } from '@ari/contracts/project'
 import type { RemoteModelCatalog, RemoteProjectWorkspaces } from '@ari/contracts/remote'
+import { Folder } from 'lucide-react'
 import type { SessionScope } from '../session/session-client'
 import { Composer, type ComposerSeed } from '../composer/Composer'
 import { readSessionDraftIntent } from '../composer/draft-recovery-store'
@@ -107,9 +109,20 @@ export function ProjectDraft({
   autoReady = true,
   onRememberHost,
   onCreated,
+  projectChoices = [],
+  onSwitchProject,
+  recents = [],
+  onOpenRecent,
 }: {
   draftId: string
   group: RepositoryGroup
+  /** Every project this draft could move to, the current one included. */
+  projectChoices?: readonly { id: string; name: string }[]
+  /** Moves the draft, with what is typed in it, to another project. */
+  onSwitchProject?: (groupId: string) => void
+  /** The project's latest sessions, offered under the composer. */
+  recents?: readonly SessionSummary[]
+  onOpenRecent?: (sessionId: string) => void
   hosts: SelectionHost[]
   initialHostId?: string
   autoEnabled: boolean
@@ -581,9 +594,12 @@ export function ProjectDraft({
       <div className="min-h-0 flex-1" />
       <ComposerDock
         centered
+        heading={`What should we build in ${group.name}?`}
         canvasRef={canvasRef}
         reducedMotion={false}
         onStart={(prompt) => send(prompt, [])}
+        recents={pending || handingOff || attempt ? [] : recents}
+        onOpenRecent={onOpenRecent}
       >
         {(pending || handingOff) && (
           <p role="status" className="mb-3 px-1 text-[13px] text-fg-subtle">
@@ -729,6 +745,23 @@ export function ProjectDraft({
           belowControls={
             <>
               <MachinePicker
+                leading={
+                  onSwitchProject && projectChoices.length > 1 ? (
+                    <TextPicker
+                      label="Project"
+                      value={group.id}
+                      disabled={locked || pending}
+                      mark={<Folder size={15} strokeWidth={1.7} aria-hidden />}
+                      onChange={(id) => {
+                        if (id !== group.id) onSwitchProject(id)
+                      }}
+                      options={projectChoices.map((project) => ({
+                        value: project.id,
+                        label: project.name,
+                      }))}
+                    />
+                  ) : null
+                }
                 hosts={hosts}
                 selection={selection}
                 locked={locked || pending}

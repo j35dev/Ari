@@ -90,15 +90,23 @@ function roleFrom(description: string): string {
  * Makes a bot: a name, a description that becomes its instructions, its
  * brain and its look. The starters fill all of that in at once.
  */
-export function NewBot({ onCreated }: { onCreated: (view: BotView) => void }) {
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
+export function NewBot({
+  onCreated,
+  initialStarter,
+}: {
+  onCreated: (view: BotView) => void
+  /** Begins from the starter of this name. */
+  initialStarter?: string
+}) {
+  const from = BOT_STARTERS.find((entry) => entry.name === initialStarter) ?? null
+  const [name, setName] = useState(from?.name ?? '')
+  const [description, setDescription] = useState(from?.instructions ?? '')
   // A starter's role is kept until the description it came with is rewritten.
-  const [starter, setStarter] = useState<BotStarter | null>(null)
+  const [starter, setStarter] = useState<BotStarter | null>(from)
   const [imported, setImported] = useState<BotBlueprint | null>(null)
   const [importing, setImporting] = useState(false)
   const [importJson, setImportJson] = useState('')
-  const [look, setLook] = useState<BotLook>(DEFAULT_LOOK)
+  const [look, setLook] = useState<BotLook>(from?.look ?? DEFAULT_LOOK)
   const [brain, setBrain] = useState<Brain>(() => {
     const last = loadLastPick()
     return {

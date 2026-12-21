@@ -58,6 +58,10 @@ const Context = createContext<MachinesState>({
   refreshInventory: () => Promise.resolve(),
 })
 
+/** What an inventory read depends on: which machines there are and whether they answer. */
+const generationOf = (machines: readonly MachineView[]): string =>
+  machines.map((machine) => `${machine.id}:${machine.status}:${machine.identity?.machineId ?? ''}`).join('|')
+
 export function MachinesProvider({ children }: { children: ReactNode }) {
   const [machines, setMachines] = useState<MachineView[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -82,7 +86,8 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
         setResources((old) => { const kept = new Map(old); kept.delete(previous.id); return kept })
       }
     }
-    inventoryRevision.current++
+    // An unchanged list starts no new read, so it must not discard the one under way.
+    if (generationOf(next) !== generationOf(machinesRef.current)) inventoryRevision.current++
     machinesRef.current = next
     setMachines(next)
     setInventories((old) => new Map([...old].filter(([id, inventory]) => {
@@ -179,7 +184,7 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
     }))
     return sampled
   }, [])
-  const machineGeneration = machines.map((machine) => `${machine.id}:${machine.status}:${machine.identity?.machineId ?? ''}`).join('|')
+  const machineGeneration = generationOf(machines)
   useEffect(() => {
     setInventoryReady(false)
     const allowed = new Set(machines.filter((machine) => !['revoked', 'unpaired'].includes(machine.status)).map((machine) => machine.id))

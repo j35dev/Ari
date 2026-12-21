@@ -77,8 +77,8 @@ describe('KeybindingsSettings', () => {
     expect(within(closeRow as HTMLElement).queryByText('Ctrl')).not.toBeInTheDocument()
   })
 
-  it('notes that remapping ships with the keybindings layer', () => {
+  it('says the shortcuts cannot be changed yet', () => {
     render(<KeybindingsSettings />)
-    expect(screen.getByText(/remapping lands with the keybindings layer/)).toBeInTheDocument()
+    expect(screen.getByText(/Custom shortcuts are not available yet/)).toBeInTheDocument()
   })
 })

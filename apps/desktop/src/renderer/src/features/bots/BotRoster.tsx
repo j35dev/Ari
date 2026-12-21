@@ -77,7 +77,7 @@ function BotRow({
         <span
           className={cx(
             'truncate text-[12.5px] leading-tight',
-            view.status === 'needs-you' ? 'text-accent' : 'text-fg-subtle',
+            view.status === 'needs-you' ? 'text-warning' : 'text-fg-subtle',
           )}
         >
           {botLine(view, now)}
@@ -253,7 +253,7 @@ export function BotRoster({ onExit }: { onExit?: () => void }) {
           <Inbox size={15} strokeWidth={1.75} aria-hidden className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">Home & Inbox</span>
           {attentionCount > 0 ? (
-            <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums text-accent">
+            <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums text-warning">
               {attentionCount}
             </span>
           ) : null}

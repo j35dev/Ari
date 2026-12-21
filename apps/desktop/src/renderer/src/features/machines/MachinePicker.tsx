@@ -24,12 +24,15 @@ export function MachinePicker({
   selection,
   locked,
   onSelect,
+  leading,
   children,
 }: {
   hosts: SelectionHost[]
   selection: DraftMachineSelection
   locked: boolean
   onSelect: (hostId: string) => void
+  /** What comes before the machine on the line: the draft's project. */
+  leading?: React.ReactNode
   /** Pickers that belong on the same line, such as the checkout and workspace. */
   children?: React.ReactNode
 }) {
@@ -42,6 +45,7 @@ export function MachinePicker({
   }
   return (
     <div className="-ml-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5" ref={setAnchor}>
+      {leading}
       <button
         type="button"
         aria-label="Execution machine"
@@ -74,7 +78,15 @@ export function MachinePicker({
         />
       </button>
       {children}
-      <span className="min-w-0 truncate pl-1 text-xs text-fg-subtle" role="status">
+      {/* A machine picked by hand is already named on the button; only an automatic
+          choice, or none yet, needs its reason on screen. */}
+      <span
+        className={cx(
+          'min-w-0 truncate pl-1 text-xs text-fg-subtle',
+          selection.mode === 'manual' && selected && 'sr-only',
+        )}
+        role="status"
+      >
         {selection.reason}
       </span>
       <Popover open={open && !locked} onOpenChange={setOpen} anchor={anchor}>

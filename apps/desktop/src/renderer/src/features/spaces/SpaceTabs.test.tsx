@@ -125,7 +125,7 @@ describe('SpaceTabs', () => {
 
   it('names the activity state in the tab title', () => {
     setup({ statusOf: (target) => (target.id === 'b' ? 'working' : null) })
-    expect(screen.getByRole('tab', { name: 'Beta' })).toHaveAttribute('title', 'Beta — working')
+    expect(screen.getByRole('tab', { name: 'Beta' })).toHaveAttribute('title', 'Beta, working')
     expect(screen.getByRole('tab', { name: 'Alpha' })).toHaveAttribute('title', 'Alpha')
   })
 

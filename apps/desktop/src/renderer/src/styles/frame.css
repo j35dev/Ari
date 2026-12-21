@@ -1,14 +1,14 @@
 /*
- * The frame. The window is quiet chrome (surface-0) holding one stage: a
- * rounded panel on the theme background where the work happens. A docked
- * panel is a second stage beside it. Structure comes from that one edge, so
- * nothing inside a stage needs a border to say where it is.
+ * The frame. The window is two plain fields: quiet chrome (surface-0) on the
+ * left for the sidebar, and the stage (the theme background) for everything
+ * else, header included, out to the window's edges. A docked panel is a second
+ * stage beside the first. One hairline between fields is all the structure
+ * there is, so nothing inside a stage needs a box to say where it is.
  *
  * See docs/design/ari-design-language.md.
  */
 
 :root {
-  --ari-stage-radius: var(--ari-radius-xl);
   /* Hover and selection are a wash of the text colour, never a surface step:
      it reads the same on chrome and on the stage, in every theme. */
   --ari-wash-hover: color-mix(in oklab, var(--ari-fg) 5.5%, transparent);
@@ -24,10 +24,14 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--ari-border);
-  border-radius: var(--ari-stage-radius);
   background: var(--ari-bg);
-  box-shadow: var(--ari-shadow-1);
+}
+
+/* Fields that meet share one hairline. */
+.ari-stage + .ari-stage,
+.ari-sidebar-resize + .ari-stage,
+.ari-stage-edge {
+  border-inline-start: 1px solid var(--ari-border);
 }
 
 /* With a wallpaper the window is one tinted plate; the stage is a slightly
@@ -86,10 +90,10 @@
   border: 1.5px dashed var(--ari-fg-subtle);
 }
 /* Attention and error are drawn, like every other mark here, never a filled
-   dot: a ring holding "!" or "x", in the accent or danger tone. Both layers
+   dot: a ring holding "!" or "x", in the warning or danger tone. Both layers
    share the one grid cell. */
 .ari-status[data-status='attention'] {
-  color: var(--ari-accent);
+  color: var(--ari-warning);
 }
 .ari-status[data-status='error'] {
   color: var(--ari-danger);

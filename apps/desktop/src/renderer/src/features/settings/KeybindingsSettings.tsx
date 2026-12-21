@@ -22,7 +22,7 @@ export function KeybindingsSettings() {
       <SettingsSection
         title="Shortcuts"
         headingId="keybindings-map-heading"
-        description="Read-only for now; remapping lands with the keybindings layer."
+        description="These are fixed for now. Custom shortcuts are not available yet."
         bare
       >
         <ul className={SETTINGS_CARD_CLASS}>

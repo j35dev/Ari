@@ -35,3 +35,25 @@ it('measures the parent after mount and retargets without replacing the focused 
   expect((editor as HTMLTextAreaElement).selectionStart).toBe(3)
   expect(screen.queryByRole('button', { name: 'Write tests for …' })).not.toBeInTheDocument()
 })
+
+it('offers the latest sessions in place of the first prompts once there are some', () => {
+  const canvasRef = createRef<HTMLDivElement>()
+  const onOpenRecent = vi.fn()
+  render(
+    <div ref={canvasRef}>
+      <ComposerDock
+        centered
+        canvasRef={canvasRef}
+        reducedMotion
+        onStart={vi.fn()}
+        recents={[{ id: 'sess_1', title: 'Trim the cold start', updatedAt: Date.now() }]}
+        onOpenRecent={onOpenRecent}
+      >
+        <textarea aria-label="Draft" />
+      </ComposerDock>
+    </div>,
+  )
+  expect(screen.queryByRole('button', { name: 'Write tests for …' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Trim the cold start/ }))
+  expect(onOpenRecent).toHaveBeenCalledWith('sess_1')
+})

@@ -1,7 +1,8 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BotRun } from '@ari/contracts/bots'
 import { BotsHome, todayTimeline } from './BotsHome'
+import { botsState } from './bots-store'
 import { homeStatus, scheduleText } from '@ari/contracts/bot-format'
 import { routineFixture, teamFixture, viewFixture } from './test-fixtures'
 
@@ -116,7 +117,9 @@ describe('BotsHome', () => {
   it('handles a backend that is not there yet', async () => {
     invoke.mockImplementation(() => Promise.reject(new Error('Unknown method')))
     render(<BotsHome bots={[]} teams={[]} error="The roster is unavailable." />)
-    expect(screen.getByText('No bots yet')).toBeInTheDocument()
+    // With no bots, the page offers ready-made ones to begin from.
+    fireEvent.click(screen.getByRole('button', { name: /^Reviewer/ }))
+    expect(botsState().route).toEqual({ kind: 'new', starter: 'Reviewer' })
     expect(screen.getByRole('status')).toHaveTextContent('The roster is unavailable.')
     // The timeline says why it is empty instead of throwing.
     expect(await screen.findByText('Unknown method')).toBeInTheDocument()

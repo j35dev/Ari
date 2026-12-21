@@ -55,14 +55,14 @@ export function SettingsPage({
         .filter(Boolean)
         .join(' ')}
     >
-      <header className="mb-[30px] flex items-start justify-between gap-6">
+      <header className="mb-9 flex items-start justify-between gap-6">
         <div className="min-w-0">
           <h1 className={SETTINGS_TITLE_CLASS}>{title}</h1>
           {description != null && <p className={SETTINGS_LEAD_CLASS}>{description}</p>}
         </div>
         {actions != null && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </header>
-      <div className="space-y-[26px]">{children}</div>
+      <div className="space-y-10">{children}</div>
     </div>
   )
 }

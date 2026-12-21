@@ -158,11 +158,14 @@ export function FileExplorer({
   root,
   scope: scopeProp,
   readOnlyReason,
+  request = null,
 }: {
   root: string
   scope: FsTreeScope
   /** Why the open file cannot be saved here; it still previews. */
   readOnlyReason?: string | null
+  /** A file to open, workspace-relative; a new object opens it again. */
+  request?: { path: string } | null
 }) {
   // Keyed on its ids: a caller handing over an equal but new object (one per
   // render) must not reset the tree and close the open file.
@@ -256,6 +259,11 @@ export function FileExplorer({
     setSelected(path)
     setEditingPath(path)
   }, [])
+
+  // After the reset above, so a file asked for as the panel mounts survives it.
+  useEffect(() => {
+    if (request) openFile(`${root}/${request.path}`)
+  }, [request, root, openFile])
 
   /** File rows drag as mention sources carrying the workspace-relative path. */
   const dragFile = useCallback(

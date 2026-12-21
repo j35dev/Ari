@@ -165,7 +165,7 @@ function approvalCss(colors: Record<string, string>): string {
 .card{display:block;color:${c('fg')};font:13.5px/1.45 system-ui,sans-serif;text-align:left}
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
 .ask{display:flex;flex:1 1 0%;min-width:min(14rem,100%);align-items:center;gap:10px}
-.dot{flex:none;width:7px;height:7px;margin:0 3.5px;border-radius:50%;background:${c('accent')};box-shadow:0 0 0 3px ${c('accent-subtle')}}
+.dot{flex:none;width:7px;height:7px;margin:0 3.5px;border-radius:50%;background:${c('warning')};box-shadow:0 0 0 3px ${c('warning-subtle')}}
 .title{flex-shrink:0}
 .tool{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${c('fg-muted')}}
 .headline{display:flex;flex:1 1 0%;min-width:0;align-items:center;gap:6px}

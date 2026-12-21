@@ -22,7 +22,11 @@ import {
 } from './features/composer/draft-recovery-store'
 import { dropDraftTextMemory, DRAFTS_STORAGE_KEY } from './features/composer/use-drafts'
 import { rememberProjectModel } from './features/composer/project-models'
-import { openTerminalTab, resetTerminalDock, terminalDockState } from './features/terminal/terminal-dock'
+import {
+  openTerminalTab,
+  resetTerminalDock,
+  terminalDockState,
+} from './features/terminal/terminal-dock'
 import { localSnapshotFixture } from './features/machines/fixtures.test-support'
 import { botsState, resetBotsStore } from './features/bots/bots-store'
 import { viewFixture } from './features/bots/test-fixtures'
@@ -141,7 +145,12 @@ async function sendProjectDraft() {
 // These suites exercise the established workspace. Real startup/setup is covered in App.onboarding.
 vi.mock('./features/onboarding/OnboardingGate', () => ({
   OnboardingGate: ({ children }: { children: (props: OnboardingWorkspaceProps) => ReactNode }) =>
-    children({ onOpenSetup: () => undefined, setupCovered: false, onboardingOutcome: null, onLanded: () => undefined }),
+    children({
+      onOpenSetup: () => undefined,
+      setupCovered: false,
+      onboardingOutcome: null,
+      onLanded: () => undefined,
+    }),
 }))
 
 // The pane-hosted terminals in the split suites mount a real TerminalPane; the
@@ -588,7 +597,7 @@ describe('Shell session navigation keys', () => {
     first.unmount()
 
     render(<App />)
-    await screen.findByText('Alpha')
+    await screen.findByRole('button', { name: 'Collapse sidebar' })
     const afterRestart = await browserReveal()
     afterRestart()
     expect(screen.queryByRole('textbox', { name: 'Address' })).not.toBeInTheDocument()
@@ -973,12 +982,13 @@ describe('Shell split panes', () => {
     expect(screen.queryByRole('button', { name: 'Close Beta' })).not.toBeInTheDocument()
   })
 
-  it('keeps the welcome panel while the one pane is empty', async () => {
+  it('opens on a composer for the latest project while the one pane is empty', async () => {
     render(<App />)
 
     expect(
-      await screen.findByRole('button', { name: 'Start a new session' }, { timeout: 10_000 }),
+      await screen.findByText('What should we build in Ari?', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start a new session' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Empty pane' })).not.toBeInTheDocument()
   })
 
@@ -1210,7 +1220,10 @@ describe('Shell split panes', () => {
     expect(child).toHaveAttribute('data-focused', 'true')
     expect(screen.queryByRole('region', { name: 'Empty pane' })).not.toBeInTheDocument()
     const tab = terminalDockState().tabs.find((entry) => entry.id !== source)!
-    expect(invokeMock).toHaveBeenCalledWith('terminal.create', { id: tab.id, cwd: '/worktrees/source' })
+    expect(invokeMock).toHaveBeenCalledWith('terminal.create', {
+      id: tab.id,
+      cwd: '/worktrees/source',
+    })
     expect(invokeMock).not.toHaveBeenCalledWith('session.workspace', expect.anything())
   })
 
@@ -1411,13 +1424,13 @@ describe('Shell spaces', () => {
     await screen.findByRole('region', { name: 'Beta' }, { timeout: 10_000 })
 
     fireEvent.click(screen.getByRole('button', { name: 'New space' }))
-    // The new tab is a blank surface, not the old space's panes.
+    // The new tab opens on a composer, not the old space's panes.
     expect(
-      await screen.findByRole('button', { name: 'Start a new session' }, { timeout: 10_000 }),
+      await screen.findByText('What should we build in Ari?', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Beta' })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Space 1' }))
+    fireEvent.click(screen.getByRole('tab', { name: /Space 1$/ }))
     expect(
       await screen.findByRole('region', { name: 'Beta' }, { timeout: 10_000 }),
     ).toBeInTheDocument()
@@ -1432,12 +1445,12 @@ describe('Shell spaces', () => {
     await vi.waitFor(() => expect(loads()).toBe(2), { timeout: 10_000 })
 
     fireEvent.click(screen.getByRole('button', { name: 'New space' }))
-    await screen.findByRole('button', { name: 'Start a new session' }, { timeout: 10_000 })
-    fireEvent.click(screen.getByRole('tab', { name: 'Space 1' }))
+    await screen.findByText('What should we build in Ari?', {}, { timeout: 10_000 })
+    fireEvent.click(screen.getByRole('tab', { name: /Space 1$/ }))
 
     expect(await screen.findByRole('region', { name: 'Beta' })).toBeVisible()
     // The space left behind stays mounted too, out of sight.
-    expect(screen.getByText('Start a new session')).not.toBeVisible()
+    expect(screen.getByText('What should we build in Ari?')).not.toBeVisible()
     expect(loads()).toBe(2)
   })
 
@@ -1458,7 +1471,7 @@ describe('Shell spaces', () => {
 
     fireEvent.keyDown(window, { key: '†', code: 'KeyT', metaKey: true, altKey: true })
 
-    expect(await screen.findByRole('tab', { name: 'Space 2' })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: /Space 2$/ })).toBeInTheDocument()
   })
 
   it('creates, cycles and closes spaces from the keyboard', async () => {
@@ -1466,27 +1479,29 @@ describe('Shell spaces', () => {
     await screen.findByText('Alpha', {}, { timeout: 10_000 })
 
     fireEvent.keyDown(window, { key: 't', ctrlKey: true, altKey: true })
-    expect(screen.getByRole('tab', { name: 'Space 2' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tab', { name: 'Space 1' })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.getByRole('tab', { name: /Space 2$/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: /Space 1$/ })).toHaveAttribute('aria-selected', 'false')
 
     fireEvent.keyDown(window, { key: 'PageUp', ctrlKey: true })
-    expect(screen.getByRole('tab', { name: 'Space 1' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: /Space 1$/ })).toHaveAttribute('aria-selected', 'true')
 
     fireEvent.keyDown(window, { key: 'PageDown', ctrlKey: true })
-    expect(screen.getByRole('tab', { name: 'Space 2' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: /Space 2$/ })).toHaveAttribute('aria-selected', 'true')
 
     fireEvent.keyDown(window, { key: 'w', ctrlKey: true, altKey: true })
     await vi.waitFor(() => {
-      expect(screen.queryByRole('tab', { name: 'Space 2' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('tab', { name: /Space 2$/ })).not.toBeInTheDocument()
     })
-    expect(screen.getByRole('tab', { name: 'Space 1' })).toHaveAttribute('aria-selected', 'true')
+    // One space needs no strip.
+    expect(screen.queryByRole('tab', { name: /Space 1$/ })).not.toBeInTheDocument()
   })
 
   it('renames a space from its tab', async () => {
     render(<App />)
     await screen.findByText('Alpha', {}, { timeout: 10_000 })
 
-    fireEvent.doubleClick(screen.getByRole('tab', { name: 'Space 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New space' }))
+    fireEvent.doubleClick(await screen.findByRole('tab', { name: /Space 1$/ }))
     const input = screen.getByRole('textbox', { name: 'Rename space' })
     fireEvent.change(input, { target: { value: 'Deep work' } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -1499,12 +1514,12 @@ describe('Shell spaces', () => {
     await screen.findByText('Alpha', {}, { timeout: 10_000 })
 
     fireEvent.click(screen.getByRole('button', { name: 'New space' }))
-    expect(screen.getByRole('tab', { name: 'Space 2' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: /Space 2$/ })).toHaveAttribute('aria-selected', 'true')
 
     // A leftward scroll is the previous tab, the browser reading of the gesture.
     fireEvent.wheel(window, { deltaX: -200, deltaY: 0 })
     await vi.waitFor(() => {
-      expect(screen.getByRole('tab', { name: 'Space 1' })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('tab', { name: /Space 1$/ })).toHaveAttribute('aria-selected', 'true')
     })
   })
 })
@@ -1660,7 +1675,10 @@ describe('Starting a session with no project yet', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Move to dock' }))
 
     const dock = await screen.findByRole('complementary', { name: 'Terminal' })
-    expect(within(dock).getByRole('button', { name: 'Park this shell' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(dock).getByRole('button', { name: 'Park this shell' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
     expect(screen.queryByRole('region', { name: 'Park this shell' })).not.toBeInTheDocument()
     expect(terminalDockState().tabs.map((tab) => tab.id)).toEqual([id])
     expect(invokeMock).not.toHaveBeenCalledWith('terminal.kill', expect.anything())
@@ -1672,7 +1690,9 @@ describe('Starting a session with no project yet', () => {
     splitLayoutActions.assignTerminal(paneId, id)
     const base = invokeMock.getMockImplementation()!
     let finishKill!: () => void
-    const shutdown = new Promise<void>((resolve) => { finishKill = resolve })
+    const shutdown = new Promise<void>((resolve) => {
+      finishKill = resolve
+    })
     invokeMock.mockImplementation(async (method, params) => {
       if (method === 'terminal.kill' && (params as { id: string }).id === id) await shutdown
       return base(method, params)
@@ -1680,10 +1700,14 @@ describe('Starting a session with no project yet', () => {
     render(<App />)
     await screen.findByRole('region', { name: 'Test shell' })
     const subscriptions = rpcMocks.subscribe.mock.calls as unknown as [
-      string, { id?: string }, (event: unknown) => void,
+      string,
+      { id?: string },
+      (event: unknown) => void,
     ][]
     const subscription = await vi.waitFor(() => {
-      const active = subscriptions.find(([name, params]) => name === 'terminal.data' && params.id === id)
+      const active = subscriptions.find(
+        ([name, params]) => name === 'terminal.data' && params.id === id,
+      )
       expect(active).toBeDefined()
       return active!
     })
@@ -1704,7 +1728,9 @@ describe('Starting a session with no project yet', () => {
     const restartedPane = screen.getByRole('region', { name: 'Test shell' })
     fireEvent.click(within(restartedPane).getByRole('button', { name: 'Terminal pane actions' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate terminal' }))
-    expect(await screen.findByRole('button', { name: 'Add a project to start' })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: 'Add a project to start' }),
+    ).toBeInTheDocument()
     expect(invokeMock).toHaveBeenCalledWith('terminal.kill', { id: replacement })
     expect(terminalDockState().tabs).toHaveLength(0)
   })
@@ -1793,7 +1819,10 @@ describe('Starting a session with no project yet', () => {
 
     const rail = await screen.findByRole('complementary', { name: 'Terminal' })
     expect(await within(rail).findByRole('button', { name: 'Work sign-in' })).toBeInTheDocument()
-    expect(invokeMock).toHaveBeenCalledWith('providers.accounts.signIn', { kind: 'claude', id: 'work' })
+    expect(invokeMock).toHaveBeenCalledWith('providers.accounts.signIn', {
+      kind: 'claude',
+      id: 'work',
+    })
     expect(rpcMocks.subscribe).toHaveBeenCalledWith(
       'terminal.data',
       { id: terminalId },
@@ -1959,7 +1988,7 @@ describe('Shell live sidebar feed', () => {
 
     // Debounced refetch pulls the engine's fresh summary; the row updates
     // without any explicit user action.
-    await vi.waitFor(() => expect(screen.getByText('Fixed the build')).toBeInTheDocument(), {
+    await vi.waitFor(() => expect(screen.getAllByText('Fixed the build')).not.toHaveLength(0), {
       timeout: 3_000,
     })
   })
@@ -1984,7 +2013,7 @@ describe('Shell live sidebar feed', () => {
     // reuse check reads session state, so waiting on the call count alone
     // races the render and Mod+N can still see the stale pristine row. The
     // second summary carries the new title, so its row proves the commit.
-    await vi.waitFor(() => expect(screen.getByText('Fixed the build')).toBeInTheDocument(), {
+    await vi.waitFor(() => expect(screen.getAllByText('Fixed the build')).not.toHaveLength(0), {
       timeout: 3_000,
     })
     expect(listCalls).toBeGreaterThanOrEqual(2)
@@ -2021,7 +2050,7 @@ describe('Shell live sidebar feed', () => {
       return result
     })
     render(<App />)
-    await screen.findByText('Fixed the build')
+    await screen.findAllByText('Fixed the build')
     await user.click(screen.getByRole('button', { name: 'New session' }))
     const chooser = await screen.findByRole('dialog', { name: 'New session' })
     expect(within(chooser).getByRole('textbox', { name: 'Search projects' })).toHaveFocus()
@@ -2047,12 +2076,22 @@ describe('Shell live sidebar feed', () => {
       JSON.stringify({ driverKind: 'codex', modelId: 'gpt-6.1-sol', effort: 'low' }),
     )
     const projectId = 'checkout:["local","proj-ari"]'
-    rememberProjectModel(projectId, { driverKind: 'claude', modelId: 'opus', effort: 'xhigh' }, undefined, true)
-    rememberProjectModel('another-project', { driverKind: 'claude', modelId: 'kept-model', effort: 'low' }, undefined, true)
+    rememberProjectModel(
+      projectId,
+      { driverKind: 'claude', modelId: 'opus', effort: 'xhigh' },
+      undefined,
+      true,
+    )
+    rememberProjectModel(
+      'another-project',
+      { driverKind: 'claude', modelId: 'kept-model', effort: 'low' },
+      undefined,
+      true,
+    )
     listCalls = 1 // skip the pristine row so the click has to create
     try {
       render(<App />)
-      await vi.waitFor(() => expect(screen.getByText('Fixed the build')).toBeInTheDocument())
+      await vi.waitFor(() => expect(screen.getAllByText('Fixed the build')).not.toHaveLength(0))
       fireEvent.keyDown(window, { key: 'n', ctrlKey: true })
       const menu = await screen.findByRole('dialog', { name: 'New session' })
       fireEvent.click(within(menu).getByRole('option', { name: 'Ari' }))
@@ -2136,7 +2175,7 @@ describe('Shell live sidebar feed', () => {
     it('creates new sessions in that mode', async () => {
       listCalls = 1 // skip the pristine row so the click has to create
       render(<App />)
-      await vi.waitFor(() => expect(screen.getByText('Fixed the build')).toBeInTheDocument())
+      await vi.waitFor(() => expect(screen.getAllByText('Fixed the build')).not.toHaveLength(0))
       await settingsLoaded()
 
       await startSessionInAri()

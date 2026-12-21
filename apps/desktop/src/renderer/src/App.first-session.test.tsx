@@ -125,7 +125,7 @@ describe('first-send shell draft ownership', () => {
   it.each(['create', 'stage', 'prompt'] as const)('starts fresh instead of reopening a parked %s submission draft', async (phase) => {
     render(<App />)
     const user = await chooseDraft()
-    const original = readProjectDrafts()[0]!
+    const original = readProjectDrafts().at(-1)!
     const originalText = 'An old submission from another session'
     await user.type(screen.getByRole('textbox', { name: 'Message' }), originalText)
     const key = `ari.machines.projectDraft.attempt.v1:${original.id}`
@@ -197,7 +197,7 @@ describe('first-send shell draft ownership', () => {
     })
     render(<App />)
     const originalUser = await chooseDraft()
-    const original = readProjectDrafts()[0]!
+    const original = readProjectDrafts().at(-1)!
     await sendDraft(originalUser, 'Original uncertain prompt')
     await screen.findByRole('button', { name: 'Check original submission' })
     const key = `ari.machines.projectDraft.attempt.v1:${original.id}`
@@ -241,7 +241,7 @@ describe('first-send shell draft ownership', () => {
     await waitFor(() => expect(calls('session.create')).toHaveLength(1))
     if (change === 'space') act(() => spaceActions.create())
     if (change === 'session') {
-      await user.click(screen.getByText('Other session'))
+      await user.click(screen.getAllByText('Other session')[0]!)
     }
     const before = activeSessionOf(splitLayoutSnapshot())
     await act(async () => creation.resolve(record(calls('session.create')[0]![1] as SessionCreateParams)))
@@ -270,7 +270,7 @@ describe('opening a listed session', () => {
     sessions.push({ id: 'sess_listed', projectId: PROJECT.id, title: 'Listed session', messageCount: 2,
       updatedAt: 1, driverKind: 'codex', modelId: 'gpt-6.1-sol', effort: 'high', permissionMode: 'full' })
     render(<App />)
-    await userEvent.setup().click(await screen.findByText('Listed session'))
+    await userEvent.setup().click((await screen.findAllByText('Listed session'))[0]!)
     expect(await screen.findByTestId('normal-session')).toHaveAttribute('data-model', 'codex:gpt-6.1-sol')
   })
 })

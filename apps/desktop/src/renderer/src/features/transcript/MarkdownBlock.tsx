@@ -144,11 +144,46 @@ function streamFence(current: Node, fresh: Node): boolean {
   return true
 }
 
-/** The single node a block's HTML describes. */
+/** The single node a block's HTML describes. A table arrives framed, with its copy button. */
 function parseBlock(html: string): Node {
   const template = document.createElement('template')
   template.innerHTML = html
-  return template.content.firstChild ?? document.createTextNode('')
+  const block = template.content.firstChild ?? document.createTextNode('')
+  if (!(block instanceof HTMLTableElement)) return block
+  const frame = document.createElement('div')
+  frame.className = 'ari-table'
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'ari-code-copy ari-table-copy'
+  button.dataset['ariTableCopy'] = ''
+  button.setAttribute('aria-label', 'Copy table')
+  button.textContent = 'Copy'
+  frame.append(block, button)
+  return frame
+}
+
+/** Puts a table on the clipboard as cells, for a sheet, and as a table, for a document. */
+async function copyTable(table: HTMLTableElement): Promise<void> {
+  const text = Array.from(table.rows, (line) =>
+    Array.from(line.cells, (cell) => cell.innerText.replace(/\s+/g, ' ').trim()).join('\t'),
+  ).join('\n')
+  await navigator.clipboard.write([
+    new ClipboardItem({
+      'text/plain': new Blob([text], { type: 'text/plain' }),
+      'text/html': new Blob([table.outerHTML], { type: 'text/html' }),
+    }),
+  ])
+}
+
+/** Says "Copied" on the button for a moment. */
+function confirmCopy(button: HTMLButtonElement): void {
+  button.textContent = 'Copied'
+  button.dataset['copied'] = ''
+  setTimeout(() => {
+    if (!button.isConnected) return
+    button.textContent = 'Copy'
+    delete button.dataset['copied']
+  }, 1400)
 }
 
 /**
@@ -249,21 +284,21 @@ const MarkdownText = memo(function MarkdownText({
   const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>): void => {
     const target = event.target
     if (!(target instanceof Element)) return
+    const tableButton = target.closest<HTMLButtonElement>('[data-ari-table-copy]')
+    const table = tableButton?.parentElement?.querySelector('table')
+    if (tableButton && table) {
+      void copyTable(table)
+        .then(() => confirmCopy(tableButton))
+        .catch(() => undefined)
+      return
+    }
     const button = target.closest<HTMLButtonElement>('[data-ari-code-copy]')
     if (!button) return
     const code = button.closest('pre')?.querySelector(':scope > code')?.textContent ?? ''
     if (!code) return
     void navigator.clipboard
       ?.writeText(code)
-      .then(() => {
-        button.textContent = 'Copied'
-        button.dataset['copied'] = ''
-        setTimeout(() => {
-          if (!button.isConnected) return
-          button.textContent = 'Copy'
-          delete button.dataset['copied']
-        }, 1400)
-      })
+      .then(() => confirmCopy(button))
       .catch(() => undefined)
   }, [])
 

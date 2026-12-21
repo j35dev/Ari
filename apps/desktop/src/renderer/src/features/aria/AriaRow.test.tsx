@@ -40,8 +40,8 @@ it('opens Aria, shows selected styling and prioritizes attention over running co
   expect(screen.getByRole('button', { name: 'Open Aria' })).toHaveAttribute('aria-current', 'page')
   expect(container.querySelector('svg')).toHaveAttribute('data-aria-state', 'attention')
   expect(screen.getByTitle('1 items need you')).toHaveTextContent('1')
-  // Needing the user is the one filled accent badge in the chrome.
-  expect(screen.getByTitle('1 items need you')).toHaveClass('bg-accent', 'rounded-full')
+  // Needing the user is the one warm badge in the chrome.
+  expect(screen.getByTitle('1 items need you')).toHaveClass('bg-warning', 'rounded-full')
   expect(screen.getByRole('button', { name: 'Open Aria' })).toHaveClass('bg-fg/9')
   expect(screen.queryByTitle('1 sessions working')).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Open Aria' }))

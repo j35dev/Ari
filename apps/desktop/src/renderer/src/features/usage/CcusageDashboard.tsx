@@ -1,4 +1,3 @@
-import { card, cx } from '../../lib/recipes'
 import {
   bucketDays,
   daysSince,
@@ -10,8 +9,8 @@ import {
   type Granularity,
 } from './parse-ccusage'
 
-/** The caption above a group, as on the settings pages. */
-const caption = 'mb-2.5 text-[13px] font-medium text-fg-subtle'
+/** The heading of a group, as on the settings pages. */
+const caption = 'mb-2.5 text-[15px] font-semibold text-fg'
 
 /**
  * Parsed ccusage report rendered for one time window: hero cost, a per-period
@@ -50,32 +49,31 @@ export function CcusageDashboard({
   const range = formatRange(days)
 
   return (
-    <section aria-label="ccusage" className="flex flex-col gap-[26px]">
-      <div className={cx(card, 'flex flex-wrap items-end justify-between gap-x-8 gap-y-5 p-5')}>
+    <section aria-label="ccusage" className="flex flex-col gap-9 pt-1">
+      <div>
         <div className="min-w-0 wrap-anywhere">
           <p className="text-xs text-fg-subtle">{range || 'No recorded usage'}</p>
-          <p className="mt-1 text-[32px] font-semibold leading-10 tracking-[-0.02em] tabular-nums text-fg">
+          <p className="mt-1 text-[40px] font-semibold leading-[1.15] tracking-[-0.02em] tabular-nums text-fg">
             {formatUsd(totalCost)}
           </p>
           <p className="mt-1 text-xs text-fg-subtle">
             {days.length === 1 ? '1 day' : `${days.length} days`} · API estimate
           </p>
         </div>
-        <div className="min-w-0 flex-[1_1_240px]">
-          <p className="mb-2 text-xs capitalize text-fg-subtle">{granularity} cost</p>
+        <div className="mt-6 min-w-0">
           {buckets.length > 0 ? (
             <>
               <div
                 role="img"
                 aria-label={`${granularity} cost chart`}
-                className="flex h-24 items-end"
+                className="flex h-[150px] items-end border-b border-border"
                 style={{ gap: `min(4px, ${20 / buckets.length}%)` }}
               >
                 {buckets.map(({ key, label, cost }) => (
                   <div
                     key={key}
                     title={`${label} · ${formatUsd(cost)}`}
-                    className="min-w-0 flex-1 rounded-t-[2px] bg-fg-muted/60 transition-colors duration-[var(--ari-dur-fast)] hover:bg-fg motion-reduce:transition-none"
+                    className="min-w-0 flex-1 rounded-t-[3px] bg-accent/55 transition-colors duration-[var(--ari-dur-fast)] hover:bg-accent motion-reduce:transition-none"
                     style={{ height: `${Math.max((cost / maxCost) * 100, 2)}%` }}
                   />
                 ))}
@@ -86,7 +84,7 @@ export function CcusageDashboard({
               </div>
             </>
           ) : (
-            <div className="flex h-24 items-center justify-center rounded-md border border-dashed border-border text-xs text-fg-subtle">
+            <div className="flex h-[150px] items-center justify-center rounded-md border border-dashed border-border text-xs text-fg-subtle">
               No usage in this window
             </div>
           )}
@@ -95,12 +93,7 @@ export function CcusageDashboard({
 
       <div>
         <h3 className={caption}>Totals</h3>
-        <dl
-          className={cx(
-            card,
-            'grid grid-cols-2 gap-x-3 gap-y-4 px-5 py-4 sm:grid-cols-3 md:grid-cols-5',
-          )}
-        >
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-4 border-y border-border py-4 sm:grid-cols-3 md:grid-cols-5">
           <Stat label="Processed tokens" value={formatTokens(processed)} />
           <Stat label="Cached input" value={formatTokens(cacheRead)} />
           <Stat label="Uncached input" value={formatTokens(inputTokens)} />
@@ -116,24 +109,21 @@ export function CcusageDashboard({
             role="region"
             aria-label="Model breakdown"
             tabIndex={0}
-            className={cx(
-              card,
-              'ari-scroll overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring',
-            )}
+            className="ari-scroll overflow-x-auto overscroll-x-contain border-b border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
           >
             <table className="w-full min-w-[26rem] text-left text-[13px]">
               <thead>
                 <tr className="text-xs text-fg-subtle">
-                  <th className="w-full py-2.5 pl-4 pr-3 font-normal">Model</th>
+                  <th className="w-full py-2.5 pr-3 font-normal">Model</th>
                   <th className="px-3 py-2.5 text-right font-normal">Cost</th>
                   <th className="px-3 py-2.5 text-right font-normal">Share</th>
-                  <th className="py-2.5 pl-3 pr-4 text-right font-normal">Tokens</th>
+                  <th className="py-2.5 pl-3 text-right font-normal">Tokens</th>
                 </tr>
               </thead>
               <tbody>
                 {shares.map((row) => (
                   <tr key={row.modelName} className="border-t border-border">
-                    <td className="max-w-0 py-3 pl-4 pr-3 font-mono text-[12.5px] text-fg">
+                    <td className="max-w-0 py-3 pr-3 text-[13.5px] text-fg">
                       <span className="block truncate" title={row.modelName}>
                         {row.modelName}
                       </span>
@@ -142,9 +132,20 @@ export function CcusageDashboard({
                       {formatUsd(row.cost)}
                     </td>
                     <td className="px-3 py-3 text-right tabular-nums text-fg-muted">
-                      {(row.share * 100).toFixed(1)}%
+                      <span className="flex items-center justify-end gap-2.5">
+                        <span
+                          aria-hidden
+                          className="h-1 w-16 overflow-hidden rounded-full bg-fg/[0.08]"
+                        >
+                          <span
+                            className="block h-full rounded-full bg-accent"
+                            style={{ width: `${row.share * 100}%` }}
+                          />
+                        </span>
+                        <span className="w-12">{(row.share * 100).toFixed(1)}%</span>
+                      </span>
                     </td>
-                    <td className="py-3 pl-3 pr-4 text-right tabular-nums text-fg-muted">
+                    <td className="py-3 pl-3 text-right tabular-nums text-fg-muted">
                       {formatTokens(row.tokens)}
                     </td>
                   </tr>

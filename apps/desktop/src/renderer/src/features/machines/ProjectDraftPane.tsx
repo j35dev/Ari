@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef } from 'react'
 import type { Project } from '@ari/contracts/project'
+import type { SessionSummary } from '@ari/contracts/rpc'
 import { remoteModelCatalogSchema, type RemoteModelCatalog, type RemoteHostResources } from '@ari/contracts/remote'
 import type { SessionDefaults } from '../../App'
 import { rpc } from '../../lib/rpc'
@@ -39,11 +40,15 @@ function selectionHosts(entry: ProjectDraftEntry, projects: Project[], metadata:
   ].filter((host) => !entry.lead || host.id === 'local')
 }
 
-export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCreated }: {
+export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCreated, projectChoices, onSwitchProject, recents, onOpenRecent }: {
   entry: ProjectDraftEntry
   projects: Project[]
   defaults: SessionDefaults
   createLocal: (projectId: string, defaults: Partial<SessionDefaults>) => Promise<string>
+  projectChoices?: readonly { id: string; name: string }[]
+  onSwitchProject?: (groupId: string) => void
+  recents?: readonly SessionSummary[]
+  onOpenRecent?: (sessionId: string) => void
   onCreated: (scope: SessionScope, seed?: ComposerSeed) => void
 }) {
   const metadata = useMachines()
@@ -83,6 +88,7 @@ export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCre
   const autoReady = metadata.inventoryReady
   return <ProjectDraft draftId={entry.id} group={entry.group} hosts={hosts} initialHostId={entry.initialHostId}
     autoEnabled={metadata.preferences.autoEnabled} autoReady={autoReady} lastManualHostId={metadata.preferences.projectHosts[entry.groupId]}
+    projectChoices={projectChoices} onSwitchProject={onSwitchProject} recents={recents} onOpenRecent={onOpenRecent}
     clientFor={clientFor} defaultFor={defaultFor} refreshHosts={refreshHosts} onCreated={onCreated}
     onRememberHost={(hostId) => { void rpc.invoke('machines.rememberProjectHost', { projectKey: entry.groupId, machineId: hostId })
       .then(() => metadata.refreshInventory()).catch(() => undefined) }} />

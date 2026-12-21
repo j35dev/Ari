@@ -284,22 +284,6 @@ describe('BrowserPanel', () => {
       await waitFor(() => expect(layouts().at(-1)).toBe(true))
     })
 
-    it('moves the toast stack clear of the page while it shows', async () => {
-      const { unmount } = render(<BrowserPanel />)
-      await waitFor(() => expect(layouts().at(-1)).toBe(true))
-      const inset = (): string =>
-        document.documentElement.style.getPropertyValue('--ari-native-inset-right')
-      expect(inset()).toBe(`${window.innerWidth}px`)
-      // A menu standing the page down for a moment must not shuffle the toasts.
-      const release = registerOverlay(document.createElement('div'))
-      await Promise.resolve()
-      expect(layouts().at(-1)).toBe(false)
-      expect(inset()).toBe(`${window.innerWidth}px`)
-      release()
-      unmount()
-      expect(inset()).toBe('')
-    })
-
     it('hides the guest while its host has no box, as under a hidden workspace', async () => {
       render(<BrowserPanel />)
       await waitFor(() => expect(layouts().at(-1)).toBe(true))

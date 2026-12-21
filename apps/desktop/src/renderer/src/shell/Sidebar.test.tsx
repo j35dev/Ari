@@ -5,12 +5,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import type { SessionActivity } from '../features/session/session-activity'
-import {
-  formatRelativeTime,
-  SessionsUnderProjects,
-  SidebarHeader,
-  type SidebarProject,
-} from './Sidebar'
+import { formatRelativeTime } from './relative-time'
+import { SessionsUnderProjects, SidebarHeader, type SidebarProject } from './Sidebar'
 import { PROJECT_EXPAND_STORAGE_KEY } from './use-project-expand'
 import { SIDEBAR_VIEW_STORAGE_KEY } from './use-sidebar-view'
 import { botsState, resetBotsStore, setBotsRoute } from '../features/bots/bots-store'
@@ -795,7 +791,7 @@ describe('SessionsUnderProjects', () => {
     renderSidebar([], null, { onNewSession })
     const user = userEvent.setup()
     const action = screen.getByRole('button', { name: 'New session' })
-    expect(action).toHaveAttribute('title', 'New session (Mod+N)')
+    expect(action).toHaveAttribute('title', 'New session (Ctrl+N)')
     expect(action.querySelector('svg.lucide-square-pen')).not.toBeNull()
     await user.click(action)
     expect(onNewSession).toHaveBeenCalledOnce()

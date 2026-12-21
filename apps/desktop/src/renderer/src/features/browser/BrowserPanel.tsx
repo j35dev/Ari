@@ -33,17 +33,6 @@ async function decoded(url: string): Promise<void> {
   }
 }
 
-/**
- * The guest paints over everything, toasts included, so while it shows the
- * toast stack keeps to the left of it rather than freezing it behind a still:
- * update toasts are sticky and would otherwise leave the page frozen.
- */
-function avoidForToasts(bounds: Bounds | null): void {
-  const root = document.documentElement.style
-  if (bounds === null) root.removeProperty('--ari-native-inset-right')
-  else root.setProperty('--ari-native-inset-right', `${window.innerWidth - bounds.x}px`)
-}
-
 const EMPTY: BrowserTabState = {
   id: SHARED_TAB,
   url: 'about:blank',
@@ -121,7 +110,6 @@ export function BrowserPanel({
     sentRef.current = key
     visibleRef.current = visible
     // Keyed to the page being up at all, so a menu opening over it does not shuffle the toasts.
-    avoidForToasts(showGuest && placed ? bounds : null)
     void rpc.invoke('browser.layout', { id: tabId, visible, ...bounds }).catch(() => undefined)
   }, [tabId])
 
@@ -152,7 +140,6 @@ export function BrowserPanel({
     return () => {
       live = false
       unsub()
-      avoidForToasts(null)
       void rpc.invoke('browser.cancelPick', { id: tabId })
       void rpc.invoke('browser.layout', {
         id: tabId,

@@ -4,6 +4,7 @@ import {
   CircleDot,
   CircleSlash,
   ExternalLink,
+  Folder,
   GitMerge,
   GitPullRequest,
   GitPullRequestClosed,
@@ -44,6 +45,8 @@ export interface HubWorkspaceProps {
   projects: Project[]
   initialProjectId?: string | null
   onBack: () => void
+  /** Matches the sidebar it stands in for, so the edge does not jump. */
+  sidebarWidth?: number
 }
 
 /**
@@ -127,7 +130,12 @@ function matchesQuery(item: GitHubHubItem, query: string): boolean {
 }
 
 /** Settings-style workspace for GitHub pull requests and issues, scoped to one Ari project. */
-export function HubWorkspace({ projects, initialProjectId, onBack }: HubWorkspaceProps) {
+export function HubWorkspace({
+  projects,
+  initialProjectId,
+  onBack,
+  sidebarWidth,
+}: HubWorkspaceProps) {
   const usable = useMemo(
     () => projects.filter((project) => project.status !== 'missing'),
     [projects],
@@ -245,7 +253,10 @@ export function HubWorkspace({ projects, initialProjectId, onBack }: HubWorkspac
 
   return (
     <div className="flex min-h-0 flex-1">
-      <aside className="flex w-[var(--ari-sidebar-width)] shrink-0 flex-col px-2.5 pb-2.5 pt-1">
+      <aside
+        className="flex w-[var(--ari-sidebar-width)] shrink-0 flex-col px-2.5 pb-2.5 pt-1"
+        style={{ width: sidebarWidth }}
+      >
         {/* Back leads the list. The row is below the titlebar, so it clears the
             macOS hiddenInset traffic lights without needing a leading inset. */}
         <button
@@ -277,12 +288,7 @@ export function HubWorkspace({ projects, initialProjectId, onBack }: HubWorkspac
                       onClick={() => setProjectId(entry.id)}
                       className={cx(NAV_ROW, selected ? rowSelected : NAV_ROW_IDLE)}
                     >
-                      <span
-                        aria-hidden
-                        className="grid size-5 shrink-0 place-items-center rounded-sm bg-surface-2 text-[11px] font-medium text-fg-muted"
-                      >
-                        {entry.name.trim().charAt(0).toUpperCase()}
-                      </span>
+                      <Folder size={16} strokeWidth={1.6} aria-hidden className="shrink-0" />
                       <span className="min-w-0 truncate">{entry.name}</span>
                     </button>
                   </li>
@@ -291,9 +297,6 @@ export function HubWorkspace({ projects, initialProjectId, onBack }: HubWorkspac
             </ul>
           )}
         </nav>
-        <p className="shrink-0 px-2.5 pt-2 text-xs leading-relaxed text-fg-subtle">
-          GitHub activity for each project Ari knows about.
-        </p>
       </aside>
 
       <div className="ari-stage mb-[var(--ari-frame-gap)] mr-[var(--ari-frame-gap)] flex min-w-0 flex-1 flex-col">
@@ -364,7 +367,18 @@ export function HubWorkspace({ projects, initialProjectId, onBack }: HubWorkspac
                     <Skeleton h={48} />
                   </div>
                 ) : error !== null ? (
-                  <p className="px-5 py-5 text-sm leading-relaxed text-fg-muted">{error}</p>
+                  <div className="px-5 py-5 text-sm leading-relaxed">
+                    {/no git remotes? found/i.test(error) ? (
+                      <>
+                        <p className="font-medium text-fg">{project.name} is not on GitHub yet</p>
+                        <p className="mt-1 text-fg-subtle">
+                          Its folder has no remote. Push it to GitHub and its {noun}s show up here.
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-fg-muted">{error}</p>
+                    )}
+                  </div>
                 ) : filtered.length === 0 ? (
                   <p className="px-5 py-5 text-sm text-fg-subtle">
                     {items.length === 0 ? `No ${state} ${noun}s.` : 'Nothing matches that filter.'}

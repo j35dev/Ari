@@ -5,7 +5,11 @@ import remarkBreaks from 'remark-breaks'
 import remarkRehype from 'remark-rehype'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import rehypeStringify from 'rehype-stringify'
-import { LOCAL_FILE_PREFIX, parseLocalFileLink } from '../../../../shared/local-file-link'
+import {
+  LOCAL_FILE_PREFIX,
+  WORKSPACE_FILE_PREFIX,
+  parseLocalFileLink,
+} from '../../../../shared/local-file-link'
 
 /**
  * Markdown → safe HTML for transcript blocks. CommonMark + GFM (tables,
@@ -22,6 +26,25 @@ export function localHtmlHref(target: string): string | null {
   const text = target.trim()
   if (!/^[^<>"|*]+\.html?(?:[#?].*)?$/i.test(text) || !/[\\/]/.test(text)) return null
   return localFileHref(/^file:/i.test(text) ? text : text.replace(/%/g, '%25'))
+}
+
+/**
+ * A source path in inline code (`src/cart.ts`, `test/cart.test.ts:12`) links to
+ * the file. Only a path with a folder and an extension counts, so a command, a
+ * package name or a glob stays plain code.
+ */
+export function workspaceFileHref(target: string): string | null {
+  const text = target.trim().replace(/^\.\//, '')
+  const match =
+    /^((?:[\w@.()[\]-]+[\\/])+[\w@.()[\]-]+\.[a-z][a-z0-9]{0,7})(?::\d+(?:[:-]\d+)?)?$/i.exec(text)
+  const path = match?.[1]
+  if (
+    !path ||
+    path.split(/[\\/]/).includes('..') ||
+    /^www\.|^[\w-]+\.(?:com|dev|org|io)[\\/]/i.test(path)
+  )
+    return null
+  return WORKSPACE_FILE_PREFIX + encodeURIComponent(path.replace(/\\/g, '/'))
 }
 
 /** Use an inert fragment until a desktop click can dispatch the file action. */
@@ -70,7 +93,7 @@ function textOf(node: HastNode & { value?: string }): string {
 
 /**
  * Makes local file and folder targets openable before sanitizing hrefs.
- * HTML paths written as inline code also become links.
+ * HTML paths and source paths written as inline code also become links.
  */
 function rehypeLocalFileLinks(): (tree: HastNode) => void {
   const visit = (node: HastNode, insidePre: boolean): void => {
@@ -85,11 +108,15 @@ function rehypeLocalFileLinks(): (tree: HastNode) => void {
       }
       if (child.tagName === 'code' && !insidePre && node.tagName !== 'a') {
         const marker = localHtmlHref(textOf(child))
-        if (marker !== null)
+        const source = marker === null ? workspaceFileHref(textOf(child)) : null
+        if (marker !== null || source !== null)
           return {
             type: 'element',
             tagName: 'a',
-            properties: { href: marker, title: 'Open in your browser' },
+            properties: {
+              href: marker ?? source,
+              title: marker !== null ? 'Open in your browser' : 'Open the file',
+            },
             children: [child],
           }
       }

@@ -178,7 +178,7 @@ export function ContentSearchOverlay({ open, onClose, root, scope }: ContentSear
           ref={overlayRef}
           onClick={() => onClose()}
           className="fixed inset-0 z-overlay flex justify-center"
-          style={{ background: 'color-mix(in oklab, black 45%, transparent)' }}
+          style={{ background: 'var(--ari-scrim)' }}
         >
           <motion.div
             initial="hidden"

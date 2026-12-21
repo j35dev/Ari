@@ -127,7 +127,7 @@ export function BotPanel({
                   <span className="ari-status" data-status="attention" aria-hidden />
                   <span className="truncate text-sm font-medium text-fg">{item.title}</span>
                   <span className="text-xs text-fg-subtle">now</span>
-                  <span className="col-span-2 col-start-2 truncate text-[13px] text-accent">
+                  <span className="col-span-2 col-start-2 truncate text-[13px] text-warning">
                     {item.detail}
                   </span>
                 </div>

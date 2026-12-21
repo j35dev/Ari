@@ -15,10 +15,10 @@ export interface InputProps extends ComponentProps<'input'> {
 export function Input({ invalid = false, leading, trailing, className, ref, ...rest }: InputProps) {
   const wrapperClass = [
     'flex h-8 items-center gap-1.5 rounded-md border bg-surface-1 px-2.5 text-[13px]',
-    'transition-[border-color,box-shadow] focus-within:ring-2',
+    'transition-[border-color,box-shadow] focus-within:ring-1',
     invalid
       ? 'border-danger focus-within:ring-danger/40'
-      : 'border-border hover:border-border-strong focus-within:border-border-strong focus-within:ring-accent-ring',
+      : 'border-border hover:border-border-strong focus-within:border-accent focus-within:ring-accent-ring',
     className,
   ]
     .filter((v): v is string => v != null)

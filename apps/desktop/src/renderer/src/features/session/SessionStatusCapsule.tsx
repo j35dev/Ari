@@ -91,8 +91,7 @@ export interface SessionStatusCapsuleProps {
 }
 
 /**
- * The session's status as a tab hung from the composer's bottom edge — the
- * queued-messages tab mirrored: where the work sits (branch and uncommitted
+ * The session's status as one plain line under the composer: where the work sits (branch and uncommitted
  * lines), what the session has spent, and at the right how much of that was
  * served from cache. The context ring lives in the composer itself.
  *
@@ -179,7 +178,7 @@ export function SessionStatusCapsule({
   }
 
   return (
-    <div className="ari-status-capsule mx-3.5 flex h-[30px] items-center gap-3 whitespace-nowrap rounded-b-[14px] border border-t-0 border-border-strong bg-bg px-3.5 text-[11.5px] tabular-nums text-fg-subtle">
+    <div className="ari-status-capsule flex h-8 items-center gap-3 whitespace-nowrap px-4 text-[12px] tabular-nums text-fg-subtle">
       {body}
       {cachedPct !== null ? (
         <span

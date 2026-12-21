@@ -2243,8 +2243,8 @@ function SessionViewContent({
               title={updateReason ?? undefined}
               className="contents"
             >
-              {/* One shared pill for the run settings, hairlines between them. */}
-              <div className="ari-composer-controls flex min-w-0 items-center rounded-lg bg-fg/[0.06]">
+              {/* The run settings read as one sentence: agent, effort, access. */}
+              <div className="ari-composer-controls flex min-w-0 items-center">
                 <ModelSelector
                   hostCatalog={remote ? hostCatalog : undefined}
                   driverKind={defaults.driverKind}
@@ -2627,7 +2627,7 @@ function AriaHeader({ status }: { status?: ReturnType<typeof ariaActivity> }) {
                 : null}
               {status.working > 0 && status.attention > 0 ? ', ' : null}
               {status.attention > 0 ? (
-                <span className="text-accent">
+                <span className="text-warning">
                   {status.attention} need{status.attention === 1 ? 's' : ''} you
                 </span>
               ) : null}

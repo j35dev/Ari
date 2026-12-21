@@ -92,7 +92,7 @@ function ChildRow({ child, onOpen }: { child: DelegatedChild; onOpen?: (id: stri
       <span
         className={`min-w-0 flex-1 truncate ${
           child.state === 'needs-you'
-            ? 'text-accent'
+            ? 'text-warning'
             : said === ''
               ? 'text-fg-subtle'
               : 'text-fg-muted'
@@ -228,7 +228,7 @@ export function DelegationCard({
             {delegationPhrases(current).map(({ state, phrase }, index) => (
               <span key={state}>
                 {index > 0 ? ', ' : null}
-                <span className={state === 'needs-you' ? 'text-accent' : undefined}>{phrase}</span>
+                <span className={state === 'needs-you' ? 'text-warning' : undefined}>{phrase}</span>
               </span>
             ))}
           </span>

@@ -90,9 +90,15 @@ export function ActivityStep({
         onClick={() => setOpenOverride((previous) => !(previous ?? expanded))}
         aria-expanded={open}
         aria-label={failed ? `${label}, error` : label}
-        className="group -mx-2 flex h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] text-fg-muted transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
+        className="group relative -mx-2 flex h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] text-fg-muted transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
       >
-        <Icon size={13.5} className="shrink-0 text-fg-subtle/80" aria-hidden="true" />
+        <Icon
+          size={13.5}
+          className="ari-run-node shrink-0 text-fg-subtle"
+          data-live={pending || undefined}
+          data-failed={failed || undefined}
+          aria-hidden="true"
+        />
         {nameOnly ? (
           <span className={`min-w-0 truncate font-medium ${pending ? 'ari-shimmer' : ''}`}>{label}</span>
         ) : (

@@ -22,6 +22,18 @@
   z-index: var(--ari-z-base);
 }
 
+/* The same at the top, under the window's header, which shares this ground. */
+.ari-reading-lane::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 20px;
+  pointer-events: none;
+  background: linear-gradient(to top, transparent, var(--ari-bg));
+  z-index: 1;
+}
+
 [data-ari-wallpaper] .ari-reading-lane::after {
   content: none;
 }
@@ -30,13 +42,134 @@
   --ari-well-text: var(--ari-chat-text);
 }
 
+/*
+ * The run line. One turn is one line: it starts at what you asked, passes
+ * every step and paragraph of the answer, and stops where the turn does. The
+ * line is drawn on the row frames, so it is unbroken across rows of any kind,
+ * and the glyph of each step sits on it as a node. The same line is live while
+ * the agent works: its head is the working glyph at the bottom.
+ */
+.ari-reading-lane {
+  --ari-run-gutter: 30px;
+  --ari-run-x: 7px;
+  --ari-run-line: color-mix(in oklab, var(--ari-fg) 13%, transparent);
+}
+
+.ari-run-row {
+  position: relative;
+}
+
+.ari-run-row[data-run] > .ari-run-body {
+  padding-inline-start: var(--ari-run-gutter);
+}
+
+.ari-run-row[data-run]::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--ari-run-x) - 0.5px);
+  width: 1px;
+  background: var(--ari-run-line);
+}
+
+/* The prompt is the head of the line: a ring, and the line leaves below it. */
+.ari-run-row[data-run='prompt']::before {
+  inset-block-start: calc(1.75rem + 0.8125em + 9px);
+}
+.ari-run-row[data-run='prompt']::after {
+  content: '';
+  position: absolute;
+  inset-block-start: calc(1.75rem + 0.8125em - 2.5px);
+  inset-inline-start: calc(var(--ari-run-x) - 4.5px);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--ari-accent);
+}
+
+/* The turn is over: the line fades out beside the reply's footer. */
+.ari-run-row[data-run='work'][data-run-end]::before {
+  inset-block-end: 14px;
+  background: linear-gradient(to bottom, var(--ari-run-line) calc(100% - 28px), transparent);
+}
+.ari-run-row[data-run^='prompt'][data-run-end]::before {
+  content: none;
+}
+
+/* A step's glyph, on the line. Its own page-coloured ground breaks the line
+   around it, so a column of steps reads as beads on one thread. */
+.ari-run-row[data-run] .ari-run-node {
+  position: absolute;
+  inset-inline-start: calc(0.5rem - var(--ari-run-gutter) + var(--ari-run-x) - 6.75px);
+  top: 50%;
+  translate: 0 -50%;
+  box-sizing: content-box;
+  padding-block: 4px;
+  background: var(--ari-bg);
+}
+.ari-run-node[data-live] {
+  color: var(--ari-accent);
+}
+.ari-run-node[data-failed] {
+  color: var(--ari-danger);
+}
+
+/* The live end of the line: the working glyph takes the next node's place. */
+.ari-run-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding-inline-start: calc(var(--ari-run-x) - 7.5px);
+}
+.ari-run-head::before {
+  content: '';
+  position: absolute;
+  inset-block: 0 calc(50% + 11px);
+  inset-inline-start: calc(var(--ari-run-x) - 0.5px);
+  width: 1px;
+  background: var(--ari-run-line);
+}
+.ari-run-head > [role='img'] {
+  gap: calc(var(--ari-run-gutter) - var(--ari-run-x) - 7.5px);
+}
+
+/* What you asked reads as the title of its turn. */
+.ari-user-bubble {
+  font-weight: 560;
+  letter-spacing: -0.004em;
+}
+
+/* The terminal style keeps its own margins: no gutter, and its own hairline. */
+[data-chat-style='terminal'] .ari-run-row[data-run] > .ari-run-body {
+  padding-inline-start: 0;
+}
+[data-chat-style='terminal'] :is(.ari-run-row, .ari-run-head)::before,
+[data-chat-style='terminal'] .ari-run-row::after {
+  content: none;
+}
+[data-chat-style='terminal'] .ari-run-row[data-run] .ari-run-node {
+  position: static;
+  translate: none;
+  padding: 0;
+  background: none;
+}
+[data-chat-style='terminal'] .ari-step-rail {
+  margin-inline-start: 0.5rem;
+  padding-inline-start: 1rem;
+  border-inline-start: 1px solid var(--ari-border-strong);
+}
+[data-chat-style='terminal'] .ari-run-indent {
+  padding-inline-start: 1.5rem;
+}
+
 /* Assistant prose: unboxed modern editorial sans, scoped under .ari-md. */
 
 .ari-md {
   font-family: var(--ari-font-ui);
   font-size: var(--ari-chat-text, var(--ari-text-md));
   line-height: 1.68;
-  letter-spacing: -0.008em;
+  letter-spacing: 0;
   color: var(--ari-fg);
   word-break: break-word;
 }
@@ -116,7 +249,7 @@
   margin: 1.625rem 0 0.5rem;
   font-weight: 600;
   line-height: 1.35;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
 .ari-md h1 {
@@ -269,6 +402,44 @@
   font-size: 0.875rem;
 }
 
+.ari-table {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  /* Room for the copy button beside the table, never over a cell. */
+  padding-inline-end: 3.75rem;
+}
+.ari-table-copy {
+  position: absolute;
+  inset-block-start: 0.35rem;
+  inset-inline-end: 0;
+  opacity: 0;
+}
+.ari-table:is(:hover, :focus-within) > .ari-table-copy {
+  opacity: 1;
+}
+
+.ari-md a:focus-visible {
+  outline: 2px solid var(--ari-accent-ring);
+  outline-offset: 2px;
+  border-radius: var(--ari-radius-sm);
+}
+
+/* A path that opens its file: the code chip, underlined on hover. */
+.ari-md a[href^='#ari-workspace-file='] {
+  color: inherit;
+  text-decoration: none;
+}
+.ari-md a[href^='#ari-workspace-file='] > code {
+  transition:
+    border-color 120ms,
+    color 120ms;
+}
+.ari-md a[href^='#ari-workspace-file=']:hover > code {
+  border-color: color-mix(in oklab, var(--ari-accent) 55%, transparent);
+  color: var(--ari-accent);
+}
+
 .ari-md th,
 .ari-md td {
   border-bottom: 1px solid var(--ari-border);
@@ -279,6 +450,16 @@
      rather than breaking words mid-letter to fit. */
   overflow-wrap: normal;
   word-break: normal;
+}
+
+/* The column alignment the reply asked for, which the rule above would undo. */
+.ari-md :is(th, td)[align='right'] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ari-md :is(th, td)[align='center'] {
+  text-align: center;
 }
 
 .ari-md th {

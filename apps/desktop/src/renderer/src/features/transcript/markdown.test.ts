@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { LOCAL_FILE_PREFIX } from '../../../../shared/local-file-link'
-import { localHtmlHref, renderMarkdown } from './markdown'
+import { localHtmlHref, renderMarkdown, workspaceFileHref } from './markdown'
 
 /** Collapses the newlines remark inserts between block siblings. */
 function flat(html: string): string {
@@ -155,6 +155,37 @@ describe('HTML files an agent names', () => {
     // This computer's files still link.
     expect(localHtmlHref('file://localhost/C:/site/page.html')).not.toBeNull()
     expect(localHtmlHref('file:///C:/site/page.html')).not.toBeNull()
+  })
+})
+
+describe('source paths in inline code', () => {
+  it.each([
+    ['src/cart.ts', 'src/cart.ts'],
+    ['./test/cart.test.ts', 'test/cart.test.ts'],
+    ['src\\main\\index.ts:42', 'src/main/index.ts'],
+    ['app/[id]/page.tsx:12:4', 'app/[id]/page.tsx'],
+  ])('links %s to its file', (text, path) => {
+    expect(workspaceFileHref(text)).toBe(`#ari-workspace-file=${encodeURIComponent(path)}`)
+  })
+
+  it.each([
+    'cartTotal',
+    'cart.ts',
+    'pnpm test cart',
+    '@ari/ui',
+    'src/**/*.ts',
+    '../secrets/key.pem',
+    'C:/Windows/system.ini',
+    '/etc/hosts.conf',
+    'github.com/j35dev/Ari.git',
+  ])('leaves %s as code', (text) => {
+    expect(workspaceFileHref(text)).toBeNull()
+  })
+
+  it('keeps an HTML path opening in the browser, and never links inside a fence', () => {
+    expect(renderMarkdown('`site/index.html`')).toContain('#ari-file=')
+    expect(renderMarkdown('See `src/cart.ts`.')).toContain('#ari-workspace-file=src%2Fcart.ts')
+    expect(renderMarkdown('```\nsrc/cart.ts\n```')).not.toContain('<a')
   })
 })
 

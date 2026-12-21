@@ -542,7 +542,7 @@ export function TranscriptView({
           // Not a live region: a screen reader would re-announce every streamed
           // flush. The working status below announces instead.
           aria-live="off"
-          className="ari-scroll ari-transcript-scroll min-h-0 flex-1 overflow-y-auto pb-8 pt-6"
+          className="ari-scroll ari-transcript-scroll min-h-0 flex-1 overflow-y-auto pb-8 pt-6 [scrollbar-gutter:stable_both-edges]"
           data-session={sessionId}
         >
           <div ref={innerRef} className="ari-chat-column">
@@ -561,9 +561,13 @@ export function TranscriptView({
                         !row.resultsByCallId.get(call.callId) ||
                         row.resultsByCallId.get(call.callId)?.isPartial === true,
                     )))
+              const next = rows[index + 1]
+              const run = runPart(row, rows[index - 1])
               return (
                 <TranscriptRowFrame
                   key={row.key}
+                  run={run}
+                  runEnd={run !== undefined && (next === undefined ? !running : isPromptRow(next))}
                   rowKey={row.key}
                   index={index}
                   turnEnd={turnEnds.get(row.key)}
@@ -631,7 +635,7 @@ export function TranscriptView({
           </span>
 
           {working ? (
-            <div className="ari-chat-column mt-2 flex h-6 items-center" aria-live="polite">
+            <div className="ari-chat-column ari-run-head" aria-live="polite">
               <WorkingPhaseContext.Provider value={workingPhase}>
                 {working}
               </WorkingPhaseContext.Provider>
@@ -667,6 +671,26 @@ export function TranscriptView({
   )
 }
 
+/** Your side of the conversation: the row that starts a turn's run line. */
+function isPromptRow(row: TranscriptRow): boolean {
+  return (row.kind === 'markdown' || row.kind === 'image') && row.role === 'user'
+}
+
+/**
+ * What a row is on its turn's run line. The line starts at the prompt and
+ * passes every step and paragraph down to the end of the reply, so one turn
+ * reads as one piece of work. A provider switch sits between turns, off it.
+ */
+function runPart(
+  row: TranscriptRow,
+  previous: TranscriptRow | undefined,
+): 'prompt' | 'prompt-more' | 'work' | undefined {
+  if (row.kind === 'provider-switch') return undefined
+  if (!isPromptRow(row)) return 'work'
+  // An image and its text are one prompt: only its first row carries the node.
+  return previous?.kind === 'image' && isPromptRow(previous) ? 'prompt-more' : 'prompt'
+}
+
 /** Keeps the same target for the turn observer as a placeholder becomes a row. */
 const TranscriptRowFrame = memo(function TranscriptRowFrame({
   rowKey,
@@ -676,6 +700,8 @@ const TranscriptRowFrame = memo(function TranscriptRowFrame({
   observe,
   entrance,
   onSettleEntrance,
+  run,
+  runEnd,
   children,
 }: {
   rowKey: string
@@ -685,6 +711,10 @@ const TranscriptRowFrame = memo(function TranscriptRowFrame({
   observe: (element: HTMLElement | null) => (() => void) | undefined
   entrance?: Set<string>
   onSettleEntrance: () => void
+  /** This row's place on its turn's run line; see `runPart`. */
+  run?: 'prompt' | 'prompt-more' | 'work'
+  /** The last row of a turn that is over: the line stops here. */
+  runEnd: boolean
   children: React.ReactNode
 }) {
   const placeholder = estimate !== undefined
@@ -694,9 +724,11 @@ const TranscriptRowFrame = memo(function TranscriptRowFrame({
       data-index={placeholder ? index : undefined}
       data-lazy-row={placeholder ? rowKey : undefined}
       data-turn-end={turnEnd}
+      data-run={run}
+      data-run-end={runEnd || undefined}
       aria-hidden={placeholder || undefined}
       style={placeholder ? { height: estimate } : undefined}
-      className={entrance ? 'ari-enter-rise' : undefined}
+      className={entrance ? 'ari-run-row ari-enter-rise' : 'ari-run-row'}
       onAnimationEnd={
         entrance
           ? (event) => {
@@ -783,6 +815,7 @@ const TranscriptRowView = memo(function TranscriptRowView({
   return (
     <div
       data-index={index}
+      className="ari-run-body"
       style={{
         contentVisibility: 'auto',
         containIntrinsicSize: `auto ${estimateRowSize(row)}px`,
@@ -945,7 +978,7 @@ function ImageRow({ images, right }: { images: TranscriptImage[]; right: boolean
 
   if (images.length === 0) return null
   return (
-    <div className={`my-2 flex ${right ? 'justify-end' : 'justify-start'}`}>
+    <div className={`flex justify-start ${right ? 'mb-1 mt-6' : 'my-2'}`}>
       <div
         role="list"
         aria-label={right ? 'Attached images' : 'Generated images'}
@@ -1016,7 +1049,7 @@ function SenderLabel({
 }) {
   const className = 'text-xs text-fg-subtle'
   return (
-    <p className="mt-6 text-right">
+    <p className="mt-6">
       {title !== undefined && onOpenSession ? (
         <button
           type="button"
@@ -1033,9 +1066,10 @@ function SenderLabel({
 }
 
 /**
- * Right-aligned user message bubble (Zeron style) with hover copy and edit
- * affordances. Edit hands the bubble's text back via `onEdit`, which fills
- * the composer for an edit-and-resend flow.
+ * What you asked, set as the heading of its turn rather than a chat bubble:
+ * the run line starts at it and the whole answer hangs below. Copy and edit
+ * show on hover at the end of the row. Edit hands the text back via `onEdit`,
+ * which fills the composer for an edit-and-resend flow.
  */
 function UserBubble({
   text,
@@ -1061,12 +1095,27 @@ function UserBubble({
       // clipboard unavailable — affordance stays silent
     }
   }
-  // Right-aligned user message bubble with quiet hover actions on its left.
-  const action = `${iconButton} mb-1 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100`
+  const action = `${iconButton} opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100`
   return (
     <div
-      className={`ari-user-message group mb-2 flex items-end justify-end gap-0.5 ${labelled ? 'mt-1.5' : 'mt-5'}`}
+      className={`ari-user-message group mb-3 flex items-start gap-0.5 ${labelled ? 'mt-1' : 'mt-7'}`}
     >
+      {command ? (
+        <CommandChip command={command} />
+      ) : (
+        <div className="ari-user-bubble ari-chat-copy min-w-0 flex-1 whitespace-pre-wrap break-words text-fg">
+          {reply ? (
+            <>
+              <blockquote className="mb-1.5 mt-0.5 line-clamp-3 border-s-2 border-accent ps-3 text-[0.9em] font-normal text-fg-muted">
+                {reply.quote}
+              </blockquote>
+              {reply.body}
+            </>
+          ) : (
+            text
+          )}
+        </div>
+      )}
       {onEdit ? (
         <button
           type="button"
@@ -1086,22 +1135,6 @@ function UserBubble({
       >
         {copied ? <Check size={14} /> : <Copy size={14} />}
       </button>
-      {command ? (
-        <CommandChip command={command} />
-      ) : (
-        <div className="ari-user-bubble ari-chat-copy ml-1 min-w-0 max-w-[76%] whitespace-pre-wrap break-words rounded-[18px] bg-surface-2 px-4 py-2 text-fg">
-          {reply ? (
-            <>
-              <blockquote className="-mx-2 mb-1.5 mt-0.5 line-clamp-3 border-s-2 border-accent ps-2.5 text-[0.9em] text-fg-muted">
-                {reply.quote}
-              </blockquote>
-              {reply.body}
-            </>
-          ) : (
-            text
-          )}
-        </div>
-      )}
     </div>
   )
 }

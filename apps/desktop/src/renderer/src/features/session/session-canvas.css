@@ -11,10 +11,9 @@
 
 /* The empty session's heading sits on clear page, flush with the composer. */
 .ari-session-intro .ari-session-heading {
-  font-family: var(--ari-font-serif);
-  font-size: 34px;
-  font-weight: 450;
-  letter-spacing: -0.025em;
+  font-size: 30px;
+  font-weight: 560;
+  letter-spacing: -0.022em;
   line-height: 1.15;
   text-wrap: balance;
 }
@@ -74,25 +73,6 @@
   .ari-jump-latest-label {
     display: none;
   }
-}
-
-/* The composer's model, effort and permission chips share one pill; a short
-   hairline sits between each chip that renders (effort can be absent). */
-.ari-composer-controls > * + * {
-  position: relative;
-  margin-inline-start: 1px;
-}
-
-.ari-composer-controls > * + *::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: -1px;
-  top: 50%;
-  width: 1px;
-  height: 14px;
-  translate: 0 -50%;
-  background: var(--ari-border-strong);
-  pointer-events: none;
 }
 
 /* Effort and permission chips lead with their mark, sized to the model chip's

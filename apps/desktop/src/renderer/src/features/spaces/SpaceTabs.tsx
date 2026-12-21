@@ -15,6 +15,8 @@ export interface SpaceTabsProps {
   spaces: readonly Space[]
   activeSpaceId: string
   statusOf?: (space: Space) => SpaceStatus
+  /** What the tab reads; an unnamed space is called after what it holds. */
+  titleOf?: (space: Space) => string
   onSelect: (spaceId: string) => void
   onCreate: () => void
   onClose: (spaceId: string) => void
@@ -32,16 +34,19 @@ export interface SpaceTabsProps {
 /**
  * The status glyph per activity phase, from the shared vocabulary: the
  * transcript's spinner while a session works, the ringed "!" when one waits on
- * the user. The state is also spelled out in the tab's tooltip.
+ * the user, the check once one finishes. The state is also spelled out in the
+ * tab's tooltip.
  */
 const STATUS_GLYPH: Record<Exclude<SpaceStatus, null>, string> = {
   working: 'working',
   attention: 'attention',
+  done: 'done',
 }
 
 const STATUS_LABEL: Record<Exclude<SpaceStatus, null>, string> = {
   working: 'working',
   attention: 'needs attention',
+  done: 'finished',
 }
 
 /**
@@ -58,6 +63,7 @@ export function SpaceTabs({
   spaces,
   activeSpaceId,
   statusOf,
+  titleOf,
   onSelect,
   onCreate,
   onClose,
@@ -186,9 +192,7 @@ export function SpaceTabs({
   }
 
   return (
-    // The tabs sit straight on the frame with a clear gap over the stage; a
-    // track of their own crowded the stage's rounded top edge.
-    <div className="flex h-[34px] shrink-0 items-center pb-1">
+    <div className="flex h-[34px] shrink-0 items-center border-b border-border px-2 pb-1">
       <div
         ref={listRef}
         role="tablist"
@@ -205,6 +209,7 @@ export function SpaceTabs({
           const marked = selected && (spaces.length > 1 || hasExtra)
           const editing = editingId === space.id
           const status = statusOf?.(space) ?? null
+          const label = titleOf?.(space) ?? space.name
           return (
             <motion.div
               key={space.id}
@@ -221,10 +226,11 @@ export function SpaceTabs({
                 id={`space-tab-${space.id}`}
                 aria-selected={selected}
                 aria-controls="space-panel"
-                aria-label={space.name}
+                // What the tab reads, then which space it is.
+                aria-label={label === space.name ? label : `${label}, ${space.name}`}
                 // With a team thread on the stage no space is selected; the strip stays reachable.
                 tabIndex={selected || (activeSpaceId === '' && index === 0) ? 0 : -1}
-                title={status === null ? space.name : `${space.name} — ${STATUS_LABEL[status]}`}
+                title={status === null ? label : `${label}, ${STATUS_LABEL[status]}`}
                 draggable={!editing}
                 onContextMenu={(event) => menu.open(space.id, event)}
                 onClick={() => {
@@ -286,7 +292,7 @@ export function SpaceTabs({
                     className="w-28 min-w-0 flex-1 rounded-sm border border-border-strong bg-surface-1 px-1 py-0.5 text-[13px] text-fg outline-none focus-visible:ring-1 focus-visible:ring-accent-ring"
                   />
                 ) : (
-                  <span className="min-w-0 flex-1 truncate">{space.name}</span>
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
                 )}
 
                 {spaces.length > 1 && !editing ? (

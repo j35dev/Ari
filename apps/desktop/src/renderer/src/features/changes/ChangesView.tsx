@@ -90,8 +90,8 @@ export function ChangesView({
       cancelled = true
     }
   }, [sessionId, projectId, retry, remote, rpc])
-  // Full page (it can be docked back) keeps its page title; the tools live in
-  // the review header either way.
+  // Full page (it can be docked back) is titled; the tools live in the review
+  // header either way.
   const page = onDock !== undefined
   const tools = (
     <>
@@ -141,13 +141,6 @@ export function ChangesView({
   )
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
-      {page ? (
-        <header className="flex shrink-0 items-center px-6 pb-2 pt-6">
-          <h1 className="text-[24px] font-semibold leading-8 tracking-[-0.02em] text-fg">
-            Changes
-          </h1>
-        </header>
-      ) : null}
       {error && !scope ? (
         <div
           role="alert"
@@ -172,6 +165,7 @@ export function ChangesView({
           onViewChange={selectView}
           administrationReason={administrationReason}
           onCheckedOut={onCheckedOut}
+          title={page ? 'Changes' : undefined}
           tools={tools}
         />
       </div>

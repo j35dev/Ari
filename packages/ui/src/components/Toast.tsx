@@ -48,9 +48,9 @@ const TONE_DOT_CLASSES: Record<ToastTone, string | null> = {
 }
 
 const TOAST_VARIANTS: Variants = {
-  hidden: { opacity: 0, y: -6 },
+  hidden: { opacity: 0, y: 6 },
   visible: { opacity: 1, y: 0, transition: transitions.fadeUp },
-  exit: { opacity: 0, y: -4, transition: { duration: 0.12, ease: 'easeIn' } },
+  exit: { opacity: 0, y: 4, transition: { duration: 0.12, ease: 'easeIn' } },
 }
 
 const MAX_VISIBLE_TOASTS = 5
@@ -72,8 +72,9 @@ export function useToast(): ToastContextValue {
 }
 
 /**
- * Top-right toast viewport (below the titlebar) with a max-5 queue (oldest
- * dropped first). Toasts auto-dismiss after {@link ToastOptions.durationMs}
+ * Toasts stack up from the foot of the sidebar, above the profile row: the
+ * quietest corner of the window, clear of the reply, the composer and any
+ * docked panel. At most five are queued (oldest dropped first). Toasts auto-dismiss after {@link ToastOptions.durationMs}
  * unless that is `0` (sticky), pause while hovered, and support an inline
  * action plus manual dismiss.
  */
@@ -130,12 +131,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={value}>
       {children}
       {createPortal(
-        <div
-          data-toast-viewport
-          // Hosts of native views, which paint over the whole document, widen
-          // --ari-native-inset-right so the stack stays clear of them.
-          className="fixed top-12 right-[calc(var(--ari-native-inset-right,0px)+1rem)] z-toast flex flex-col gap-2"
-        >
+        <div data-toast-viewport className="fixed bottom-14 left-2.5 z-toast flex flex-col gap-2">
           <AnimatePresence initial={false}>
             {toasts.map((t) => (
               <ToastCard key={t.id} record={t} onDismiss={dismiss} />
@@ -204,7 +200,7 @@ function ToastCard({
       initial="hidden"
       animate="visible"
       exit="exit"
-      className="w-80 rounded-xl border border-border-strong bg-surface-1 p-3 shadow-3"
+      className="w-[260px] rounded-xl border border-border-strong bg-surface-1 py-2.5 pl-3.5 pr-2.5 shadow-3"
     >
       <div className="flex items-start gap-2.5">
         {toneDot ? (
@@ -218,19 +214,19 @@ function ToastCard({
         <div className="min-w-0 flex-1">
           <p className="text-[13px] leading-5 font-medium text-fg">{record.title}</p>
           {record.description ? (
-            <p className="mt-0.5 text-xs text-fg-muted">{record.description}</p>
+            <p className="mt-0.5 text-xs leading-[1.45] text-fg-muted">{record.description}</p>
           ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
           {record.action ? (
             <button
               type="button"
               onClick={handleAction}
-              className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg transition-colors hover:bg-fg/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+              className="-ml-2 mt-1 rounded-md px-2 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
             >
               {record.action.label}
             </button>
           ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             aria-label="Dismiss"

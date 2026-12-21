@@ -1,6 +1,6 @@
 import { createLogger } from '@ari/shared/logger'
 import { rpc } from './rpc'
-import { LOCAL_FILE_PREFIX } from '../../../shared/local-file-link'
+import { LOCAL_FILE_PREFIX, WORKSPACE_FILE_PREFIX } from '../../../shared/local-file-link'
 
 const log = createLogger('desktop:external-links')
 
@@ -20,6 +20,31 @@ function isBypassed(anchor: HTMLAnchorElement, href: string): boolean {
 
 /** Fired on `window` when a clicked link could not be opened; `detail` says why. */
 export const LINK_FAILED_EVENT = 'ari:link-failed'
+
+/** Fired on `window` when a source path in a session's reply is clicked. */
+export const OPEN_WORKSPACE_FILE_EVENT = 'ari:open-workspace-file'
+
+/** `detail` of {@link OPEN_WORKSPACE_FILE_EVENT}; the path is workspace-relative. */
+export interface OpenWorkspaceFile {
+  sessionId: string
+  path: string
+}
+
+/** In a session the file opens beside the chat; anywhere else, in its own app. */
+function openWorkspaceFile(anchor: HTMLAnchorElement, href: string, trusted: boolean): void {
+  const encoded = href.slice(WORKSPACE_FILE_PREFIX.length)
+  const sessionId = anchor.closest('[data-session]')?.getAttribute('data-session')
+  if (!sessionId || anchor.closest('[data-remote-workspace]')) {
+    // Leaving Ari takes a real press, as for any other local file.
+    if (trusted) void openLocalFile(anchor, LOCAL_FILE_PREFIX + encoded)
+    return
+  }
+  window.dispatchEvent(
+    new CustomEvent<OpenWorkspaceFile>(OPEN_WORKSPACE_FILE_EVENT, {
+      detail: { sessionId, path: decodeURIComponent(encoded) },
+    }),
+  )
+}
 
 async function openLocalFile(anchor: HTMLAnchorElement, href: string): Promise<void> {
   try {
@@ -58,6 +83,11 @@ function intercept(event: Event): void {
   const anchor = target.closest('a[href]')
   if (!(anchor instanceof HTMLAnchorElement)) return
   const href = anchor.getAttribute('href') ?? ''
+  if (href.startsWith(WORKSPACE_FILE_PREFIX)) {
+    event.preventDefault()
+    if (event.type === 'click') openWorkspaceFile(anchor, href, event.isTrusted)
+    return
+  }
   if (href.startsWith(LOCAL_FILE_PREFIX)) {
     event.preventDefault()
     if (
