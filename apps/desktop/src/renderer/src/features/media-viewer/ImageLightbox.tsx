@@ -19,6 +19,7 @@ import { useOverlayFocus } from '@ari/ui/overlay-focus'
 import { useOverlayRef } from '@ari/ui/overlay-registry'
 import { cx } from '../../lib/recipes'
 import { ScaledImage } from '../../lib/ScaledImage'
+import { useWindowCaption } from '../../lib/window-caption'
 import { openLocalFile } from '../shared-files/shared-file-store'
 import {
   closeImageViewer,
@@ -74,6 +75,10 @@ function Lightbox({ items, index }: { items: GalleryItem[]; index: number }) {
   const image = useGalleryImage(item.source)
   const title = item.title ?? fileDisplayTitle(item.name)
   const many = items.length > 1
+  // The viewer fills the window, so its top row has to clear the OS window
+  // buttons that Electron draws over it: Windows caption buttons (plus the
+  // overflow of a maximized window) on the right, macOS traffic lights on the left.
+  const windowCaption = useWindowCaption()
 
   const imageRef = useRef<HTMLImageElement | null>(null)
   const flown = useRef(false)
@@ -233,7 +238,12 @@ function Lightbox({ items, index }: { items: GalleryItem[]; index: number }) {
       />
       <motion.div
         {...CHROME}
-        className="relative z-10 flex h-14 shrink-0 items-center gap-3 pl-5 pr-3"
+        data-ari-part="image-viewer-header"
+        className="relative z-10 flex h-14 shrink-0 items-center gap-3"
+        style={{
+          paddingLeft: 20 + windowCaption.leading,
+          paddingRight: 12 + windowCaption.trailing,
+        }}
       >
         <div className="min-w-0 flex-1">
           <p className="truncate text-[14px] font-medium leading-5 text-fg" title={loaded?.path}>
