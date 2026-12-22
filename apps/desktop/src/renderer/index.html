@@ -9,9 +9,63 @@
       React-refresh preamble and cross-origin endpoint probes.
     -->
     <title>Ari</title>
+    <!-- Colours for the launch screen, before the first paint (see launch.css). -->
+    <script src="/launch-look.js"></script>
+    <link rel="stylesheet" href="/src/features/moment/launch.css" />
   </head>
   <body>
     <div id="root"></div>
+    <!--
+      The launch screen. It is plain markup so the mark is already drawing
+      while the app's code loads; launch.ts ends it. The paths are the brand
+      mark (@ari/ui/brand/ari-mark) and "Ari." set in Instrument Sans 600.
+    -->
+    <div id="ari-launch" role="img" aria-label="Ari is starting">
+      <div class="ari-launch-ground"></div>
+      <div class="ari-launch-lockup" aria-hidden="true">
+        <div class="ari-launch-mark">
+          <svg width="0" height="0" class="ari-launch-defs">
+            <clipPath id="ari-launch-silhouette">
+              <path
+                d="M2.266 59.228 L34.506 5.572 Q37.854 0 44.354 0 L55.646 0 Q62.146 0 65.494 5.572 L97.734 59.228 Q100 63 95.6 63 L73.7 63 Q69.5 63 67.337 59.4 L50.824 31.918 Q50 30.547 49.176 31.918 L32.663 59.4 Q30.5 63 26.3 63 L4.4 63 Q0 63 2.266 59.228 Z"
+              />
+            </clipPath>
+          </svg>
+          <div class="ari-launch-wipe" data-leg="back">
+            <div class="ari-launch-window">
+              <div class="ari-launch-face">
+                <svg viewBox="0 0 100 63">
+                  <path
+                    d="M92.146 -30 L62.146 0 L50 30.547 L71.5 93 L140 93 Z"
+                    clip-path="url(#ari-launch-silhouette)"
+                  />
+                </svg>
+              </div>
+            </div>
+          </div>
+          <div class="ari-launch-wipe" data-leg="front">
+            <div class="ari-launch-window">
+              <div class="ari-launch-face">
+                <svg viewBox="0 0 100 63">
+                  <path
+                    d="M-50 -50 H150 V150 H-50 Z M92.146 -30 L62.146 0 L50 30.547 L71.5 93 L140 93 Z"
+                    fill-rule="evenodd"
+                    clip-path="url(#ari-launch-silhouette)"
+                  />
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+        <svg class="ari-launch-word" viewBox="0 -970 1538 1220">
+          <path
+            d="M28 0 293 -720H405L156 0ZM571 0 323 -720H441L705 0ZM165 -283H559V-179H165ZM770 0V-510H893V-387H896V0ZM896 -266 883 -387Q901 -452 944 -486Q987 -520 1047 -520Q1068 -520 1077 -516V-397Q1072 -399 1063 -399Q1054 -400 1041 -400Q968 -400 932 -368Q896 -336 896 -266ZM1130 0V-510H1256V0ZM1124 -594V-733H1262V-594Z"
+          />
+          <path class="ari-launch-dot" d="M1358 0V-144H1503V0Z" />
+        </svg>
+      </div>
+      <p class="ari-launch-wait" role="status">Still starting…</p>
+    </div>
     <!-- Portal target for every menu, popover, scrim, toast and tooltip (@ari/ui/layer-root). -->
     <div id="ari-layer-root"></div>
     <script type="module" src="/src/main.tsx"></script>

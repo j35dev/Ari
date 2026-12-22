@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { ChevronRight, Link2, UsersRound, type LucideIcon } from 'lucide-react'
 import {
   COWORK_NAME_MAX,
   parseCoworkInviteLink,
@@ -46,15 +47,52 @@ function Page({
   children: React.ReactNode
 }) {
   return (
-    <section aria-label={title} className="ari-stage flex min-w-0 flex-1 flex-col">
-      <div className="ari-scroll min-h-0 flex-1 overflow-y-auto px-12 pb-10 pt-14">
+    <section aria-label={title} className="ari-stage relative flex min-w-0 flex-1 flex-col">
+      <div className="ari-scroll relative min-h-0 flex-1 overflow-y-auto px-12 pb-10 pt-[clamp(48px,16vh,160px)]">
         <div className="mx-auto w-full max-w-[520px]">
-          <h1 className="text-[26px] font-semibold tracking-tight text-fg">{title}</h1>
+          <h1 className="text-[28px] font-semibold leading-tight tracking-tight text-fg">
+            {title}
+          </h1>
           <p className="mt-1.5 text-[14px] text-fg-muted">{lead}</p>
           <div className="mt-7">{children}</div>
         </div>
       </div>
     </section>
+  )
+}
+
+/** One of the two ways into a team. */
+function WayIn({
+  icon: Icon,
+  title,
+  detail,
+  onClick,
+}: {
+  icon: LucideIcon
+  title: string
+  detail: string
+  onClick: () => void
+}) {
+  return (
+    <div className="border-b border-border">
+      <button
+        type="button"
+        onClick={onClick}
+        className="group -mx-2.5 flex w-[calc(100%+20px)] items-center gap-3.5 rounded-lg px-2.5 py-3.5 text-left transition-colors hover:bg-fg/[0.045] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+      >
+        <Icon size={18} strokeWidth={1.6} aria-hidden className="shrink-0 text-fg-muted" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-medium text-fg">{title}</span>
+          <span className="mt-0.5 block text-[13px] text-fg-subtle">{detail}</span>
+        </span>
+        <ChevronRight
+          size={16}
+          strokeWidth={1.6}
+          aria-hidden
+          className="shrink-0 text-fg-subtle transition-colors group-hover:text-fg"
+        />
+      </button>
+    </div>
   )
 }
 
@@ -65,27 +103,19 @@ export function CoworkWelcome() {
       title="Work with your team"
       lead="Share projects and threads with teammates. Everyone brings their own agents, which run on their own machine and account, and you all work in the same threads."
     >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <button
-          type="button"
+      <div className="border-t border-border">
+        <WayIn
+          icon={Link2}
+          title="Join a team"
+          detail="Paste the invite link a teammate sent you."
           onClick={() => setCoworkRoute({ kind: 'join' })}
-          className="ari-theme-panel flex flex-col gap-1 rounded-2xl border border-border bg-surface-0/70 p-4 text-left transition-colors hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
-        >
-          <span className="text-[15px] font-semibold text-fg">Join a team</span>
-          <span className="text-[13px] text-fg-subtle">
-            Paste the invite link a teammate sent you.
-          </span>
-        </button>
-        <button
-          type="button"
+        />
+        <WayIn
+          icon={UsersRound}
+          title="Create a team"
+          detail="Host it on this computer, or on a server you or your company runs."
           onClick={() => setCoworkRoute({ kind: 'create' })}
-          className="ari-theme-panel flex flex-col gap-1 rounded-2xl border border-border bg-surface-0/70 p-4 text-left transition-colors hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
-        >
-          <span className="text-[15px] font-semibold text-fg">Create a team</span>
-          <span className="text-[13px] text-fg-subtle">
-            Host it on this computer, or on a server you or your company runs.
-          </span>
-        </button>
+        />
       </div>
       <p className="mt-6 text-[12.5px] leading-relaxed text-fg-subtle">
         The team server only keeps the conversation, tasks and who is online. Your code stays in

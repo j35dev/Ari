@@ -404,7 +404,7 @@ export function CoworkThreadView({
       <section aria-label={thread.title} className="ari-stage flex min-w-0 flex-1 flex-col">
         <header className="flex h-[50px] shrink-0 items-center gap-2.5 border-b border-border px-5">
           <h1 className="min-w-0 truncate text-[14.5px] font-semibold text-fg">{thread.title}</h1>
-          <span className="ari-pixel text-[11px] text-fg-subtle">{project.name}</span>
+          <span className="tabular-nums text-[11px] text-fg-subtle">{project.name}</span>
           {thread.archived ? (
             <span className="rounded-full border border-border px-2 text-[11.5px] text-fg-subtle">
               Archived

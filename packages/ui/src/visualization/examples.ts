@@ -225,9 +225,29 @@ export const visualizationExamples: {
       type: 'metrics',
       title: 'The numbers that matter',
       items: [
-        { label: 'Time saved', value: '24 h', detail: 'Illustrative weekly estimate' },
-        { label: 'Steps removed', value: 8, tone: 'info' },
+        {
+          label: 'Time saved',
+          value: '24 h',
+          detail: 'Illustrative weekly estimate',
+          trend: [6, 9, 8, 13, 17, 16, 21, 24],
+        },
+        { label: 'Steps removed', value: 8, tone: 'info', trend: [1, 1, 3, 4, 4, 6, 8] },
         { label: 'Completion', value: '92%', tone: 'success' },
+      ],
+    },
+  },
+  {
+    category: 'Diagrams',
+    spec: {
+      version: 1,
+      type: 'files',
+      title: 'What the fix touches',
+      files: [
+        { path: 'src/cart/total.ts', change: 'modified', note: 'Skips items past their hold' },
+        { path: 'src/cart/hold.ts', change: 'added', note: 'One place that decides expiry' },
+        { path: 'src/api/cart.ts', change: 'modified', note: 'Uses the shared check' },
+        { path: 'src/api/legacy/expiry.ts', change: 'removed' },
+        { path: 'test/cart.test.ts', change: 'modified', note: 'Covers the expired case' },
       ],
     },
   },

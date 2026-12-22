@@ -1,0 +1,221 @@
+/*
+ * The launch screen, drawn by index.html before any app code runs. The mark
+ * draws itself (left leg up into the cap, then the folded right leg down) and
+ * "Ari." settles beneath it. When the app is ready the page behind clears and
+ * the word travels to its place in the sidebar (see launch.ts).
+ *
+ * Only transform and opacity move, and the app mounts after the last of it, so
+ * nothing interrupts the drawing.
+ *
+ * The app's tokens are not loaded yet, so the colours come from the last theme
+ * (launch-look.js). The fallbacks below are Obsidian and Porcelain.
+ */
+#ari-launch {
+  --bg: var(--ari-launch-bg, #17171a);
+  --fg: var(--ari-launch-fg, #f2f2f5);
+  --accent: var(--ari-launch-accent, #b1a8ff);
+  --mark: 92px;
+
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  overflow: hidden;
+  user-select: none;
+}
+
+@media (prefers-color-scheme: light) {
+  #ari-launch {
+    --bg: var(--ari-launch-bg, #ffffff);
+    --fg: var(--ari-launch-fg, #17171c);
+    --accent: var(--ari-launch-accent, #5b4fd6);
+  }
+}
+
+.ari-launch-ground {
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+}
+
+.ari-launch-lockup {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  transform: translate(-50%, -54%);
+}
+
+.ari-launch-mark {
+  position: relative;
+  width: var(--mark);
+  height: calc(var(--mark) * 0.63);
+}
+
+.ari-launch-defs {
+  position: absolute;
+}
+
+/* A zero-size frame turned onto a leg's axis at the leg's root. */
+.ari-launch-wipe {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transform: rotate(var(--angle));
+}
+
+.ari-launch-wipe[data-leg='front'] {
+  --angle: -59deg;
+  --length: calc(var(--mark) * 0.95);
+  --root-x: 0px;
+  --root-y: calc(var(--mark) * 0.63);
+  --draw: 0.3s cubic-bezier(0.4, 0, 0.2, 1) both;
+  left: var(--root-x);
+  top: var(--root-y);
+  color: var(--fg);
+}
+
+.ari-launch-wipe[data-leg='back'] {
+  --angle: 59deg;
+  --length: calc(var(--mark) * 0.86);
+  --root-x: calc(var(--mark) * 0.62146);
+  --root-y: 0px;
+  --draw: 0.26s cubic-bezier(0.2, 0, 0.1, 1) 0.25s both;
+  left: var(--root-x);
+  top: var(--root-y);
+  color: color-mix(in oklab, var(--fg) 72%, var(--bg));
+}
+
+/* The window slides open along the leg while the face inside slides back by
+   the same amount and is turned upright again, so it is revealed in place. */
+.ari-launch-window {
+  position: absolute;
+  top: calc(var(--mark) * -1);
+  width: var(--length);
+  height: calc(var(--mark) * 2);
+  overflow: hidden;
+  animation: ari-launch-open var(--draw);
+}
+
+.ari-launch-face {
+  position: absolute;
+  top: var(--mark);
+  transform: rotate(calc(-1 * var(--angle)));
+  transform-origin: 0 0;
+  animation: ari-launch-hold var(--draw);
+}
+
+.ari-launch-face svg {
+  position: absolute;
+  left: calc(-1 * var(--root-x));
+  top: calc(-1 * var(--root-y));
+  width: var(--mark);
+  height: calc(var(--mark) * 0.63);
+  fill: currentColor;
+}
+
+/* 24px type: the box is the font's own line box, so it maps onto the sidebar's. */
+.ari-launch-word {
+  height: 29.28px;
+  width: 36.9px;
+  overflow: visible;
+  fill: var(--fg);
+  transform-origin: 0 0;
+  animation: ari-launch-settle 0.32s cubic-bezier(0.16, 1, 0.3, 1) 0.34s both;
+}
+
+.ari-launch-dot {
+  fill: var(--accent);
+}
+
+/* Said only when a start is slow enough to wonder about. */
+.ari-launch-wait {
+  position: absolute;
+  inset: auto 0 12%;
+  margin: 0;
+  text-align: center;
+  font:
+    13px/1.5 'Instrument Sans Variable',
+    system-ui,
+    sans-serif;
+  color: color-mix(in oklab, var(--fg) 60%, var(--bg));
+  animation: ari-launch-appear 0.4s ease-out 5s both;
+}
+
+/* The drawing starts with the window's first paint (launch.ts sets this). */
+#ari-launch:not([data-play]) * {
+  animation-play-state: paused;
+}
+
+/* ---- Handing over to the app ---- */
+
+#ari-launch[data-leaving] {
+  pointer-events: none;
+}
+
+#ari-launch[data-leaving] .ari-launch-ground {
+  opacity: 0;
+  transition: opacity 0.34s cubic-bezier(0.4, 0, 0.2, 1) 0.06s;
+}
+
+#ari-launch[data-leaving] .ari-launch-mark {
+  opacity: 0;
+  transform: scale(0.94);
+  transition:
+    opacity 0.18s ease-out,
+    transform 0.18s ease-out;
+}
+
+#ari-launch[data-leaving] .ari-launch-wait {
+  display: none;
+}
+
+/* Nowhere to land: the word leaves with the mark. */
+#ari-launch[data-leaving='fade'] .ari-launch-word {
+  opacity: 0;
+  transition: opacity 0.18s ease-out;
+  animation: none;
+}
+
+/* The sidebar's own word waits for the travelling one to land on it. */
+[data-ari-launching] [data-ari-part='brand'] {
+  opacity: 0;
+}
+
+@keyframes ari-launch-open {
+  from {
+    transform: translateX(calc(-1 * var(--length)));
+  }
+}
+
+@keyframes ari-launch-hold {
+  from {
+    transform: translateX(var(--length)) rotate(calc(-1 * var(--angle)));
+  }
+}
+
+@keyframes ari-launch-settle {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes ari-launch-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ari-launch-window,
+  .ari-launch-face,
+  .ari-launch-word {
+    animation: none;
+  }
+  #ari-launch[data-leaving] .ari-launch-mark {
+    transform: none;
+  }
+}

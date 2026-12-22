@@ -516,7 +516,7 @@ export function doneVerb(card: Pick<Card, 'type'>): { mark: string; done: string
     case 'decision':
       return { mark: 'Mark decided', done: 'Decided' }
     case 'metric':
-      return { mark: 'Mark noted', done: 'Noted' }
+      return { mark: 'Got it', done: 'Noted' }
     default:
       return { mark: 'Mark done', done: 'Done' }
   }
@@ -540,7 +540,7 @@ export function cardKind(card: Pick<Card, 'type' | 'platform' | 'channel'>): str
     case 'decision':
       return 'Decision'
     case 'metric':
-      return 'Metric'
+      return 'Reading'
     default:
       return 'Draft'
   }

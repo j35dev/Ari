@@ -1,18 +1,9 @@
 import { Kbd } from '@ari/ui/kbd'
 import { SettingsPage } from './SettingsPage'
 import { SETTINGS_CARD_CLASS, SettingsSection } from './SettingsSection'
+import { resolveChord } from '../../lib/chord'
 import { appShortcuts } from './shortcuts'
 import { useEngineSettings } from './useEngineSettings'
-
-function isApplePlatform(): boolean {
-  return /mac|iphone|ipad|ipod/i.test(navigator.platform)
-}
-
-/** Splits a logical chord into display keys, resolving `Mod` for the current platform. */
-export function resolveChord(chord: string): string[] {
-  const modLabel = isApplePlatform() ? 'Cmd' : 'Ctrl'
-  return chord.split('+').map((key) => (key === 'Mod' ? modLabel : key))
-}
 
 /** Keybindings settings page: read-only table of the app's logical shortcuts. */
 export function KeybindingsSettings() {

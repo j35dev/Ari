@@ -15,7 +15,6 @@ const { invoke } = vi.hoisted(() => ({
 }))
 vi.mock('../../lib/rpc', () => ({ rpc: { invoke } }))
 // The frame's scene art reads the theme and paints a canvas; neither is under test here.
-vi.mock('../scene/DitherScene', () => ({ DitherScene: () => null }))
 vi.mock('./OnboardingWizard', () => ({
   OnboardingWizard: ({
     returning,

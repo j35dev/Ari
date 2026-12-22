@@ -182,6 +182,8 @@ export interface GlobalInboxItem {
   card: Card
   state: BotCardState | null
   at: number | null
+  /** The team chat it was handed over in; absent for the bot's own chat. */
+  team?: { id: string; name: string }
 }
 
 // ───────── knowledge: reference files a bot carries ─────────

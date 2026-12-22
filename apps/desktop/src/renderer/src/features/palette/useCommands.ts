@@ -1,3 +1,4 @@
+import { chordLabel } from '../../lib/chord'
 import { useMemo } from 'react'
 import {
   ChevronLeft,
@@ -218,7 +219,7 @@ export function buildAppCommands(ctx: CommandsContext): PaletteCommand[] {
           {
             id: 'nav.aria',
             label: 'Open Aria',
-            hint: 'Mod+0',
+            hint: chordLabel('Mod+0'),
             icon: Sparkles,
             run: ctx.onOpenAria,
           },
@@ -311,7 +312,7 @@ export function buildAppCommands(ctx: CommandsContext): PaletteCommand[] {
       ? [
           {
             id: 'support.triage',
-            label: 'Triage an Ari issue',
+            label: 'Report a problem with Ari',
             icon: LifeBuoy,
             run: ctx.onOpenTriage,
           },

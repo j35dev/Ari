@@ -1,3 +1,4 @@
+import { chordLabel } from '../../lib/chord'
 import { useMemo, useState } from 'react'
 import { ChevronRight, MessageSquarePlus, X } from 'lucide-react'
 import { iconButton, primaryButton } from '../../lib/recipes'
@@ -108,7 +109,7 @@ function HunkRow({
             }}
             rows={2}
             aria-label={`Review note for ${path ?? 'line'}`}
-            placeholder="Review note — sent with your next message (Mod+Enter to save)"
+            placeholder={`Review note, sent with your next message (${chordLabel('Mod+Enter')} to save)`}
             className="w-full resize-none rounded-md border border-border-strong bg-surface-1 px-2.5 py-1.5 text-[13px] text-fg placeholder:text-fg-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
           />
           <div className="mt-1.5 flex items-center justify-end gap-1">

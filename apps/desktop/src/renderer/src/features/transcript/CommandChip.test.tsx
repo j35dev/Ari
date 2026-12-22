@@ -52,7 +52,7 @@ describe('slash command messages in the transcript', () => {
     expect(chip.textContent).toContain('…')
     await userEvent.setup().click(screen.getByRole('button', { name: 'Show all' }))
     expect(chip.textContent).toContain(long.trim().slice(-30))
-    expect(chip.className).toContain('max-w-[85%]')
+    expect(chip.className).toContain('max-w-[76%]')
   })
 })
 

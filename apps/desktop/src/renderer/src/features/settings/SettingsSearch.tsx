@@ -167,7 +167,7 @@ export const SETTINGS_SEARCH_INDEX = [
   },
   {
     section: 'settings-notifications',
-    label: 'Completion sound',
+    label: 'Sounds',
     keywords:
       'audio chime bell ding alert sound effect finish settle turn complete agent done notification',
   },

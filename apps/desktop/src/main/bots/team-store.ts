@@ -10,6 +10,7 @@ import {
 } from '@ari/contracts/bots'
 import { oneLine } from '@ari/engine/bot-routines'
 import { shortId, writeAtomic } from '@ari/engine/bots'
+import { plainLine } from './view'
 
 export { mentionSpans, parseMentions } from '../../shared/team-mentions'
 
@@ -44,7 +45,7 @@ export function teamLine(
 ): string | null {
   if (!message) return null
   const files = [...(message.attachments ?? []), ...(message.documents ?? [])]
-  const text = oneLine(message.text || files.map((file) => file.name).join(', '), max)
+  const text = oneLine(plainLine(message.text) || files.map((file) => file.name).join(', '), max)
   if (message.from.kind !== 'bot') return text || null
   const name = nameOf(message.from.botId)
   return name ? `${name}: ${text}` : text || null

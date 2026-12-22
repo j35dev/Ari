@@ -259,11 +259,11 @@ export function AdvancedSettings() {
 
       <SettingsSection title="Data">
         <SettingsRow
-          label="Ari Triage"
-          hint="Investigate an Ari problem with your agent, report it, or prepare a fix."
+          label="Something wrong with Ari?"
+          hint="Your agent looks into it, then writes the report or a fix. You decide what is posted."
         >
           <Button size="sm" onClick={() => requestTriage()}>
-            Triage an issue
+            Look into it
           </Button>
         </SettingsRow>
         <SettingsRow

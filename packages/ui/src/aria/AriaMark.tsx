@@ -40,7 +40,7 @@ export function AriaMark(props: {
     >
       <title>{title}</title>
       <g className="ari-aria-mark-frame">
-        <rect className="ari-aria-mark-tuft" x="10" y="1" width="2" height="3" />
+        <rect className="ari-aria-mark-tuft" x="10" y="1" width="2" height="4" />
         <rect x="4" y="2" width="5" height="2" />
         <rect x="2" y="4" width="12" height="7" />
         <rect x="1" y="5" width="1" height="3" />

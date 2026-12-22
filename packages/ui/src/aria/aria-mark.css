@@ -5,7 +5,7 @@
 }
 
 .ari-aria-mark-frame {
-  fill: var(--ari-fg-muted);
+  fill: var(--ari-accent);
 }
 
 .ari-aria-mark-face {
@@ -36,7 +36,7 @@
 }
 
 .ari-aria-mark[data-state='attention'] .ari-aria-mark-frame {
-  fill: var(--ari-accent);
+  fill: var(--ari-warning);
 }
 
 .ari-aria-mark[data-state='attention'] .ari-aria-mark-tuft {

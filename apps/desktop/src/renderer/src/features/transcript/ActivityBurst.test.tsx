@@ -143,7 +143,7 @@ describe('ActivityBurst collapsed', () => {
     const settled = await screen.findByRole('button', { name: 'Explored 1 file' })
     expect(settled).toHaveAttribute('aria-expanded', 'false')
     // The steps leave through the fold, then are gone.
-    await waitFor(() => expect(container.querySelector('.ari-fold')).toBeNull())
+    await waitFor(() => expect(container.querySelector('.ari-steps-away')).toBeNull())
   })
 
   it('keeps a failed step visible where it happened', () => {

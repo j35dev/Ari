@@ -12,13 +12,13 @@ const waitMs = (ms: number): Promise<void> =>
   })
 
 describe('WorkingGlyph', () => {
-  it('renders the default flavour word and a nine-cell matrix', () => {
+  it('renders the default flavour word beside the folding mark', () => {
     const { container } = render(<WorkingGlyph />)
 
     expect(screen.getByText('forging…')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Agent working' })).toBeInTheDocument()
     expect(screen.queryByRole('status')).toBeNull()
-    expect(container.querySelectorAll('.size-1')).toHaveLength(9)
+    expect(container.querySelector('[data-fold="steady"]')).not.toBeNull()
   })
 
   it('shows a fixed label instead of flavour words', () => {
@@ -26,6 +26,13 @@ describe('WorkingGlyph', () => {
 
     expect(screen.getByText('compiling…')).toBeInTheDocument()
     expect(screen.queryByText('forging…')).not.toBeInTheDocument()
+  })
+
+  it('stands still and says so while the turn is held on the user', () => {
+    const { container } = render(<WorkingGlyph waiting />)
+
+    expect(screen.getByText('Waiting for you')).toBeInTheDocument()
+    expect(container.querySelector('[data-fold="still"]')).not.toBeNull()
   })
 
   it('cycles to the next flavour word after two seconds', async () => {

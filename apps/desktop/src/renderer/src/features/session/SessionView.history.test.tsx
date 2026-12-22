@@ -7,8 +7,6 @@ import { SessionView, type SessionDefaults } from './SessionView'
 
 const rpc = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn() }))
 vi.mock('../../lib/rpc', () => ({ rpc }))
-// The scene paints on a canvas and reads the theme; it has no part in history.
-vi.mock('../scene/DitherScene', () => ({ DitherScene: () => null }))
 const sounds = vi.hoisted(() => ({ playSettleSound: vi.fn() }))
 vi.mock('../moment/settle-sound', () => sounds)
 
@@ -124,7 +122,7 @@ describe('SessionView history recovery', () => {
         await screen.findByText('History is incomplete. Some saved messages could not be loaded.'),
       ).toBeVisible()
       expect(await screen.findByText('live after failure')).toBeVisible()
-      expect(screen.queryByRole('heading', { name: 'Make room for your next idea.' })).toBeNull()
+      expect(screen.queryByRole('heading', { name: 'What should we build?' })).toBeNull()
 
       fireEvent.click(screen.getByRole('button', { name: 'Retry history' }))
       expect(attempts).toHaveLength(2)
@@ -448,7 +446,7 @@ describe('SessionView history recovery', () => {
     expect(screen.getByText('Current question?')).toBeVisible()
     expect(screen.queryByText('Old question?')).toBeNull()
     expect(screen.queryByText('already consumed')).toBeNull()
-    expect(screen.getByRole('img', { name: 'Agent working' })).toBeVisible()
+    expect(screen.getByRole('img', { name: 'Waiting for you' })).toBeVisible()
     expect(sounds.playSettleSound).not.toHaveBeenCalled()
   })
 

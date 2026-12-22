@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { Readable } from 'node:stream'
 import { protocol } from 'electron'
+import { LIVE_PAGE_POLICY, livePageDocument } from '@ari/contracts/widgets'
 import { fileKindOf } from '@ari/ui/file-kinds'
 
 /**
@@ -37,6 +38,8 @@ export const SHARED_PAGE_POLICY =
 const SHARED_DATA_POLICY = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox"
 
 const MAX_TOKENS = 2_000
+/** A page drawn inside a reply is a small visual, not an app. */
+const MAX_LIVE_BYTES = 2 * 1024 * 1024
 const tokenByPath = new Map<string, string>()
 const pathByToken = new Map<string, string>()
 
@@ -70,9 +73,11 @@ function parseRange(header: string | null, size: number): { start: number; end: 
 
 export async function sharedFileResponse(request: Request): Promise<Response> {
   let token: string | undefined
+  let live = false
   try {
     const url = new URL(request.url)
     if (url.host === 'f') token = url.pathname.split('/')[1]
+    live = url.searchParams.has('live')
   } catch {
     token = undefined
   }
@@ -82,6 +87,17 @@ export async function sharedFileResponse(request: Request): Promise<Response> {
   if (!info?.isFile()) return new Response(null, { status: 404 })
 
   const { kind, mime } = fileKindOf(path)
+  if (live) {
+    if (kind !== 'html' || info.size > MAX_LIVE_BYTES) return new Response(null, { status: 415 })
+    return new Response(livePageDocument(await readFile(path, 'utf8')), {
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': LIVE_PAGE_POLICY,
+      },
+    })
+  }
   const textual = mime.startsWith('text/') || mime === 'image/svg+xml'
   const headers: Record<string, string> = {
     'Content-Type': textual ? `${mime}; charset=utf-8` : mime,

@@ -15,6 +15,7 @@ import {
   SharedFileOpener,
   type ResolvedSharedFile,
 } from './shared-file-store'
+import { LivePage } from './LivePage'
 import './shared-files.css'
 import { useSharedFile } from './use-shared-file'
 
@@ -33,15 +34,25 @@ export function SharedFiles({ source, pending }: { source: string; pending: bool
   }, [source, pending])
   const pictures = refs.filter((ref) => fileKindOf(ref.path).kind === 'image').length
   if (refs.length === 0)
-    return pending ? (
-      <div className="my-1 h-[68px] w-full max-w-[40rem] animate-pulse rounded-xl bg-fg/[0.045]" />
-    ) : null
+    return pending ? <Placeholder live={/"live"\s*:\s*true/.test(source)} /> : null
   return (
     <div role="list" aria-label="Shared files" className="flex flex-wrap gap-2">
       {refs.map((ref, index) => (
         <SharedFileCard key={`${index}:${ref.path}`} file={ref} alone={pictures === 1} />
       ))}
     </div>
+  )
+}
+
+/** Holds a file's place, at about its size, until it is known. */
+function Placeholder({ live }: { live: boolean }) {
+  return (
+    <div
+      className={cx(
+        'w-full animate-pulse bg-fg/[0.045]',
+        live ? 'h-56 rounded-[var(--ari-radius-lg)]' : 'my-1 h-[68px] max-w-[40rem] rounded-xl',
+      )}
+    />
   )
 }
 
@@ -113,6 +124,9 @@ function SharedFileCard({
       </button>
     </>
   ) : null
+
+  if (file.live && info.kind === 'html' && !problem)
+    return found ? <LivePage file={found} title={title} actions={actions} /> : <Placeholder live />
 
   // A picture is shown, not listed: it is what the reply is about.
   if (info.kind === 'image' && found && open && !broken)

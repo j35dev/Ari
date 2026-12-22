@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { SpeechButton } from '../../composer/SpeechButton'
 import { captureTextTarget } from '../../speech/target'
 import {
@@ -13,12 +13,15 @@ export function BotComposer({
   placeholder,
   running,
   disabled = false,
+  draft = null,
   onSend,
   onStop,
 }: {
   placeholder: string
   running: boolean
   disabled?: boolean
+  /** Text to put in the box, ready to finish or send; a new object puts it in again. */
+  draft?: { text: string } | null
   /** Resolves false when the message was not sent; the draft then stays. */
   onSend: (text: string, files: ChatFiles) => Promise<boolean>
   onStop: () => void
@@ -28,20 +31,28 @@ export function BotComposer({
   const [speechStatus, setSpeechStatus] = useState<HTMLDivElement | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const files = useChatAttachments(disabled)
+  useEffect(() => {
+    if (draft === null) return
+    setText(draft.text)
+    const node = input.current
+    if (node === null) return
+    node.focus()
+    requestAnimationFrame(() => node.setSelectionRange(node.value.length, node.value.length))
+  }, [draft])
   const ready = (text.trim() !== '' || files.count > 0) && !sending && !disabled
 
   const submit = (): void => {
     if (!ready) return
-    const draft = { text: text.trim(), files: files.draft }
+    const outgoing = { text: text.trim(), files: files.draft }
     setSending(true)
     setText('')
     input.current?.focus()
     const finish = (sent: boolean): void => {
       setSending(false)
-      if (sent) files.removeSent(draft.files)
-      else setText((current) => current || draft.text)
+      if (sent) files.removeSent(outgoing.files)
+      else setText((current) => current || outgoing.text)
     }
-    void onSend(draft.text, draft.files).then(finish, () => finish(false))
+    void onSend(outgoing.text, outgoing.files).then(finish, () => finish(false))
   }
 
   return (

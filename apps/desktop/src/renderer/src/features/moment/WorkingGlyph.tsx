@@ -1,11 +1,8 @@
 import { useContext, useEffect, useState } from 'react'
 import { WorkingPhaseContext } from './working-phase'
 import { subscribeTick, TICK_MS, useTickingText } from './shared-clock'
-import './session-activity.css'
+import { FoldMark } from './FoldMark'
 
-const CHASE_DURATION_S = 1.2
-/** Perimeter walk order of the 3x3 matrix; the center cell stays dim. */
-const RING_ORDER = [0, 1, 2, 5, 8, 7, 6, 3]
 const WORD_CYCLE_MS = 2000
 const TICKS_PER_WORD = WORD_CYCLE_MS / TICK_MS
 const FLAVOUR_WORDS = ['forging', 'weighing', 'shaping', 'listening']
@@ -38,21 +35,24 @@ export interface WorkingGlyphProps {
   label?: string
   /** Turn start epoch-ms; renders a live elapsed counter beside the word. */
   startedAt?: number | null
+  /** The turn is held on the user: says so, and stands still instead of chasing. */
+  waiting?: boolean
 }
 
 /**
- * Working indicator (PLAN §6.2): a rotating 3x3 matrix glyph chasing light
- * around its perimeter beside a flavour word that swaps every 2s, plus an
+ * The working line: Ari's mark folding itself (slower while the agent thinks,
+ * quicker while it writes) beside a word that says what it is doing, plus an
  * optional live elapsed timer when `startedAt` is given.
  */
-export function WorkingGlyph({ label: fixedLabel, startedAt }: WorkingGlyphProps) {
+export function WorkingGlyph({ label, startedAt, waiting = false }: WorkingGlyphProps) {
+  const fixedLabel = waiting ? 'Waiting for you' : label
   const [wordIndex, setWordIndex] = useState(0)
   // Inside a transcript the word says what the turn is doing.
   const phase = useContext(WorkingPhaseContext)
-  const label = fixedLabel ?? (phase === undefined ? undefined : (phase ?? ''))
+  const shown = fixedLabel ?? (phase === undefined ? undefined : (phase ?? ''))
 
   useEffect(() => {
-    if (label !== undefined) return
+    if (shown !== undefined) return
     let ticks = 0
     return subscribeTick(() => {
       ticks += 1
@@ -60,9 +60,9 @@ export function WorkingGlyph({ label: fixedLabel, startedAt }: WorkingGlyphProps
         setWordIndex((index) => (index + 1) % FLAVOUR_WORDS.length)
       }
     })
-  }, [label])
+  }, [shown])
 
-  const word = label ?? FLAVOUR_WORDS[wordIndex] ?? FLAVOUR_WORDS[0]!
+  const word = shown ?? FLAVOUR_WORDS[wordIndex] ?? FLAVOUR_WORDS[0]!
 
   return (
     <span
@@ -70,31 +70,19 @@ export function WorkingGlyph({ label: fixedLabel, startedAt }: WorkingGlyphProps
       aria-label={fixedLabel ?? 'Agent working'}
       className="inline-flex items-center gap-2.5"
     >
-      {/* Ari's own 3x3 chasing matrix glyph: compositor-only CSS loop. */}
-      <span className="grid grid-cols-3 gap-[1.5px]" aria-hidden="true">
-        {Array.from({ length: 9 }, (_, cell) => {
-          const ringPosition = RING_ORDER.indexOf(cell)
-          return ringPosition >= 0 ? (
-            <span
-              key={cell}
-              className="ari-forge-cell size-1 rounded-[1px] bg-accent/85"
-              style={{
-                animationDelay: `${ringPosition * (CHASE_DURATION_S / RING_ORDER.length)}s`,
-              }}
-            />
-          ) : (
-            <span key={cell} className="size-1 rounded-[1px] bg-accent/25" />
-          )
-        })}
-      </span>
+      <FoldMark
+        width={20}
+        still={waiting}
+        pace={phase === 'Thinking' ? 'slow' : phase === 'Writing' ? 'quick' : 'steady'}
+      />
       {/* Keyed so each word plays its entrance; no exit holds the next back. */}
       {word.length > 0 ? (
         <span
           key={word}
-          className={`ari-enter-rise text-[13.5px] font-medium ${phase === undefined ? 'text-fg-subtle' : 'ari-shimmer'}`}
+          className={`ari-enter-rise text-[13.5px] font-medium ${waiting ? 'text-fg' : phase === undefined ? 'text-fg-subtle' : 'ari-shimmer'}`}
         >
           {word}
-          {phase === undefined ? '…' : null}
+          {phase === undefined && !waiting ? '…' : null}
         </span>
       ) : null}
       {startedAt != null ? (

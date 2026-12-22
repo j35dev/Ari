@@ -54,6 +54,8 @@ const TYPE_ALIASES: Record<string, string> = {
   network: 'graph',
   schedule: 'gantt',
   roadmap: 'gantt',
+  tree: 'files',
+  filetree: 'files',
   metric: 'metrics',
   kpi: 'metrics',
   kpis: 'metrics',
@@ -254,10 +256,58 @@ function metrics(rec: Rec): void {
   rec.items = each(rec.items, (item) => {
     rename(item, 'label', LABEL_ALIASES)
     rename(item, 'detail', ['description', 'caption', 'note', 'subtitle', 'delta', 'change'])
+    rename(item, 'trend', ['sparkline', 'history', 'series'])
     item.label = text(item.label)
     if (item.detail !== undefined) item.detail = text(item.detail)
+    withUnit(item)
     tone(item)
     return item
+  })
+}
+
+/** `value: 1.9, unit: "s"` is one figure, "1.9 s"; the published shape has it in the value. */
+function withUnit(item: Rec): void {
+  rename(item, 'unit', ['suffix', 'units'])
+  const unit = typeof item.unit === 'string' ? item.unit.trim() : ''
+  const prefix = typeof item.prefix === 'string' ? item.prefix.trim() : ''
+  if (typeof item.unit === 'string') delete item.unit
+  if (typeof item.prefix === 'string') delete item.prefix
+  const { value } = item
+  if ((!unit && !prefix) || (typeof value !== 'number' && typeof value !== 'string')) return
+  const figure =
+    typeof value === 'number' ? value.toLocaleString('en-US', { maximumFractionDigits: 2 }) : value
+  const joined = /^[%‰°×x]/.test(unit) ? unit : ` ${unit}`
+  item.value = `${prefix}${figure}${figure.trim().endsWith(unit) ? '' : joined}`
+}
+
+const CHANGE_ALIASES: Record<string, string> = {
+  a: 'added',
+  add: 'added',
+  new: 'added',
+  created: 'added',
+  m: 'modified',
+  changed: 'modified',
+  edited: 'modified',
+  updated: 'modified',
+  d: 'removed',
+  deleted: 'removed',
+  r: 'renamed',
+  moved: 'renamed',
+}
+
+function files(rec: Rec): void {
+  rename(rec, 'files', ['items', 'paths', 'tree', 'data'])
+  if (Array.isArray(rec.files))
+    rec.files = rec.files.map((file: unknown) => (typeof file === 'string' ? { path: file } : file))
+  rec.files = each(rec.files, (file) => {
+    rename(file, 'path', ['file', 'name', 'label'])
+    rename(file, 'note', ['description', 'detail', 'reason'])
+    rename(file, 'change', ['status', 'kind'])
+    if (typeof file.change === 'string') {
+      const change = file.change.trim().toLowerCase()
+      file.change = CHANGE_ALIASES[change] ?? change
+    }
+    return file
   })
 }
 
@@ -412,6 +462,7 @@ const FAMILIES: Record<string, (rec: Rec) => void> = {
   timeline,
   gantt,
   metrics,
+  files,
   comparison,
 }
 

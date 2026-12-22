@@ -1331,7 +1331,7 @@ describe('Composer slash commands', () => {
     render(<Composer onSend={onSend} onTriage={onTriage} />)
     const input = screen.getByLabelText('Message')
     await user.type(input, '/ari triage Ari freezes on session switch')
-    expect(screen.getByText(/Opens Ari Triage with your agent/)).toBeInTheDocument()
+    expect(screen.getByText(/Say what went wrong in Ari/)).toBeInTheDocument()
     await user.keyboard('{Enter}')
     expect(onTriage).toHaveBeenCalledWith('Ari freezes on session switch')
     expect(onSend).not.toHaveBeenCalled()

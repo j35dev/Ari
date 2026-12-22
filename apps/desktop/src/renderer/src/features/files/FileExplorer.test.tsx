@@ -22,6 +22,7 @@ const SCOPE = { projectId: 'proj_1' }
 const ROOT_ENTRIES = [
   { name: 'src', type: 'dir' as const, size: 0 },
   { name: 'README.md', type: 'file' as const, size: 42 },
+  { name: '.git', type: 'dir' as const },
 ]
 
 const SRC_ENTRIES = [{ name: 'main.ts', type: 'file' as const, size: 120 }]
@@ -55,6 +56,7 @@ describe('FileExplorer', () => {
     expect(await screen.findByRole('treeitem', { name: 'src' })).toBeInTheDocument()
     expect(screen.getByRole('treeitem', { name: /^README\.md/ })).toBeInTheDocument()
     expect(screen.getByText('42 B')).toBeInTheDocument()
+    expect(screen.queryByRole('treeitem', { name: '.git' })).not.toBeInTheDocument()
     expect(invokeMock).toHaveBeenCalledTimes(1)
     expect(invokeMock).toHaveBeenCalledWith('fs.list', { ...SCOPE, path: '.' })
   })

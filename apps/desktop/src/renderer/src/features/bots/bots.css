@@ -21,7 +21,7 @@
   );
 }
 .bot-wash[data-tall] {
-  height: 128px;
+  height: 84px;
 }
 
 .bot-swatch {
@@ -33,13 +33,12 @@
   --bot-chat-text: var(--ari-chat-text, var(--ari-text-md));
   --bot-chat-leading: 1.65;
   --bot-chat-inset: clamp(14px, 4cqi, 30px);
-  --bot-chat-mark-bg: color-mix(in oklab, var(--bot-tint) 12%, var(--ari-surface-1));
 }
 
 .bot-chat-header {
   display: grid;
-  grid-template-areas: 'mark title meta action';
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto;
+  grid-template-areas: 'mark title action';
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   flex: none;
@@ -85,56 +84,9 @@
   line-height: 1.3;
 }
 
-.bot-chat-header-meta {
-  grid-area: meta;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: min(46cqi, 22rem);
-  color: var(--ari-fg-muted);
-  font-size: 12px;
-}
-
-.bot-chat-header-meta > * {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding-inline: 9px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in oklab, var(--ari-border) 70%, transparent);
-  background: color-mix(in oklab, var(--ari-fg) 3%, transparent);
-}
-
 .bot-chat-header-action {
   grid-area: action;
   justify-self: end;
-}
-
-@container bot-chat (width < 580px) {
-  .bot-chat-header {
-    grid-template-areas: 'mark title action';
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 4px 10px;
-  }
-
-  .bot-chat-header:has(.bot-chat-header-meta) {
-    grid-template-areas:
-      'mark title action'
-      'mark meta action';
-  }
-
-  .bot-chat-header-meta {
-    flex-wrap: wrap;
-    gap: 3px 10px;
-    max-width: 100%;
-  }
-
-  .bot-chat-header-meta > * + * {
-    border-inline-start: 0;
-    padding-inline-start: 0;
-  }
 }
 
 .bot-chat-viewport {
@@ -142,8 +94,27 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden auto;
   scrollbar-gutter: stable both-edges;
+}
+
+/* Lines leave under the header softly instead of being cut through. */
+.bot-chat-header {
+  position: relative;
+  z-index: 1;
+}
+
+.bot-chat-header::after {
+  content: '';
+  position: absolute;
+  inset: calc(100% + 1px) 0 auto;
+  height: 20px;
+  background: linear-gradient(to bottom, var(--ari-bg), transparent);
+  pointer-events: none;
+}
+
+[data-ari-wallpaper] .bot-chat-header::after {
+  display: none;
 }
 
 .bot-chat-column {
@@ -181,23 +152,15 @@
   justify-content: center;
   text-align: center;
   gap: 14px;
-  max-width: 28rem;
+  max-width: 30rem;
   margin-inline: auto;
-  padding-block: clamp(40px, 10vh, 88px);
+  padding-block: clamp(24px, 6vh, 64px);
 }
 
 .bot-chat-intro-mark {
   position: relative;
   display: grid;
   place-items: center;
-  width: 88px;
-  height: 88px;
-  border-radius: 999px;
-  background: radial-gradient(
-    circle,
-    color-mix(in oklab, var(--bot-tint) 22%, transparent) 0%,
-    transparent 70%
-  );
 }
 
 .bot-chat-intro h2 {
@@ -210,12 +173,53 @@
 }
 
 .bot-chat-intro p {
-  max-width: 32ch;
+  max-width: 44ch;
   margin-block-start: 7px;
   color: var(--ari-fg-muted);
   font-size: var(--ari-text-sm);
   line-height: 1.55;
   text-wrap: pretty;
+}
+
+.bot-chat-tries {
+  width: 100%;
+  margin-block-start: 14px;
+  border-block-start: 1px solid var(--ari-border);
+  text-align: start;
+}
+
+.bot-chat-tries button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  padding: 11px 8px;
+  border-block-end: 1px solid var(--ari-border);
+  color: var(--ari-fg-muted);
+  font-size: var(--ari-text-sm);
+  line-height: 1.45;
+  text-align: start;
+  transition:
+    color var(--ari-dur-fast) ease-out,
+    background var(--ari-dur-fast) ease-out;
+}
+
+.bot-chat-tries svg {
+  flex: none;
+  color: var(--ari-fg-subtle);
+  opacity: 0;
+  transition: opacity var(--ari-dur-fast) ease-out;
+}
+
+.bot-chat-tries button:is(:hover, :focus-visible) {
+  background: color-mix(in oklab, var(--ari-fg) 4%, transparent);
+  color: var(--ari-fg);
+  outline: none;
+}
+
+.bot-chat-tries button:is(:hover, :focus-visible) svg {
+  opacity: 1;
 }
 
 .bot-chat-thread {
@@ -250,18 +254,10 @@
 .bot-me {
   align-self: end;
   max-width: min(86%, 58ch);
-  padding: 8px 13px;
-  border: 1px solid color-mix(in oklab, var(--bot-tint) 20%, var(--ari-border));
-  border-radius: var(--ari-radius-lg) var(--ari-radius-lg) var(--ari-radius-sm) var(--ari-radius-lg);
-  background: var(--bot-chat-mark-bg);
-  white-space: pre-wrap;
-}
-
-.bot-chat-direct .bot-me {
   padding: 5px 13px;
-  border-color: transparent;
   border-radius: var(--ari-radius-xl);
   background: color-mix(in oklab, var(--ari-fg) 7%, var(--ari-surface-1));
+  white-space: pre-wrap;
 }
 
 .bot-chat-reply {
@@ -443,6 +439,9 @@
 
 .bot-team-body {
   grid-area: body;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
 }
 
 .bot-name-ink {
@@ -549,12 +548,12 @@
   & > pre:last-child > code:not(:empty)::after {
     content: '';
     display: var(--bot-chat-caret-display, inline-block);
-    width: 2px;
-    height: 0.9em;
-    margin-inline-start: 3px;
-    border-radius: 1px;
-    vertical-align: -0.1em;
-    background: var(--ari-fg-muted);
+    width: 6px;
+    height: 6px;
+    margin-inline-start: 5px;
+    border-radius: 999px;
+    vertical-align: 0.12em;
+    background: var(--bot-tint);
     animation: var(--bot-chat-caret-animation, none);
   }
 }
@@ -566,6 +565,32 @@
 @keyframes bot-chat-caret {
   50% {
     opacity: 0.38;
+  }
+}
+
+/* Reading along a line, then back to the start of the next one. */
+@keyframes bot-eyes-working {
+  0%,
+  6% {
+    transform: translateX(-6px);
+  }
+  44%,
+  50% {
+    transform: translateX(6px);
+  }
+  56%,
+  60% {
+    transform: translate(-6px, 2px);
+  }
+  92%,
+  95% {
+    transform: translate(6px, 2px);
+  }
+  97% {
+    transform: translate(0, 1px) scaleY(0.15);
+  }
+  100% {
+    transform: translateX(-6px);
   }
 }
 
@@ -587,7 +612,11 @@
   }
 
   :root:not([data-ari-reduced-motion]) .bot-chat-presence .bot-face[data-mood='work'] {
-    animation: bot-face-working 1.12s ease-in-out infinite;
+    animation: bot-face-working 1.7s ease-in-out infinite;
+  }
+
+  :root:not([data-ari-reduced-motion]) .bot-chat .bot-face[data-mood='work'] .bot-eyes {
+    animation: bot-eyes-working 3.4s ease-in-out infinite;
   }
 
   :root:not([data-ari-reduced-motion])
@@ -632,11 +661,15 @@
   flex-direction: column;
   gap: 9px;
   min-width: 0;
-  padding: 12px;
+  padding: 14px;
   border: 1px solid var(--ari-border-strong);
-  border-inline-start: 2px solid color-mix(in oklab, var(--bot-tint) 60%, var(--ari-border-strong));
-  border-radius: var(--ari-radius-lg);
-  background: var(--ari-surface-0);
+  border-radius: var(--ari-radius-xl);
+  background: var(--ari-surface-1);
+}
+
+/* An approval brings its own padding. */
+.bot-chat-direct .bot-chat-request:has(> [data-approval-id]) {
+  padding: 3px 2px;
 }
 
 .bot-chat-request-heading {
@@ -674,8 +707,7 @@
 }
 
 .bot-chat-composer:focus-within {
-  border-color: var(--ari-fg-subtle);
-  box-shadow: 0 0 0 1px var(--ari-fg-subtle);
+  border-color: color-mix(in oklab, var(--ari-fg) 34%, transparent);
 }
 
 .bot-chat-composer[data-file-drop] {
@@ -899,13 +931,22 @@
 
 .bot-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   max-width: min(100%, 560px);
   padding: 11px 14px 8px;
   border: 1px solid var(--ari-border);
   border-radius: var(--ari-radius-xl);
   background: var(--ari-surface-1);
+  container-type: inline-size;
   transition: opacity 160ms ease;
+}
+
+/* A narrow card keeps its marks and lets the tooltip say the rest. */
+@container (width < 370px) {
+  .bot-card-action-text {
+    display: none;
+  }
 }
 
 .bot-chat-direct .bot-card {
@@ -931,18 +972,6 @@
   color: var(--ari-fg);
 }
 
-.bot-card-monogram {
-  display: inline-grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 4px;
-  background: var(--ari-fg);
-  color: var(--ari-bg);
-  font-size: 9px;
-  font-weight: 700;
-}
-
 .bot-card-kind {
   color: var(--ari-fg);
   font-weight: 550;
@@ -965,13 +994,15 @@
 }
 
 .bot-card-editor {
-  width: 100%;
-  margin: -4px -6px;
-  padding: 4px 6px;
+  field-sizing: content;
+  width: calc(100% + 16px);
+  max-height: 50vh;
+  margin: -5px -8px;
+  padding: 4px 7px;
   border: 1px solid var(--ari-border-strong);
   border-radius: var(--ari-radius-md);
   background: var(--ari-bg);
-  resize: vertical;
+  resize: none;
   outline: none;
 }
 
@@ -1048,6 +1079,7 @@
 
 .bot-card-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   margin-inline: -6px;
@@ -1160,7 +1192,8 @@
   padding: 18px 16px;
 }
 
-.bot-card[data-compact] {
+.bot-card[data-compact][data-type] {
+  max-width: 100%;
   padding: 9px 12px 6px;
   border-radius: var(--ari-radius-lg);
 }

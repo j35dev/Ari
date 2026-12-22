@@ -32,14 +32,14 @@ const KINDS = [
   ['daily', 'Daily'],
   ['every', 'Every'],
   ['once', 'Once'],
-  ['after', 'After bot'],
+  ['after', 'After another bot'],
 ] as const
 
 const WATCH_KINDS: readonly (readonly [WatchKind, string])[] = [
-  ['none', 'Always run'],
-  ['url', 'URL changed'],
-  ['file', 'File/folder changed'],
-  ['command', 'Command output changed'],
+  ['none', 'No, run every time'],
+  ['url', 'A web page or feed changed'],
+  ['file', 'A file or folder changed'],
+  ['command', 'A command printed something new'],
 ]
 
 const SEGMENT =
@@ -197,7 +197,7 @@ export function RoutineDialog({
               <div className="flex flex-col gap-1.5">
                 {otherBots.length === 0 ? (
                   <p className="text-xs text-fg-subtle">
-                    Create at least one other bot first to chain routines between bots.
+                    You need a second bot for this. It runs when that bot finishes.
                   </p>
                 ) : (
                   <select
@@ -211,13 +211,13 @@ export function RoutineDialog({
                     {otherBots.map((entry) => (
                       <option key={entry.bot.id} value={entry.bot.id}>
                         {entry.bot.name}
-                        {entry.bot.role ? ` — ${entry.bot.role}` : ''}
+                        {entry.bot.role ? `, ${entry.bot.role}` : ''}
                       </option>
                     ))}
                   </select>
                 )}
                 <p className="text-xs text-fg-subtle">
-                  Runs automatically whenever that bot finishes a routine, passing its output here.
+                  Starts when that bot finishes a routine, with its result in hand.
                 </p>
                 {errors.after ? <p className={ERROR}>{errors.after}</p> : null}
               </div>
@@ -249,10 +249,10 @@ export function RoutineDialog({
           {form.kind === 'every' || form.kind === 'daily' ? (
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
-                <span className={LABEL}>Change watcher (0-token pre-check)</span>
+                <span className={LABEL}>Only run when something changed</span>
               </div>
               <select
-                aria-label="Change watcher"
+                aria-label="Only run when something changed"
                 value={form.watchKind}
                 onChange={(e) => patch({ watchKind: e.target.value as WatchKind })}
                 className={cx(SETTINGS_FIELD_CLASS, 'w-full')}
@@ -280,7 +280,8 @@ export function RoutineDialog({
                     className={cx(SETTINGS_FIELD_CLASS, 'w-full font-mono text-xs')}
                   />
                   <p className="text-xs text-fg-subtle">
-                    Ari checks this locally first and skips waking the model when nothing changed.
+                    Ari checks on this PC first. When nothing changed, the bot is not started and
+                    nothing is spent.
                   </p>
                   {errors.watch ? <p className={ERROR}>{errors.watch}</p> : null}
                 </>
@@ -368,7 +369,12 @@ export function RoutineList({
               ) : (
                 <p className="truncate text-sm font-medium text-fg">{routine.name}</p>
               )}
-              <p className="truncate text-[13px] text-fg-subtle">
+              <p
+                className={cx(
+                  'text-[13px] text-fg-subtle',
+                  compact ? 'line-clamp-2 leading-[1.4]' : 'truncate',
+                )}
+              >
                 {routineLine(routine, now, sourceName)}
               </p>
             </div>

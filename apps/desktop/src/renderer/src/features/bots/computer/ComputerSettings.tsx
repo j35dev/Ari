@@ -7,7 +7,7 @@ import { rpc } from '../../../lib/rpc'
 import { SETTINGS_FIELD_CLASS } from '../../settings/SettingsSection'
 import { computerError } from './use-bot-computer'
 
-const CAPTION = 'mb-2 flex items-center text-[13px] font-medium text-fg-subtle'
+const CAPTION = 'mb-2 flex min-h-6 items-center text-[13px] font-medium text-fg-subtle'
 const ROW = 'flex min-h-11 items-center gap-3 px-4 py-2'
 const ICON = 'shrink-0 text-fg-subtle'
 const BOAT_KEYS = 'https://boat.dev/dashboard?tab=api-keys'
@@ -77,7 +77,7 @@ export function ComputerSettings({ botId }: { botId: string }): React.JSX.Elemen
           <Globe size={14} strokeWidth={1.7} aria-hidden className={ICON} />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-fg">Own browser</p>
-            <p className="truncate text-[13px] text-fg-subtle">
+            <p className="text-[13px] text-fg-subtle">
               A browser just for this bot, with its own sign-ins. Take it over from the bot&apos;s
               Computer tab.
             </p>

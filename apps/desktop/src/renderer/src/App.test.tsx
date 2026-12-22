@@ -986,7 +986,11 @@ describe('Shell split panes', () => {
     render(<App />)
 
     expect(
-      await screen.findByText('What should we build in Ari?', {}, { timeout: 10_000 }),
+      await screen.findByRole(
+        'heading',
+        { name: 'What should we build in Ari?' },
+        { timeout: 10_000 },
+      ),
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Start a new session' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Empty pane' })).not.toBeInTheDocument()
@@ -1426,7 +1430,11 @@ describe('Shell spaces', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New space' }))
     // The new tab opens on a composer, not the old space's panes.
     expect(
-      await screen.findByText('What should we build in Ari?', {}, { timeout: 10_000 }),
+      await screen.findByRole(
+        'heading',
+        { name: 'What should we build in Ari?' },
+        { timeout: 10_000 },
+      ),
     ).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Beta' })).not.toBeInTheDocument()
 
@@ -1445,12 +1453,16 @@ describe('Shell spaces', () => {
     await vi.waitFor(() => expect(loads()).toBe(2), { timeout: 10_000 })
 
     fireEvent.click(screen.getByRole('button', { name: 'New space' }))
-    await screen.findByText('What should we build in Ari?', {}, { timeout: 10_000 })
+    await screen.findByRole(
+      'heading',
+      { name: 'What should we build in Ari?' },
+      { timeout: 10_000 },
+    )
     fireEvent.click(screen.getByRole('tab', { name: /Space 1$/ }))
 
     expect(await screen.findByRole('region', { name: 'Beta' })).toBeVisible()
     // The space left behind stays mounted too, out of sight.
-    expect(screen.getByText('What should we build in Ari?')).not.toBeVisible()
+    expect(screen.getByText('What should we build in')).not.toBeVisible()
     expect(loads()).toBe(2)
   })
 

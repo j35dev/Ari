@@ -112,7 +112,7 @@ function prettySummary(json: string): string {
  * for shell-like tools, the path for file tools — so the card reads at a
  * glance and raw JSON stays as backup detail.
  */
-export function approvalHeadline(summaryJson: string): { label: string; detail: string } | null {
+export function approvalHeadline(summaryJson: string): { ask: string; detail: string } | null {
   let parsed: Record<string, unknown>
   try {
     parsed = JSON.parse(summaryJson) as Record<string, unknown>
@@ -126,11 +126,11 @@ export function approvalHeadline(summaryJson: string): { label: string; detail: 
   }
   const command = parsed['command'] ?? parsed['cmd']
   if (typeof command === 'string' && command.trim().length > 0) {
-    return { label: 'Command', detail: command }
+    return { ask: 'Allow this command?', detail: command }
   }
   const path = parsed['path'] ?? parsed['file_path'] ?? parsed['filePath']
   if (typeof path === 'string' && path.trim().length > 0) {
-    return { label: 'File', detail: path }
+    return { ask: 'Allow access to this file?', detail: path }
   }
   return null
 }
@@ -164,13 +164,13 @@ function approvalCss(colors: Record<string, string>): string {
   return `*{box-sizing:border-box}[hidden]{display:none !important}p{margin:0}
 .card{display:block;color:${c('fg')};font:13.5px/1.45 system-ui,sans-serif;text-align:left}
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
-.ask{display:flex;flex:1 1 0%;min-width:min(14rem,100%);align-items:center;gap:10px}
+.ask{display:flex;min-width:0;align-items:center;gap:10px}
+.more{margin-left:auto;display:flex;flex:none;align-items:center;gap:2px}
+.row+.row{margin-top:8px;align-items:flex-end}
 .dot{flex:none;width:7px;height:7px;margin:0 3.5px;border-radius:50%;background:${c('warning')};box-shadow:0 0 0 3px ${c('warning-subtle')}}
-.title{flex-shrink:0}
+.title{flex-shrink:0;font-weight:500}
 .tool{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${c('fg-muted')}}
-.headline{display:flex;flex:1 1 0%;min-width:0;align-items:center;gap:6px}
-.label{flex-shrink:0;font-size:12px;color:${c('fg-subtle')}}
-code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:4px;background:${wash(9)};padding:1px 6px;font:12.5px/1.45 ui-monospace,monospace}
+code{display:block;flex:1 1 0%;min-width:min(14rem,100%);max-height:96px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:6px;background:${wash(6)};padding:5px 10px;font:12.5px/1.45 ui-monospace,monospace}
 .choices{margin-left:auto;display:flex;flex:0 1 auto;min-width:0;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px}
 summary{display:flex;height:28px;cursor:pointer;user-select:none;list-style:none;align-items:center;gap:4px;border-radius:6px;padding:0 6px;font-size:12px;color:${c('fg-subtle')}}
 summary::-webkit-details-marker{display:none}
@@ -192,11 +192,12 @@ pre{margin:10px 0 0;max-height:160px;overflow:auto;border:1px solid ${c('border'
 
 /**
  * One pending approval as a row in the tab on the composer's top edge: the
- * needs-you dot, what is being asked with the command or path as a mono chip,
- * and exactly the choices the provider advertised at the right. Focusable;
+ * needs-you dot and the question, then the whole command or path (it wraps,
+ * never cut short: it is what the answer is about) with exactly the choices
+ * the provider advertised beside it. Focusable;
  * the shortcuts `y`/`a`/`n` map onto the first allow, persistent allow, and
  * refusal when those exist. The full request opens below the row, inside the
- * same tab, from "Raw request".
+ * same tab, from "Details".
  */
 export function ApprovalCard({
   approvalId,
@@ -238,31 +239,25 @@ export function ApprovalCard({
     >
       <Shielded css={approvalCss(colors)}>
         <div className="card">
-          {/* One row when it fits; the choices drop under the request when the
-              pane is too narrow to hold both. The choices row stays shrinkable
+          {/* The choices drop under the request when the pane is too narrow to
+              hold both. The choices row stays shrinkable
               so its buttons wrap inside the strip instead of running past the
               composer's right edge at narrow widths. */}
           <div className="row">
             <div className="ask">
               <span aria-hidden="true" className="dot" />
-              <p className="title">Permission needed</p>
+              <p className="title">{headline?.ask ?? 'Permission needed'}</p>
               <p className="tool">
                 {requester ? `${requester} · ` : null}
                 {displayName}
               </p>
-              {headline ? (
-                <p className="headline" title={headline.detail}>
-                  <span className="label">{headline.label}</span>
-                  <code>{headline.detail}</code>
-                </p>
-              ) : null}
             </div>
-            <div className="choices">
+            <div className="more">
               {/* The toggle is a bare disclosure; what it opens sits below the
                   row so it can run the full width of the tab. */}
               <details open={rawOpen} onToggle={(event) => setRawOpen(event.currentTarget.open)}>
                 <summary aria-controls={rawId}>
-                  Raw request
+                  Details
                   <ChevronDown
                     size={12}
                     strokeWidth={1.75}
@@ -276,6 +271,11 @@ export function ApprovalCard({
                   {position}/{total}
                 </span>
               ) : null}
+            </div>
+          </div>
+          <div className="row">
+            {headline ? <code>{headline.detail}</code> : null}
+            <div className="choices">
               {choices.map((choice, index) => {
                 const shortcut = keys[index] ?? null
                 return (

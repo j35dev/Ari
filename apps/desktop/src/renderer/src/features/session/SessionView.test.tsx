@@ -50,11 +50,6 @@ const rpcMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../lib/rpc', () => ({ rpc: rpcMocks }))
-// The scene paints wallpaper art on a canvas and reads the theme; here it only
-// has to say that it is mounted, and for which view.
-vi.mock('../scene/DitherScene', () => ({
-  DitherScene: ({ kind }: { kind: string }) => <div data-testid="scene" data-kind={kind} />,
-}))
 
 const settleSoundMocks = vi.hoisted(() => ({ playSettleSound: vi.fn() }))
 
@@ -235,15 +230,9 @@ describe('SessionView question panel', () => {
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith('session.load', { sessionId: 'sess_1' }),
     )
-    expect(
-      screen.queryByRole('heading', { name: 'Make room for your next idea.' }),
-    ).not.toBeInTheDocument()
-    expect(screen.queryByTestId('scene')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'What should we build?' })).not.toBeInTheDocument()
     emitReplayDone()
-    expect(
-      await screen.findByRole('heading', { name: 'Make room for your next idea.' }),
-    ).toBeVisible()
-    expect(screen.getByTestId('scene')).toHaveAttribute('data-kind', 'session')
+    expect(await screen.findByRole('heading', { name: 'What should we build?' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Explain this codebase' }))
     expect(editor).toHaveValue(
       'Explain this codebase: what it does, how it is organised, and where to start reading.',
@@ -272,45 +261,50 @@ describe('SessionView question panel', () => {
         createdAt: 1,
       },
     })
-    expect(
-      screen.queryByRole('heading', { name: 'Make room for your next idea.' }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'What should we build?' })).not.toBeInTheDocument()
     expect(screen.getByLabelText('Message')).toBe(editor)
     expect((editor as HTMLTextAreaElement).selectionStart).toBe(4)
     expect((editor as HTMLTextAreaElement).selectionEnd).toBe(8)
     expect(screen.queryByRole('button', { name: 'Explain this codebase' })).not.toBeInTheDocument()
-    // The scene belongs to the empty stage; a conversation does not keep it.
-    expect(screen.queryByTestId('scene')).not.toBeInTheDocument()
   })
 
-  it("wears Aria's identity in her chat: her name over her scene, then a header", async () => {
+  it("opens Aria's empty chat on how things stand, over the work on her desk", async () => {
     const implementation = invokeMock.getMockImplementation()!
     invokeMock.mockImplementation(async (method, params) =>
       method === 'session.load'
         ? { session: { ...SESSION, projectId: 'helm', title: 'Aria' }, activeTurnId: null }
         : implementation(method, params),
     )
-    const view = (ariaStatus?: ComponentProps<typeof SessionView>['ariaStatus']) => (
+    const view = (ariaDesk: ComponentProps<typeof SessionView>['ariaDesk']) => (
       <ToastProvider>
         <SessionView
           sessionId="sess_1"
           defaults={DEFAULTS}
           onDefaultsChange={() => undefined}
-          ariaStatus={ariaStatus}
+          ariaDesk={ariaDesk}
         />
       </ToastProvider>
     )
-    const { rerender } = render(view({ state: 'attention', working: 2, attention: 1 }))
+    const { rerender } = render(
+      view({ heading: '2 sessions working, 1 needs you', list: <p>On her desk</p> }),
+    )
     await screen.findByLabelText('Message')
     emitReplayDone()
 
-    expect(await screen.findByRole('heading', { name: 'Aria' })).toBeVisible()
-    expect(screen.getByTestId('scene')).toHaveAttribute('data-kind', 'aria')
     expect(
-      screen.queryByRole('heading', { name: 'Make room for your next idea.' }),
-    ).not.toBeInTheDocument()
-    // Her empty chat has no header: the sentence waits for a conversation.
-    expect(screen.queryByText(/sessions working/)).not.toBeInTheDocument()
+      await screen.findByRole('heading', { name: '2 sessions working, 1 needs you' }),
+    ).toBeVisible()
+    expect(screen.getByText('On her desk')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'What needs me?' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Message')).toHaveAttribute(
+      'placeholder',
+      expect.stringContaining('Ask Aria'),
+    )
+
+    // With a clear desk her own first prompts stand there, not a codebase's.
+    rerender(view({ heading: 'What should Aria take on?' }))
+    expect(screen.getByRole('button', { name: 'What needs me?' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Explain this codebase' })).not.toBeInTheDocument()
 
     emitSessionEvent({
       seq: 1,
@@ -326,19 +320,6 @@ describe('SessionView question panel', () => {
         createdAt: 1,
       },
     })
-    expect(screen.queryByTestId('scene')).not.toBeInTheDocument()
-    const sentence = screen.getByText(/2 sessions working/)
-    expect(sentence).toHaveTextContent('2 sessions working, 1 needs you.')
-    expect(screen.getByText('1 needs you')).toHaveClass('text-warning')
-    expect(screen.getAllByRole('heading', { name: 'Aria' })).toHaveLength(1)
-
-    rerender(view({ state: 'idle', working: 0, attention: 0 }))
-    expect(screen.getByText('Nothing running.')).toBeInTheDocument()
-
-    // Without a status the header is her name alone.
-    rerender(view())
-    expect(screen.getByRole('heading', { name: 'Aria' })).toBeInTheDocument()
-    expect(screen.queryByText('Nothing running.')).not.toBeInTheDocument()
   })
 
   it('gives an ordinary session no header', async () => {
@@ -366,7 +347,7 @@ describe('SessionView question panel', () => {
   it('keeps the welcome plate open and docks it when approval requires attention', async () => {
     renderView()
     const editor = await screen.findByLabelText('Message')
-    await screen.findByRole('heading', { name: 'Make room for your next idea.' })
+    await screen.findByRole('heading', { name: 'What should we build?' })
     emitSessionEvent({
       seq: 1,
       at: 1,
@@ -376,9 +357,7 @@ describe('SessionView question panel', () => {
       prompt: 'Which approach?',
       choicesJson: '["A","B"]',
     })
-    expect(
-      screen.queryByRole('heading', { name: 'Make room for your next idea.' }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'What should we build?' })).not.toBeInTheDocument()
     expect(screen.getByLabelText('Message')).toBe(editor)
     expect(await screen.findByText('Which approach?')).toBeVisible()
   })

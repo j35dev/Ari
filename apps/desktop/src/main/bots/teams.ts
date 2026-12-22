@@ -14,8 +14,9 @@ import { oneLine } from '@ari/engine/bot-routines'
 import { createLogger } from '@ari/shared/logger'
 import { withFileReferences } from '../../shared/prompt-files'
 import type { RpcRegistry } from '../rpc-registry'
-import type { BotService } from './service'
+import type { BotService, TeamReply } from './service'
 import { parseMentions, teamLine, TeamStore } from './team-store'
+import { plainLine } from './view'
 
 const log = createLogger('desktop:teams')
 
@@ -214,6 +215,20 @@ export class TeamService {
       unread: theirs !== undefined && theirs.at > seenAt,
       workingBotIds: this.#working(team.id),
     }
+  }
+
+  /** Everything bots said in every team, for the cards they handed over. */
+  async replies(): Promise<TeamReply[]> {
+    const said = await Promise.all(
+      (await this.store.list()).map(async (team) =>
+        (await this.store.messages(team.id)).flatMap(({ from, text, at }) =>
+          from.kind === 'bot'
+            ? [{ botId: from.botId, text, at, team: { id: team.id, name: team.name } }]
+            : [],
+        ),
+      ),
+    )
+    return said.flat()
   }
 
   async list(): Promise<TeamView[]> {
@@ -446,7 +461,7 @@ export class TeamService {
         if (team)
           this.#deps.notify?.(team, {
             title: team.name,
-            body: `${spoke.name}: ${oneLine(spoke.text, 180)}`,
+            body: `${spoke.name}: ${oneLine(plainLine(spoke.text), 180)}`,
           })
       })
       .catch((error: unknown) => log.warn('team notification failed', { error: String(error) }))

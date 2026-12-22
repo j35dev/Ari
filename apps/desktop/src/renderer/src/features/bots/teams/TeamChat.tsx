@@ -9,7 +9,7 @@ import { ApprovalCard } from '../../approvals/ApprovalCard'
 import { QuestionPanel } from '../../approvals/QuestionPanel'
 import { stageImages } from '../../composer/stage-images'
 import { useBotSession } from '../chat/use-bot-session'
-import { TeamMark, botTint } from '@ari/ui/bot-avatar'
+import { BotAvatar, TeamMark, botTint } from '@ari/ui/bot-avatar'
 import { errorText, refreshBots, setBotsRoute, useBots } from '../bots-store'
 import { ChatHeader, ChatIntro, ChatNotice, ChatRequestHeading } from '../chat/chat-parts'
 import { useChatScroll } from '../chat/use-chat-scroll'
@@ -28,6 +28,16 @@ type Editing = 'rename' | 'members' | 'lead' | 'delete'
 export function nameList(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? ''
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`
+}
+
+/** First messages for a team: one for everyone, one that hands over, one named to a member. */
+export function teamTries(members: readonly Bot[], lead: Bot | undefined): string[] {
+  const other = members.find((bot) => bot.id !== lead?.id)
+  return [
+    `${members.map((bot) => `@${bot.name}`).join(' ')} say in one line what you can take on`,
+    'Split this between you and report back together: ',
+    ...(other ? [`@${other.name} take a look at `] : []),
+  ]
 }
 
 function visible(): boolean {
@@ -135,6 +145,7 @@ export function TeamChat({
   const { thread, error, apply, fail, reload } = useTeamThread(teamId)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [draft, setDraft] = useState<{ text: string } | null>(null)
 
   // The thread's copy is the newest; the roster's shows the header before it arrives.
   const team: Team | undefined =
@@ -243,9 +254,16 @@ export function TeamChat({
               </div>
             ) : empty ? (
               <ChatIntro
-                colour={colour}
-                mark={<TeamMark colours={colours} size={54} />}
-                title="Start a conversation"
+                mark={
+                  <span className="flex items-end -space-x-2">
+                    {memberBots.map((bot) => (
+                      <BotAvatar key={bot.id} look={bot.look} size={52} />
+                    ))}
+                  </span>
+                }
+                title={`${team.name} is ready`}
+                tries={teamTries(memberBots, lead?.bot)}
+                onTry={(text) => setDraft({ text })}
               >
                 {lead
                   ? `${lead.bot.name} answers by default. Use @ to bring in another bot.`
@@ -282,6 +300,7 @@ export function TeamChat({
             placeholder={`Message ${team.name}`}
             members={memberBots}
             working={workingBotIds.length > 0}
+            draft={draft}
             onSend={async (text, { images, documents }) => {
               try {
                 const attachments = images.length > 0 ? await stageImages(images) : []

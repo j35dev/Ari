@@ -284,7 +284,7 @@ it('teaches roots, leads and workers to use the same themed visualization format
       const text = controlPreamble(session, null, channel)
       expect(text).toContain('`ari-viz` fenced code block')
       expect(text).toContain('matches the active theme automatically')
-      expect(text).toContain('Do not include HTML, scripts, or custom colors')
+      expect(text).toContain('Do not put HTML, scripts, or custom colors in the JSON')
       expect(text).toContain('exact data fields and examples')
     }
   }

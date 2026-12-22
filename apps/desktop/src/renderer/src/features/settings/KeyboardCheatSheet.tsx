@@ -3,7 +3,7 @@ import { Dialog } from '@ari/ui/dialog'
 import { Kbd } from '@ari/ui/kbd'
 import { primaryButton } from '../../lib/recipes'
 import { isEditableTarget } from '../../shell/editable-target'
-import { resolveChord } from './KeybindingsSettings'
+import { resolveChord } from '../../lib/chord'
 import { APP_SHORTCUTS } from './shortcuts'
 import { useEngineSettings } from './useEngineSettings'
 

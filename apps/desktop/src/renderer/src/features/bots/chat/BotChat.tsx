@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Clock, MoreHorizontal } from 'lucide-react'
 import type { BotMood, BotView } from '@ari/contracts/bots'
 import { parseQuestionPayload } from '@ari/contracts/questions'
 import { withFileReferences } from '../../../../../shared/prompt-files'
 import { rpc } from '../../../lib/rpc'
-import { iconButton } from '../../../lib/recipes'
-import { formatApprovalToolName } from '../../approvals/ApprovalCard'
+import { quietButton } from '../../../lib/recipes'
 import { BotAvatar, botTint } from '@ari/ui/bot-avatar'
-import { ModelBadge } from '../BotBrain'
-import { dayClock, moodOf } from '@ari/contracts/bot-format'
+import { askedFor, dayClock, moodOf } from '@ari/contracts/bot-format'
 import { SharedFileOpener, type OpenedSharedFile } from '../../shared-files/shared-file-store'
 import { useBotDetails } from '../bot-details'
 import { openBotsPanel } from '../bots-store'
+import { triesFor } from '../starters'
 import { BotComposer } from './BotComposer'
 import { BotPanel, type NeedsYou } from './BotPanel'
 import { BotThread, type WorkingSession } from './BotThread'
@@ -68,6 +66,7 @@ export function BotChat({
           needsYou={[]}
           projectNameOf={projectNameOf}
           onOpenSession={onOpenSession}
+          onOpenProfile={onOpenProfile}
         />
       ) : null}
     </>
@@ -87,10 +86,6 @@ function Stage({
   children: ReactNode
 }) {
   const { bot } = view
-  const nextRun =
-    view.nextRunAt === null
-      ? null
-      : `Next run ${dayClock(view.nextRunAt, Date.now()).replace(/^today /, '')}`
   return (
     <section
       aria-label={`Chat with ${bot.name}`}
@@ -101,26 +96,14 @@ function Stage({
         name={bot.name}
         subtitle={bot.role}
         mark={<BotAvatar look={bot.look} size={30} mood={mood ?? moodOf(view)} />}
-        details={
-          <>
-            <ModelBadge driverKind={bot.driverKind} modelId={bot.modelId} />
-            {nextRun !== null ? (
-              <span className="flex min-w-0 items-center gap-1.5" title={nextRun}>
-                <Clock size={13} strokeWidth={1.7} aria-hidden className="shrink-0" />
-                <span className="truncate">{nextRun}</span>
-              </span>
-            ) : null}
-          </>
-        }
       >
         <button
           type="button"
           aria-label={`${bot.name}'s profile`}
-          title="Profile"
           onClick={onOpenProfile}
-          className={iconButton}
+          className={quietButton}
         >
-          <MoreHorizontal size={16} strokeWidth={1.7} aria-hidden />
+          Profile
         </button>
       </ChatHeader>
       {children}
@@ -213,7 +196,7 @@ function Conversation({
   const needsYou: NeedsYou[] = [
     ...session.approvals.map((approval) => ({
       key: approval.approvalId,
-      title: formatApprovalToolName(approval.toolName),
+      title: askedFor(approval.toolName),
       detail: 'Waiting for your approval',
     })),
     ...(session.question
@@ -232,6 +215,7 @@ function Conversation({
   // A file or screenshot the bot shares opens in this bot's own panel, not the
   // workspace's side panel. Closing the panel lets it go.
   const [preview, setPreview] = useState<OpenedSharedFile | null>(null)
+  const [draft, setDraft] = useState<{ text: string } | null>(null)
   const openPreview = useCallback((file: OpenedSharedFile) => {
     setPreview(file)
     openBotsPanel()
@@ -257,10 +241,13 @@ function Conversation({
                 </p>
               ) : (
                 <ChatIntro
-                  colour={bot.look.colour}
-                  mark={<BotAvatar look={bot.look} size={54} mood={mood} />}
-                  title="Start a conversation"
-                />
+                  mark={<BotAvatar look={bot.look} size={64} mood={mood} />}
+                  title={`Hi, I’m ${bot.name}`}
+                  tries={triesFor(bot)}
+                  onTry={(text) => setDraft({ text })}
+                >
+                  {bot.role || null}
+                </ChatIntro>
               )
             ) : (
               <BotThread
@@ -285,6 +272,7 @@ function Conversation({
           <BotComposer
             placeholder={freeText ? `Answer ${bot.name}` : `Message ${bot.name}`}
             running={session.running}
+            draft={draft}
             onSend={async (text, { images, documents }) => {
               const prompt = withFileReferences(text, documents)
               if (freeText && images.length === 0) {
@@ -308,6 +296,7 @@ function Conversation({
           preview={preview}
           projectNameOf={projectNameOf}
           onOpenSession={onOpenSession}
+          onOpenProfile={onOpenProfile}
         />
       ) : null}
     </SharedFileOpener.Provider>

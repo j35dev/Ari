@@ -68,6 +68,7 @@ import {
   sidebarOrder,
 } from './features/session/session-nav'
 import { descendantIds, parentOf } from './features/session/session-tree'
+import { treePhaseOf } from './features/session/session-nav'
 import {
   LINK_FAILED_EVENT,
   OPEN_WORKSPACE_FILE_EVENT,
@@ -102,7 +103,8 @@ import { UsageDialog } from './features/usage'
 import { ProviderUsagePill } from './features/usage/ProviderUsagePill'
 import { FileExplorer } from './features/files/FileExplorer'
 import { CommandPalette } from './features/palette/CommandPalette'
-import { TriageDialog } from './features/triage/TriageDialog'
+import { TriageStart } from './features/triage/TriageStart'
+import { TRIAGE_GROUP_ID } from './features/triage/triage-group'
 import { projectAgentSchema, type ProjectAgent } from '@ari/contracts/project'
 import { TRIAGE_EVENT, requestTriage } from './features/triage/events'
 import { useCommands } from './features/palette/useCommands'
@@ -111,7 +113,7 @@ import { requestTurnStep, toggleEveryStep } from './features/transcript/transcri
 import { useEditors } from './features/projects/use-editors'
 import { WorktreeSetupDialog } from './features/projects/WorktreeSetupDialog'
 import { ContentSearchOverlay } from './features/search'
-import { AwakenSplash, AWAKEN_MAX_MS } from './features/moment'
+import { endLaunch, launchDrawn, LAUNCH_MAX_MS } from './features/moment'
 import { useSessionActivity } from './features/session/use-session-activity'
 import { formatPaneTitle } from './features/split/pane-title'
 import { SplitView } from './features/split/SplitView'
@@ -149,8 +151,13 @@ import { SidebarHeader, SessionsUnderProjects, type SidebarNavId } from './shell
 import { visibleProjects } from './features/aria/visibility'
 import { isHelmSession } from '@ari/contracts/helm'
 import { AriaRow } from './features/aria/AriaRow'
-import { AriaOverview } from './features/aria/AriaOverview'
-import { ariaActivity, startedByAria } from './features/aria/aria-activity'
+import { AriaDesk, ariaDeskItems, AriaOverview } from './features/aria/AriaOverview'
+import {
+  ariaActivity,
+  ariaHeadline,
+  ariaSummary,
+  startedByAria,
+} from './features/aria/aria-activity'
 import { isEditableTarget } from './shell/editable-target'
 import { anchorBelow, type MenuAnchor } from './shell/ContextMenu'
 import { NewSessionLauncher } from './shell/NewSessionLauncher'
@@ -165,6 +172,7 @@ import {
   type SessionPatch,
 } from './shell/session-patches'
 import { useSessionCollapse } from './shell/use-session-collapse'
+import { useFullLists } from './shell/use-list-fold'
 import { leaveBotsView, setSidebarView, useSidebarView } from './shell/use-sidebar-view'
 import { BotsSpace, botsCrumbs } from './features/bots/BotsSpace'
 import { CoworkSpace, coworkCrumbs } from './features/cowork/CoworkSpace'
@@ -212,8 +220,6 @@ const PREVIEW_TAB: PanelTab<InspectorId> = { id: 'preview', label: 'Preview' }
 
 /** The overview is a list, not a terminal: it never needs the dock's full width. */
 const OVERVIEW_MAX_WIDTH = 400
-/** Below this the overview would squeeze the chat, so it waits to be asked for. */
-const OVERVIEW_MIN_WINDOW_WIDTH = 1180
 
 /** What a docked panel can show, in tab order. */
 const PANEL_TABS: readonly PanelTab<InspectorId>[] = [
@@ -355,6 +361,11 @@ function Shell({
         ...(pick.success ? { agent: pick.data } : {}),
         nonce: ++triageRequestNonce.current,
       })
+      leaveBotsView()
+      leaveCoworkStage()
+      setFullPage(null)
+      setWorkspaceDialog(null)
+      setHubOpen(false)
       setPaletteOpen(false)
     }
     window.addEventListener(TRIAGE_EVENT, open)
@@ -654,6 +665,7 @@ function Shell({
       // A session is not in the Bots space: opening one puts the session list back.
       leaveBotsView()
       leaveCoworkStage()
+      setTriageRequest(null)
       clearTransientInspector()
       leaveWorkspaceTool()
       setFullPage(null)
@@ -1225,14 +1237,28 @@ function Shell({
     (sidebarView === 'team' || (coworkChrome.onStage && sidebarView !== 'bots')) &&
     fullPage === null
   const activeSessionThread = useSessionThread(activeSessionId ?? '')
-  /** A place (Bots or Team) has the stage instead of the session spaces. */
-  const placeShown = botsShown || teamShown
+  /** A place (Bots, Team or a new triage) has the stage instead of the session spaces. */
+  const triageShown = triageRequest !== null && !botsShown && !teamShown && fullPage === null
+  const placeShown = botsShown || teamShown || triageShown
+  // Going to Bots or Team leaves the triage page; coming back is a fresh ask.
+  useEffect(() => {
+    if (botsShown || teamShown) setTriageRequest(null)
+  }, [botsShown, teamShown])
+  const fullLists = useFullLists()
+  const sidebarLook = useMemo(
+    () => ({
+      phaseOf: treePhaseOf(navigation.sessions, activityOf),
+      activeSessionId,
+      full: fullLists,
+    }),
+    [navigation.sessions, activityOf, activeSessionId, fullLists],
+  )
   const navOrder = useMemo(
     () =>
       sidebarView === 'sessions'
-        ? sessionsViewOrder(navigation.sessions)
-        : sidebarOrder(navigation.sessions, navigation.sidebarProjects),
-    [navigation.sessions, navigation.sidebarProjects, sidebarView, collapsedChildren],
+        ? sessionsViewOrder(navigation.sessions, sidebarLook)
+        : sidebarOrder(navigation.sessions, navigation.sidebarProjects, sidebarLook),
+    [navigation.sessions, navigation.sidebarProjects, sidebarView, collapsedChildren, sidebarLook],
   )
 
   const refreshProjects = useCallback((): void => {
@@ -1243,6 +1269,20 @@ function Shell({
   }, [])
 
   useEffect(() => rpc.subscribe('projects.changed', {}, refreshProjects), [refreshProjects])
+
+  /**
+   * Opens a session that something other than a draft just started. The list has
+   * to know it first: a pane showing an unlisted session is blanked as deleted.
+   */
+  const openStartedSession = useCallback(
+    (id: string): void => {
+      refreshProjects()
+      void reloadSessions()
+        .catch((error: unknown) => log.warn('rpc call failed', error))
+        .then(() => selectSessionRef.current(id))
+    },
+    [refreshProjects, reloadSessions],
+  )
 
   useEffect(() => {
     if (onboardingOutcome === null) return
@@ -1583,6 +1623,7 @@ function Shell({
       if (reveal) {
         leaveBotsView()
         leaveCoworkStage()
+        setTriageRequest(null)
         splitLayoutActions.clear(paneId)
         setNewSessionRequest(null)
         leaveWorkspaceTool()
@@ -1648,8 +1689,8 @@ function Shell({
         .sort((a, b) => b.updatedAt - a.updatedAt)[0]
       if (recent) return recent.id
       const group =
-        navigation.groups.find((entry) => entry.checkouts.some((checkout) => checkout.local)) ??
-        navigation.groups[0]
+        navigation.workGroups.find((entry) => entry.checkouts.some((checkout) => checkout.local)) ??
+        navigation.workGroups[0]
       if (!group) return null
       const id = openProjectDraft(group, false, local?.identity.machineId, undefined, false)
       return id ? `project-draft:${id}` : null
@@ -1658,7 +1699,7 @@ function Shell({
       setupCovered,
       openProjectDraft,
       navigation.sessions,
-      navigation.groups,
+      navigation.workGroups,
       activeSessionId,
       ariaEnabled,
       local?.identity.machineId,
@@ -1727,15 +1768,18 @@ function Shell({
   const homeOpenedRef = useRef<string | null>(null)
   useEffect(() => {
     if (homePane === null || homeOpenedRef.current === homePane) return
-    const latest = [...navigation.sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0]
+    const latest = [...navigation.sessions]
+      .filter((session) => session.projectId !== TRIAGE_GROUP_ID)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0]
     const recentProject = [...projects].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0]
     const groupOf = (projectId: string | undefined) =>
-      navigation.groups.find(
+      navigation.workGroups.find(
         (group) =>
           group.id === projectId ||
           group.checkouts.some((checkout) => checkout.local && checkout.projectId === projectId),
       )
-    const group = groupOf(latest?.projectId) ?? groupOf(recentProject?.id) ?? navigation.groups[0]
+    const group =
+      groupOf(latest?.projectId) ?? groupOf(recentProject?.id) ?? navigation.workGroups[0]
     if (!group) return
     // A group's id settles once its local checkout is catalogued. Remote
     // inventories come and go with every poll, so they are not waited for.
@@ -1752,7 +1796,7 @@ function Shell({
   }, [
     homePane,
     navigation.sessions,
-    navigation.groups,
+    navigation.workGroups,
     projects,
     local,
     inventoryReady,
@@ -1761,6 +1805,10 @@ function Shell({
 
   const createSession = useCallback(
     (projectId: string, overrides?: Partial<SessionDefaults>) => {
+      if (projectId === TRIAGE_GROUP_ID) {
+        requestTriage()
+        return
+      }
       const group = navigation.groups.find(
         (entry) =>
           entry.id === projectId ||
@@ -1885,18 +1933,30 @@ function Shell({
 
   const activeSession = sessions.find((s) => s.id === activeSessionId)
   const ariaActive = activeSession !== undefined && isHelmSession(activeSession)
-  // Aria's overview is part of her page: it opens beside her chat when there
-  // is room and nothing else is docked, and leaves with her. Once the user
-  // closes it, it stays closed until they ask for it again.
-  const overviewDismissedRef = useRef(false)
+  // Aria's overview belongs to her page and leaves with her. It opens only when
+  // asked for: her empty page lists the same work, and the title bar counts it.
   useEffect(() => {
-    if (!ariaActive) {
-      setInspector((current) => (current === 'overview' ? null : current))
-      return
-    }
-    if (overviewDismissedRef.current || window.innerWidth < OVERVIEW_MIN_WINDOW_WIDTH) return
-    setInspector((current) => current ?? 'overview')
+    if (!ariaActive) setInspector((current) => (current === 'overview' ? null : current))
   }, [ariaActive])
+  const ariaNote = ariaActive ? ariaSummary(ariaStatus) : null
+  const ariaDesk = useMemo(() => {
+    const items = ariaDeskItems(sessions, activityOf, attentionCountOf)
+    const finished = items.filter((item) => item.state === 'done').length
+    return {
+      heading: ariaHeadline(ariaStatus, finished),
+      list:
+        items.length > 0 ? (
+          <AriaDesk
+            items={items}
+            projectNameOf={(projectId) =>
+              projects.find((project) => project.id === projectId)?.name ?? null
+            }
+            onOpen={selectSession}
+            onShowAll={() => setInspector('overview')}
+          />
+        ) : undefined,
+    }
+  }, [sessions, activityOf, attentionCountOf, ariaStatus, projects, selectSession])
   // The usage chip names the driver of whichever session is active, which in a
   // split is the focused pane's — not the shell's seed for new sessions.
   const activeDriverKind =
@@ -2078,7 +2138,7 @@ function Shell({
         // Moving to another project starts its choices over; the text is kept by draft id.
         key={`${entry.id}:${entry.groupId}`}
         entry={entry}
-        projectChoices={navigation.groups}
+        projectChoices={navigation.workGroups}
         onSwitchProject={(groupId) => switchDraftProject(entry.id, groupId)}
         recents={navigation.sessions
           .filter((session) => session.projectId === entry.groupId && !session.archived)
@@ -2225,7 +2285,7 @@ function Shell({
       ? coworkChrome.route.kind === 'thread'
       : botsShown
         ? botsChrome.route.kind === 'chat' || botsChrome.route.kind === 'team'
-        : true
+        : !triageShown
   /** An unnamed space is called after what it holds: its session, or its draft's project. */
   const spaceTitle = (space: (typeof spaceStore.spaces)[number]): string => {
     if (!/^Space \d+$/.test(space.name)) return space.name
@@ -2267,7 +2327,20 @@ function Shell({
               ? botsCrumbs(botsChrome)
               : teamShown
                 ? coworkCrumbs(coworkChrome)
-                : undefined
+                : triageShown
+                  ? ['Ari Triage']
+                  : ariaActive
+                    ? ['Aria']
+                    : undefined
+        }
+        placeNote={
+          ariaNote !== null && !workspaceToolOpen && !placeShown
+            ? {
+                text: ariaNote,
+                attention: ariaStatus.attention > 0,
+                onOpen: () => setInspector('overview'),
+              }
+            : undefined
         }
         panelOpen={
           botsShown ? botsChrome.panelOpen : teamShown ? coworkChrome.panelOpen : inspector !== null
@@ -2287,8 +2360,6 @@ function Shell({
                   return
                 }
                 if (inspector !== null) {
-                  // Closing her overview is a choice; it stays closed.
-                  if (inspector === 'overview') overviewDismissedRef.current = true
                   if (inspector === 'browser') setBrowserAutoReveal(false)
                   setInspector(null)
                   return
@@ -2408,7 +2479,7 @@ function Shell({
             >
               {ariaEnabled && (
                 <AriaRow
-                  selected={isHelmSession(activeSession)}
+                  selected={ariaActive && !placeShown}
                   activity={ariaStatus}
                   onOpen={() => openAria()}
                   onNewChat={() => openAria(true)}
@@ -2479,7 +2550,7 @@ function Shell({
                   const id = localProjectIdFor(groupId)
                   if (id) openProjectViaDialog(id)
                 }}
-                activeSessionId={teamShown ? null : activeSessionId}
+                activeSessionId={teamShown || triageShown ? null : activeSessionId}
                 startedByAria={(id) => ariaStartedIds.has(id)}
                 activityOf={activityOf}
                 hostOf={(id) => navigation.hosts.get(id)}
@@ -2658,16 +2729,26 @@ function Shell({
                 projectNameOf={(projectId) =>
                   projects.find((project) => project.id === projectId)?.name ?? null
                 }
-                onOpenSession={(id) => {
-                  refreshSessions()
-                  selectSession(id)
-                }}
+                onOpenSession={openStartedSession}
               />
             </ErrorBoundary>
           ) : null}
           {teamShown ? (
             <ErrorBoundary label="Team">
               <CoworkSpace />
+            </ErrorBoundary>
+          ) : null}
+          {triageShown ? (
+            <ErrorBoundary label="Ari Triage">
+              <TriageStart
+                key={triageRequest.nonce}
+                description={triageRequest.description}
+                defaults={triageRequest.agent ?? defaults}
+                isKnownSession={(id) =>
+                  navigation.sessions.some((session) => session.id === id && !session.archived)
+                }
+                onOpenSession={openStartedSession}
+              />
             </ErrorBoundary>
           ) : null}
           <div
@@ -2839,6 +2920,7 @@ function Shell({
                                       onOpenAria={ariaEnabled ? () => openAria() : undefined}
                                       startedByAria={ariaStartedIds.has(sessionId)}
                                       ariaStatus={ariaStatus}
+                                      ariaDesk={ariaDesk}
                                       hidden={hidden}
                                       onComposerReady={
                                         composerFocusRequest?.sessionId === sessionId &&
@@ -2857,9 +2939,11 @@ function Shell({
                                       localModelCatalog={localModels}
                                       // A child session opens in the pane it was opened from,
                                       // rather than yanking the whole shell to it.
-                                      onOpenSession={(childId) =>
-                                        splitLayoutActions.assign(paneId, childId)
-                                      }
+                                      onOpenSession={(childId) => {
+                                        if (navigation.sessions.some(({ id }) => id === childId))
+                                          splitLayoutActions.assign(paneId, childId)
+                                        else openStartedSession(childId)
+                                      }}
                                       activityOf={activityOf}
                                       childSessions={navigation.sessions
                                         .filter(
@@ -2956,8 +3040,6 @@ function Shell({
                       setInspector(id)
                     }}
                     onClose={() => {
-                      // Closing her overview is a choice; it stays closed.
-                      if (inspector === 'overview') overviewDismissedRef.current = true
                       if (inspector === 'browser') setBrowserAutoReveal(false)
                       if (inspector === 'preview') closeSharedFile()
                       setInspector(null)
@@ -3121,22 +3203,10 @@ function Shell({
         scope={remoteActive ? null : activeScope}
       />
       {setupCovered ? null : <KeyboardCheatSheet />}
-      <TriageDialog
-        key={triageRequest?.nonce}
-        open={triageRequest !== null}
-        onOpenChange={(open) => {
-          if (!open) setTriageRequest(null)
-        }}
-        initialDescription={triageRequest?.description}
-        defaults={triageRequest?.agent ?? defaults}
-        onOpenSession={(id) => {
-          selectSession(id)
-          setTriageRequest(null)
-        }}
-      />
       <NewSessionLauncher
         open={newSessionRequest !== null}
         projects={navigation.sidebarProjects
+          .filter((project) => project.id !== TRIAGE_GROUP_ID)
           .filter(
             (project) =>
               !newSessionRequest?.preferredHostId ||
@@ -3221,35 +3291,25 @@ function UpdateToastWatcher() {
 const log = createLogger('app:shell')
 
 /**
- * Startup: the launch animation is the window's own first frame, so the
- * splash overlays the shell rather than living in a second window. The shell
- * mounts underneath as soon as the engine answers, and the splash's outro
- * wipes away to reveal it already painted.
+ * The launch screen is part of the page, not a second window (see
+ * features/moment/launch.css). The shell mounts underneath it as soon as the
+ * engine answers, and the screen hands over once the shell has settled.
  */
 export function App() {
   const [booted, setBooted] = useState(false)
-  const [launched, setLaunched] = useState(false)
 
   useEffect(() => {
-    void rpc
-      .invoke('ping')
-      .then(() => setBooted(true))
-      .catch(() => setBooted(true))
-    // A wedged engine must not hide the UI behind the splash forever; the
-    // splash lifts at the same ceiling, so the shell is what's underneath.
-    const ceiling = setTimeout(() => setBooted(true), AWAKEN_MAX_MS)
+    void Promise.allSettled([rpc.invoke('ping'), launchDrawn()]).then(() => setBooted(true))
+    // A wedged engine must not hide the UI behind the launch screen forever.
+    const ceiling = setTimeout(() => setBooted(true), LAUNCH_MAX_MS)
     return () => clearTimeout(ceiling)
   }, [])
 
-  const finishLaunch = useCallback(() => {
-    setLaunched(true)
-    delete document.documentElement.dataset['ariBooting']
-  }, [])
+  useEffect(() => (booted ? endLaunch() : undefined), [booted])
 
   return (
     <AppProviders>
       {booted ? <OnboardingGate>{(props) => <Shell {...props} />}</OnboardingGate> : null}
-      {launched ? null : <AwakenSplash ready={booted} onDone={finishLaunch} />}
     </AppProviders>
   )
 }

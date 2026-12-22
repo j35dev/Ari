@@ -10,7 +10,6 @@ const { invoke, setMode } = vi.hoisted(() => ({
 }))
 vi.mock('../../lib/rpc', () => ({ rpc: { invoke, subscribe: () => () => undefined } }))
 // The frame's scene art reads the theme and paints a canvas; neither is under test here.
-vi.mock('../scene/DitherScene', () => ({ DitherScene: () => null }))
 vi.mock('@ari/ui/theme-provider', () => ({ useTheme: () => ({ mode: 'system', setMode }) }))
 
 const onFinished = vi.fn()

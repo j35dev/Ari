@@ -170,9 +170,9 @@ describe('MarkdownBlock', () => {
   it('waits for a closing fence while streaming and settles an interrupted visual', () => {
     const partial = '```ari-viz\n{"type":"metrics"'
     const { rerender } = render(<MarkdownBlock text={partial} streaming />)
-    expect(screen.getByRole('status')).toHaveTextContent('Building visualization')
+    expect(screen.getByRole('status')).toHaveTextContent('Drawing…')
     rerender(<MarkdownBlock text={partial} />)
-    expect(screen.queryByText('Building visualization…')).toBeNull()
+    expect(screen.queryByText('Drawing…')).toBeNull()
     expect(screen.getByText('Visualization unavailable')).toBeInTheDocument()
     rerender(
       <MarkdownBlock

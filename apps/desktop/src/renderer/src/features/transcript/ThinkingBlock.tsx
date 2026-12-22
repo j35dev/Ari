@@ -62,16 +62,20 @@ export function ThinkingBlock({
       >
         <Brain
           size={13.5}
-          className="ari-run-node shrink-0 text-fg-subtle"
+          className="ari-step-glyph shrink-0 text-fg-subtle"
           data-live={live || undefined}
           aria-hidden="true"
         />
-        <span className={compact && live ? 'ari-shimmer shrink-0 font-medium' : 'shrink-0 font-medium'}>
+        <span
+          className={compact && live ? 'ari-shimmer shrink-0 font-medium' : 'shrink-0 font-medium'}
+        >
           {compact && live ? 'Thinking' : thoughtLabel(tookMs)}
         </span>
         <span
           className={`min-w-0 truncate text-[12.5px] ${
-            compact ? 'text-fg-subtle/85 transition-colors group-hover:text-fg-muted' : 'text-fg-subtle/80'
+            compact
+              ? 'text-fg-subtle/85 transition-colors group-hover:text-fg-muted'
+              : 'text-fg-subtle/80'
           }`}
         >
           {open ? null : thoughtPreview(text)}
@@ -92,8 +96,8 @@ export function ThinkingBlock({
         <div className="overflow-hidden">
           {open ? (
             <p
-              className={`ari-enter-rise max-w-[660px] whitespace-pre-wrap text-[13.5px] leading-[1.68] text-fg-muted ${
-                compact ? 'ari-run-indent pb-2 pt-1' : 'mt-1 py-1'
+              className={`ari-enter-rise ari-step-indent max-w-[660px] whitespace-pre-wrap text-[13.5px] leading-[1.68] text-fg-muted ${
+                compact ? 'pb-2 pt-1' : 'mt-1 py-1'
               }`}
             >
               {text}
@@ -124,7 +128,7 @@ function LiveThought({ text }: { text: string }) {
       <div className="relative -mx-2 flex h-7 items-center gap-2 px-2 text-[13px]">
         <Brain
           size={13.5}
-          className="ari-run-node shrink-0 text-fg-subtle"
+          className="ari-step-glyph shrink-0 text-fg-subtle"
           data-live
           aria-hidden="true"
         />
@@ -133,7 +137,7 @@ function LiveThought({ text }: { text: string }) {
       {paced.trim().length > 0 ? (
         <div
           ref={windowRef}
-          className="ari-thought-window mt-0.5 text-[13px] leading-[1.65] text-fg-subtle"
+          className="ari-thought-window ari-step-indent mt-0.5 text-[13px] leading-[1.65] text-fg-subtle"
         >
           <p className="whitespace-pre-wrap py-0.5">{paced}</p>
         </div>

@@ -380,7 +380,13 @@ export const MarkdownBlock = memo(function MarkdownBlock({
     <div className="ari-visual-reply">
       {parts.map((part, i) =>
         part.kind === 'markdown' ? (
-          <ProseText key={i} text={part.text} streaming={live} onContent={onContent} />
+          // Only the last part is still being written.
+          <ProseText
+            key={i}
+            text={part.text}
+            streaming={live && i === parts.length - 1}
+            onContent={onContent}
+          />
         ) : part.kind === 'file' ? (
           <SharedFiles key={i} source={part.source} pending={live && !part.complete} />
         ) : (

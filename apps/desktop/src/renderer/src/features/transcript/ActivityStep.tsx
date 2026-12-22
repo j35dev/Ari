@@ -1,10 +1,18 @@
 import { useMemo, useState } from 'react'
-import { FilePen, FileText, ListChecks, Search, Terminal, type LucideIcon } from 'lucide-react'
+import {
+  FilePen,
+  FileText,
+  ListChecks,
+  MessageCircleQuestion,
+  Search,
+  Terminal,
+  type LucideIcon,
+} from 'lucide-react'
 import { ToolCallDetails } from './ToolCallDetails'
 import { ToolResultBody } from './ToolResultBody'
 import { editDiffStat } from './edit-diff'
 import { resultHint } from './result-hint'
-import { describeToolCall, namelessStepLabel, type ToolKind } from './toolLabels'
+import { describeToolCall, isQuestionCall, namelessStepLabel, type ToolKind } from './toolLabels'
 import type { TranscriptBlock } from './types'
 
 /** Glyph per bucket, leading each step of a burst's timeline. */
@@ -80,7 +88,8 @@ export function ActivityStep({
     }
   }, [call, result, pending, active])
   const { verb, target, nameOnly, label, stat, hint } = step
-  const Icon = KIND_ICON[step.kind]
+  const asks = isQuestionCall(call)
+  const Icon = asks ? MessageCircleQuestion : KIND_ICON[step.kind]
   const failed = result?.isError === true
 
   return (
@@ -94,17 +103,23 @@ export function ActivityStep({
       >
         <Icon
           size={13.5}
-          className="ari-run-node shrink-0 text-fg-subtle"
+          className="ari-step-glyph shrink-0 text-fg-subtle"
           data-live={pending || undefined}
           data-failed={failed || undefined}
           aria-hidden="true"
         />
         {nameOnly ? (
-          <span className={`min-w-0 truncate font-medium ${pending ? 'ari-shimmer' : ''}`}>{label}</span>
+          <span
+            className={`min-w-0 truncate font-medium first-letter:uppercase ${pending ? 'ari-shimmer' : ''}`}
+          >
+            {label}
+          </span>
         ) : (
           <>
             <span className={`shrink-0 font-medium ${pending ? 'ari-shimmer' : ''}`}>{verb}</span>
-            <span className="min-w-0 truncate font-mono text-[12px] text-fg-subtle/85 transition-colors group-hover:text-fg-muted">
+            <span
+              className={`min-w-0 truncate text-fg-subtle/85 transition-colors group-hover:text-fg-muted ${asks ? '' : 'font-mono text-[12px]'}`}
+            >
               {target}
             </span>
           </>

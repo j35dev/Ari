@@ -24,15 +24,12 @@ export function MachinePicker({
   selection,
   locked,
   onSelect,
-  leading,
   children,
 }: {
   hosts: SelectionHost[]
   selection: DraftMachineSelection
   locked: boolean
   onSelect: (hostId: string) => void
-  /** What comes before the machine on the line: the draft's project. */
-  leading?: React.ReactNode
   /** Pickers that belong on the same line, such as the checkout and workspace. */
   children?: React.ReactNode
 }) {
@@ -45,7 +42,6 @@ export function MachinePicker({
   }
   return (
     <div className="-ml-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5" ref={setAnchor}>
-      {leading}
       <button
         type="button"
         aria-label="Execution machine"

@@ -41,6 +41,25 @@ cannot reach local files, so inline its assets. Other types get a card that
 opens them in their own app. Write the file before sharing it, and share the
 final version rather than drafts.
 
+### Live pages in a reply
+
+When something is clearer to try than to read (an interactive explanation, a
+simulation, two layouts to compare, a visual no `ari-viz` type can draw), write
+one small HTML file and share it with `live`:
+
+```ari-file
+{"path": "explain/backoff.html", "title": "Retry backoff", "live": true}
+```
+
+Ari runs it inside the reply, as tall as its content up to 720 px, with buttons
+to restart it or open it larger. It has no network access at all: inline every
+style, script, image and number. Leave the page background transparent and do
+not repeat the title. Use Ari's colors so it fits the theme, for example
+`var(--ari-fg)`, `var(--ari-fg-muted)`, `var(--ari-accent)`,
+`var(--ari-surface-1)`, `var(--ari-border)` and `var(--ari-font)`; a theme
+change updates them in place. Without `live`, an HTML file is a card that opens
+as a full page.
+
 ## Custom Ari themes
 
 When the user asks for a personal Ari theme (including `/ari theme <brief>`),
@@ -144,11 +163,12 @@ last validated receipt. Do not choose a fresh key to resend an unknown action.
 
 ## Ari Triage
 
-In a local Ari desktop conversation, `/ari triage [what went wrong]` opens the
-dedicated triage workflow with that conversation's current agent, model, effort,
-and permissions. The user reviews diagnostic context before starting the
-investigation. It can produce an editable GitHub issue or prepare a verified
-source fix and draft PR. Keep the user's project separate from Ari source fixes.
+In a local Ari desktop conversation, `/ari triage [what went wrong]` opens a page
+that starts an ordinary session about it, with that conversation's current agent,
+model, effort, and permissions. The user can see what is shared first. A row above
+that session's composer holds the next step: review and post the GitHub issue, or
+try a source fix, check it, and open a draft PR. Keep the user's project separate
+from Ari source fixes.
 
 When Ari cannot start, its standalone recovery commands are `ari triage --export`
 and `ari triage --agent claude|codex [--profile <affected-profile-directory>]`.
@@ -181,8 +201,13 @@ colors are rejected.
 | `graph`                             | `nodes: {id, label, description?: string, shape?: string, tone?: string}[]`, `edges: {from, to, label?: string}[]` | `direction: "right" or "down"`                                                          |
 | `timeline`                          | `events: {label, date?: string, description?: string, tone?: string}[]`                                            | —                                                                                       |
 | `gantt`                             | `tasks: {label, start: number, end: number}[]`                                                                     | `unit`                                                                                  |
-| `metrics`                           | `items: {label, value: string or number, detail?: string, tone?: string}[]`                                        | —                                                                                       |
+| `metrics`                           | `items: {label, value: string or number, detail?: string, trend?: number[], tone?: string}[]`                      | —                                                                                       |
+| `files`                             | `files: {path, change?: "added", "modified", "removed" or "renamed", note?: string}[]`                             | —                                                                                       |
 | `comparison`                        | `columns: string[]`, `rows: {label, values: string[]}[]`                                                           | —                                                                                       |
+
+`files` shows files in their folders: where things live, or what a change touches,
+with a short `note` where it helps. `trend` is a metric's recent values, oldest
+first, drawn as a small line under the figure.
 
 All names and labels are strings. `tone` is `accent`, `info`, `success`,
 `warning`, or `danger`. Timeline events and metric cards default to `accent`.

@@ -44,6 +44,7 @@ describe('BotPanel', () => {
       needsYou: [],
       projectNameOf: () => null,
       onOpenSession: () => undefined,
+      onOpenProfile: () => undefined,
     }
     const { rerender } = render(<BotPanel {...props} />)
     expect(screen.queryByRole('tab', { name: 'Preview' })).toBeNull()

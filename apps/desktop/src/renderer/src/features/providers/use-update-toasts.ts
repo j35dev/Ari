@@ -99,6 +99,7 @@ export function useUpdateToasts(): void {
         }, wait)
         return
       }
+      const fresh: { kind: DriverKind; version: string }[] = []
       for (const detection of detections) {
         if (detection.updateAvailable !== true || detection.latestVersion == null) continue
         const kind = detection.kind as DriverKind
@@ -106,19 +107,31 @@ export function useUpdateToasts(): void {
         const key = `${kind}@${detection.latestVersion}`
         if (seen.has(key)) continue
         seen.add(key)
-        const id = toastApi.current.toast({
-          title: `${driverLabel(kind)} ${detection.latestVersion} available`,
-          tone: 'info',
-          durationMs: ANNOUNCE_MS,
-          quiet: true,
-          dismissOnAction: false,
-          action: {
-            label: 'Update',
-            onClick: () => run(kind, 'upgrade', id),
-          },
-        })
-        toastByKind.set(kind, id)
+        fresh.push({ kind, version: detection.latestVersion })
       }
+      const [first, ...rest] = fresh
+      if (!first) return
+      // Several at once are one piece of news, not a stack over the sidebar.
+      const id = toastApi.current.toast({
+        title:
+          rest.length === 0
+            ? `${driverLabel(first.kind)} ${first.version} available`
+            : `Updates for ${new Intl.ListFormat('en').format(fresh.map((entry) => driverLabel(entry.kind)))}`,
+        tone: 'info',
+        durationMs: ANNOUNCE_MS,
+        quiet: true,
+        dismissOnAction: false,
+        action: {
+          label: rest.length === 0 ? 'Update' : 'Update all',
+          onClick: () => {
+            run(first.kind, 'upgrade', id)
+            // Each of the others reports in a notice of its own.
+            for (const { kind } of rest)
+              run(kind, 'upgrade', toastApi.current.toast({ title: driverLabel(kind) }))
+          },
+        },
+      })
+      toastByKind.set(first.kind, id)
     }
 
     const settleToast = (

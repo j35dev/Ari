@@ -98,7 +98,7 @@ export function SlashPopup({ items, onSelect, onClose, note }: SlashPopupProps) 
       initial="hidden"
       animate="visible"
       variants={menuInVariants}
-      className="@container overflow-hidden rounded-xl border border-border-strong bg-surface-1 shadow-3"
+      className="ari-slash-popup @container overflow-hidden rounded-xl border border-border-strong bg-surface-1 shadow-3"
     >
       {items.length > 0 && (
         <ul

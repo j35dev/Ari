@@ -65,7 +65,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             }
             className="text-xs text-fg-muted underline underline-offset-4"
           >
-            Report with Triage
+            Look into it
           </button>
         </div>
       )

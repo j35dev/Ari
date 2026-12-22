@@ -138,6 +138,7 @@ export function widgetContentSecurityPolicy(network: readonly string[]): string 
 // Runs inside the frame before the widget's own markup.
 const BOOTSTRAP = `(() => {
   const root = document.documentElement
+  const fonts = new Set()
   const post = (message) => parent.postMessage(message, '*')
   window.ari = { open: (url) => post({ type: 'ari:open', url: String(url) }) }
   addEventListener('message', (event) => {
@@ -146,6 +147,12 @@ const BOOTSTRAP = `(() => {
     for (const [name, value] of Object.entries(data.vars || {}))
       if (/^--ari-[a-z0-9-]+$/.test(name)) root.style.setProperty(name, String(value))
     root.style.colorScheme = data.scheme === 'light' ? 'light' : 'dark'
+    if (data.font && !fonts.has(data.font.family)) {
+      fonts.add(data.font.family)
+      document.fonts.add(
+        new FontFace(data.font.family, 'url(' + data.font.src + ')', { weight: '400 700' }),
+      )
+    }
     dispatchEvent(new CustomEvent('ari:theme', { detail: data }))
   })
   addEventListener('click', (event) => {
@@ -174,6 +181,22 @@ button { font: inherit; color: inherit; }`
 export function widgetDocument(widget: Pick<CustomWidget, 'html' | 'name'>): string {
   const title = widget.name.replace(/[<>&]/g, '')
   return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>${BASE_CSS}</style><script>${BOOTSTRAP}</script></head><body>${widget.html}</body></html>`
+}
+
+/** Tallest a live page may stand in a reply; past this it scrolls inside its frame. */
+export const LIVE_PAGE_HEIGHT_MAX = 720
+
+/**
+ * A live page starts by itself when a reply is shown, unlike a shared page the
+ * user opens, so it gets no network at all: whatever it draws is in its file.
+ */
+export const LIVE_PAGE_POLICY =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts"
+
+/** An agent's HTML file as it runs inside a reply: themed, and as tall as its content. */
+export function livePageDocument(html: string): string {
+  const page = html.replace(/^\uFEFF?\s*<!doctype[^>]*>/i, '')
+  return `<!doctype html><meta charset="utf-8"><style>${BASE_CSS} html { overflow: auto; }</style><script>${BOOTSTRAP}</script>${page}`
 }
 
 export const weatherWidgetExample: CustomWidget = customWidgetSchema.parse({

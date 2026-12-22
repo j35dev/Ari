@@ -1,3 +1,4 @@
+import { chordLabel } from '../../lib/chord'
 import {
   forwardRef,
   useCallback,
@@ -551,13 +552,13 @@ export function Composer({
       }
       if (intents.length > 0 || images.length > 0 || fileRefs.paths.length > 0) {
         setCommandIssue(
-          'Open triage without attachments, then add screenshots in its conversation. Your attachments have been kept.',
+          'Start without attachments, then add screenshots in the chat that opens. Yours have been kept.',
         )
         return
       }
       if (invocation.args.length > 16_000) {
         setCommandIssue(
-          'Keep the initial triage description under 16,000 characters. You can add more details in the triage conversation.',
+          'Keep this under 16,000 characters. You can add more in the chat that opens.',
         )
         return
       }
@@ -1177,7 +1178,7 @@ export function Composer({
           )}
           {/^\/ari[ \t]+triage(?:[ \t]|$)/i.test(text) && !commandMenuOpen && (
             <p className="px-[18px] pb-2 text-xs text-fg-subtle">
-              Opens Ari Triage with your agent. Add what went wrong after /ari triage.
+              Say what went wrong in Ari. Your agent looks into it in a session of its own.
             </p>
           )}
           {commandIssue && (
@@ -1261,7 +1262,7 @@ export function Composer({
                 title={
                   recoveries.length > 0
                     ? `${recoveries.length} saved message${recoveries.length === 1 ? '' : 's'} — open to restore`
-                    : 'Stash this prompt (Mod+S) or reuse a stashed one'
+                    : `Stash this prompt (${chordLabel('Mod+S')}) or reuse a stashed one`
                 }
                 onClick={() => setStashOpen((o) => !o)}
                 animate={stashedPulse > 0 ? { scale: [1, 1.25, 1] } : undefined}
@@ -1355,7 +1356,7 @@ export function Composer({
                     <p className="px-3 py-5 text-center text-xs leading-relaxed text-fg-subtle">
                       Nothing stashed yet.
                       <br />
-                      Press Mod+S to save the current draft.
+                      Press {chordLabel('Mod+S')} to save the current draft.
                     </p>
                   ) : (
                     stash.map((entry) => (

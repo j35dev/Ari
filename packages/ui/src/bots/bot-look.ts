@@ -60,8 +60,8 @@ export type EyeMark =
 
 /**
  * The eyes say what the bot is doing: tall and open when idle, raised when
- * thinking, narrowed at work, wide when it needs you, smiling when done and
- * shut when resting. Drawn for an eye line at y = 45; the face shifts them.
+ * thinking, looking down at its work, wide when it needs you, smiling when
+ * done and shut when resting. Drawn for an eye line at y = 45; the face shifts them.
  */
 export function eyeMarks(mood: BotMood, dx = 12.5): EyeMark[] {
   const pair = (one: (side: -1 | 1) => EyeMark): EyeMark[] => [one(-1), one(1)]
@@ -78,11 +78,11 @@ export function eyeMarks(mood: BotMood, dx = 12.5): EyeMark[] {
     case 'work':
       return pair((s) => ({
         kind: 'rect',
-        x: 50 + s * dx - 7,
+        x: 50 + s * dx - 5.5,
         y: 42,
-        width: 14,
-        height: 7,
-        rx: 3.5,
+        width: 11,
+        height: 14,
+        rx: 5.5,
       }))
     case 'need':
       return pair((s) => ({ kind: 'circle', cx: 50 + s * dx, cy: 45, r: 8 }))
@@ -243,11 +243,13 @@ export function pixelBody(id: BotShape, inside: HitTest): Rect[] {
 export function pixelEyes(id: BotShape, mood: BotMood): Rect[] {
   const row = Math.round(SHAPES[id].ey / PIXEL_CELL - 0.5)
   const rows =
-    mood === 'work' || mood === 'sleep'
+    mood === 'sleep'
       ? [row]
-      : mood === 'need' || mood === 'done'
-        ? [row - 1, row]
-        : [row - 1, row, row + 1]
+      : mood === 'work'
+        ? [row, row + 1]
+        : mood === 'need' || mood === 'done'
+          ? [row - 1, row]
+          : [row - 1, row, row + 1]
   const cells: Rect[] = []
   for (const x of PIXEL_EYE_COLUMNS)
     for (const y of rows)

@@ -89,7 +89,7 @@ export function BrainPickers({
   permissions?: boolean
 }) {
   return (
-    <>
+    <div className="ari-picker-group">
       <SessionModelPicker
         driverKind={brain.driverKind}
         modelId={brain.modelId}
@@ -112,6 +112,6 @@ export function BrainPickers({
           onChange={(value) => onChange({ permissionMode: value as PermissionMode })}
         />
       ) : null}
-    </>
+    </div>
   )
 }

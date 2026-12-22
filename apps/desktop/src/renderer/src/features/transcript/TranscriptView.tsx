@@ -18,7 +18,7 @@ import { ScaledImage } from '../../lib/ScaledImage'
 import { fileKindOf } from '@ari/ui/file-kinds'
 import { splitFileReferences } from '../../../../shared/prompt-files'
 import { FileKindIcon, fileTint } from '../shared-files/file-visuals'
-import { pinnedAfterScroll } from './transcript-pin'
+import { pinnedAfterScroll, readerScrolledUp } from './transcript-pin'
 import { splitBlocks } from './splitBlocks'
 import { groupBlocks, rowTurnId } from './groupBlocks'
 import { MarkdownBlock } from './MarkdownBlock'
@@ -116,6 +116,8 @@ function isAgentWake(message: Message): boolean {
   return kind === 'completion' || kind === 'question' || kind === 'coordination'
 }
 
+/** How long after opening a conversation its growth is layout, not new text. */
+const SETTLE_MS = 800
 /** Share of the remaining distance the tail-follow closes each frame. */
 const GLIDE_FRACTION = 0.24
 
@@ -332,6 +334,9 @@ export function TranscriptView({
   const ranHereRef = useRef(false)
   if (running) ranHereRef.current = true
 
+  const settlingUntilRef = useRef(0)
+  /** The shortest tail offset since the last scroll sample; see `readerScrolledUp`. */
+  const lowestTailRef = useRef(Infinity)
   /**
    * Lands a scroller that has just come into view: back where the reader left
    * off when they had scrolled up, otherwise on the tail. A `display:none`
@@ -350,20 +355,23 @@ export function TranscriptView({
       }
       atBottomRef.current = true
       setAtBottom(true)
+      settlingUntilRef.current = performance.now() + SETTLE_MS
       scrollToBottom(scroller, 'auto')
     },
     [sessionId],
   )
 
-  // First mount, a session switch, and every time a kept-alive view is shown
-  // again: its effects re-run then, after the hidden stretch reset the scroller.
+  // First mount, a session switch, history arriving, and every time a kept-alive
+  // view is shown again: its effects re-run then, after the hidden stretch
+  // reset the scroller.
+  const empty = rows.length === 0
   const landedSessionRef = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (landedSessionRef.current !== sessionId) ranHereRef.current = false
     landedSessionRef.current = sessionId
     const scroller = scrollRef.current
     if (scroller) land(scroller)
-  }, [sessionId, land])
+  }, [sessionId, land, empty])
 
   // Split-view zoom (and any other `display:none`) collapses the scroller
   // to height 0 and resets scrollTop. When it comes back, land it again.
@@ -434,10 +442,21 @@ export function TranscriptView({
   useLayoutEffect(() => {
     const inner = innerRef.current
     if (!inner || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(followTail)
+    // A conversation just opened is still finding its height as rows mount and
+    // code is coloured. That is not new text: keep the end in place.
+    const observer = new ResizeObserver(() => {
+      const scroller = scrollRef.current
+      if (scroller)
+        lowestTailRef.current = Math.min(
+          lowestTailRef.current,
+          scroller.scrollHeight - scroller.clientHeight,
+        )
+      if (performance.now() < settlingUntilRef.current) snapTail()
+      else followTail()
+    })
     observer.observe(inner)
     return () => observer.disconnect()
-  }, [followTail])
+  }, [followTail, snapTail])
 
   useEffect(() => {
     const inner = innerRef.current
@@ -482,7 +501,7 @@ export function TranscriptView({
       if (!scroller || !inner) return
       const offset = (node: Element): number =>
         node.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-      const prompts = [...inner.querySelectorAll<HTMLElement>("[data-run='prompt']")]
+      const prompts = [...inner.querySelectorAll<HTMLElement>("[data-prompt='first']")]
       const target =
         direction < 0
           ? prompts.findLast((node) => offset(node) < -4)
@@ -534,8 +553,12 @@ export function TranscriptView({
     const previous = lastScrollTopRef.current
     lastScrollTopRef.current = el.scrollTop
     const scrolledDown = previous !== null && el.scrollTop > previous
-    const scrolledUp = previous !== null && el.scrollTop < previous
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+    const tail = el.scrollHeight - el.clientHeight
+    const scrolledUp =
+      previous !== null &&
+      readerScrolledUp(el.scrollTop, previous, Math.min(lowestTailRef.current, tail))
+    lowestTailRef.current = tail
     const pinned = pinnedAfterScroll({
       wasPinned: atBottomRef.current,
       distanceFromBottom: distance,
@@ -608,13 +631,10 @@ export function TranscriptView({
                         !row.resultsByCallId.get(call.callId) ||
                         row.resultsByCallId.get(call.callId)?.isPartial === true,
                     )))
-              const next = rows[index + 1]
-              const run = runPart(row, rows[index - 1])
               return (
                 <TranscriptRowFrame
                   key={row.key}
-                  run={run}
-                  runEnd={run !== undefined && (next === undefined ? !running : isPromptRow(next))}
+                  prompt={promptPart(row, rows[index - 1])}
                   rowKey={row.key}
                   index={index}
                   turnEnd={turnEnds.get(row.key)}
@@ -682,7 +702,7 @@ export function TranscriptView({
           </span>
 
           {working ? (
-            <div className="ari-chat-column ari-run-head" aria-live="polite">
+            <div className="ari-chat-column flex h-10 items-center" aria-live="polite">
               <WorkingPhaseContext.Provider value={workingPhase}>
                 {working}
               </WorkingPhaseContext.Provider>
@@ -729,24 +749,18 @@ export function TranscriptView({
   )
 }
 
-/** Your side of the conversation: the row that starts a turn's run line. */
+/** Your side of the conversation: the row that starts a turn. */
 function isPromptRow(row: TranscriptRow): boolean {
   return (row.kind === 'markdown' || row.kind === 'image') && row.role === 'user'
 }
 
-/**
- * What a row is on its turn's run line. The line starts at the prompt and
- * passes every step and paragraph down to the end of the reply, so one turn
- * reads as one piece of work. A provider switch sits between turns, off it.
- */
-function runPart(
+/** An image and its text are one prompt: only its first row counts as the start. */
+function promptPart(
   row: TranscriptRow,
   previous: TranscriptRow | undefined,
-): 'prompt' | 'prompt-more' | 'work' | undefined {
-  if (row.kind === 'provider-switch') return undefined
-  if (!isPromptRow(row)) return 'work'
-  // An image and its text are one prompt: only its first row carries the node.
-  return previous?.kind === 'image' && isPromptRow(previous) ? 'prompt-more' : 'prompt'
+): 'first' | 'more' | undefined {
+  if (!isPromptRow(row)) return undefined
+  return previous?.kind === 'image' && isPromptRow(previous) ? 'more' : 'first'
 }
 
 /** Keeps the same target for the turn observer as a placeholder becomes a row. */
@@ -758,8 +772,7 @@ const TranscriptRowFrame = memo(function TranscriptRowFrame({
   observe,
   entrance,
   onSettleEntrance,
-  run,
-  runEnd,
+  prompt,
   children,
 }: {
   rowKey: string
@@ -769,10 +782,8 @@ const TranscriptRowFrame = memo(function TranscriptRowFrame({
   observe: (element: HTMLElement | null) => (() => void) | undefined
   entrance?: Set<string>
   onSettleEntrance: () => void
-  /** This row's place on its turn's run line; see `runPart`. */
-  run?: 'prompt' | 'prompt-more' | 'work'
-  /** The last row of a turn that is over: the line stops here. */
-  runEnd: boolean
+  /** Set on what the user sent; see `promptPart`. */
+  prompt?: 'first' | 'more'
   children: React.ReactNode
 }) {
   const placeholder = estimate !== undefined
@@ -782,11 +793,10 @@ const TranscriptRowFrame = memo(function TranscriptRowFrame({
       data-index={placeholder ? index : undefined}
       data-lazy-row={placeholder ? rowKey : undefined}
       data-turn-end={turnEnd}
-      data-run={run}
-      data-run-end={runEnd || undefined}
+      data-prompt={prompt}
       aria-hidden={placeholder || undefined}
       style={placeholder ? { height: estimate } : undefined}
-      className={entrance ? 'ari-run-row ari-enter-rise' : 'ari-run-row'}
+      className={entrance ? 'ari-enter-rise' : undefined}
       onAnimationEnd={
         entrance
           ? (event) => {
@@ -873,7 +883,6 @@ const TranscriptRowView = memo(function TranscriptRowView({
   return (
     <div
       data-index={index}
-      className="ari-run-body"
       style={{
         contentVisibility: 'auto',
         containIntrinsicSize: `auto ${estimateRowSize(row)}px`,
@@ -1036,11 +1045,11 @@ function ImageRow({ images, right }: { images: TranscriptImage[]; right: boolean
 
   if (images.length === 0) return null
   return (
-    <div className={`flex justify-start ${right ? 'mb-1 mt-6' : 'my-2'}`}>
+    <div className={`flex ${right ? 'mb-1 mt-7 justify-end' : 'my-2 justify-start'}`}>
       <div
         role="list"
         aria-label={right ? 'Attached images' : 'Generated images'}
-        className="flex max-w-[85%] flex-wrap gap-2"
+        className={`flex max-w-[85%] flex-wrap gap-2 ${right ? 'justify-end' : ''}`}
       >
         {images.map((image) => {
           const url = urls[image.attachmentId]
@@ -1118,7 +1127,7 @@ function SenderLabel({
 }) {
   const className = 'text-xs text-fg-subtle'
   return (
-    <p className="mt-6">
+    <p className="mt-7 text-right">
       {title !== undefined && onOpenSession ? (
         <button
           type="button"
@@ -1167,10 +1176,9 @@ function SentFiles({ paths, spaced }: { paths: string[]; spaced: boolean }) {
 }
 
 /**
- * What you asked, set as the heading of its turn rather than a chat bubble:
- * the run line starts at it and the whole answer hangs below. Copy and edit
- * show on hover at the end of the row. Edit hands the text back via `onEdit`,
- * which fills the composer for an edit-and-resend flow.
+ * What you asked: a bubble on the right, so it is told apart from the reply at
+ * a glance. Copy and edit show on hover beside it. Edit hands the text back via
+ * `onEdit`, which fills the composer for an edit-and-resend flow.
  */
 function UserBubble({
   text,
@@ -1197,30 +1205,11 @@ function UserBubble({
       // clipboard unavailable — affordance stays silent
     }
   }
-  const action = `${iconButton} opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100`
+  const action = `${iconButton} mb-1 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100`
   return (
     <div
-      className={`ari-user-message group mb-3 flex items-start gap-0.5 ${labelled ? 'mt-1' : 'mt-7'}`}
+      className={`ari-user-message group mb-4 flex items-end justify-end gap-0.5 ${labelled ? 'mt-1.5' : 'mt-7'}`}
     >
-      {command ? (
-        <CommandChip command={command} />
-      ) : (
-        <div className="ari-user-bubble ari-chat-copy min-w-0 flex-1 whitespace-pre-wrap break-words text-fg">
-          {reply ? (
-            <>
-              <blockquote className="mb-1.5 mt-0.5 line-clamp-3 border-s-2 border-accent ps-3 text-[0.9em] font-normal text-fg-muted">
-                {reply.quote}
-              </blockquote>
-              {reply.body}
-            </>
-          ) : (
-            sent.body
-          )}
-          {sent.paths.length > 0 ? (
-            <SentFiles paths={sent.paths} spaced={sent.body !== ''} />
-          ) : null}
-        </div>
-      )}
       {onEdit ? (
         <button
           type="button"
@@ -1240,6 +1229,25 @@ function UserBubble({
       >
         {copied ? <Check size={14} /> : <Copy size={14} />}
       </button>
+      {command ? (
+        <CommandChip command={command} />
+      ) : (
+        <div className="ari-user-bubble ari-chat-copy ml-1 min-w-0 max-w-[76%] whitespace-pre-wrap break-words rounded-[18px] bg-surface-2 px-4 py-2.5 text-fg">
+          {reply ? (
+            <>
+              <blockquote className="mb-1.5 mt-0.5 line-clamp-3 border-s-2 border-accent ps-3 text-[0.9em] text-fg-muted">
+                {reply.quote}
+              </blockquote>
+              {reply.body}
+            </>
+          ) : (
+            sent.body
+          )}
+          {sent.paths.length > 0 ? (
+            <SentFiles paths={sent.paths} spaced={sent.body !== ''} />
+          ) : null}
+        </div>
+      )}
     </div>
   )
 }

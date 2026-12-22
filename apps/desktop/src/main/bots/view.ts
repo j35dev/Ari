@@ -1,4 +1,5 @@
 import type { Bot, BotRoutine, BotStatus, BotView } from '@ari/contracts/bots'
+import { askedFor } from '@ari/contracts/bot-format'
 import { isHiddenProjectId } from '@ari/contracts/helm'
 import { finalAssistantText } from '@ari/engine/delegation-state'
 import { sessionState } from '@ari/engine/helm'
@@ -33,12 +34,15 @@ export function plainLine(text: string): string {
   const cards = (text.match(/^ {0,3}(`{3,}|~{3,})ari-(?:card|post)\b/gm) ?? []).length
   let plain = text
     .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gm, ' ')
+    // A reply still being written can stop inside a fence or a bold phrase.
+    .replace(/^ {0,3}(?:`{3,}|~{3,})[\s\S]*/m, ' ')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/^ {0,3}#{1,6}\s+/gm, '')
     .replace(/^ {0,3}(?:[-*+]|\d+[.)])\s+/gm, '')
     .replace(/^ {0,3}>\s?/gm, '')
     .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/\*\*/g, '')
     .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=[^\w*]|$)/g, '$1$2')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\s+/g, ' ')
@@ -57,7 +61,7 @@ export function chatSnapshot(model: SessionReadModel): ChatSnapshot {
   const waiting = !active
     ? null
     : approval
-      ? `Needs your approval: ${oneLine(approval.toolName, 80)}`
+      ? askedFor(approval.toolName)
       : question
         ? oneLine(question.prompt, LINE_CHARS)
         : null

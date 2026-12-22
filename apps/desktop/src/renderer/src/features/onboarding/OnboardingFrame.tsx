@@ -4,7 +4,6 @@ import { useOverlayRef } from '@ari/ui/overlay-registry'
 import { Button } from '@ari/ui/button'
 import { EASE_GLIDE } from '@ari/ui/motion'
 import { Titlebar } from '../../shell/Titlebar'
-import { DitherScene } from '../scene/DitherScene'
 import { useCalm } from './onboarding-motion'
 
 /** The steps the progress bars count; Welcome and Launch sit outside them. */
@@ -41,12 +40,12 @@ export function OnboardingFrame({
   const overlayRef = useOverlayRef()
   const calm = useCalm()
   return (
-    <div ref={overlayRef} className="ari-wallpaper-pane flex h-full flex-col bg-surface-0">
-      <Titlebar minimal />
+    <div ref={overlayRef} className="ari-wallpaper-pane relative flex h-full flex-col bg-surface-0">
+      <div className="relative">
+        <Titlebar minimal />
+      </div>
       <main aria-label="Ari setup" className="relative min-h-0 flex-1">
-        <DitherScene kind="session" />
-        {/* After the scene in the DOM, so the stage paints over it without a
-            z-index. The spacers sit the stage a little above the middle. */}
+        {/* The spacers sit the stage a little above the middle. */}
         <div className="ari-scroll relative flex h-full flex-col overflow-y-auto px-6">
           <div className="min-h-4 flex-[2]" aria-hidden="true" />
           <div className="ari-stage ari-onboarding-stage mx-auto w-full max-w-[560px] shrink-0 px-8 pb-6 pt-7">

@@ -12,7 +12,7 @@ import type { ToolGroupRow, TranscriptBlock } from './types'
 /** How long a row that just went quiet stays open before it folds away. */
 const CLOSE_HOLD_MS = 300
 
-/** Opened steps hang on the turn's own run line; the terminal style, which has none, draws one. */
+/** Opened steps sit under the words of the line that opened them. */
 const STEP_RAIL = 'ari-step-rail mt-0.5'
 
 /**
@@ -229,7 +229,7 @@ function FoldAway({ children, onDone }: { children: React.ReactNode; onDone: () 
     }
   }, [])
   return (
-    <div className="ari-fold" data-folded={folded ? '' : undefined} aria-hidden="true">
+    <div className="ari-steps-away" data-folded={folded ? '' : undefined} aria-hidden="true">
       <div>{children}</div>
     </div>
   )
@@ -309,7 +309,7 @@ function ExploreSegment({
       >
         <FolderSearch
           size={13.5}
-          className="ari-run-node shrink-0 text-fg-subtle"
+          className="ari-step-glyph shrink-0 text-fg-subtle"
           data-live={working || undefined}
           aria-hidden="true"
         />
@@ -324,9 +324,7 @@ function ExploreSegment({
           aria-hidden="true"
           className={`shrink-0 text-fg-subtle transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
         />
-        {failed ? (
-          <span className="ari-status ml-auto" data-status="error" aria-hidden="true" />
-        ) : null}
+        {failed ? <span className="ari-status" data-status="error" aria-hidden="true" /> : null}
       </button>
       {open
         ? list(

@@ -5,7 +5,6 @@ import type { ProjectAgent } from '@ari/contracts/project'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import { projectAgentSchema } from '@ari/contracts/project'
 import type { RemoteModelCatalog, RemoteProjectWorkspaces } from '@ari/contracts/remote'
-import { Folder } from 'lucide-react'
 import type { SessionScope } from '../session/session-client'
 import { Composer, type ComposerSeed } from '../composer/Composer'
 import { readSessionDraftIntent } from '../composer/draft-recovery-store'
@@ -18,8 +17,8 @@ import {
   rememberProjectModel,
 } from '../composer/project-models'
 import { ComposerDock } from '../session/ComposerDock'
-import { DitherScene } from '../scene/DitherScene'
 import { MachinePicker, type DraftMachineSelection } from './MachinePicker'
+import { HeadingProject } from './HeadingProject'
 import { outlineButton } from '../../lib/recipes'
 import { TextPicker, sentenceCase } from '../session/TextPicker'
 import { ModeMark } from '../session/mode-mark'
@@ -262,7 +261,8 @@ export function ProjectDraft({
     defaultProvider &&
     saved.driverKind === defaultProvider.driverKind &&
     (saved.modelId === null ||
-      (defaultModel !== null && projectModelOffered(defaultProvider, saved.modelId) === defaultModel))
+      (defaultModel !== null &&
+        projectModelOffered(defaultProvider, saved.modelId) === defaultModel))
       ? saved.effort
       : null
   const rememberedMatches =
@@ -587,13 +587,24 @@ export function ProjectDraft({
       className="ari-session-canvas relative isolate flex h-full min-h-0 flex-col"
       ref={canvasRef}
     >
-      {/* The same scene as any empty session: a draft is one, before it is sent. */}
-      <DitherScene kind="session" className="ari-session-scene" />
-      {/* The project is named in the titlebar, as for any session; the scene stays clear. */}
       <div className="min-h-0 flex-1" />
       <ComposerDock
         centered
-        heading={`What should we build in ${group.name}?`}
+        heading={
+          <>
+            <span className="ari-heading-ask">What should we build in</span>{' '}
+            {onSwitchProject && projectChoices.length > 1 ? (
+              <HeadingProject
+                current={group}
+                choices={projectChoices}
+                disabled={locked || pending}
+                onSwitch={onSwitchProject}
+              />
+            ) : (
+              <span>{group.name}?</span>
+            )}
+          </>
+        }
         canvasRef={canvasRef}
         reducedMotion={false}
         onStart={(prompt) => send(prompt, [])}
@@ -645,7 +656,7 @@ export function ProjectDraft({
           onSend={send}
           placeholder="Describe what you want to do in this project…"
           leading={
-            <>
+            <div className="ari-picker-group">
               <ModelSelector
                 driverKind={pick?.driverKind ?? 'ari-core'}
                 modelId={pick?.modelId ?? null}
@@ -715,28 +726,11 @@ export function ProjectDraft({
                   }))}
                 />
               )}
-            </>
+            </div>
           }
           belowControls={
             <>
               <MachinePicker
-                leading={
-                  onSwitchProject && projectChoices.length > 1 ? (
-                    <TextPicker
-                      label="Project"
-                      value={group.id}
-                      disabled={locked || pending}
-                      mark={<Folder size={15} strokeWidth={1.7} aria-hidden />}
-                      onChange={(id) => {
-                        if (id !== group.id) onSwitchProject(id)
-                      }}
-                      options={projectChoices.map((project) => ({
-                        value: project.id,
-                        label: project.name,
-                      }))}
-                    />
-                  ) : null
-                }
                 hosts={hosts}
                 selection={selection}
                 locked={locked || pending}

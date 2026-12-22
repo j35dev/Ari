@@ -11,36 +11,16 @@
  *                              rare overlay on top.
  *                              :root also carries the default (Obsidian)
  *                              palette so pre-hydration HTML paints correctly.
- *   html                     → the launch-moment palette (see below).
+ *   html                     → provider logo colors (see below).
  * Token NAMES are identical across every theme, so the Tailwind bridge in
  * apps/desktop/src/renderer/src/styles/index.css needs no per-theme mapping.
  * Palettes mirror packages/ui/src/themes.ts (asserted by themes.test.ts).
  */
 
 /*
- * Launch moment ("Ari awakens"). Deliberately theme-independent: the startup
- * animation is brand, identical under every palette, so these are not
- * theme tokens and take no part in the registry mirror. They sit on `html`
- * rather than in the bare `:root` block both to keep that block color-free and
- * because the boot canvas must paint before React mounts (`[data-ari-booting]`,
- * see features/moment/awaken-splash.css).
- */
-html {
-  /* Deep ink with the icon tile's lavender: the mark is the tile's light
-     colour, the tucked leg a shade dimmer, the glow a faint violet. */
-  --ari-awaken-bg: #0b0b10;
-  --ari-awaken-ink: #eeedfa;
-  --ari-awaken-ink-fold: #cfcde6;
-  --ari-awaken-glow: rgba(124, 118, 236, 0.16);
-  --ari-awaken-glow-edge: rgba(124, 118, 236, 0.05);
-  --ari-awaken-line: rgba(255, 255, 255, 0.07);
-}
-
-/*
  * Provider logo colors. Brand, not theme: a vendor's mark wears its own color
- * under every palette, so these sit beside the launch moment and outside the
- * registry mirror. Vendors whose mark is black or white have no entry; their
- * logo takes the foreground color instead.
+ * under every palette, so these sit outside the registry mirror. Vendors whose
+ * mark is black or white have no entry; their logo takes the foreground color.
  */
 html {
   --ari-logo-claude: #d97757;
@@ -84,7 +64,6 @@ html {
   --ari-z-toast: 60;
   --ari-z-context: 70;
   --ari-z-theme-fx: 80;
-  --ari-z-splash: 90;
 
   /* layout metrics */
   --ari-sidebar-width: 264px;
@@ -148,7 +127,6 @@ html {
   --ari-busy: oklch(0.79 0.112 288);
   --ari-busy-subtle: oklch(0.79 0.112 288 / 14%);
 
-
   /* elevation */
   --ari-shadow-1: 0 1px 2px oklch(0 0 0 / 22%);
   --ari-shadow-2: 0 6px 20px oklch(0 0 0 / 26%);
@@ -196,7 +174,6 @@ html {
   --ari-info-subtle: oklch(0.76 0.11 235 / 15%);
   --ari-busy: oklch(0.75 0.15 330);
   --ari-busy-subtle: oklch(0.75 0.15 330 / 15%);
-
 
   /* elevation */
   --ari-shadow-1: 0 1px 2px oklch(0 0 0 / 40%);
@@ -246,7 +223,6 @@ html {
   --ari-busy: oklch(0.75 0.17 305);
   --ari-busy-subtle: oklch(0.75 0.17 305 / 15%);
 
-
   /* elevation */
   --ari-shadow-1: 0 1px 2px oklch(0.05 0.03 270 / 45%);
   --ari-shadow-2: 0 4px 16px oklch(0.05 0.03 270 / 50%);
@@ -295,7 +271,6 @@ html {
   --ari-busy: oklch(0.78 0.15 195);
   --ari-busy-subtle: oklch(0.78 0.15 195 / 15%);
 
-
   /* elevation */
   --ari-shadow-1: 0 1px 2px oklch(0.05 0.02 150 / 42%);
   --ari-shadow-2: 0 4px 16px oklch(0.05 0.02 150 / 48%);
@@ -343,7 +318,6 @@ html {
   --ari-info-subtle: oklch(0.5 0.12 245 / 12%);
   --ari-busy: oklch(0.52 0.175 285);
   --ari-busy-subtle: oklch(0.52 0.175 285 / 12%);
-
 
   /* elevation */
   --ari-shadow-1: 0 1px 2px oklch(0.25 0.03 285 / 5%);
@@ -440,7 +414,6 @@ html {
   --ari-info-subtle: oklch(0.505 0.13 240 / 13%);
   --ari-busy: oklch(0.52 0.17 350);
   --ari-busy-subtle: oklch(0.52 0.17 350 / 13%);
-
 
   /* elevation */
   --ari-shadow-1: 0 1px 2px oklch(0.35 0.04 62 / 12%);

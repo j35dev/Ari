@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { ditherThreshold } from '../scene/dither'
+import { ditherThreshold } from './dither'
 import { botTint } from '@ari/ui/bot-avatar'
 
 /** CSS pixels per dither cell. */
@@ -26,7 +26,7 @@ function paint(canvas: HTMLCanvasElement): void {
 
 /**
  * The Bots space's mark on the stage: a wash of the bot's colour across the
- * top, dissolving downward on the same ordered dither the scene art uses.
+ * top, dissolving downward on an ordered dither, like the avatars' pixels.
  * Repainted when the stage resizes or the theme changes.
  */
 export function BotWash({ colour, tall = false }: { colour: number; tall?: boolean }) {

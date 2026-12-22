@@ -39,7 +39,7 @@ export function claudeCatalog(models: ModelInfo[]): LiveCatalog {
       options: [
         { id: 'default', label: 'Ask', ariMode: 'ask' },
         { id: 'acceptEdits', label: 'Allow edits', ariMode: 'allow-edits' },
-        { id: 'bypassPermissions', label: 'Full', ariMode: 'full' },
+        { id: 'bypassPermissions', label: 'Full access', ariMode: 'full' },
         { id: 'plan', label: 'Plan', ariMode: 'ask' },
       ],
     },

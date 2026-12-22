@@ -111,11 +111,27 @@ export const visualizationSchema = z
             label,
             value: z.union([number, z.string().min(1).max(80)]),
             detail: z.string().max(300).optional(),
+            /** Recent values, oldest first, drawn as a small line under the figure. */
+            trend: z.array(number).min(2).max(64).optional(),
             tone,
           }),
         )
         .min(1)
         .max(12),
+    }),
+    z.strictObject({
+      ...base,
+      type: z.literal('files'),
+      files: z
+        .array(
+          z.strictObject({
+            path: z.string().trim().min(1).max(300),
+            change: z.enum(['added', 'modified', 'removed', 'renamed']).optional(),
+            note: z.string().max(200).optional(),
+          }),
+        )
+        .min(1)
+        .max(80),
     }),
     z.strictObject({
       ...base,
@@ -194,6 +210,7 @@ const TYPE_LABELS: Record<string, string> = {
   timeline: 'Timeline',
   gantt: 'Gantt',
   metrics: 'Metric',
+  files: 'File',
   comparison: 'Comparison',
 }
 const SAFE_NAME = /^[A-Za-z][A-Za-z0-9]{0,40}$/

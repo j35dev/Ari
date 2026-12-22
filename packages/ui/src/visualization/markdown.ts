@@ -54,6 +54,8 @@ export interface SharedFileRef {
   path: string
   /** Shown instead of the file name when given. */
   title?: string
+  /** An HTML file that runs inside the reply instead of being listed. */
+  live?: true
 }
 
 const MAX_SHARED_FILES = 12
@@ -75,11 +77,15 @@ function refOf(value: unknown): SharedFileRef | null {
   const path = field(record['path'])
   if (!path) return null
   const title = field(record['title'])
-  return title ? { path, title } : { path }
+  return {
+    path,
+    ...(title ? { title } : {}),
+    ...(record['live'] === true ? { live: true as const } : {}),
+  }
 }
 
 /**
- * The files an `ari-file` block names: a JSON object (`{"path", "title"?}`),
+ * The files an `ari-file` block names: a JSON object (`{"path", "title"?, "live"?}`),
  * a JSON array of those or of paths, or one path per line.
  */
 export function parseSharedFiles(source: string): SharedFileRef[] {

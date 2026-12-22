@@ -1,5 +1,13 @@
 import type { ReactNode } from 'react'
-import { ArrowUp, CircleAlert, Info, MessageSquare, Square, type LucideIcon } from 'lucide-react'
+import {
+  ArrowUp,
+  ArrowUpLeft,
+  CircleAlert,
+  Info,
+  MessageSquare,
+  Square,
+  type LucideIcon,
+} from 'lucide-react'
 import type { Bot } from '@ari/contracts/bots'
 import { roundButton } from '../../composer/round-button'
 import { BotAvatar } from '@ari/ui/bot-avatar'
@@ -9,13 +17,11 @@ export function ChatHeader({
   name,
   subtitle,
   mark,
-  details,
   children,
 }: {
   name: string
   subtitle?: string
   mark: ReactNode
-  details?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -25,20 +31,24 @@ export function ChatHeader({
         <h1 title={name}>{name}</h1>
         {subtitle ? <p title={subtitle}>{subtitle}</p> : null}
       </div>
-      {details ? <div className="bot-chat-header-meta">{details}</div> : null}
       <div className="bot-chat-header-action">{children}</div>
     </header>
   )
 }
 
+/** An empty chat: who is here, and a few first messages to start from. */
 export function ChatIntro({
   mark,
   title,
+  tries = [],
+  onTry,
   children,
 }: {
-  colour: number
   mark: ReactNode
   title: string
+  /** First messages; picking one puts it in the composer. */
+  tries?: readonly string[]
+  onTry?: (text: string) => void
   children?: ReactNode
 }) {
   return (
@@ -46,8 +56,20 @@ export function ChatIntro({
       <div className="bot-chat-intro-mark">{mark}</div>
       <div>
         <h2>{title}</h2>
-        {children ? <p className="mt-1.5 text-sm text-fg-muted">{children}</p> : null}
+        {children ? <p>{children}</p> : null}
       </div>
+      {tries.length > 0 ? (
+        <ul className="bot-chat-tries" aria-label="Start with">
+          {tries.map((text) => (
+            <li key={text}>
+              <button type="button" onClick={() => onTry?.(text)}>
+                <span>{/\s$/.test(text) ? `${text.trim().replace(/:$/, '')}…` : text}</span>
+                <ArrowUpLeft size={14} strokeWidth={1.7} aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   )
 }

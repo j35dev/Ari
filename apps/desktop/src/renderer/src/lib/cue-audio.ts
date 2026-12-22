@@ -10,7 +10,7 @@
 type AudioContextCtor = new () => AudioContext
 
 /** Longer than the longest cue. */
-const REST_AFTER_MS = 900
+const REST_AFTER_MS = 2_600
 
 let shared: AudioContext | null = null
 let restTimer: ReturnType<typeof setTimeout> | undefined

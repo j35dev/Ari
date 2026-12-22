@@ -11,8 +11,7 @@ import { card, outlineButton, primaryButton, sectionLabel } from '../../lib/reci
 import { rpc } from '../../lib/rpc'
 import { anchorBelow, type MenuAnchor } from '../../shell/ContextMenu'
 import type { SessionStartIntent } from '../../shell/session-start-focus'
-import { DitherScene } from '../scene/DitherScene'
-import { resolveChord } from '../settings/KeybindingsSettings'
+import { resolveChord } from '../../lib/chord'
 
 const log = createLogger('welcome')
 const CHECK_TIMEOUT_MS = 15_000
@@ -226,9 +225,7 @@ export function WelcomePanel({
 
   return (
     <div className="relative h-full">
-      <DitherScene kind="session" />
-      {/* After the scene in the DOM, so the page paints over it without a
-          z-index. The spacers sit the column a little above the middle. */}
+      {/* The spacers sit the column a little above the middle. */}
       <div className="ari-scroll relative flex h-full flex-col overflow-y-auto px-8">
         <div className="min-h-10 flex-[2]" aria-hidden="true" />
         <motion.div

@@ -12,7 +12,7 @@ import { CopyButton } from '../../transcript/CopyButton'
 import { MarkdownBlock } from '../../transcript/MarkdownBlock'
 import { useSmoothText } from '../../transcript/use-smooth-text'
 import { duration, plural } from '@ari/contracts/bot-format'
-import { ChatEvent, ChatNotice, ChatPresence, ChatRequestHeading, ChatTime } from './chat-parts'
+import { ChatEvent, ChatNotice, ChatPresence, ChatTime } from './chat-parts'
 import { replyHasWork, type BotGroup, type BotPiece, type ChatItem } from './chat-items'
 import { CardView } from './CardView'
 import { useBotCards, type BotCards } from './use-bot-cards'
@@ -288,7 +288,8 @@ function BotReply({
             data-bot-answer
             hidden={waiting}
             className="bot-bubble bot-chat-answer"
-            data-live={live ? '' : undefined}
+            // A card being written shows its own progress; the dot stays with the words.
+            data-live={live && pieces.at(-1)?.kind !== 'card' ? '' : undefined}
           >
             <MarkdownBlock
               text={piece.text}
@@ -315,9 +316,30 @@ function QuickReplies({
   choices,
   onPick,
 }: {
-  choices: { label: string; value: string }[]
+  choices: { label: string; value: string; description?: string }[]
   onPick: (value: string) => void
 }) {
+  // Answers that explain themselves need the room; one-word answers sit side by side.
+  if (choices.some((choice) => choice.description))
+    return (
+      <div className="flex flex-col gap-1.5">
+        {choices.map((choice) => (
+          <button
+            key={choice.value}
+            type="button"
+            onClick={() => onPick(choice.value)}
+            className="rounded-lg border border-border px-3 py-2 text-left transition-colors hover:border-border-strong hover:bg-fg/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+          >
+            <span className="block text-sm font-medium text-fg">{choice.label}</span>
+            {choice.description ? (
+              <span className="mt-0.5 block text-[13px] leading-[1.45] text-fg-muted">
+                {choice.description}
+              </span>
+            ) : null}
+          </button>
+        ))}
+      </div>
+    )
   return (
     <div className="flex flex-wrap gap-1.5">
       {choices.map((choice) => (
@@ -364,6 +386,7 @@ function Question({
         <QuickReplies
           choices={only.options.map((option) => ({
             label: option.label,
+            ...(option.description ? { description: option.description } : {}),
             value: encodeAnswers(payload.questions, { [only.id]: optionValue(option) }),
           }))}
           onPick={onAnswer}
@@ -466,7 +489,6 @@ export function BotThread({
       })}
       {asking ? (
         <section aria-label="Needs your input" className="bot-chat-request">
-          <ChatRequestHeading>Needs your input</ChatRequestHeading>
           {approvals.map((approval, index) => (
             <ApprovalCard
               key={approval.approvalId}

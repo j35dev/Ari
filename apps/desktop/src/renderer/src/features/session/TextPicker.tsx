@@ -137,8 +137,10 @@ export function TextPicker({
         onClick={() => setOpen((next) => !next)}
         className={cx(PICKER, 'max-w-full')}
       >
-        {mark !== undefined ? <span className="flex shrink-0 text-fg-subtle">{mark}</span> : null}
-        <span className="min-w-0 truncate">{current?.label ?? placeholder}</span>
+        {mark !== undefined ? <span className="ari-picker-glyph shrink-0">{mark}</span> : null}
+        <span className={cx('min-w-0 truncate', mark !== undefined && 'ari-picker-label')}>
+          {current?.label ?? placeholder}
+        </span>
         <ChevronDown
           size={12}
           aria-hidden

@@ -145,6 +145,27 @@ export function GanttDiagram({
   )
 }
 
+/** The last value is the one the figure states, so it alone gets a mark. */
+function TrendLine({ values }: { values: readonly number[] }) {
+  const min = Math.min(...values)
+  const span = Math.max(...values) - min || 1
+  const at = (value: number, i: number): [number, number] => [
+    (i / (values.length - 1)) * 100,
+    24 - ((value - min) / span) * 20,
+  ]
+  const points = values.map((value, i) => at(value, i).join(',')).join(' ')
+  const [, last] = at(values[values.length - 1]!, values.length - 1)
+  return (
+    <span className="ari-viz-trend" aria-hidden="true">
+      <svg viewBox="0 0 100 28" preserveAspectRatio="none">
+        <polygon points={`0,28 ${points} 100,28`} />
+        <polyline points={points} vectorEffect="non-scaling-stroke" />
+      </svg>
+      <i style={{ top: `${(last / 28) * 100}%` }} />
+    </span>
+  )
+}
+
 export function MetricCards({ spec }: { spec: Extract<VisualizationSpec, { type: 'metrics' }> }) {
   return (
     <dl className="ari-viz-metrics">
@@ -169,6 +190,7 @@ export function MetricCards({ spec }: { spec: Extract<VisualizationSpec, { type:
           </dt>
           <dd>{typeof item.value === 'number' ? formatNumber(item.value) : item.value}</dd>
           {item.detail && <p>{item.detail}</p>}
+          {item.trend && <TrendLine values={item.trend} />}
         </div>
       ))}
     </dl>

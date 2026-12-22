@@ -152,17 +152,22 @@ export function TurnErrorBanner({
         </button>
       </div>
       {showDetails ? (
-        <pre className="mx-3 mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md bg-surface-0 p-2.5 font-mono text-xs text-fg-muted">
-          {message}
-        </pre>
+        <div className="mx-3 mt-2">
+          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md bg-surface-0 p-2.5 font-mono text-xs text-fg-muted">
+            {message}
+          </pre>
+          <p className="mt-1.5 text-[12.5px] text-fg-subtle">
+            Looks like a problem in Ari itself?{' '}
+            <button
+              type="button"
+              className={INLINE_ACTION}
+              onClick={() => requestTriage(`An agent turn failed in Ari:\n\n${message}`)}
+            >
+              Look into it
+            </button>
+          </p>
+        </div>
       ) : null}
-      <button
-        type="button"
-        className="ml-6 mt-1 text-xs text-fg-subtle hover:text-fg"
-        onClick={() => requestTriage(`An agent turn failed in Ari:\n\n${message}`)}
-      >
-        Report with Triage
-      </button>
     </div>
   )
 }

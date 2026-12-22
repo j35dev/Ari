@@ -60,3 +60,36 @@
   font-weight: 500;
   pointer-events: none;
 }
+
+/* What a message runs with, on one tile: the model with its effort, then its
+   access past a hairline. */
+.ari-picker-group {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--ari-fg) 7%, transparent);
+}
+/* A narrow pane clips the model's name; the marks beside it stay whole. */
+.ari-picker-group > * + * {
+  flex-shrink: 0;
+}
+.ari-picker-group > * > button {
+  height: 30px;
+  padding-inline: 10px;
+  border-radius: inherit;
+  color: var(--ari-fg);
+}
+.ari-picker-group > * {
+  position: relative;
+  border-radius: inherit;
+}
+.ari-picker-group > * + *::before {
+  content: '';
+  position: absolute;
+  inset-block: 9px;
+  inset-inline-start: 0;
+  width: 1px;
+  background: color-mix(in oklab, var(--ari-fg) 16%, transparent);
+}

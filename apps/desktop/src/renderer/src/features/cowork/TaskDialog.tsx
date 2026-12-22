@@ -142,7 +142,7 @@ export function TaskDialog({
     <Dialog open onOpenChange={(next) => !next && close()}>
       <Dialog.Content>
         <Dialog.Title>
-          <span className="ari-pixel text-[12px] font-normal text-fg-subtle">
+          <span className="tabular-nums text-[12px] font-normal text-fg-subtle">
             {project ? coworkTaskLabel(project, task) : 'Task'}
           </span>
         </Dialog.Title>

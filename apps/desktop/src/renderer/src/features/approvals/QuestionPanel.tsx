@@ -36,6 +36,16 @@ const OPTION_BUTTON =
 const OPTION_KEY =
   'flex size-[18px] shrink-0 items-center justify-center rounded-sm bg-fg/9 font-mono text-[11px] text-fg-subtle'
 
+/** The same mark the permission row wears: something here waits on the user. */
+function NeedsYouDot() {
+  return (
+    <span
+      aria-hidden="true"
+      className="mx-[3.5px] mt-[6px] size-[7px] shrink-0 rounded-full bg-warning ring-[3px] ring-warning-subtle"
+    />
+  )
+}
+
 /** The values picked so far in a multi select. */
 function selectedValues(value: AnswerValue | undefined): string[] {
   if (Array.isArray(value)) return value
@@ -300,22 +310,23 @@ function Interview({
       onKeyDown={handleKeyDown}
       className="px-3.5 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
     >
-      {total > 1 || question.header ? (
-        <div className="mb-1 flex items-baseline gap-2 ps-6">
-          {total > 1 ? (
-            <p className="text-xs tabular-nums text-fg-subtle">
-              Question {index + 1} of {total}
-            </p>
-          ) : null}
-          {question.header ? (
-            <p className="ml-auto min-w-0 truncate text-xs text-fg-subtle">{question.header}</p>
-          ) : null}
-        </div>
-      ) : null}
-      <h2 className="flex items-start gap-2.5 text-sm leading-snug text-fg" aria-live="polite">
-        <span aria-hidden="true" className="ari-status mt-[3px]" data-status="attention" />
-        {question.question}
-      </h2>
+      <div className="flex items-baseline gap-3">
+        <h2
+          className="flex min-w-0 flex-1 items-start gap-2.5 text-sm font-medium leading-snug text-fg"
+          aria-live="polite"
+        >
+          <NeedsYouDot />
+          <span className="min-w-0">{question.question}</span>
+        </h2>
+        {question.header ? (
+          <p className="max-w-[30%] shrink-0 truncate text-xs text-fg-subtle">{question.header}</p>
+        ) : null}
+        {total > 1 ? (
+          <p className="shrink-0 text-xs tabular-nums text-fg-subtle">
+            Question {index + 1} of {total}
+          </p>
+        ) : null}
+      </div>
       <div className="ari-scroll mt-2 flex max-h-56 flex-col overflow-y-auto">
         {question.multiSelect
           ? question.options.map((option) => {
@@ -426,24 +437,29 @@ function Interview({
           </Button>
         ) : null}
         <span className="flex-1" />
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          disabled={index === 0 || busy}
-          onClick={() => goTo(Math.max(0, index - 1), answers, typed)}
-        >
-          Back
-        </Button>
-        <Button
-          type="button"
-          variant="primary"
-          size="sm"
-          disabled={busy || !canContinue}
-          onClick={continueNext}
-        >
-          {last ? 'Submit' : 'Continue'}
-        </Button>
+        {index > 0 ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() => goTo(index - 1, answers, typed)}
+          >
+            Back
+          </Button>
+        ) : null}
+        {/* Picking from a single-choice list answers by itself. */}
+        {custom || question.multiSelect || canContinue ? (
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            disabled={busy || !canContinue}
+            onClick={continueNext}
+          >
+            {last ? 'Submit' : 'Continue'}
+          </Button>
+        ) : null}
       </div>
     </section>
   )
@@ -471,7 +487,7 @@ function PlanApproval({
   return (
     <section role="region" aria-label="Plan approval" className="px-3.5 py-2.5">
       <p className="flex items-start gap-2.5 text-sm leading-snug text-fg">
-        <span aria-hidden="true" className="ari-status mt-[3px]" data-status="attention" />
+        <NeedsYouDot />
         {prompt}
       </p>
       <p className="mt-1 ps-6 text-xs text-fg-subtle">The full plan is in the side panel.</p>
@@ -573,7 +589,7 @@ function FreeText({
       }}
     >
       <p className="flex items-start gap-2.5 text-sm leading-snug text-fg">
-        <span aria-hidden="true" className="ari-status mt-[3px]" data-status="attention" />
+        <NeedsYouDot />
         {prompt}
       </p>
       <form

@@ -47,6 +47,7 @@ export function Titlebar({
   sessionLabel,
   onNewSpace,
   place,
+  placeNote,
   teamThread,
 }: {
   /** The panel beside the session is showing. */
@@ -74,6 +75,8 @@ export function Titlebar({
   onNewSpace?: () => void
   /** Where the stage is when it is not a session, outermost first: `Bots`, `Scout`. */
   place?: readonly string[]
+  /** How the place is doing, after its name; a way to its details. */
+  placeNote?: { text: string; attention: boolean; onOpen: () => void }
   /** The team thread the session answers in, and the way back to it. */
   teamThread?: { title: string; onOpen: () => void }
 }) {
@@ -199,6 +202,17 @@ export function Titlebar({
               </span>
             ))}
           </span>
+        ) : null}
+
+        {placeNote && !minimal ? (
+          <button
+            type="button"
+            onClick={placeNote.onOpen}
+            className={cx(textButton, 'ml-1', placeNote.attention && 'text-warning')}
+            style={NO_DRAG}
+          >
+            {placeNote.text}
+          </button>
         ) : null}
 
         {machineLabel && !minimal ? (
