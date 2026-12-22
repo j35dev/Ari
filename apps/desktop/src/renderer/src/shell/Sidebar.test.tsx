@@ -1140,6 +1140,20 @@ describe('SessionsUnderProjects', () => {
     expect(screen.getByText(/Ask me any random questions/)).toHaveClass('truncate')
   })
 
+  it('reserves the hover-action width on a Sessions card so a long title truncates before the overlay', async () => {
+    const user = userEvent.setup()
+    renderSidebar([
+      {
+        ...session('long', 1, 'proj-1'),
+        title: 'Ask me any random questions i am just testing overflow',
+      },
+    ])
+    await user.click(screen.getByRole('button', { name: 'Sessions' }))
+    const time = screen.getByText('1h')
+    expect(time.parentElement?.className).toMatch(/\bmin-w-11\b/)
+    expect(screen.getByText(/Ask me any random questions/)).toHaveClass('truncate')
+  })
+
   it('archives a live session from the hover affordance without opening the menu', async () => {
     const onToggleArchive = vi.fn()
     renderSidebar([session('live', 1, 'proj-1')], null, { onToggleArchive })
