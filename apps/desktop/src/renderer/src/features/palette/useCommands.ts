@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
+  Code,
   FileSearch,
   FileDiff,
   Folder,
@@ -88,6 +89,8 @@ export interface CommandsContext {
   onOpenSearch: () => void
   onOpenAria?: () => void
   onOpenTriage?: () => void
+  /** Opens the active workspace in each installed editor. */
+  editors?: readonly { id: string; label: string; open: () => void }[]
   panes?: PaneCommands
   spaces?: SpaceCommands
 }
@@ -259,6 +262,12 @@ export function buildAppCommands(ctx: CommandsContext): PaletteCommand[] {
       hint: 'Ctrl+Shift+F',
       run: () => ctx.onOpenSearch(),
     },
+    ...(ctx.editors ?? []).map((editor) => ({
+      id: `editor.${editor.id}`,
+      label: `Open in ${editor.label}`,
+      icon: Code,
+      run: editor.open,
+    })),
     {
       id: 'view.gallery',
       label: 'Browse component gallery',
@@ -272,7 +281,16 @@ export function buildAppCommands(ctx: CommandsContext): PaletteCommand[] {
 
 /** Memoized app command list built from the passed context object. */
 export function useCommands(ctx: CommandsContext): PaletteCommand[] {
-  const { onNavigate, onOpenGallery, onOpenSearch, onOpenAria, onOpenTriage, panes, spaces } = ctx
+  const {
+    onNavigate,
+    onOpenGallery,
+    onOpenSearch,
+    onOpenAria,
+    onOpenTriage,
+    editors,
+    panes,
+    spaces,
+  } = ctx
   return useMemo(
     () =>
       buildAppCommands({
@@ -281,9 +299,10 @@ export function useCommands(ctx: CommandsContext): PaletteCommand[] {
         onOpenSearch,
         onOpenAria,
         onOpenTriage,
+        editors,
         panes,
         spaces,
       }),
-    [onNavigate, onOpenGallery, onOpenSearch, onOpenAria, onOpenTriage, panes, spaces],
+    [onNavigate, onOpenGallery, onOpenSearch, onOpenAria, onOpenTriage, editors, panes, spaces],
   )
 }

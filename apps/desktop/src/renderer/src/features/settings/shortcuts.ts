@@ -19,6 +19,7 @@ export const APP_SHORTCUTS: readonly AppShortcut[] = [
   { id: 'NewSession', label: 'New session', chord: 'Mod+N' },
   { id: 'OpenAria', label: 'Open Aria', chord: 'Mod+0' },
   { id: 'ContentSearch', label: 'Search project content', chord: 'Mod+Shift+F' },
+  { id: 'Find', label: 'Find in conversation or terminal', chord: 'Mod+F' },
   { id: 'ToggleTerminal', label: 'Toggle terminal panel', chord: 'Ctrl+`' },
   { id: 'JumpToSession', label: 'Jump to session 1–9', chord: 'Mod+1…9' },
   { id: 'NextSession', label: 'Next session', chord: 'Ctrl+Tab' },

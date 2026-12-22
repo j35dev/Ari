@@ -456,6 +456,8 @@ export const settingsSchema = z.object({
       // invalidate the whole settings file.
       defaultDriverKind: driverKindSchema.nullable().default(null).catch(null),
       defaultPermissionMode: permissionModeSchema.default(DEFAULT_PERMISSION_MODE),
+      /** Keeps the computer from sleeping while agents work. Undefined means on. */
+      keepAwake: z.boolean().optional(),
     })
     .default({ defaultDriverKind: null, defaultPermissionMode: DEFAULT_PERMISSION_MODE }),
   ariCore: ariCoreSettingsSchema.default(() => ariCoreSettingsSchema.parse({})),
@@ -601,6 +603,7 @@ export const settingsUpdateSchema = z.object({
     .object({
       defaultDriverKind: driverKindSchema.nullable(),
       defaultPermissionMode: permissionModeSchema,
+      keepAwake: z.boolean(),
     })
     .partial()
     .optional(),

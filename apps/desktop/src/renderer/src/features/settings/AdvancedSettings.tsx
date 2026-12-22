@@ -4,6 +4,7 @@ import type { SettingsUpdate } from '@ari/contracts/settings'
 import { createLogger } from '@ari/shared/logger'
 import { err, formatUnknownError, ok, type Result } from '@ari/shared/result'
 import { Button } from '@ari/ui/button'
+import { Switch } from '@ari/ui/switch'
 import { useAppUpdate, type AppUpdate, type AppUpdateState, type UpdatePhase } from '../updates'
 import { SettingsPage } from './SettingsPage'
 import { SettingsRow } from './SettingsRow'
@@ -237,6 +238,23 @@ export function AdvancedSettings() {
             </div>
           )}
         </div>
+      </SettingsSection>
+
+      <SettingsSection title="Power">
+        <SettingsRow
+          label="Keep the computer awake"
+          hint="Stops the computer from sleeping while an agent is working. The display can still turn off."
+        >
+          <Switch
+            checked={settings?.sessions.keepAwake ?? true}
+            onCheckedChange={(keepAwake) => {
+              void update({ sessions: { keepAwake } }).catch((error: unknown) => {
+                log.warn('failed to persist the keep-awake preference', { error })
+              })
+            }}
+            aria-label="Keep the computer awake"
+          />
+        </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title="Data">

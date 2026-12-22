@@ -1,10 +1,11 @@
-import { app, powerMonitor } from 'electron'
+import { app, powerMonitor, powerSaveBlocker } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { createLogger } from '@ari/shared/logger'
 import { isolateDevInstance } from './dev-instance'
 import { startTriageLogging } from './triage/runtime'
 import { installCrashReporting, reportStartupFailure } from './crash-reporting'
 import { DiscordPresence } from './discord-presence'
+import { KeepAwake } from './keep-awake'
 import { openSpeechSettings, registerRpc, startAppUpdateChecks } from './rpc'
 import { AriaWidget } from './aria-widget'
 import type { EngineHandle } from './rpc'
@@ -49,6 +50,7 @@ if (!gotLock) {
   let shutdownComplete = false
   let backgrounded = false
   const presence = new DiscordPresence()
+  const keepAwake = new KeepAwake(powerSaveBlocker)
 
   const showMainWindow = (): void => {
     if (quitting || !mainWindow || mainWindow.isDestroyed()) return
@@ -177,9 +179,11 @@ if (!gotLock) {
         onRunningCount: (count) => {
           refreshTray((handle) => updateTrayStatus(handle, count))
           presence.setRunningCount(count)
+          keepAwake.setRunningCount(count)
         },
         onSettingsChanged: (settings) => {
           presence.setEnabled(settings.notifications.discordPresence)
+          keepAwake.setEnabled(settings.sessions.keepAwake ?? true)
           void widget?.configure(settings)
         },
         backgroundReady: firstPaint,
@@ -201,6 +205,7 @@ if (!gotLock) {
         },
       })
       presence.setEnabled(settings.current.notifications.discordPresence)
+      keepAwake.setEnabled(settings.current.sessions.keepAwake ?? true)
       void widget.configure(settings.current)
     })
     .catch(async (error: unknown) => {
@@ -210,6 +215,7 @@ if (!gotLock) {
 
   app.on('will-quit', () => {
     presence.stop()
+    keepAwake.stop()
     tray?.destroy()
     tray = null
   })

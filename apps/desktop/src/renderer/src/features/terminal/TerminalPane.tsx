@@ -1,17 +1,37 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TerminalDataFrame } from '@ari/contracts/rpc'
 import { outlineButton } from '../../lib/recipes'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
 import { findTerminalTab } from './terminal-dock'
 import { useToolSessionClient } from './tool-session-client'
 import { createTerminalSessionAdapter } from './terminal-session-adapter'
 import { bindTerminalClipboard } from './terminal-clipboard'
+import { cssHex, readToken } from '../../lib/css-color'
+import { rpc as localRpc } from '../../lib/rpc'
+import { FindBar } from '../find/FindBar'
 
-function readToken(name: string, fallback: string): string {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return value.length > 0 ? value : fallback
+/** Colors for find, solid because xterm paints them over its own cells. */
+function searchOptions(incremental: boolean): ISearchOptions {
+  const mark = (percent: number, fallback: string): string => {
+    const warning = readToken('--ari-warning', '#facc15')
+    const background = readToken('--ari-bg', '#0b0b0e')
+    return cssHex(`color-mix(in oklab, ${warning} ${percent}%, ${background})`, fallback)
+  }
+  const match = mark(30, '#5a4a14')
+  const active = mark(55, '#8a7018')
+  return {
+    incremental,
+    decorations: {
+      matchBackground: match,
+      matchOverviewRuler: match,
+      activeMatchBackground: active,
+      activeMatchColorOverviewRuler: active,
+    },
+  }
 }
 
 /** Used when the mono token is missing, and as the round trip that re-measures. */
@@ -63,6 +83,11 @@ export function TerminalPane({
   const remote = sessionClient.scope.kind === 'remote' || terminalId.startsWith('rterm_')
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
+  const searchRef = useRef<SearchAddon | null>(null)
+  const [finding, setFinding] = useState(false)
+  const [focusRequest, setFocusRequest] = useState(0)
+  const [query, setQuery] = useState('')
+  const [found, setFound] = useState({ index: -1, count: 0 })
   const [issue, setIssue] = useState<string | null>(null)
   // Kept out of the spawn effect's deps: reporting a failure must not respawn the pty.
   const onErrorRef = useRef(onError)
@@ -115,6 +140,19 @@ export function TerminalPane({
     termRef.current = term
     const fit = new FitAddon()
     term.loadAddon(fit)
+    const search = new SearchAddon()
+    searchRef.current = search
+    term.loadAddon(search)
+    const resultsSub = search.onDidChangeResults(({ resultIndex, resultCount }) =>
+      setFound({ index: resultIndex, count: resultCount }),
+    )
+    // Modifier-click, as in other terminals: a plain click still selects text.
+    term.loadAddon(
+      new WebLinksAddon((event, url) => {
+        if (!event.ctrlKey && !event.metaKey) return
+        void localRpc.invoke('shell.openUrl', { url }).catch(() => undefined)
+      }),
+    )
     term.open(host)
     const fitAndResize = (): void => {
       try {
@@ -263,6 +301,8 @@ export function TerminalPane({
 
     return () => {
       termRef.current = null
+      searchRef.current = null
+      resultsSub.dispose()
       observer.disconnect()
       fontObserver.disconnect()
       dataSub?.()
@@ -279,8 +319,60 @@ export function TerminalPane({
     if (active) termRef.current?.focus()
   }, [active])
 
+  const closeFind = useCallback((): void => {
+    setFinding(false)
+    searchRef.current?.clearDecorations()
+    termRef.current?.focus()
+  }, [])
+  const step = (direction: 1 | -1): void => {
+    if (direction === 1) searchRef.current?.findNext(query, searchOptions(false))
+    else searchRef.current?.findPrevious(query, searchOptions(false))
+  }
+
   return (
-    <div data-ari-part="terminal" className="flex h-full min-h-0 w-full flex-col overflow-hidden">
+    <div
+      data-ari-part="terminal"
+      className="relative flex h-full min-h-0 w-full flex-col overflow-hidden"
+      onKeyDownCapture={(event) => {
+        const chord =
+          (event.ctrlKey || event.metaKey) &&
+          !event.shiftKey &&
+          !event.altKey &&
+          event.key.toLowerCase() === 'f'
+        // Full-screen programs (vim, less) use Ctrl+F themselves.
+        if (!chord || termRef.current?.buffer.active.type === 'alternate') return
+        event.preventDefault()
+        event.stopPropagation()
+        setFinding(true)
+        setFocusRequest((count) => count + 1)
+      }}
+    >
+      {finding ? (
+        <FindBar
+          label="Find in terminal"
+          query={query}
+          status={
+            query === ''
+              ? ''
+              : found.count === 0
+                ? 'No matches'
+                : found.index < 0
+                  ? `${found.count} matches`
+                  : `${found.index + 1} of ${found.count}`
+          }
+          matched={found.count > 0}
+          focusRequest={focusRequest}
+          onQueryChange={(next) => {
+            setQuery(next)
+            if (next === '') {
+              searchRef.current?.clearDecorations()
+              setFound({ index: -1, count: 0 })
+            } else searchRef.current?.findNext(next, searchOptions(true))
+          }}
+          onStep={step}
+          onClose={closeFind}
+        />
+      ) : null}
       {issue !== null && onRestart !== undefined ? (
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1 text-[13px]">
           <span role="status" className="min-w-0 flex-1 truncate text-fg-muted" title={issue}>

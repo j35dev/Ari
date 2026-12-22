@@ -8,6 +8,7 @@ import {
   GitCommitHorizontal,
   GitPullRequest,
   GitPullRequestArrow,
+  Sparkles,
 } from 'lucide-react'
 import type {
   GitPullRequest as PullRequest,
@@ -425,6 +426,8 @@ function CommitDialog({
   const [error, setError] = useState<string | null>(null)
   const [excluded, setExcluded] = useState<Set<string>>(new Set())
   const [message, setMessage] = useState('')
+  const [writing, setWriting] = useState(false)
+  const [writeError, setWriteError] = useState<string | null>(null)
   useEffect(() => {
     let live = true
     void rpc
@@ -454,6 +457,23 @@ function CommitDialog({
       else next.add(path)
       return next
     })
+  const write = async (): Promise<void> => {
+    setWriting(true)
+    setWriteError(null)
+    try {
+      const result = await rpc.invoke('scm.commitMessage', {
+        ...wireScope,
+        ...(excluded.size > 0 ? { paths: included.map((file) => file.path) } : {}),
+      })
+      if (result.ok) setMessage(result.value)
+      else setWriteError(result.error.message)
+    } catch (cause) {
+      log.warn('commit message failed', { error: String(cause) })
+      setWriteError('Could not write a message. Try again.')
+    } finally {
+      setWriting(false)
+    }
+  }
   const submit = (): void => {
     if (rpc.scope.kind === 'remote' || rpc.readOnly || included.length === 0) return
     onCommit(
@@ -526,7 +546,24 @@ function CommitDialog({
           placeholder="Commit message (optional)"
           className="mt-3 w-full resize-none rounded-md border border-border bg-surface-0 px-3 py-2 text-[13px] text-fg placeholder:text-fg-subtle hover:border-border-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
         />
+        {writeError ? (
+          <p role="alert" className="mt-2 text-xs text-danger">
+            {writeError}
+          </p>
+        ) : null}
         <div className="mt-4 flex justify-end gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="mr-auto"
+            loading={writing}
+            disabled={writing || included.length === 0}
+            title="Claude reads the selected changes and writes the message"
+            onClick={() => void write()}
+          >
+            <Sparkles size={13} aria-hidden />
+            Write message
+          </Button>
           <Button size="sm" variant="ghost" onClick={onClose}>
             Cancel
           </Button>

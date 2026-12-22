@@ -62,6 +62,19 @@ afterEach(async () => {
 })
 
 describe('ProjectStore', () => {
+  it('saves a worktree setup command and clears it when blank', async () => {
+    const store = new ProjectStore({ dir })
+    const { id } = await store.open(existingFolder)
+    expect((await store.setSetupCommand(id, ' pnpm install '))?.setupCommand).toBe('pnpm install')
+    const reopened = new ProjectStore({ dir })
+    await reopened.load()
+    expect(reopened.get(id)?.setupCommand).toBe('pnpm install')
+    await reopened.setSetupCommand(id, '  ')
+    expect(await readFile(join(dir, 'projects.json'), 'utf8')).not.toContain('setupCommand')
+    expect(reopened.get(id)?.setupCommand).toBeUndefined()
+    expect(await reopened.setSetupCommand('missing', 'x')).toBeNull()
+  })
+
   it('keeps a delayed save ahead of a newer model choice and persists the newest choice', async () => {
     const store = new ProjectStore({ dir })
     const project = await store.open(existingFolder)

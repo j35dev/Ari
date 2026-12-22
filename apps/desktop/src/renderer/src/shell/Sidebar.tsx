@@ -7,7 +7,9 @@ import {
   ArrowUp,
   Check,
   ChevronRight,
+  Code,
   FolderOpen,
+  Hammer,
   Import as ImportIcon,
   Monitor,
   MoreHorizontal,
@@ -1131,6 +1133,10 @@ export interface ProjectActions {
   onNewSessionInProject?: (projectId: string) => void
   onImportSessions?: (projectId: string) => void
   onRevealProject?: (projectId: string) => void
+  /** The editor "Open in" uses; absent when none is installed. */
+  editorLabel?: string
+  onOpenInEditor?: (projectId: string) => void
+  onWorktreeSetup?: (projectId: string) => void
   onCloseProject?: (projectId: string) => void
   onRemoveProject?: (projectId: string) => void
   /** Re-pick the folder of a project whose path went missing. */
@@ -1328,6 +1334,24 @@ function ProjectGroupSection({
                       icon: FolderOpen,
                       disabled: !localActions,
                       onSelect: () => actions.onRevealProject?.(project.id),
+                    },
+                    ...(actions.editorLabel
+                      ? [
+                          {
+                            id: 'editor',
+                            label: `Open in ${actions.editorLabel}`,
+                            icon: Code,
+                            disabled: missing || !localActions,
+                            onSelect: () => actions.onOpenInEditor?.(project.id),
+                          },
+                        ]
+                      : []),
+                    {
+                      id: 'worktree-setup',
+                      label: 'Worktree setup',
+                      icon: Hammer,
+                      disabled: !localActions,
+                      onSelect: () => actions.onWorktreeSetup?.(project.id),
                     },
                     {
                       id: 'move-up',

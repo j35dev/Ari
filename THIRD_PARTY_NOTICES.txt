@@ -1621,6 +1621,69 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
+@mermaid-js/core@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-agentflow@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-architecture@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-block@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-c4@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-class@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-cynefin@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-er@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-eventmodeling@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-flowchart@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-gantt@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-gitgraph@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-info@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-ishikawa@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-journey@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-json@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-kanban@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-mindmap@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-packet@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-pie@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-quadrant@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-radar@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-railroad@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-requirement@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-sankey@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-sequence@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-state@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-timeline@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-treemap@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-treeview@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-usecase@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-venn@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-wardley@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-xychart@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/diagram-zenuml@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/mermaid-base@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+@mermaid-js/shared@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+mermaid@13.0.0 (MIT) https://github.com/mermaid-js/mermaid
+------------------------------------------------------------------------------
+
+The MIT License (MIT)
+
+Copyright (c) 2014 - 2026 Knut Sveidqvist
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
 @modelcontextprotocol/sdk@1.32.2 (MIT) https://modelcontextprotocol.io
 ------------------------------------------------------------------------------
 
@@ -2120,6 +2183,31 @@ PERFORMANCE OF THIS SOFTWARE.
 ------------------------------------------------------------------------------
 
 Copyright (c) 2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+------------------------------------------------------------------------------
+@xterm/addon-search@0.16.0 (MIT) https://github.com/xtermjs/xterm.js/tree/master/addons/addon-search
+@xterm/addon-web-links@0.12.0 (MIT) https://github.com/xtermjs/xterm.js/tree/master/addons/addon-web-links
+------------------------------------------------------------------------------
+
+Copyright (c) 2017, The xterm.js authors (https://github.com/xtermjs/xterm.js)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -7160,6 +7248,32 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+------------------------------------------------------------------------------
+t3code@0.1.17 (MIT) https://github.com/pingdotgg/t3code (editor list and commit message rules)
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ------------------------------------------------------------------------------
 tailwindcss@4.3.3 (MIT) https://tailwindcss.com

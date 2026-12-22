@@ -1097,12 +1097,18 @@ export const rpcParams = {
     id: z.string().min(1),
     value: projectAgentSchema.nullable(),
   }),
+  /** The command each new worktree of the project starts with; blank clears it. */
+  'project.setSetupCommand': z.object({ id: z.string().min(1), command: z.string().max(2000) }),
   'project.remove': z.object({ id: z.string().min(1) }),
   /** Slots a project ahead of `beforeId` in the sidebar (null = last). */
   'project.move': z.object({ id: z.string().min(1), beforeId: z.string().min(1).nullable() }),
   'dialog.pickFolder': z.object({ defaultPath: z.string().min(1).optional() }),
   'dialog.pickFile': z.object({ defaultPath: z.string().min(1).max(1024).optional() }),
   'shell.revealPath': z.object({ path: z.string().min(1) }),
+  /** Code editors installed on this machine. */
+  'editors.list': z.undefined(),
+  /** Opens a project folder or a session's workspace in an installed editor. */
+  'editors.open': gitScopeSchema.extend({ editor: z.string().min(1).max(64) }),
   /** Opens a URL in the OS browser; only http/https/mailto reach openExternal. */
   'shell.openUrl': z.object({ url: z.string().min(1).max(2048) }),
   /** A clicked chat file or folder. Relative paths resolve in the local session's workspace. */
@@ -1223,6 +1229,10 @@ export const rpcParams = {
     action: gitShipActionSchema,
     message: z.string().max(8000).optional(),
     /** Files to commit; omitted commits every change. */
+    paths: z.array(sourceControlSchemas.path).min(1).max(2000).optional(),
+  }),
+  /** Has Claude write a commit message for the chosen files; omitted describes every change. */
+  'scm.commitMessage': gitScopeSchema.extend({
     paths: z.array(sourceControlSchemas.path).min(1).max(2000).optional(),
   }),
   'scm.pullRequest': gitScopeSchema.extend({ refresh: z.boolean().optional() }),
@@ -1397,7 +1407,11 @@ export interface RpcResults
   'session.list': SessionSummary[]
   'aria.open': { sessionId: string }
   'aria.newChat': { sessionId: string }
-  'session.create': { sessionId: string }
+  'session.create': {
+    sessionId: string
+    /** The shell running the project's setup command in the session's new worktree. */
+    setupTerminal?: { id: string; cwd: string; command: string }
+  }
   'session.load': unknown
   'session.workspace': { path: string | null }
   'session.commands': SessionCommands
@@ -1676,6 +1690,7 @@ export interface RpcResults
   'project.create': CreatedProject
   'project.close': Project | null
   'project.setDefaultAgent': Project | null
+  'project.setSetupCommand': Project | null
   'project.remove': { removed: boolean }
   'project.move': Project | null
   /** Native folder picker; `path` is null when the user cancels (clean no-op). */
@@ -1683,6 +1698,8 @@ export interface RpcResults
   /** Native file picker for an executable; `path` is null when the user cancels. */
   'dialog.pickFile': { path: string | null }
   'shell.revealPath': { revealed: boolean }
+  'editors.list': { editors: { id: string; label: string }[] }
+  'editors.open': { opened: true } | { opened: false; reason: string }
   'shell.openUrl': { opened: boolean }
   'shell.openLocalFile': { opened: true } | { opened: false; reason: string }
   'sharedFile.resolve':
@@ -1761,6 +1778,7 @@ export interface RpcResults
   'scm.diff': SourceControlResult<string>
   'scm.mutate': SourceControlResult<GitMutationOutcome>
   'scm.ship': SourceControlResult<GitShipOutcome>
+  'scm.commitMessage': SourceControlResult<string>
   'scm.pullRequest': SourceControlResult<GitPullRequest | null>
   'scm.environment': SourceControlEnvironment
   'scm.connect': SourceControlResult<SourceControlConnection>

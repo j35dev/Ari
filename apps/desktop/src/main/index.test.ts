@@ -110,6 +110,7 @@ const fixture = await vi.hoisted(async () => {
 vi.mock('electron', () => ({
   app: fixture.app,
   powerMonitor: fixture.powerMonitor,
+  powerSaveBlocker: { start: vi.fn(() => 1), stop: vi.fn() },
   BrowserWindow: {
     fromWebContents: (contents: unknown) =>
       fixture.windows.find((window) => window.webContents === contents),
@@ -144,7 +145,7 @@ vi.mock('./startup-gate', () => ({ afterFirstPaint: fixture.firstPaint }))
 vi.mock('./store', () => ({
   getSettingsStore: () => ({
     load: fixture.loadSettings,
-    current: { notifications: { discordPresence: false } },
+    current: { notifications: { discordPresence: false }, sessions: {} },
   }),
 }))
 vi.mock('./tray', () => ({ createTray: fixture.createTray }))
