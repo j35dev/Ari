@@ -1,23 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { FolderOpen, Maximize, Monitor, PanelLeftOpen, PanelRight, Users } from 'lucide-react'
 import { rpc } from '../lib/rpc'
 import { cx, iconButton, iconButtonActive, textButton } from '../lib/recipes'
+import { MACOS_TRAFFIC_LIGHT_PAD, useWindowCaption } from '../lib/window-caption'
 import { WidgetSlot } from '../features/widgets'
 
-type TitlebarPlatform = 'win32' | 'darwin' | 'linux' | 'other'
-
-/** hiddenInset traffic lights occupy ~70px on the leading edge (PLAN §8). */
-const MACOS_TRAFFIC_LIGHT_PAD = 'pl-[76px]'
-
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as React.CSSProperties
-
-function detectPlatform(): TitlebarPlatform {
-  const ua = navigator.userAgent.toLowerCase()
-  if (ua.includes('windows')) return 'win32'
-  if (ua.includes('mac')) return 'darwin'
-  if (ua.includes('linux') || ua.includes('x11')) return 'linux'
-  return 'other'
-}
 
 /**
  * The window's top edge: a drag strip on the chrome, with no fill or border of
@@ -71,29 +59,8 @@ export function Titlebar({
   /** The team thread the session answers in, and the way back to it. */
   teamThread?: { title: string; onOpen: () => void }
 }) {
-  const [platform] = useState<TitlebarPlatform>(detectPlatform)
+  const { platform, trailing: captionReserve } = useWindowCaption()
   const [maximized, setMaximized] = useState(false)
-  // When maximized, Windows pins the native overlay buttons to the visible display edge
-  // while the window's bounds run past it; reserve that overflow on top of the button row.
-  const [captionOverflow, setCaptionOverflow] = useState(0)
-  useEffect(() => {
-    if (platform !== 'win32') return
-    let live = true
-    const measure = (): void => {
-      void rpc
-        .invoke('window.captionMetrics')
-        .then((result) => {
-          if (live) setCaptionOverflow(result.overflow)
-        })
-        .catch(() => undefined)
-    }
-    measure()
-    window.addEventListener('resize', measure)
-    return () => {
-      live = false
-      window.removeEventListener('resize', measure)
-    }
-  }, [platform])
 
   return (
     <header
@@ -252,9 +219,9 @@ export function Titlebar({
           </WindowButton>
         </div>
       ) : // Reserve space for native Windows overlay buttons; a maximized window
-      // runs past the display edge the buttons are pinned to, so add that overflow.
+      // runs past the display edge the buttons are pinned to, so that overflow is included.
       platform === 'win32' ? (
-        <div className="shrink-0" style={{ width: 138 + captionOverflow }} />
+        <div className="shrink-0" style={{ width: captionReserve }} />
       ) : (
         <div className="w-2" />
       )}
