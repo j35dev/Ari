@@ -65,7 +65,7 @@ describe('SessionStatusCapsule', () => {
     expect(screen.getByTitle('feature/tabs')).toBeInTheDocument()
   })
 
-  it('draws no tab with nothing to say, or on the welcome canvas', () => {
+  it('holds its height with nothing to say yet, and is absent on the welcome canvas', () => {
     const { container } = renderTab({
       machine: null,
       branch: null,
@@ -75,7 +75,8 @@ describe('SessionStatusCapsule', () => {
       cachedInputTokens: 0,
       outputTokens: 0,
     })
-    expect(container.firstChild).toBeNull()
+    expect(container).toHaveTextContent('')
+    expect(container.firstChild).toHaveClass('h-8')
     const { container: welcome } = renderTab({ hidden: true })
     expect(welcome.firstChild).toBeNull()
   })

@@ -5,6 +5,7 @@ import { fileKindOf } from '@ari/ui/file-kinds'
 import { COWORK_FILES_MAX, COWORK_FILE_MAX, type CoworkFile } from '@ari/contracts/cowork'
 import { rpc } from '../../lib/rpc'
 import { cx, iconButton, quietButton, rowAction } from '../../lib/recipes'
+import { ScaledImage } from '../../lib/ScaledImage'
 import { hasFileDrag, transferFiles } from '../bots/chat/chat-attachments'
 import { FileKindIcon, fileCaption, fileTint, formatBytes } from '../shared-files/file-visuals'
 import { base64ObjectUrl } from '../session/image-blobs'
@@ -129,7 +130,13 @@ function DraftThumb({ file }: { file: File }) {
       )}
     >
       {url ? (
-        <img src={url} alt="" draggable={false} className="size-full object-cover" />
+        <ScaledImage
+          src={url}
+          name={file.name}
+          alt=""
+          draggable={false}
+          className="size-full object-cover"
+        />
       ) : (
         <FileKindIcon kind={info.kind} size={15} />
       )}

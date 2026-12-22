@@ -82,7 +82,7 @@ describe('SharedFiles', () => {
         <Viewer />
       </>,
     )
-    await userEvent.click(await screen.findByRole('button', { name: 'hero' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Open hero' }))
     expect(screen.getByTestId('viewer')).toHaveTextContent('file:out/hero.png')
     expect(screen.getByTestId('opened')).toHaveTextContent('')
 
@@ -104,7 +104,7 @@ describe('SharedFiles', () => {
         <Opened />
       </>,
     )
-    await userEvent.click(await screen.findByRole('button', { name: 'home' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Open home' }))
     expect(own).toHaveBeenCalledWith(expect.objectContaining({ name: 'home.png' }))
     expect(screen.getByTestId('opened')).toBeEmptyDOMElement()
   })

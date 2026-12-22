@@ -11,12 +11,13 @@ import type { AttachmentRef } from '@ari/contracts/attachments'
 import { decideCommand, type DispatchDecision } from '@ari/engine/dispatcher'
 import { applyEvent, initialReadModel } from '@ari/engine/projection'
 import {
-  EffortChip,
   PermissionModeChip,
   SessionView,
   contextTokensFromHint,
   type SessionDefaults,
+  useEffortControl,
 } from './SessionView'
+import { EffortSteps } from '../composer/EffortSteps'
 import {
   appendReviewNote,
   dropReviewDraftMemory,
@@ -366,7 +367,6 @@ describe('SessionView question panel', () => {
     renderView()
     const editor = await screen.findByLabelText('Message')
     await screen.findByRole('heading', { name: 'Make room for your next idea.' })
-    expect(editor.closest('.ari-composer-shell')).not.toHaveAttribute('data-resting')
     emitSessionEvent({
       seq: 1,
       at: 1,
@@ -2909,7 +2909,7 @@ describe('PermissionModeChip', () => {
     const listbox = screen.getByRole('listbox', { name: 'Permission mode' })
     expect(listbox).toBeInTheDocument()
 
-    await user.click(screen.getByRole('option', { name: /Full auto/ }))
+    await user.click(screen.getByRole('option', { name: /Full access/ }))
     expect(onChange).toHaveBeenCalledWith('full')
   })
 
@@ -2934,7 +2934,7 @@ describe('PermissionModeChip', () => {
     await user.click(await screen.findByRole('button', { name: 'Permission mode: Chat' }))
     // Native labels replace Ari's generic ones; the description doubles as hint.
     expect(screen.getByRole('option', { name: /Yolo/ })).toHaveTextContent('Skip every approval')
-    expect(screen.queryByRole('option', { name: /Full auto/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Full access/ })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('option', { name: /Yolo/ }))
     expect(onChange).toHaveBeenCalledWith('full')
@@ -2958,12 +2958,12 @@ describe('PermissionModeChip', () => {
     ])
     render(<PermissionModeChip driverKind="opencode" mode="full" onChange={vi.fn()} />)
 
-    await user.click(await screen.findByRole('button', { name: 'Permission mode: Full auto' }))
+    await user.click(await screen.findByRole('button', { name: 'Permission mode: Full access' }))
     const options = screen.getAllByRole('option')
     expect(options.map((option) => option.querySelector('span > span')?.textContent)).toEqual([
       'Plan',
       'Build',
-      'Full auto',
+      'Full access',
     ])
     // The description is on the row itself, not a tooltip over a cut-off line.
     const build = screen.getByRole('option', { name: /Build/ })
@@ -2971,7 +2971,7 @@ describe('PermissionModeChip', () => {
     expect(build).not.toHaveAttribute('title')
     // Each row carries a mark for what the level allows, and only one is current.
     for (const option of options) expect(option.querySelector('svg')).not.toBeNull()
-    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Full auto')
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Full access')
   })
 
   it("falls back to Ari's own vocabulary while the catalog is empty", async () => {
@@ -3055,7 +3055,7 @@ describe('SessionView mode change preserves the picked model', () => {
     expect(screen.getByTestId('defaults').textContent).toBe('opencode|gpt-5|ask')
 
     await user.click(screen.getByRole('button', { name: 'Permission mode: Ask' }))
-    await user.click(screen.getByRole('option', { name: /Full auto/ }))
+    await user.click(screen.getByRole('option', { name: /Full access/ }))
 
     expect(screen.getByTestId('defaults').textContent).toBe('opencode|gpt-5|full')
   })
@@ -3084,12 +3084,18 @@ describe('SessionView mode change preserves the picked model', () => {
     })
 
     expect(
-      await screen.findByRole('button', { name: 'Permission mode: Full auto' }),
+      await screen.findByRole('button', { name: 'Permission mode: Full access' }),
     ).toBeInTheDocument()
   })
 })
 
-describe('EffortChip', () => {
+/** The levels as the model panel shows them. */
+function Effort(props: Parameters<typeof useEffortControl>[0]) {
+  const effort = useEffortControl(props)
+  return effort === null ? null : <EffortSteps effort={effort} />
+}
+
+describe('effort levels', () => {
   beforeEach(() => {
     invokeMock.mockReset()
     rpcMocks.subscribe.mockReturnValue(() => undefined)
@@ -3097,9 +3103,9 @@ describe('EffortChip', () => {
 
   it('hides when the harness advertised no thought levels', async () => {
     invokeMock.mockResolvedValue([{ kind: 'grok', source: 'live', models: [], efforts: [] }])
-    render(<EffortChip driverKind="grok" effort={null} onChange={() => undefined} />)
+    render(<Effort driverKind="grok" effort={null} onChange={() => undefined} />)
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('providers.models', undefined))
-    expect(screen.queryByRole('button', { name: /Effort:/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Effort' })).not.toBeInTheDocument()
   })
 
   it('shows Grok levels from the models catalog', async () => {
@@ -3115,8 +3121,8 @@ describe('EffortChip', () => {
         ],
       },
     ])
-    render(<EffortChip driverKind="grok" effort={null} onChange={() => undefined} />)
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    render(<Effort driverKind="grok" effort={null} onChange={() => undefined} />)
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
   })
 
   it('shows Ari Core levels from the models catalog', async () => {
@@ -3132,8 +3138,8 @@ describe('EffortChip', () => {
         ],
       },
     ])
-    render(<EffortChip driverKind="ari-core" effort={null} onChange={() => undefined} />)
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    render(<Effort driverKind="ari-core" effort={null} onChange={() => undefined} />)
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
   })
 
   it('renders advertised levels and reports the pick', async () => {
@@ -3150,9 +3156,8 @@ describe('EffortChip', () => {
       },
     ])
     const user = userEvent.setup()
-    render(<EffortChip driverKind="grok" effort="low" onChange={onChange} />)
-    await user.click(await screen.findByRole('button', { name: 'Effort: Low' }))
-    await user.click(screen.getByRole('option', { name: /High/ }))
+    render(<Effort driverKind="grok" effort="low" onChange={onChange} />)
+    await user.click(await screen.findByRole('radio', { name: 'High' }))
     expect(onChange).toHaveBeenCalledWith('high')
   })
 
@@ -3176,15 +3181,10 @@ describe('EffortChip', () => {
       },
     ])
     render(
-      <EffortChip
-        driverKind="codex"
-        modelId="gpt-6-astra"
-        effort={null}
-        onChange={() => undefined}
-      />,
+      <Effort driverKind="codex" modelId="gpt-6-astra" effort={null} onChange={() => undefined} />,
     )
 
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
     expect(invokeMock).not.toHaveBeenCalledWith('providers.efforts', expect.anything())
   })
 
@@ -3204,14 +3204,14 @@ describe('EffortChip', () => {
       throw new Error(`unexpected method: ${method}`)
     })
     render(
-      <EffortChip
+      <Effort
         driverKind="opencode"
         modelId="opencode/muse-spark-1.3-contributor-free"
         effort={null}
         onChange={() => undefined}
       />,
     )
-    expect(await screen.findByRole('button', { name: 'Effort: Low' })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: 'Low', checked: true })).toBeInTheDocument()
     expect(invokeMock).toHaveBeenCalledWith('providers.efforts', {
       kind: 'opencode',
       modelId: 'opencode/muse-spark-1.3-contributor-free',
@@ -3243,7 +3243,7 @@ describe('EffortChip', () => {
     })
 
     render(
-      <EffortChip
+      <Effort
         driverKind="opencode"
         modelId="opencode/reasoner-1"
         effort="high"
@@ -3266,7 +3266,7 @@ describe('EffortChip', () => {
       await efforts
     })
 
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
   })
 
@@ -3283,7 +3283,7 @@ describe('EffortChip', () => {
     })
 
     render(
-      <EffortChip
+      <Effort
         driverKind="opencode"
         modelId="opencode/reasoner-1"
         effort="gone"
@@ -3297,7 +3297,7 @@ describe('EffortChip', () => {
   it('keeps a saved effort while the agent has reported no levels yet', async () => {
     const onChange = vi.fn()
     invokeMock.mockResolvedValue([{ kind: 'claude', source: 'cache', models: [], efforts: [] }])
-    render(<EffortChip driverKind="claude" effort="xhigh" onChange={onChange} />)
+    render(<Effort driverKind="claude" effort="xhigh" onChange={onChange} />)
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('providers.models', undefined))
     await act(async () => undefined)
     expect(onChange).not.toHaveBeenCalled()
@@ -3336,17 +3336,17 @@ describe('EffortChip', () => {
     })
 
     const { rerender } = render(
-      <EffortChip
+      <Effort
         driverKind="opencode"
         modelId="opencode/reasoner-1"
         effort="high"
         onChange={onChange}
       />,
     )
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
 
     rerender(
-      <EffortChip
+      <Effort
         driverKind="opencode"
         modelId="opencode/reasoner-2"
         effort="high"
@@ -3366,7 +3366,7 @@ describe('EffortChip', () => {
       await nextEfforts
     })
 
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
   })
 })

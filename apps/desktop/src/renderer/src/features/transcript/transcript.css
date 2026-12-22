@@ -87,6 +87,11 @@
   border: 2px solid var(--ari-accent);
 }
 
+/* The words under a picture belong to it, not to a prompt of their own. */
+.ari-run-row[data-run='prompt-more'] .ari-user-message {
+  margin-top: 0.625rem;
+}
+
 /* The turn is over: the line fades out beside the reply's footer. */
 .ari-run-row[data-run='work'][data-run-end]::before {
   inset-block-end: 14px;

@@ -74,6 +74,7 @@ export function AriaVoiceSettings() {
       <SettingsRow label="Speech output" hint="Choose independently from speech input.">
         <select
           aria-label="Aria speech output"
+          className={SETTINGS_FIELD_CLASS}
           value={settings.ariaVoice.engine}
           onChange={(event) =>
             void run(() =>
@@ -88,6 +89,7 @@ export function AriaVoiceSettings() {
       <SettingsRow label="Local voice" hint="Kokoro English, Apache-2.0.">
         <select
           aria-label="Kokoro voice"
+          className={SETTINGS_FIELD_CLASS}
           value={settings.ariaVoice.kokoroVoice}
           onChange={(event) =>
             void run(() =>
@@ -162,6 +164,7 @@ export function AriaVoiceSettings() {
       >
         <select
           aria-label="Speech input provider"
+          className={SETTINGS_FIELD_CLASS}
           value={settings.speech.provider}
           onChange={(event) =>
             void run(() =>
@@ -185,6 +188,7 @@ export function AriaVoiceSettings() {
         >
           <select
             aria-label="Groq Whisper model"
+            className={SETTINGS_FIELD_CLASS}
             value={settings.speech.groqModel}
             onChange={(event) =>
               void run(() =>
@@ -208,6 +212,7 @@ export function AriaVoiceSettings() {
         >
           <select
             aria-label="Groq voice"
+            className={SETTINGS_FIELD_CLASS}
             value={settings.ariaVoice.groqVoice}
             onChange={(event) =>
               void run(() =>

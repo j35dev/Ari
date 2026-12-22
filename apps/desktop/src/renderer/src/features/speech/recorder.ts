@@ -32,6 +32,8 @@ export async function startRecording(events: RecordingEvents = {}): Promise<{
   stop(): Promise<Float32Array>
   cancel(): void
   level(): number
+  /** The recording so far from `fromSeconds` on, at 16 kHz. It keeps running. */
+  peek(fromSeconds: number): Float32Array
 }> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -117,6 +119,19 @@ export async function startRecording(events: RecordingEvents = {}): Promise<{
       },
       level() {
         return amplitude
+      },
+      peek(fromSeconds) {
+        const from = Math.min(samples, Math.max(0, Math.round(fromSeconds * sampleRate)))
+        const pcm = new Float32Array(samples - from)
+        let end = samples
+        for (let i = chunks.length - 1; i >= 0 && end > from; i--) {
+          const chunk = chunks[i]!
+          const start = end - chunk.length
+          const skip = Math.max(0, from - start)
+          pcm.set(chunk.subarray(skip), start + skip - from)
+          end = start
+        }
+        return resampleMono(pcm, sampleRate)
       },
     }
   } catch (error) {

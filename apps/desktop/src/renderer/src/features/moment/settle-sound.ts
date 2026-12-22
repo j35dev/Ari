@@ -1,4 +1,5 @@
 import { createLogger } from '@ari/shared/logger'
+import { dropCueAudio, wakeCueAudio } from '../../lib/cue-audio'
 
 /**
  * The Soft Glass turn-settle cues: a rounded mallet lift on completion, a
@@ -8,15 +9,10 @@ import { createLogger } from '@ari/shared/logger'
  *
  * Chromium blocks this without a user gesture; the main process opts the app
  * out with `--autoplay-policy=no-user-gesture-required` (see src/main/index.ts).
- * That switch is not a guarantee — a fresh context can still start
- * `suspended` — so every play resumes before scheduling. Failures are logged
- * and skipped — settling must never break over audio.
+ * Failures are logged and skipped: settling must never break over audio.
  */
 
 const log = createLogger('moment:settle-sound')
-
-/** How long the longest cue needs before the context can be torn down. */
-const TEARDOWN_MS = 900
 
 export type SettleSoundKind = 'complete' | 'error' | 'attention'
 
@@ -56,16 +52,6 @@ const CUES = {
   },
 } as const
 
-type AudioContextCtor = new () => AudioContext
-
-function audioContextCtor(): AudioContextCtor | null {
-  const w = window as unknown as {
-    AudioContext?: AudioContextCtor
-    webkitAudioContext?: AudioContextCtor
-  }
-  return w.AudioContext ?? w.webkitAudioContext ?? null
-}
-
 function tone(
   ctx: AudioContext,
   output: GainNode,
@@ -101,37 +87,16 @@ function tone(
  * or error A4→F4. The restrained upper partials decay before the fundamental.
  */
 export function playSettleSound(kind: SettleSoundKind): void {
-  const Ctor = audioContextCtor()
-  if (!Ctor) {
-    log.warn('settle sound skipped: no AudioContext available')
-    return
-  }
-
-  let ctx: AudioContext
+  let ctx: AudioContext | null
   try {
-    ctx = new Ctor()
+    ctx = wakeCueAudio((error) => log.warn('settle sound resume failed', { error }))
   } catch (error: unknown) {
     log.warn('settle sound skipped: AudioContext construction failed', { error })
     return
   }
-
-  const close = (): void => {
-    void ctx.close().catch((error: unknown) => {
-      log.warn('settle sound close failed', { error })
-    })
-  }
-
-  // A fresh context may start suspended even with the autoplay-policy opt-out;
-  // without this the scheduled tones never advance and the cue is silent.
-  try {
-    const resumed: unknown = ctx.resume?.()
-    if (resumed instanceof Promise) {
-      void resumed.catch((error: unknown) => {
-        log.warn('settle sound resume failed', { error })
-      })
-    }
-  } catch (error: unknown) {
-    log.warn('settle sound resume failed', { error })
+  if (!ctx) {
+    log.warn('settle sound skipped: no AudioContext available')
+    return
   }
 
   try {
@@ -145,9 +110,6 @@ export function playSettleSound(kind: SettleSoundKind): void {
     }
   } catch (error: unknown) {
     log.warn('settle sound scheduling failed', { error })
-    close()
-    return
+    dropCueAudio((error) => log.warn('settle sound close failed', { error }))
   }
-
-  setTimeout(close, TEARDOWN_MS)
 }

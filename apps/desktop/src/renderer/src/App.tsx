@@ -107,6 +107,7 @@ import { projectAgentSchema, type ProjectAgent } from '@ari/contracts/project'
 import { TRIAGE_EVENT, requestTriage } from './features/triage/events'
 import { useCommands } from './features/palette/useCommands'
 import { requestFind } from './features/find/find-requests'
+import { requestTurnStep, toggleEveryStep } from './features/transcript/transcript-requests'
 import { useEditors } from './features/projects/use-editors'
 import { WorktreeSetupDialog } from './features/projects/WorktreeSetupDialog'
 import { ContentSearchOverlay } from './features/search'
@@ -1339,6 +1340,26 @@ function Shell({
         if (!paletteOpen && !searchOpen && !settingsOpen && requestFind(activeSessionId))
           e.preventDefault()
       }
+      // A terminal keeps both: Ctrl+O saves in nano.
+      const inTerminal = e.target instanceof Element && e.target.closest('.xterm') !== null
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        !paletteOpen &&
+        !settingsOpen &&
+        !inTerminal
+      ) {
+        if (e.key.toLowerCase() === 'o') {
+          e.preventDefault()
+          toggleEveryStep()
+        }
+        // A draft keeps these keys for its own caret.
+        const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : null
+        const drafting =
+          isEditableTarget(e.target) && (e.target as HTMLTextAreaElement).value !== ''
+        if (step !== null && !drafting && requestTurnStep(activeSessionId, step)) e.preventDefault()
+      }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         newSessionRef.current?.()
@@ -1441,7 +1462,6 @@ function Shell({
           setPaletteOpen(false)
           return
         }
-        if (settingsOpen) setWorkspaceDialog(null)
         if (hubOpen) setHubOpen(false)
       }
     }

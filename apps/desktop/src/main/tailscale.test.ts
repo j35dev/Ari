@@ -154,6 +154,15 @@ describe('tailscale serve detection', () => {
     })
   })
 
+  it('asks for a sign-in when Tailscale has no name for this computer yet', async () => {
+    const signedOut = JSON.stringify({ BackendState: 'NoState', Self: { DNSName: '' } })
+    const fake = fakeTailscale({ status: { code: 0, stdout: signedOut } })
+    const state = await serve(fake.runner).status()
+
+    expect(state).toMatchObject({ installed: true, dnsName: null, origin: null })
+    expect(state.error).toMatch(/sign in/)
+  })
+
   it('reports an installed Tailscale that is not running', async () => {
     const stopped = fakeTailscale({ status: { code: 0, stdout: statusJson('Stopped') } })
     const state = await serve(stopped.runner).status()

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dropCueAudio } from '../../lib/cue-audio'
 import { playSettleSound } from './settle-sound'
 
 const logs = vi.hoisted(() => ({ warn: vi.fn() }))
@@ -42,7 +43,8 @@ class FakeAudioContext {
   destination = { toString: () => 'destination' }
   oscillators: FakeOscillator[] = []
   gains: FakeGain[] = []
-  closed = false
+  state = 'running'
+  suspend = vi.fn(() => Promise.resolve())
   resume = vi.fn(() => {
     if (FakeAudioContext.resumeThrows) throw new Error('resume failed')
     if (FakeAudioContext.resumeError) return Promise.reject(FakeAudioContext.resumeError)
@@ -76,7 +78,7 @@ class FakeAudioContext {
   }
 
   close = vi.fn(() => {
-    this.closed = true
+    this.state = 'closed'
     if (FakeAudioContext.closeError) return Promise.reject(FakeAudioContext.closeError)
     return Promise.resolve()
   })
@@ -96,6 +98,7 @@ function soleContext(): FakeAudioContext {
 
 describe('playSettleSound', () => {
   beforeEach(() => {
+    dropCueAudio(() => {})
     vi.useFakeTimers()
     vi.clearAllMocks()
     FakeAudioContext.instances = []
@@ -188,9 +191,9 @@ describe('playSettleSound', () => {
       })
     })
     vi.advanceTimersByTime(899)
-    expect(ctx.closed).toBe(false)
+    expect(ctx.suspend).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
-    expect(ctx.close).toHaveBeenCalledTimes(1)
+    expect(ctx.suspend).toHaveBeenCalledTimes(1)
   })
 
   it('resumes the context so a suspended start still sounds', () => {
@@ -223,23 +226,23 @@ describe('playSettleSound', () => {
     )
   })
 
-  it('logs a synchronous resume failure and still tears down the context', () => {
+  it('logs a synchronous resume failure and still puts the context to rest', () => {
     FakeAudioContext.resumeThrows = true
     expect(() => playSettleSound('attention')).not.toThrow()
     expect(logs.warn).toHaveBeenCalledWith('settle sound resume failed', {
       error: new Error('resume failed'),
     })
     vi.advanceTimersByTime(900)
-    expect(soleContext().closed).toBe(true)
+    expect(soleContext().suspend).toHaveBeenCalledTimes(1)
   })
 
-  it('logs a rejected resume and still tears down the context', async () => {
+  it('logs a rejected resume and still puts the context to rest', async () => {
     const error = new Error('resume rejected')
     FakeAudioContext.resumeError = error
     playSettleSound('complete')
     await vi.advanceTimersByTimeAsync(900)
     expect(logs.warn).toHaveBeenCalledWith('settle sound resume failed', { error })
-    expect(soleContext().closed).toBe(true)
+    expect(soleContext().suspend).toHaveBeenCalledTimes(1)
   })
 
   it('closes immediately if scheduling fails after a partial has started', () => {
@@ -256,17 +259,29 @@ describe('playSettleSound', () => {
   it('logs a rejected close without an unhandled rejection', async () => {
     const error = new Error('close rejected')
     FakeAudioContext.closeError = error
+    FakeAudioContext.scheduleError = new Error('oscillator failed')
     playSettleSound('error')
     await vi.advanceTimersByTimeAsync(900)
     expect(logs.warn).toHaveBeenCalledWith('settle sound close failed', { error })
   })
 
-  it('tears down every context after repeated notifications', () => {
+  it('plays every cue on one context and rests it only after the last', () => {
     playSettleSound('complete')
+    vi.advanceTimersByTime(600)
     playSettleSound('error')
-    playSettleSound('attention')
-    expect(FakeAudioContext.instances).toHaveLength(3)
-    vi.advanceTimersByTime(900)
-    expect(FakeAudioContext.instances.every((ctx) => ctx.closed)).toBe(true)
+    expect(FakeAudioContext.instances).toHaveLength(1)
+    vi.advanceTimersByTime(600)
+    expect(soleContext().suspend).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(300)
+    expect(soleContext().suspend).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens a new context after a failed cue closed the last one', () => {
+    FakeAudioContext.scheduleError = new Error('oscillator failed')
+    playSettleSound('complete')
+    FakeAudioContext.scheduleError = null
+    playSettleSound('complete')
+    expect(FakeAudioContext.instances).toHaveLength(2)
+    expect(FakeAudioContext.instances[1]?.oscillators).toHaveLength(6)
   })
 })

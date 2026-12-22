@@ -797,6 +797,38 @@ export class SpeechService {
     return this.#transcribeLocal(pcm, language)
   }
 
+  /**
+   * What the local model hears in a recording that is still running. It is a
+   * look, not a request: a busy, missing or failing model answers null, and the
+   * finished recording is always transcribed in full by {@link transcribe}.
+   */
+  async preview(pcm: Float32Array): Promise<{ text: string; words: DictationWord[] } | null> {
+    await this.#init()
+    if (!this.#settings.current.speech.enabled || this.#error || this.#preparing) return null
+    const model = await this.#selected()
+    if (!model?.installed) return null
+    if (!this.#worker || this.#validated !== model.installed.path) {
+      // The recording outlasts loading: later looks find the model ready.
+      void this.#prepare(model).catch(() => undefined)
+      return null
+    }
+    // An empty clip only asks for the model to be loaded.
+    if (!pcm.length || this.#engine !== 'ready' || this.#pending.size > 0) return null
+    try {
+      const { text, words } = await this.#request(
+        'transcribe',
+        model.installed.path,
+        pcm,
+        undefined,
+        model.size,
+        this.#settings.current.speech.formatText,
+      )
+      return { text: text.trim(), words: words ?? [] }
+    } catch {
+      return null
+    }
+  }
+
   async #transcribeLocal(pcm: Float32Array, language?: string): Promise<{ text: string }> {
     if (this.#selecting) await this.#selecting.catch(() => undefined)
     const model = await this.#selected()

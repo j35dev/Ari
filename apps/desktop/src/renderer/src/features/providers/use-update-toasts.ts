@@ -60,6 +60,7 @@ export function useUpdateToasts(): void {
         tone: 'info',
         durationMs: 0,
         action: undefined,
+        quiet: false,
       })
       const failed = (reason: string): void => {
         inflight.delete(kind)
@@ -109,6 +110,7 @@ export function useUpdateToasts(): void {
           title: `${driverLabel(kind)} ${detection.latestVersion} available`,
           tone: 'info',
           durationMs: ANNOUNCE_MS,
+          quiet: true,
           dismissOnAction: false,
           action: {
             label: 'Update',

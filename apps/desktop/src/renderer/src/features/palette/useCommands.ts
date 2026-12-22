@@ -11,6 +11,7 @@ import {
   Globe,
   Images,
   LifeBuoy,
+  ListTree,
   Maximize2,
   MessageSquare,
   MessagesSquare,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { PaneEdge } from '../split/split-layout'
+import { toggleEveryStep } from '../transcript/transcript-requests'
 import { GithubMark } from '../github/GithubMark'
 
 /** A runnable entry in the command palette. */
@@ -227,6 +229,13 @@ export function buildAppCommands(ctx: CommandsContext): PaletteCommand[] {
       label: 'Go to Sessions',
       icon: MessagesSquare,
       run: () => ctx.onNavigate('sessions'),
+    },
+    {
+      id: 'view.steps',
+      label: 'Show or fold every step',
+      icon: ListTree,
+      hint: 'Ctrl+O',
+      run: toggleEveryStep,
     },
     {
       id: 'nav.terminal',

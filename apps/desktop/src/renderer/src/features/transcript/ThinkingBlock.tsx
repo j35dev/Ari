@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Brain, ChevronRight } from 'lucide-react'
 import { thoughtPreview } from './toolLabels'
+import { useOpenOverride } from './transcript-requests'
 import { useSmoothText } from './use-smooth-text'
 
 /** "Thought for 6s"; a thought that never ran here has no measured length. */
@@ -31,8 +32,8 @@ export function ThinkingBlock({
   /** The turn is on this thought right now. */
   live?: boolean
 }) {
-  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
-  const open = openOverride ?? expanded
+  const [openOverride, setOpenOverride, everyStep] = useOpenOverride()
+  const open = openOverride ?? (expanded || everyStep)
   const startedRef = useRef<number | null>(live ? performance.now() : null)
   const [tookMs, setTookMs] = useState<number | null>(null)
   useEffect(() => {
@@ -50,7 +51,7 @@ export function ThinkingBlock({
     <div className={compact ? undefined : 'my-2'}>
       <button
         type="button"
-        onClick={() => setOpenOverride((previous) => !(previous ?? expanded))}
+        onClick={() => setOpenOverride(!open)}
         aria-expanded={open}
         aria-label="Reasoning"
         className={`group relative flex max-w-full items-center rounded-lg text-left transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring ${
@@ -73,7 +74,7 @@ export function ThinkingBlock({
             compact ? 'text-fg-subtle/85 transition-colors group-hover:text-fg-muted' : 'text-fg-subtle/80'
           }`}
         >
-          {thoughtPreview(text)}
+          {open ? null : thoughtPreview(text)}
         </span>
         {compact ? null : (
           <ChevronRight

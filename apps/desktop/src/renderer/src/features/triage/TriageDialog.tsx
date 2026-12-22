@@ -292,7 +292,7 @@ export function TriageWorkspace({
           <Plus size={15} /> New investigation
         </button>
         <div className="triage-kicker">
-          RECENT CASES <span>{cases.length}</span>
+          Recent cases <span>{cases.length}</span>
         </div>
         <div className="triage-case-list">
           {cases.length ? (
@@ -366,9 +366,6 @@ export function TriageWorkspace({
         ) : null}
         {!item ? (
           <div className="triage-intro">
-            <div className="triage-eyebrow">
-              <span /> ARI SUPPORT
-            </div>
             <h1>
               Let’s find out
               <br />
@@ -428,7 +425,7 @@ export function TriageWorkspace({
             <div className="triage-case-heading">
               <div>
                 <div className="triage-eyebrow">
-                  ARI TRIAGE <span className="triage-version">v{context?.appVersion}</span>
+                  Ari <span className="triage-version">v{context?.appVersion}</span>
                 </div>
                 <h2>{item.description.split('\n')[0]}</h2>
               </div>
@@ -659,7 +656,7 @@ export function TriageWorkspace({
                 ) : null}
                 <div className="triage-draft-panel">
                   <div className="triage-draft-toolbar">
-                    <span>{tab === 'fix' ? 'PULL REQUEST DRAFT' : 'GITHUB ISSUE DRAFT'}</span>
+                    <span>{tab === 'fix' ? 'Pull request draft' : 'GitHub issue draft'}</span>
                     <button
                       className="triage-text"
                       disabled={actionDisabled}

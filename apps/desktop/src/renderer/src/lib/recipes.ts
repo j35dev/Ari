@@ -71,3 +71,10 @@ export const countBadge =
 export function cx(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(' ')
 }
+
+/**
+ * Edge for a cropped picture's frame, drawn over the picture: a white
+ * screenshot on a white page has none of its own. The frame is `relative`.
+ */
+export const pictureEdge =
+  'after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-inset after:ring-fg/12'

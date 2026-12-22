@@ -1,8 +1,9 @@
-import { useContext, useMemo, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ExternalLink, FolderOpen, Pause, Play } from 'lucide-react'
 import { fileDisplayTitle, fileKindOf, type FileKindInfo } from '@ari/ui/file-kinds'
 import { parseSharedFiles, type SharedFileRef } from '@ari/ui/visualization-markdown'
-import { cx, rowAction } from '../../lib/recipes'
+import { cx, pictureEdge, rowAction } from '../../lib/recipes'
+import { ScaledImage } from '../../lib/ScaledImage'
 import { useOpenImage } from '../media-viewer/gallery'
 import { fileKey, openSite } from '../media-viewer/media-viewer-store'
 import { useSessionClient } from '../session/session-client'
@@ -30,20 +31,28 @@ export function SharedFiles({ source, pending }: { source: string; pending: bool
     const settled = pending ? source.slice(0, source.lastIndexOf('\n') + 1) : source
     return parseSharedFiles(settled)
   }, [source, pending])
+  const pictures = refs.filter((ref) => fileKindOf(ref.path).kind === 'image').length
   if (refs.length === 0)
     return pending ? (
       <div className="my-1 h-[68px] w-full max-w-[40rem] animate-pulse rounded-xl bg-fg/[0.045]" />
     ) : null
   return (
-    <div role="list" aria-label="Shared files" className="flex flex-col gap-2">
+    <div role="list" aria-label="Shared files" className="flex flex-wrap gap-2">
       {refs.map((ref, index) => (
-        <SharedFileCard key={`${index}:${ref.path}`} file={ref} />
+        <SharedFileCard key={`${index}:${ref.path}`} file={ref} alone={pictures === 1} />
       ))}
     </div>
   )
 }
 
-function SharedFileCard({ file }: { file: SharedFileRef }) {
+function SharedFileCard({
+  file,
+  alone,
+}: {
+  file: SharedFileRef
+  /** The only picture in its block gets the full column. */
+  alone: boolean
+}) {
   const client = useSessionClient()
   const openSharedFile = useContext(SharedFileOpener)
   const local = client.scope.kind === 'local'
@@ -79,6 +88,74 @@ function SharedFileCard({ file }: { file: SharedFileRef }) {
         else openSharedFile(opened)
       }
     : undefined
+  const [broken, setBroken] = useState(false)
+  useEffect(() => setBroken(false), [found?.url])
+
+  const actions = found ? (
+    <>
+      <button
+        type="button"
+        aria-label={`Open ${name} in its app`}
+        title="Open in its app"
+        onClick={() => openLocalFile(found.path, sessionId)}
+        className={rowAction}
+      >
+        <ExternalLink size={13} strokeWidth={1.8} aria-hidden />
+      </button>
+      <button
+        type="button"
+        aria-label={`Show ${name} in folder`}
+        title="Show in folder"
+        onClick={() => openLocalFile(found.path, sessionId, true)}
+        className={rowAction}
+      >
+        <FolderOpen size={13} strokeWidth={1.8} aria-hidden />
+      </button>
+    </>
+  ) : null
+
+  // A picture is shown, not listed: it is what the reply is about.
+  if (info.kind === 'image' && found && open && !broken)
+    return (
+      <figure
+        role="listitem"
+        data-shared-file="image"
+        className={cx(
+          'group m-0 min-w-0',
+          alone ? 'w-full max-w-[40rem]' : 'w-[calc(50%-0.25rem)] max-w-[19.75rem]',
+        )}
+      >
+        <button
+          type="button"
+          onClick={open}
+          aria-label={`Open ${title}`}
+          data-gallery-frame
+          className={cx(
+            'relative block cursor-zoom-in overflow-hidden rounded-xl bg-fg/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring',
+            pictureEdge,
+            alone ? 'w-fit max-w-full' : 'aspect-[4/3] w-full',
+          )}
+        >
+          <ScaledImage
+            src={found.url}
+            name={name}
+            alt={title}
+            draggable={false}
+            data-gallery={fileKey(file.path)}
+            onError={() => setBroken(true)}
+            className={alone ? 'max-h-[26rem] max-w-full object-contain' : 'size-full object-cover'}
+          />
+        </button>
+        <figcaption className="flex h-7 items-center gap-2 text-[12.5px] text-fg-subtle">
+          <span className="min-w-0 truncate" title={found.path}>
+            {title}
+          </span>
+          <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+            {actions}
+          </span>
+        </figcaption>
+      </figure>
+    )
 
   return (
     <div
@@ -105,24 +182,7 @@ function SharedFileCard({ file }: { file: SharedFileRef }) {
       )}
       {found ? (
         <div className="relative z-10 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-          <button
-            type="button"
-            aria-label={`Open ${name} in its app`}
-            title="Open in its app"
-            onClick={() => openLocalFile(found.path, sessionId)}
-            className={rowAction}
-          >
-            <ExternalLink size={13} strokeWidth={1.8} aria-hidden />
-          </button>
-          <button
-            type="button"
-            aria-label={`Show ${name} in folder`}
-            title="Show in folder"
-            onClick={() => openLocalFile(found.path, sessionId, true)}
-            className={rowAction}
-          >
-            <FolderOpen size={13} strokeWidth={1.8} aria-hidden />
-          </button>
+          {actions}
         </div>
       ) : null}
     </div>
@@ -166,7 +226,13 @@ function Tile({
     >
       {children ??
         (info.kind === 'image' && url !== null ? (
-          <img src={url} alt="" className="size-full object-cover" draggable={false} />
+          <ScaledImage
+            src={url}
+            name={url}
+            alt=""
+            className="size-full object-cover"
+            draggable={false}
+          />
         ) : (
           <FileKindIcon kind={info.kind} />
         ))}

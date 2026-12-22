@@ -18,7 +18,7 @@ import {
   type BackgroundTask,
 } from '@ari/contracts/background-task'
 import { delegatedChildren, type SpawnRecord } from './delegation-view'
-import { EffortGlyph, effortLevels } from './effort-level'
+import type { EffortControl } from '../composer/EffortSteps'
 import { PICKER, PickerOption, sentenceCase } from './TextPicker'
 import { ModeMark } from './mode-mark'
 import { modeEntries, selectedModeEntry, type DiscoveredModeOption } from './permission-modes'
@@ -2025,11 +2025,9 @@ function SessionViewContent({
   }, [pendingQuestion])
 
   /**
-   * Docked UI that needs an answer before anything else. Feeds the composer's
-   * resting state — the plate must never fold up under a question or an
-   * approval card, which would hide the thing the user has to act on. A plan
-   * approval is answered in the side panel, so it does not count here, and a
-   * child-session rail is a peek strip that does not pin either.
+   * Docked UI that needs an answer before anything else, so an empty session
+   * does not greet the user over it. A plan approval is answered in the side
+   * panel, so it does not count here.
    */
   const composerAttentionRequired =
     (pendingQuestion !== null && pendingPlan === null) || approvals.length > 0
@@ -2124,7 +2122,6 @@ function SessionViewContent({
               : slashCommands.note
         }
         onCommandMenu={loadCommands}
-        attentionRequired={composerAttentionRequired}
         history={sentPrompts}
         footer={SESSION_STATUS_TAB}
         meter={SESSION_CONTEXT_METER}
@@ -2243,20 +2240,16 @@ function SessionViewContent({
               title={updateReason ?? undefined}
               className="contents"
             >
-              {/* The run settings read as one sentence: agent, effort, access. */}
+              {/* The run settings read as one sentence: the model, then its access. */}
               <div className="ari-composer-controls flex min-w-0 items-center">
-                <ModelSelector
+                <SessionModelPicker
                   hostCatalog={remote ? hostCatalog : undefined}
                   driverKind={defaults.driverKind}
                   modelId={defaults.modelId}
                   onChange={changeModel}
                   lockedTo={providerLocked ? defaults.driverKind : null}
-                />
-                <EffortChip
-                  driverKind={defaults.driverKind}
-                  modelId={defaults.modelId}
                   effort={defaults.effort}
-                  onChange={changeEffort}
+                  onEffortChange={changeEffort}
                   disabledReason={updateReason}
                 />
                 <PermissionModeChip
@@ -2664,7 +2657,7 @@ interface CatalogModelEfforts {
  * reasoning-capable models), so with a model selected the chip re-queries
  * that model's own levels and prefers them over the default-model catalog.
  */
-export function EffortChip({
+export function useEffortControl({
   driverKind,
   modelId,
   effort,
@@ -2676,12 +2669,10 @@ export function EffortChip({
   effort: string | null
   onChange: (effort: string | null) => void
   disabledReason?: string | null
-}) {
+}): EffortControl | null {
   const rpc = useSessionClient()
-  const [open, setOpen] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [options, setOptions] = useState<EffortOption[]>([])
-  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -2767,86 +2758,42 @@ export function EffortChip({
     if (!options.some((o) => o.id === effort)) onChange(null)
   }, [loaded, options, effort, onChange])
 
-  if (options.length === 0)
-    return rpc.scope.kind === 'remote' ? (
-      <button
-        type="button"
-        disabled
-        title={disabledReason ?? 'The host has not reported effort choices.'}
-        className={PICKER}
-      >
-        {effort === null ? 'Host default' : sentenceCase(effort)}
-      </button>
-    ) : null
+  const remote = rpc.scope.kind === 'remote'
+  const known = effort !== null && options.some((option) => option.id === effort)
+  if (options.length === 0 && !remote) return null
+  // A host that has not confirmed the saved level keeps showing it, untouched.
+  const unconfirmed = remote && !known && (effort !== null || options.length === 0)
+  const value = known ? effort : (options.find((o) => o.current)?.id ?? options[0]?.id ?? null)
+  return {
+    options,
+    value: unconfirmed ? null : value,
+    label: effort === null ? 'Host default' : sentenceCase(effort),
+    onChange,
+    disabled: disabledReason !== null || unconfirmed,
+    title:
+      disabledReason ?? (unconfirmed ? 'The host has not confirmed this effort level.' : undefined),
+  }
+}
 
-  const selectedId =
-    (effort !== null && options.some((o) => o.id === effort) ? effort : null) ??
-    options.find((o) => o.current)?.id ??
-    options[0]?.id
-  const unknownEffort =
-    rpc.scope.kind === 'remote' &&
-    effort !== null &&
-    !options.some((option) => option.id === effort)
-  const current = options.find((o) => o.id === selectedId) ?? options[0]
-  if (current === undefined) return null
-  const levels = effortLevels(options)
-
-  return (
-    <div ref={setAnchor} className="relative">
-      <button
-        type="button"
-        disabled={disabledReason !== null || unknownEffort}
-        onClick={() => setOpen((o) => !o)}
-        title={
-          disabledReason ??
-          (unknownEffort
-            ? 'The host has not confirmed this saved effort.'
-            : (current.description ?? `Effort: ${sentenceCase(current.label)}`))
-        }
-        aria-label={`Effort: ${unknownEffort ? effort : sentenceCase(current.label)}`}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        className={PICKER}
-      >
-        {/* A narrow pane shows the level's bars; the name stays in the label. */}
-        <span aria-hidden className="ari-picker-glyph">
-          <EffortGlyph {...(levels[options.indexOf(current)] ?? { filled: 1, bars: 2 })} />
-        </span>
-        <span className="ari-picker-label">
-          {unknownEffort ? effort : sentenceCase(current.label)}
-        </span>
-        <ChevronDown
-          size={12}
-          aria-hidden
-          className={`-ms-0.5 shrink-0 text-fg-subtle transition-transform duration-[var(--ari-dur-fast)] ${open ? 'rotate-180' : ''}`}
-        />
-      </button>
-      <Popover open={open} onOpenChange={setOpen} anchor={anchor}>
-        <Popover.Content
-          side="top"
-          align="start"
-          role="listbox"
-          aria-label="Effort"
-          className="w-44 overflow-hidden"
-        >
-          {options.map((option, index) => (
-            <PickerOption
-              key={option.id}
-              label={sentenceCase(option.label)}
-              // One line per level; the description is a hover away.
-              title={option.description}
-              mark={<EffortGlyph {...(levels[index] ?? { filled: 1, bars: 2 })} />}
-              selected={option.id === selectedId}
-              onSelect={() => {
-                onChange(option.id)
-                setOpen(false)
-              }}
-            />
-          ))}
-        </Popover.Content>
-      </Popover>
-    </div>
-  )
+/** The session's agent, model and effort, chosen in one panel. */
+export function SessionModelPicker({
+  effort,
+  onEffortChange,
+  disabledReason,
+  ...model
+}: Omit<ComponentProps<typeof ModelSelector>, 'effort'> & {
+  effort: string | null
+  onEffortChange: (effort: string | null) => void
+  disabledReason: string | null
+}) {
+  const control = useEffortControl({
+    driverKind: model.driverKind,
+    modelId: model.modelId,
+    effort,
+    onChange: onEffortChange,
+    disabledReason,
+  })
+  return <ModelSelector {...model} effort={control} />
 }
 
 /** Permission-mode chip in the composer foot. */

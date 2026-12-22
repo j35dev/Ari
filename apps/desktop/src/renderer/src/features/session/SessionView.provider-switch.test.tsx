@@ -362,16 +362,12 @@ describe('Aria model picker', () => {
           pick === 'model' ? 'Other model' : 'Opus',
         ),
       )
-      await user.click(await screen.findByRole('button', { name: /Effort:/ }))
-      await user.click(
-        within(screen.getByRole('listbox', { name: 'Effort' })).getByRole('option', {
-          name: effort === 'high' ? 'High' : 'Medium',
-        }),
-      )
+      if (!screen.queryByRole('radiogroup', { name: 'Effort' }))
+        await user.click(screen.getByRole('button', { name: /^Model:/ }))
+      const level = { name: effort === 'high' ? 'High' : 'Medium' }
+      await user.click(await screen.findByRole('radio', level))
       await act(async () => finish({ accepted, reason: 'Pick rejected' }))
-      expect(
-        screen.getByRole('button', { name: effort === 'high' ? 'Effort: High' : 'Effort: Medium' }),
-      ).toBeVisible()
+      expect(screen.getByRole('radio', { ...level, checked: true })).toBeVisible()
       if (accepted) {
         expect(screen.getByRole('button', { name: /Model: Claude · Opus/ })).toBeVisible()
       } else {

@@ -70,8 +70,7 @@
   display: flex;
   justify-content: space-between;
   color: var(--ari-fg-subtle);
-  font-size: 10px;
-  letter-spacing: 0.09em;
+  font-size: 12px;
   padding: 0 9px 12px;
 }
 .triage-case-list {
@@ -186,22 +185,15 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.12em;
   color: var(--ari-fg-subtle);
-}
-.triage-eyebrow > span:not(.triage-version) {
-  width: 5px;
-  height: 5px;
-  background: var(--ari-accent);
-  border-radius: 50%;
 }
 .triage-intro h1 {
   font-size: clamp(30px, 3.6vw, 43px);
   letter-spacing: -0.045em;
   line-height: 1.12;
-  margin: 22px 0 19px;
+  margin: 0 0 19px;
   font-weight: 500;
 }
 .triage-lead {
@@ -353,8 +345,7 @@
   text-overflow: ellipsis;
 }
 .triage-version {
-  font-size: 10px;
-  letter-spacing: 0;
+  font-size: 12px;
   color: var(--ari-fg-subtle);
   font-weight: 400;
 }
@@ -365,7 +356,7 @@
   background: none;
   border: 0;
   color: var(--ari-fg-muted);
-  font-size: 11px !important;
+  font-size: 12px !important;
   white-space: nowrap;
 }
 .triage-text:hover {
@@ -497,7 +488,7 @@
 }
 .triage-agent-row select {
   color: var(--ari-fg-muted);
-  font-size: 11px !important;
+  font-size: 12px !important;
   background: var(--ari-surface-1);
   border: 1px solid var(--ari-border);
   border-radius: 5px;
@@ -540,7 +531,7 @@
   margin-left: 20px;
 }
 .triage-small {
-  font-size: 11px !important;
+  font-size: 12px !important;
   color: var(--ari-fg-subtle) !important;
   margin-top: 24px;
 }
@@ -600,7 +591,7 @@
   min-height: 230px;
   resize: vertical;
   font-family: var(--ari-font-mono) !important;
-  font-size: 11px !important;
+  font-size: 12px !important;
   line-height: 1.8;
 }
 .triage-save-state {
@@ -629,7 +620,7 @@
   padding: 10px;
   background: none;
   color: var(--ari-fg);
-  font-size: 11px !important;
+  font-size: 12px !important;
 }
 .triage-known p,
 .triage-review p {

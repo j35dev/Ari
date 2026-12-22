@@ -10,9 +10,14 @@ import {
   useState,
   type WheelEvent,
 } from 'react'
-import { ArrowDown, Check, Copy, Maximize2, Pencil } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Copy, Maximize2, Pencil } from 'lucide-react'
 import { Skeleton } from '@ari/ui/skeleton'
-import { iconButton } from '../../lib/recipes'
+import { iconButton, pictureEdge } from '../../lib/recipes'
+import { onTurnStepRequested } from './transcript-requests'
+import { ScaledImage } from '../../lib/ScaledImage'
+import { fileKindOf } from '@ari/ui/file-kinds'
+import { splitFileReferences } from '../../../../shared/prompt-files'
+import { FileKindIcon, fileTint } from '../shared-files/file-visuals'
 import { pinnedAfterScroll } from './transcript-pin'
 import { splitBlocks } from './splitBlocks'
 import { groupBlocks, rowTurnId } from './groupBlocks'
@@ -469,6 +474,48 @@ export function TranscriptView({
     setAtBottom(false)
   }, [])
 
+  /** Puts the prompt before or after the one being read at the top of the view. */
+  const stepTurn = useCallback(
+    (direction: -1 | 1): void => {
+      const scroller = scrollRef.current
+      const inner = innerRef.current
+      if (!scroller || !inner) return
+      const offset = (node: Element): number =>
+        node.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      const prompts = [...inner.querySelectorAll<HTMLElement>("[data-run='prompt']")]
+      const target =
+        direction < 0
+          ? prompts.findLast((node) => offset(node) < -4)
+          : prompts.find((node) => offset(node) > 4)
+      if (!target) {
+        // Past the last prompt there is only the end of its reply.
+        if (direction > 0) {
+          atBottomRef.current = true
+          readingAtRef.current = null
+          setAtBottom(true)
+          scrollToBottom(scroller, 'auto')
+        }
+        return
+      }
+      stopFollowing()
+      // Rows on the way are only estimated until they mount, so the first jump
+      // can land short; a few frames later the page has its real heights.
+      let frames = 0
+      const align = (): void => {
+        const gap = offset(target)
+        if (Math.abs(gap) > 1) scroller.scrollTop += gap
+        readingAtRef.current = { sessionId, top: scroller.scrollTop }
+        if (++frames < 6) requestAnimationFrame(align)
+      }
+      align()
+    },
+    [sessionId, stopFollowing],
+  )
+  useEffect(() => {
+    if (hidden) return
+    return onTurnStepRequested(sessionId, stepTurn)
+  }, [hidden, sessionId, stepTurn])
+
   const handleWheel = (event: WheelEvent<HTMLDivElement>): void => {
     if (event.deltaY >= 0 || !atBottomRef.current) return
     atBottomRef.current = false
@@ -650,21 +697,32 @@ export function TranscriptView({
         </div>
 
         {!atBottom && rows.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => {
-              const el = scrollRef.current
-              atBottomRef.current = true
-              readingAtRef.current = null
-              setAtBottom(true)
-              if (el) scrollToBottom(el, 'smooth')
-            }}
-            aria-label="Jump to latest"
-            className="ari-jump-latest absolute bottom-5 left-1/2 z-pane-chrome inline-flex h-8 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-border-strong bg-surface-1 px-3 text-[13px] font-medium text-fg-muted shadow-2 transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
-          >
-            <ArrowDown size={14} aria-hidden="true" />
-            <span className="ari-jump-latest-label">Jump to latest</span>
-          </button>
+          <div className="absolute bottom-5 left-1/2 z-pane-chrome flex h-8 -translate-x-1/2 items-center overflow-hidden rounded-full border border-border-strong bg-surface-1 text-[13px] font-medium text-fg-muted shadow-2">
+            <button
+              type="button"
+              onClick={() => stepTurn(-1)}
+              aria-label="Previous prompt"
+              title="Previous prompt (Ctrl+↑)"
+              className="grid h-full w-9 place-items-center border-e border-border transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
+            >
+              <ArrowUp size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const el = scrollRef.current
+                atBottomRef.current = true
+                readingAtRef.current = null
+                setAtBottom(true)
+                if (el) scrollToBottom(el, 'smooth')
+              }}
+              aria-label="Jump to latest"
+              className="inline-flex h-full items-center gap-1.5 whitespace-nowrap px-3 transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
+            >
+              <ArrowDown size={14} aria-hidden="true" />
+              <span className="ari-jump-latest-label">Jump to latest</span>
+            </button>
+          </div>
         ) : null}
       </div>
     </GalleryProvider>
@@ -986,13 +1044,20 @@ function ImageRow({ images, right }: { images: TranscriptImage[]; right: boolean
       >
         {images.map((image) => {
           const url = urls[image.attachmentId]
-          const frame = right ? 'h-20 w-20 rounded-lg' : 'max-h-[28rem] max-w-full rounded-lg'
+          // One picture is worth looking at; several are a row of thumbnails.
+          const row = right && images.length > 1
+          const frame = row
+            ? 'size-24 rounded-xl'
+            : right
+              ? 'max-h-56 max-w-[22rem] rounded-xl'
+              : 'max-h-[28rem] max-w-full rounded-xl'
           return (
             <div
               key={image.attachmentId}
               role="listitem"
               title={image.name}
-              className={`group relative overflow-hidden border border-border bg-surface-0 ${frame}`}
+              data-gallery-frame
+              className={`group relative overflow-hidden bg-surface-0 ${pictureEdge} ${frame}`}
             >
               {url === undefined ? (
                 <div className="h-full w-full" aria-label={`Loading ${image.name}`} />
@@ -1013,14 +1078,18 @@ function ImageRow({ images, right }: { images: TranscriptImage[]; right: boolean
                   aria-label={`Open ${image.name}`}
                   className={`relative block cursor-zoom-in overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring ${frame}`}
                 >
-                  <img
+                  <ScaledImage
                     src={url}
+                    name={image.name}
                     alt={image.name}
-                    className={`transition-transform duration-300 ease-out group-hover:scale-[1.015] ${
-                      right
-                        ? 'h-full w-full object-cover'
-                        : 'max-h-[28rem] max-w-full object-contain'
-                    }`}
+                    data-gallery={attachmentKey(image.attachmentId)}
+                    className={
+                      row
+                        ? 'size-full object-cover'
+                        : right
+                          ? 'max-h-56 max-w-full object-contain'
+                          : 'max-h-[28rem] max-w-full object-contain'
+                    }
                   />
                   {right ? null : (
                     <span className="absolute right-2 top-2 grid size-7 place-items-center rounded-md bg-black/45 text-white opacity-0 backdrop-blur-sm transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
@@ -1065,6 +1134,38 @@ function SenderLabel({
   )
 }
 
+/** The files that went with a message, as the composer showed them. */
+function SentFiles({ paths, spaced }: { paths: string[]; spaced: boolean }) {
+  return (
+    <span
+      role="list"
+      aria-label="Attached files"
+      className={`flex flex-wrap gap-2 ${spaced ? 'mt-2.5' : ''}`}
+    >
+      {paths.map((path) => {
+        const info = fileKindOf(path)
+        return (
+          <span
+            key={path}
+            role="listitem"
+            title={path}
+            className="flex h-11 min-w-0 max-w-64 items-center gap-2.5 rounded-lg bg-fg/[0.045] pl-1.5 pr-3.5"
+          >
+            <span
+              className={`grid size-8 shrink-0 place-items-center rounded-md ${fileTint(info.kind)}`}
+            >
+              <FileKindIcon kind={info.kind} size={16} />
+            </span>
+            <span className="min-w-0 truncate text-[13px] font-medium text-fg">
+              {path.split(/[\\/]/).filter(Boolean).at(-1) ?? path}
+            </span>
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
 /**
  * What you asked, set as the heading of its turn rather than a chat bubble:
  * the run line starts at it and the whole answer hangs below. Copy and edit
@@ -1085,7 +1186,8 @@ function UserBubble({
   // A slash command reads as a command, not as a chat message.
   const command = useMemo(() => parseSlashCommand(text), [text])
   // A quote reply shows its quote as a card over the message it answers.
-  const reply = useMemo(() => splitReplyQuote(text), [text])
+  const sent = useMemo(() => splitFileReferences(text), [text])
+  const reply = useMemo(() => splitReplyQuote(sent.body), [sent])
   const copy = async (): Promise<void> => {
     try {
       await navigator.clipboard.writeText(text)
@@ -1112,8 +1214,11 @@ function UserBubble({
               {reply.body}
             </>
           ) : (
-            text
+            sent.body
           )}
+          {sent.paths.length > 0 ? (
+            <SentFiles paths={sent.paths} spaced={sent.body !== ''} />
+          ) : null}
         </div>
       )}
       {onEdit ? (

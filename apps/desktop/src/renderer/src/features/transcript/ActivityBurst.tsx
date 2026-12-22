@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useOpenOverride } from './transcript-requests'
 import { ChevronRight, FolderSearch } from 'lucide-react'
 import { describeActivity, formatToolSummary } from './groupBlocks'
 import { ActivityStep, StepBody } from './ActivityStep'
@@ -64,12 +65,12 @@ export function ActivityBurst({
   active: boolean
   terminal?: boolean
 }) {
-  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
+  const [openOverride, setOpenOverride, everyStep] = useOpenOverride()
   const [showAll, setShowAll] = useState(false)
   const live = useHeldLive(active)
   const activity = useMemo(() => describeActivity(row, live), [row, live])
   const { verb, subject, more, label, summary } = activity
-  const open = openOverride ?? terminal
+  const open = openOverride ?? (terminal || everyStep)
   const steps = useMemo(() => row.blocks.filter((block) => block.kind !== 'tool-result'), [row])
   const segments = useMemo(() => burstSegments(steps), [steps])
   // The lone-call shortcut trades the step list for the call's own body. Held
@@ -151,7 +152,7 @@ export function ActivityBurst({
     >
       <button
         type="button"
-        onClick={() => setOpenOverride((prev) => !(prev ?? terminal))}
+        onClick={() => setOpenOverride(!open)}
         aria-expanded={open}
         aria-label={named.join(' · ')}
         title={tally.length > 0 ? tally : undefined}
@@ -253,14 +254,14 @@ function ExploreSegment({
   /** The burst is still live. */
   live: boolean
 }) {
-  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
+  const [openOverride, setOpenOverride, everyStep] = useOpenOverride()
   const [wasWorking, setWasWorking] = useState(working)
   const [folding, setFolding] = useState(false)
   if (wasWorking !== working) {
     setWasWorking(working)
     if (wasWorking && openOverride === null) setFolding(true)
   }
-  const open = openOverride ?? working
+  const open = openOverride ?? (working || everyStep)
 
   // Thoughts with no reading around them stay thought lines.
   if (segment.calls.length === 0)
@@ -301,7 +302,7 @@ function ExploreSegment({
     <div>
       <button
         type="button"
-        onClick={() => setOpenOverride((previous) => !(previous ?? working))}
+        onClick={() => setOpenOverride(!open)}
         aria-expanded={open}
         aria-label={`${working ? 'Exploring' : 'Explored'} ${tally}${failed ? ', error' : ''}`}
         className="group relative -mx-2 flex h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] text-fg-muted transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"

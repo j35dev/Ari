@@ -2519,6 +2519,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('speech.transcribe', ({ pcm, language }) =>
     speech.transcribe(new Float32Array(pcm), language),
   )
+  r.register('speech.preview', ({ pcm }) => speech.preview(pcm))
 
   r.register('settings.update', async (params) => {
     await settingsReady()

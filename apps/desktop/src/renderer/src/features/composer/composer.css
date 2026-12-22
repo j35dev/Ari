@@ -15,3 +15,48 @@
 .ari-composer-shell[data-dictation='recording']:focus-within {
   border-color: color-mix(in oklab, var(--ari-accent) 50%, transparent);
 }
+
+/* Where the next word will land while someone is speaking. */
+.ari-dictation-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-inline: 2px 1px;
+  vertical-align: -0.18em;
+  border-radius: 1px;
+  background: var(--ari-accent);
+  animation: ari-dictation-caret 1.1s ease-in-out infinite;
+}
+
+@keyframes ari-dictation-caret {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ari-dictation-caret {
+    animation: none;
+  }
+}
+
+:root[data-ari-reduced-motion] .ari-dictation-caret {
+  animation: none;
+}
+
+/* Files over the window: the composer that would take them says so. */
+.ari-composer-shell[data-drop-target]::after {
+  content: 'Drop to attach';
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--ari-accent) 10%, var(--ari-surface-1));
+  box-shadow: inset 0 0 0 1.5px var(--ari-accent);
+  color: var(--ari-fg);
+  font-size: 14px;
+  font-weight: 500;
+  pointer-events: none;
+}

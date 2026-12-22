@@ -8,7 +8,9 @@ import '@ari/ui/fonts'
 import { App } from './App'
 import { applyCachedAppearance } from './lib/appearance'
 import { ErrorBoundary } from './shell/ErrorBoundary'
+import { warmCueAudio } from './lib/cue-audio'
 import { installExternalLinkInterceptor } from './lib/external-links'
+import { installSelectEscape } from './lib/select-escape'
 import './styles/index.css'
 import { installDictationTarget } from './features/speech/target'
 import '@ari/ui/visualization.css'
@@ -29,6 +31,8 @@ document.documentElement.dataset['ariBooting'] = 'on'
 // navigating the window away; the main process re-guards this as a safety net.
 installExternalLinkInterceptor()
 installDictationTarget()
+installSelectEscape()
+warmCueAudio()
 
 createRoot(container).render(
   <StrictMode>

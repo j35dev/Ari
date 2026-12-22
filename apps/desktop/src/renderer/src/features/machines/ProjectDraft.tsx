@@ -24,7 +24,6 @@ import { outlineButton } from '../../lib/recipes'
 import { TextPicker, sentenceCase } from '../session/TextPicker'
 import { ModeMark } from '../session/mode-mark'
 import { modeEntries, modeEntryKey, selectedModeEntry } from '../session/permission-modes'
-import { EffortGlyph, effortLevels } from '../session/effort-level'
 import { checkoutChoices, type RepositoryGroup } from './repository-groups'
 import {
   manualEligibility,
@@ -678,43 +677,19 @@ export function ProjectDraft({
                   })
                   setModelSelected(true)
                 }}
+                effort={
+                  pick && (efforts.length > 0 || pick.effort !== null)
+                    ? {
+                        options: efforts,
+                        value: pick.effort,
+                        label: pick.effort ? sentenceCase(pick.effort) : 'Agent default',
+                        onChange: (effort) => setChosenPick({ ...pick, effort }),
+                        resettable: true,
+                        disabled: attempt !== null || pending,
+                      }
+                    : null
+                }
               />
-              {pick && (
-                <TextPicker
-                  label="Reasoning effort"
-                  disabled={attempt !== null || pending}
-                  value={pick.effort ?? ''}
-                  onChange={(value) => {
-                    setChosenPick({ ...pick, effort: value || null })
-                  }}
-                  options={[
-                    // The spacer keeps this row's label in line with the ones that carry bars.
-                    { value: '', label: 'Agent default', mark: <span className="size-[15px]" /> },
-                    ...efforts.map((effort, index) => ({
-                      value: effort.id,
-                      label: sentenceCase(effort.label),
-                      // One line per level: with six of them, descriptions made the menu a wall.
-                      title: effort.description,
-                      mark: (
-                        <EffortGlyph
-                          {...(effortLevels(efforts)[index] ?? { filled: 1, bars: 2 })}
-                        />
-                      ),
-                    })),
-                    // Until the host's catalog lands, the saved level still reads
-                    // by name instead of the picker's "Choose" placeholder.
-                    ...(catalog === null && pick.effort
-                      ? [
-                          {
-                            value: pick.effort,
-                            label: sentenceCase(pick.effort),
-                            mark: <span className="size-[15px]" />,
-                          },
-                        ]
-                      : []),
-                  ]}
-                />
-              )}
               {pick && (
                 <TextPicker
                   label="Permission mode"

@@ -464,9 +464,10 @@ export class TailscaleServe {
       }
     const top = asRecord(parseJson(result.stdout))
     const self = asRecord(top?.['Self'])
+    // Signed out, Tailscale reports an empty name: that is no name at all.
     const dnsName =
       typeof self?.['DNSName'] === 'string'
-        ? self['DNSName'].replace(/\.$/, '').toLowerCase()
+        ? self['DNSName'].replace(/\.$/, '').toLowerCase() || null
         : null
     const backendState = top?.['BackendState'] ?? self?.['BackendState']
     if (backendState !== 'Running')

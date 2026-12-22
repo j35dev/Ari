@@ -62,7 +62,7 @@ describe('permission mode choices', () => {
     expect(modeChoices(catalog, 'claude')?.map((option) => option.label)).toEqual([
       'Ask',
       'Edits',
-      'Full auto',
+      'Full access',
     ])
   })
 

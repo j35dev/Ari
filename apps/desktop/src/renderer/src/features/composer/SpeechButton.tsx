@@ -4,6 +4,7 @@ import { Check, LoaderCircle, Mic } from 'lucide-react'
 import { rpc } from '../../lib/rpc'
 import { iconButton } from '../../lib/recipes'
 import { useKeepDictation } from '../speech/DictationRecovery'
+import { followRecording, type LiveText } from '../speech/live-transcript'
 import { startRecording } from '../speech/recorder'
 import { useSpeech } from '../speech/useSpeech'
 import type { DictationTarget } from '../../../../shared/dictation'
@@ -29,11 +30,18 @@ interface Meter {
 
 const EMPTY_METER: Meter = { cells: [], seconds: 0 }
 
+/** Loads the model ahead of the first words. Loading takes seconds, speaking does not wait. */
+function warmModel(): void {
+  void rpc.invoke('speech.preview', { pcm: new Float32Array(0) }).catch(() => undefined)
+}
+
 interface Attempt {
   disposition: 'insert' | 'recover' | 'discard'
   target?: DictationTarget
   recording?: Awaited<ReturnType<typeof startRecording>>
   releaseLease?: () => void
+  /** Ends the running look at the words spoken so far. */
+  unfollow?: () => void
   keepText(text: string): void
 }
 
@@ -46,6 +54,7 @@ export function SpeechButton({
   captureTarget,
   statusSlot,
   onStateChange,
+  onLive,
 }: {
   disabled?: boolean
   captureTarget: (onFocusLost: () => void) => DictationTarget
@@ -57,6 +66,8 @@ export function SpeechButton({
   statusSlot?: HTMLElement | null
   /** Tells the host which state the dictation is in, so it can make room. */
   onStateChange?: (state: SpeechState) => void
+  /** The words heard so far; null once they have landed or been discarded. */
+  onLive?: (text: LiveText | null) => void
 }) {
   const { status } = useSpeech()
   const keepText = useKeepDictation()
@@ -67,6 +78,7 @@ export function SpeechButton({
   const release = useCallback((attempt: Attempt): void => {
     if (active.current !== attempt) return
     active.current = null
+    attempt.unfollow?.()
     attempt.target?.cancel()
     attempt.releaseLease?.()
   }, [])
@@ -76,6 +88,8 @@ export function SpeechButton({
       const recording = attempt.recording
       if (!recording) return
       attempt.recording = undefined
+      // The full transcription is next in line, ahead of any further look.
+      attempt.unfollow?.()
       const current = (): boolean => active.current === attempt
       if (current()) setState('transcribing')
       let transcript: string | undefined
@@ -138,7 +152,8 @@ export function SpeechButton({
   // Before paint, so the host never shows its pickers beside the status strip.
   useLayoutEffect(() => {
     onStateChange?.(state)
-  }, [state, onStateChange])
+    if (state === 'idle') onLive?.(null)
+  }, [state, onStateChange, onLive])
   useEffect(() => {
     if (state !== 'recording') return
     const startedAt = Date.now()
@@ -195,6 +210,7 @@ export function SpeechButton({
     active.current = attempt
     setError(null)
     setState('starting')
+    if (onLive) warmModel()
     try {
       // Capture synchronously, before microphone acquisition or any focus change.
       attempt.target = captureTarget(() => {
@@ -225,6 +241,17 @@ export function SpeechButton({
       attempt.recording = recording
       setMeter(EMPTY_METER)
       setState('recording')
+      if (onLive)
+        attempt.unfollow = followRecording({
+          peek: (from) => recording.peek(from),
+          look: async (pcm) => {
+            const heard = await rpc.invoke('speech.preview', { pcm }).catch(() => null)
+            return heard ?? null
+          },
+          onText: (text) => {
+            if (active.current === attempt) onLive(text)
+          },
+        })
     } catch (reason) {
       if (active.current === attempt) {
         release(attempt)
@@ -286,6 +313,9 @@ export function SpeechButton({
         aria-label={listening ? 'Stop dictation' : 'Dictate a message'}
         aria-pressed={listening}
         disabled={unavailable || state === 'starting' || state === 'transcribing'}
+        onPointerEnter={() => {
+          if (onLive && !active.current && !unavailable) warmModel()
+        }}
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => {
           const attempt = active.current

@@ -169,7 +169,9 @@ export function SessionStatusCapsule({
     inputTokens > 0 && cachedInputTokens > 0
       ? Math.min(100, Math.round((cachedInputTokens / inputTokens) * 100))
       : null
-  if (segments.length === 0 && cachedPct === null) return null
+  // The line keeps its height while empty: the branch arrives a moment after the
+  // session does, and the composer above must not jump to make room for it.
+  if (segments.length === 0 && cachedPct === null) return <div className="h-8" />
 
   const body: ReactNode[] = []
   for (const [i, segment] of segments.entries()) {

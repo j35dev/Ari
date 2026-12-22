@@ -102,13 +102,13 @@ describe('project draft with normal Composer', () => {
     const user = userEvent.setup()
     const view = render(<ProjectDraft {...props} />)
     await screen.findByRole('button', { name: 'Project workspace' })
-    await user.click(screen.getByRole('button', { name: /Reasoning effort/ }))
-    await user.click(await screen.findByRole('option', { name: /Agent default/ }))
+    await user.click(screen.getByRole('button', { name: /^Model:/ }))
+    await user.click(await screen.findByRole('button', { name: 'Use default' }))
     view.unmount()
     expect(readProjectModels(group.id)).toBeNull()
     render(<ProjectDraft {...props} draftId="fresh" />)
     await screen.findByRole('button', { name: 'Project workspace' })
-    expect(screen.getByRole('button', { name: /Reasoning effort/ })).toHaveTextContent('High')
+    expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent('High')
   })
   it('keeps the reasoning level when the model changes within one agent', async () => {
     const catalog = remoteModelCatalogSchema.parse({
@@ -122,11 +122,11 @@ describe('project draft with normal Composer', () => {
     const user = userEvent.setup()
     render(<ProjectDraft {...props} />)
     await screen.findByRole('button', { name: 'Project workspace' })
-    expect(screen.getByRole('button', { name: /Reasoning effort/ })).toHaveTextContent('High')
+    expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent('High')
     await user.click(screen.getByRole('textbox', { name: 'Message' }))
     await user.click(screen.getByRole('button', { name: /^Model:/ }))
     await user.click(await screen.findByRole('option', { name: /GPT 6.1 Mini/ }))
-    expect(screen.getByRole('button', { name: /Reasoning effort/ })).toHaveTextContent('High')
+    expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent('High')
   })
 
   it('prefocuses the last model for each provider and records an explicit choice after the prompt succeeds', async () => {
@@ -366,7 +366,7 @@ describe('project draft with normal Composer', () => {
     expect(props.onCreated).toHaveBeenCalledWith({ kind: 'remote', machineId: 'host-a', sessionId: 'sess_created' },
       expect.objectContaining({ text: 'Original with images', images: [expect.objectContaining({ metadata: expect.objectContaining({ name: 'shot.png' }) })] }))
   })
-  it('offers Full auto at the start for providers whose native ACP modes omit a full-access mode (e.g. Antigravity)', async () => {
+  it('offers Full access at the start for providers whose native ACP modes omit a full-access mode (e.g. Antigravity)', async () => {
     const catalog = remoteModelCatalogSchema.parse({
       defaults: { driverKind: 'antigravity', modelId: 'gemini-4-neon', permissionMode: 'full', configuredDriverKind: 'antigravity' },
       providers: [{
@@ -389,13 +389,13 @@ describe('project draft with normal Composer', () => {
     await screen.findByRole('button', { name: 'Project workspace' })
 
     const permissionButton = screen.getByRole('button', { name: /Permission mode/ })
-    expect(permissionButton).toHaveTextContent('Full auto')
+    expect(permissionButton).toHaveTextContent('Full access')
     await user.click(permissionButton)
     expect(screen.getByRole('option', { name: /Default/ })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Plan/ })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Accept edits/ })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: /Full auto/ })).toHaveAttribute('aria-selected', 'true')
-    await user.click(screen.getByRole('option', { name: /Full auto/ }))
+    expect(screen.getByRole('option', { name: /Full access/ })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('option', { name: /Full access/ }))
 
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Start with full auto')
     await user.click(screen.getByRole('button', { name: 'Send' }))

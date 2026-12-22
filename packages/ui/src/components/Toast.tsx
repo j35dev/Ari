@@ -22,6 +22,8 @@ export interface ToastOptions {
   action?: ToastAction
   /** When false, clicking the action leaves the toast in place so it can be updated. Default true. */
   dismissOnAction?: boolean
+  /** News rather than an answer to something the user did: it stays behind an open dialog. */
+  quiet?: boolean
 }
 
 interface ToastRecord {
@@ -32,6 +34,7 @@ interface ToastRecord {
   durationMs: number
   action?: ToastAction
   dismissOnAction: boolean
+  quiet: boolean
   generation: number
 }
 
@@ -98,6 +101,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       durationMs: opts.durationMs ?? DEFAULT_DURATION_MS,
       action: opts.action,
       dismissOnAction: opts.dismissOnAction ?? true,
+      quiet: opts.quiet ?? false,
       generation: 0,
     }
     toastsRef.current = [...toastsRef.current, record].slice(-MAX_VISIBLE_TOASTS)
@@ -118,6 +122,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         durationMs: opts.durationMs ?? record.durationMs,
         action: 'action' in opts ? opts.action : record.action,
         dismissOnAction: opts.dismissOnAction ?? record.dismissOnAction,
+        quiet: opts.quiet ?? record.quiet,
         generation: record.generation + 1,
       }
     })
@@ -200,7 +205,12 @@ function ToastCard({
       initial="hidden"
       animate="visible"
       exit="exit"
-      className="w-[260px] rounded-xl border border-border-strong bg-surface-1 py-2.5 pl-3.5 pr-2.5 shadow-3"
+      className={[
+        'w-[260px] rounded-xl border border-border-strong bg-surface-1 py-2.5 pl-3.5 pr-2.5 shadow-3',
+        record.quiet && '[:root:has([aria-modal=true])_&]:invisible',
+      ]
+        .filter(Boolean)
+        .join(' ')}
     >
       <div className="flex items-start gap-2.5">
         {toneDot ? (

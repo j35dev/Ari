@@ -115,7 +115,8 @@
      the app's own menu treatment. Falls back to the system list elsewhere. */
   select:not([multiple], [size]) {
     appearance: none;
-    padding-inline-end: 1.75rem;
+    /* Outranks a field's own padding utility: the chevron needs the room. */
+    padding-inline-end: 1.75rem !important;
     background-image:
       linear-gradient(45deg, transparent 50%, var(--ari-fg-subtle) 50%),
       linear-gradient(-45deg, transparent 50%, var(--ari-fg-subtle) 50%);
@@ -133,20 +134,25 @@
       appearance: base-select;
     }
     select:not([multiple], [size]) {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.5rem;
-      padding-inline-end: 0.5rem;
+      /* A block, not the default flex box: only a block shortens a long value
+         with an ellipsis, so it never runs into the chevron. */
+      display: inline-block;
+      position: relative;
+      align-content: center;
+      overflow: hidden;
+      white-space: nowrap;
       background-image: none;
     }
     select::picker-icon {
       content: '';
+      position: absolute;
+      inset-block-start: calc(50% - 5px);
+      inset-inline-end: 0.75rem;
       width: 6px;
       height: 6px;
-      margin-inline: auto 3px;
       border: solid var(--ari-fg-subtle);
       border-width: 0 1.5px 1.5px 0;
-      transform: translateY(-2px) rotate(45deg);
+      transform: rotate(45deg);
     }
     ::picker(select) {
       min-width: anchor-size(width);
@@ -159,6 +165,8 @@
       box-shadow: var(--ari-shadow-3);
       color: var(--ari-fg-muted);
       font-size: 13px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--ari-border-strong) transparent;
     }
     select option {
       min-height: 30px;
