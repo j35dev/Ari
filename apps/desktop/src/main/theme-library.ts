@@ -26,9 +26,7 @@ export interface ThemeFiles {
 /** Hooks beyond the component parts that themes commonly style. */
 const extraHooks = {
   'wallpaper plate': '.ari-wallpaper-pane',
-  'empty-session art (sharp wallpaper)': '.ari-session-scene',
   'reading lane behind a running chat': '.ari-reading-lane',
-  'bundled scene art': '.ari-scene',
 }
 
 /** The only folder `theme screenshot` writes to: Ari's own, inside the OS temp folder. */

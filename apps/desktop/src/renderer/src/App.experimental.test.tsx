@@ -98,7 +98,7 @@ afterEach(cleanup)
 it('hides Aria at startup and leaves its shortcut and palette action inactive', async () => {
   splitLayoutActions.assign(splitLayoutSnapshot().focusedPaneId, 'aria')
   render(<App />)
-  await screen.findByText('Project task')
+  await screen.findAllByText('Project task')
   expect(screen.queryByRole('button', { name: 'Open Aria' })).not.toBeInTheDocument()
   expect(screen.queryByText('Saved coordinator history')).not.toBeInTheDocument()
   const key = new KeyboardEvent('keydown', {
@@ -123,7 +123,7 @@ it('restores the saved chat when enabled and unmounts it again without changing 
       <Toggle />
     </>,
   )
-  await screen.findByText('Project task')
+  await screen.findAllByText('Project task')
   fireEvent.click(screen.getByRole('button', { name: 'Toggle experiment' }))
   const open = await screen.findByRole('button', { name: 'Open Aria' })
   fireEvent.click(open)

@@ -82,7 +82,7 @@
 .ari-sidebar-resize::before {
   content: '';
   position: absolute;
-  inset: 44px calc(50% - 1px) 18px;
+  inset: 0 calc(50% - 1px);
   border-radius: 2px;
   background: var(--ari-border-strong);
   opacity: 0;

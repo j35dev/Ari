@@ -24,7 +24,7 @@ export type MarketplaceTab =
 const TABS: readonly (readonly [MarketplaceTab, string])[] = [
   ['connectors', 'Connectors'],
   ['playbooks', 'Web apps'],
-  ['blueprints', 'Blueprints'],
+  ['blueprints', 'Ready-made bots'],
   ['skills', 'Skills'],
   ['installed', 'Installed'],
   ['custom', 'Custom'],
@@ -64,7 +64,7 @@ function EntryCard({
   const { entry } = item
   return (
     <li>
-      <button type="button" onClick={onOpen} className={cx(CARD, 'w-full')}>
+      <button type="button" onClick={onOpen} className={cx(CARD, 'h-full w-full')}>
         <span className="flex w-full items-center gap-2.5">
           {entry.kind === 'blueprint' && entry.blueprint?.look ? (
             <BotAvatar look={entry.blueprint.look} size={32} />
@@ -79,7 +79,7 @@ function EntryCard({
                 : entry.kind === 'playbook'
                   ? 'Bot browser'
                   : entry.kind === 'blueprint'
-                    ? 'Bot blueprint'
+                    ? CATEGORY_LABEL[entry.category]
                     : entry.publisher}
             </span>
           </span>
@@ -256,6 +256,9 @@ export function MarketplaceDialog({
             server={data.servers.find((server) => server.id === openItem.serverId) ?? null}
             bots={data.bots}
             {...(botId ? { botId } : {})}
+            nameOf={(slug) =>
+              data.items.find((item) => item.entry.slug === slug)?.entry.name ?? slug
+            }
             onBack={() => setPage(null)}
             onChanged={reload}
             onBotCreated={(view) => {

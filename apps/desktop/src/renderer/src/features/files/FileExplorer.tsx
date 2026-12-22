@@ -157,12 +157,20 @@ export type FsTreeScope = Omit<FsScope, 'path'>
 export function FileExplorer({
   root,
   scope: scopeProp,
+  title = root,
+  emptyText = 'This folder is empty.',
   readOnlyReason,
+  request = null,
 }: {
   root: string
+  /** What the folder is called; its path when absent. */
+  title?: string
+  emptyText?: string
   scope: FsTreeScope
   /** Why the open file cannot be saved here; it still previews. */
   readOnlyReason?: string | null
+  /** A file to open, workspace-relative; a new object opens it again. */
+  request?: { path: string } | null
 }) {
   // Keyed on its ids: a caller handing over an equal but new object (one per
   // render) must not reset the tree and close the open file.
@@ -197,7 +205,9 @@ export function FileExplorer({
     void rpc
       .invoke('fs.list', { ...wireScope, path: '.' })
       .then((result) => {
-        if (!cancelled) setEntries((prev) => ({ ...prev, [root]: result }))
+        // Git's own store is never what someone came to open.
+        const entries = result.filter((entry) => entry.name !== '.git')
+        if (!cancelled) setEntries((prev) => ({ ...prev, [root]: entries }))
       })
       .catch((cause: unknown) => {
         if (cancelled) return
@@ -257,6 +267,11 @@ export function FileExplorer({
     setEditingPath(path)
   }, [])
 
+  // After the reset above, so a file asked for as the panel mounts survives it.
+  useEffect(() => {
+    if (request) openFile(`${root}/${request.path}`)
+  }, [request, root, openFile])
+
   /** File rows drag as mention sources carrying the workspace-relative path. */
   const dragFile = useCallback(
     (event: React.DragEvent<HTMLButtonElement>, path: string): void => {
@@ -285,8 +300,8 @@ export function FileExplorer({
   return (
     <section aria-label="File explorer" className="flex h-full min-h-0 flex-col bg-bg">
       <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border pl-4 pr-2">
-        <h2 className="min-w-0 truncate font-mono text-[12.5px] text-fg-subtle" title={root}>
-          {root}
+        <h2 className="min-w-0 truncate text-[12.5px] text-fg-subtle" title={title}>
+          {title}
         </h2>
         <button
           type="button"
@@ -309,6 +324,8 @@ export function FileExplorer({
               …
             </p>
           )
+        ) : rootEntries.length === 0 ? (
+          <p className="px-2 py-1 text-[13px] text-fg-subtle">{emptyText}</p>
         ) : (
           <ul role="tree" aria-label="Workspace files">
             {rootEntries.map((entry) => (

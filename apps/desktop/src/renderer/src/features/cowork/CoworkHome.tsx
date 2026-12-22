@@ -289,7 +289,7 @@ function NeedsYou({ teamId, snapshot }: { teamId: string; snapshot: CoworkSnapsh
                 <span className="shrink-0 text-[12.5px] text-fg-subtle">
                   {task.agent ? 'Your agent’s work to review' : null}
                 </span>
-                <span className="ari-pixel shrink-0 text-[11px] text-fg-subtle">
+                <span className="tabular-nums shrink-0 text-[11px] text-fg-subtle">
                   {project ? coworkTaskLabel(project, task) : null}
                 </span>
               </button>
@@ -466,7 +466,7 @@ export function CoworkHome({
                         onClick={() => setCoworkRoute({ kind: 'thread', threadId: thread.id })}
                         className={LINE}
                       >
-                        <span className="ari-pixel w-12 shrink-0 truncate text-[11px] text-fg-subtle">
+                        <span className="tabular-nums w-12 shrink-0 truncate text-[11px] text-fg-subtle">
                           {project?.key}
                         </span>
                         <span className="min-w-0 truncate font-medium text-fg">{thread.title}</span>

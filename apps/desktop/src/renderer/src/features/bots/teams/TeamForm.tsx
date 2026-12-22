@@ -135,7 +135,7 @@ export function TeamFormDialog({
               <input
                 value={value.name}
                 onChange={(e) => setValue((current) => ({ ...current, name: e.target.value }))}
-                placeholder="launch"
+                placeholder="Launch crew"
                 maxLength={BOT_NAME_MAX}
                 autoFocus
                 aria-invalid={errors.name !== undefined}

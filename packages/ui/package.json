@@ -15,6 +15,7 @@
     "./theme-effects.css": "./src/theme-effects.css",
     "./motion.css": "./src/motion.css",
     "./fonts": "./src/fonts.ts",
+    "./frame-font": "./src/frame-font.ts",
     "./scroll-area.css": "./src/scroll-area.css",
     "./theme-provider": "./src/theme-provider.tsx",
     "./shielded": "./src/shielded.tsx",

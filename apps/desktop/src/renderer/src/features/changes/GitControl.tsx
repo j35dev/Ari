@@ -27,7 +27,6 @@ import { rpc as localRpc } from '../../lib/rpc'
 import { toolWireScope, useToolSessionClient } from '../terminal/tool-session-client'
 import { menuActions, pushesToDefault, quickAction, type MenuAction } from './git-quick-action'
 import { useEngineSettings } from '../settings/useEngineSettings'
-import { branchLabel } from '../session/branch-label'
 import { BranchesDialog } from './BranchesDialog'
 
 const log = createLogger('ui:git-control')
@@ -233,28 +232,16 @@ export function GitControl({
   return (
     <div className="flex items-center" style={noDrag}>
       <div
-        className="flex h-7 items-center gap-0.5 text-[13px] text-fg"
+        className="flex h-7 items-stretch rounded-lg border border-border-strong text-[12.5px] text-fg"
         title={unavailableReason ?? (primary.kind === 'disabled' ? primary.reason : undefined)}
       >
-        {/* The branch the workspace is on; it used to take a row of its own
-            above the transcript. */}
-        <span
-          className="hidden max-w-44 items-center gap-1.5 px-2 text-fg-subtle @[62rem]:flex"
-          title={summary.branch ?? 'Detached HEAD'}
-          data-testid="git-branch"
-        >
-          <GitBranch size={14} strokeWidth={1.7} aria-hidden className="shrink-0" />
-          <span className="truncate">
-            {summary.branch ? branchLabel(summary.branch) : 'detached'}
-          </span>
-        </span>
         <button
           type="button"
           onClick={onPrimary}
           disabled={disabled}
           aria-label={primary.label}
           title={primary.label}
-          className="flex h-7 items-center gap-1.5 rounded-md px-2 font-medium transition-colors hover:bg-fg/6 disabled:pointer-events-none disabled:font-normal disabled:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+          className="flex items-center gap-1.5 rounded-l-[8px] pl-2 pr-2.5 font-medium transition-colors hover:bg-fg/6 disabled:pointer-events-none disabled:font-normal disabled:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
         >
           <Icon size={14} strokeWidth={1.7} aria-hidden className="text-fg-subtle" />
           <span className="hidden whitespace-nowrap @[52rem]:inline">
@@ -274,7 +261,7 @@ export function GitControl({
           <Popover.Trigger
             aria-label="Git actions"
             aria-haspopup="menu"
-            className="flex size-6 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-fg/6 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+            className="flex w-6 items-center justify-center rounded-r-[8px] border-l border-border-strong text-fg-subtle transition-colors hover:bg-fg/6 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
           >
             <ChevronDown size={12} aria-hidden />
           </Popover.Trigger>

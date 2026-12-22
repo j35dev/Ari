@@ -1,6 +1,5 @@
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ComponentProps } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from './Composer'
 import { FILE_MIME, FILE_SCOPE_MIME } from './drag-file'
@@ -400,167 +399,38 @@ describe('Composer', () => {
   })
 })
 
-describe('Composer resting state', () => {
-  /** The plate advertises its compact rest state on the shell element. */
-  const isResting = (container: HTMLElement): boolean =>
-    container.querySelector('[data-resting]') !== null
-
-  /**
-   * Renders the composer beside an outside control so focus can genuinely
-   * leave the plate the way it does when the user goes back to the transcript.
-   */
-  function renderWithOutsideControl(props: ComponentProps<typeof Composer>) {
-    const view = render(
+describe('Composer shape', () => {
+  it('keeps the pickers and the controls in place when the field is left', async () => {
+    const user = userEvent.setup()
+    render(
       <div>
         <button type="button">transcript</button>
-        <Composer {...props} />
+        <Composer onSend={vi.fn()} running leading={<button type="button">pick model</button>} />
       </div>,
     )
-    return { ...view, leave: screen.getByRole('button', { name: 'transcript' }) }
-  }
-
-  it('rests to a single row while a turn runs and the plate loses focus', async () => {
-    const user = userEvent.setup()
-    const { container, leave } = renderWithOutsideControl({ onSend: vi.fn(), running: true })
-
-    await user.click(leave)
-    expect(isResting(container)).toBe(true)
-
+    const pickers = screen.getByRole('button', { name: 'pick model' }).parentElement!
+    const before = pickers.className
     await user.click(screen.getByLabelText('Message'))
-    expect(isResting(container)).toBe(false)
-  })
-
-  it('keeps resting after the turn completes instead of springing back open', async () => {
-    // The plate folding open the moment an agent finishes is the jumpiness the
-    // resting state exists to remove — and it is when the user is reading the
-    // result, not typing.
-    const user = userEvent.setup()
-    const { container, leave, rerender } = renderWithOutsideControl({
-      onSend: vi.fn(),
-      running: true,
-    })
-
-    await user.click(leave)
-    expect(isResting(container)).toBe(true)
-
-    rerender(
-      <div>
-        <button type="button">transcript</button>
-        <Composer onSend={vi.fn()} running={false} />
-      </div>,
-    )
-    expect(isResting(container)).toBe(true)
-  })
-
-  it('rests an untouched empty plate, so an idle session stays clean', () => {
-    const { container } = render(<Composer onSend={vi.fn()} />)
-    expect(isResting(container)).toBe(true)
-  })
-
-  it('reopens when the plate itself is clicked, not only the field', async () => {
-    const user = userEvent.setup()
-    const { container, leave } = renderWithOutsideControl({ onSend: vi.fn(), running: true })
-
-    await user.click(leave)
-    expect(isResting(container)).toBe(true)
-
-    // The plate's own padding, not the textarea: the resting bar is mostly
-    // padding, so a click anywhere on it has to count as "I want to type".
-    const shell = container.querySelector('.ari-composer-shell') as HTMLElement
-    await user.click(shell)
-    expect(isResting(container)).toBe(false)
-  })
-
-  it('never rests over a parked draft, so typed text is never hidden', async () => {
-    const user = userEvent.setup()
-    const { container, leave } = renderWithOutsideControl({ onSend: vi.fn(), running: true })
-
-    await user.type(screen.getByLabelText('Message'), 'hold this thought')
-    await user.click(leave)
-
-    expect(isResting(container)).toBe(false)
-    expect(screen.getByLabelText('Message')).toHaveValue('hold this thought')
-  })
-
-  it('never rests over staged images', async () => {
-    const user = userEvent.setup()
-    const { container, leave } = renderWithOutsideControl({ onSend: vi.fn(), running: true })
-    const image = new File(['x'], 'shot.png', { type: 'image/png' })
-
-    fireEvent.paste(screen.getByLabelText('Message'), {
-      clipboardData: { files: [image], length: 1 },
-    })
-    await user.click(leave)
-
-    expect(isResting(container)).toBe(false)
-  })
-
-  it('does not fold while focus stays inside the plate', async () => {
-    // The model / effort / permission chips are real buttons in the foot.
-    // Blur-of-the-textarea would fold the plate out from under the picker.
-    const user = userEvent.setup()
-    const { container } = render(
-      <Composer onSend={vi.fn()} running leading={<button type="button">pick model</button>} />,
-    )
-
-    await user.click(screen.getByRole('button', { name: 'pick model' }))
-    expect(isResting(container)).toBe(false)
-  })
-
-  it('keeps Stop reachable while resting', async () => {
-    const user = userEvent.setup()
-    const onStop = vi.fn()
-    const { container, leave } = renderWithOutsideControl({
-      onSend: vi.fn(),
-      onStop,
-      running: true,
-    })
-    await user.click(leave)
-    expect(isResting(container)).toBe(true)
-
-    // Stop lives in the overlaid foot, so the resting plate still offers the
-    // one action a live turn needs. Clicking it focuses a control inside the
-    // plate and expands it again — in the app that is the correct end state
-    // too, since stopping clears `running`.
-    const stop = screen.getByRole('button', { name: 'Stop' })
-    expect(stop).toBeVisible()
-    await user.click(stop)
-
-    expect(onStop).toHaveBeenCalledOnce()
-  })
-
-  it('never rests under docked attention UI', () => {
-    const { container } = render(
-      <Composer onSend={vi.fn()} running attentionRequired above={<div>Approve this?</div>} />,
-    )
-    expect(isResting(container)).toBe(false)
-  })
-
-  it('still rests under a child-session rail, which is only a peek strip', () => {
-    const { container } = render(
-      <Composer onSend={vi.fn()} running above={<div>2 children</div>} />,
-    )
-    expect(isResting(container)).toBe(true)
-  })
-
-  it('opens to the full two-row layout: pickers and stash beside the field', async () => {
-    const user = userEvent.setup()
-    const { container } = render(
-      <Composer onSend={vi.fn()} leading={<button type="button">pick model</button>} />,
-    )
-    const pickers = screen.getByRole('button', { name: 'pick model' }).parentElement
-    const stash = screen.getByRole('button', { name: /prompt stash/i }).parentElement
-    // At rest only the field, the microphone and send are on show.
-    expect(isResting(container)).toBe(true)
-    expect(pickers).toHaveClass('hidden')
-    expect(stash).toHaveClass('hidden')
-    expect(screen.getByRole('button', { name: 'Send' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Dictate a message' })).toBeVisible()
-
-    await user.click(screen.getByLabelText('Message'))
-    expect(isResting(container)).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'transcript' }))
+    expect(pickers.className).toBe(before)
     expect(pickers).not.toHaveClass('hidden')
-    expect(stash).not.toHaveClass('hidden')
+    expect(screen.getByRole('button', { name: 'Dictate a message' })).toBeVisible()
+  })
+
+  it('takes the caret when the empty part of the control row is pressed', async () => {
+    const user = userEvent.setup()
+    render(<Composer onSend={vi.fn()} leading={<button type="button">pick model</button>} />)
+    const row = screen.getByRole('button', { name: 'pick model' }).parentElement!.parentElement!
+    await user.click(row)
+    expect(screen.getByLabelText('Message')).toHaveFocus()
+  })
+
+  it('offers files, mentions and commands from the add menu', async () => {
+    const user = userEvent.setup()
+    render(<Composer onSend={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'Add to message' }))
+    await user.click(screen.getByRole('menuitem', { name: /Mention a file/ }))
+    expect(screen.getByLabelText('Message')).toHaveValue('@')
   })
 
   it('says a running send will queue rather than promising a send', () => {
@@ -1461,7 +1331,7 @@ describe('Composer slash commands', () => {
     render(<Composer onSend={onSend} onTriage={onTriage} />)
     const input = screen.getByLabelText('Message')
     await user.type(input, '/ari triage Ari freezes on session switch')
-    expect(screen.getByText(/Opens Ari Triage with your agent/)).toBeInTheDocument()
+    expect(screen.getByText(/Say what went wrong in Ari/)).toBeInTheDocument()
     await user.keyboard('{Enter}')
     expect(onTriage).toHaveBeenCalledWith('Ari freezes on session switch')
     expect(onSend).not.toHaveBeenCalled()

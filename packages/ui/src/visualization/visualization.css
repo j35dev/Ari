@@ -523,17 +523,167 @@
   white-space: nowrap;
 }
 .ari-viz-pending {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 20px;
+  padding: 18px 20px 20px;
+}
+.ari-viz-pending .ari-viz-title {
   color: var(--ari-fg-muted);
 }
-.ari-viz-pending-dot {
+.ari-viz-pending-plot {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  height: 190px;
+  margin-top: 18px;
+  border-bottom: 1px solid var(--ari-border);
+}
+.ari-viz-pending-plot i {
+  flex: 1;
+  border-radius: 4px 4px 0 0;
+  background: color-mix(in srgb, var(--ari-fg) 7%, transparent);
+  transform-origin: bottom;
+  animation: ari-viz-sketch 1.6s ease-in-out infinite alternate;
+}
+.ari-viz-pending-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 20px;
+  margin-top: 16px;
+}
+.ari-viz-pending-tiles i {
+  height: 84px;
+  border-radius: var(--ari-radius-md);
+  background: color-mix(in srgb, var(--ari-fg) 5%, transparent);
+}
+.ari-viz-pending-rows {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+.ari-viz-pending-rows i {
+  height: 12px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ari-fg) 7%, transparent);
+}
+@keyframes ari-viz-sketch {
+  from {
+    transform: scaleY(0.55);
+  }
+}
+
+/* A visual written while you watch draws itself in once, left to right. */
+.ari-viz[data-fresh] .ari-viz-body {
+  animation: ari-viz-draw 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes ari-viz-draw {
+  from {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.3;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ari-viz-pending-plot i,
+  .ari-viz[data-fresh] .ari-viz-body {
+    animation: none;
+  }
+}
+[data-ari-reduced-motion] :is(.ari-viz-pending-plot i, .ari-viz[data-fresh] .ari-viz-body) {
+  animation: none;
+}
+
+/* A figure's recent past: one line, one dot where it stands now. */
+.ari-viz-trend {
+  position: relative;
+  display: block;
+  height: 28px;
+  margin: 10px 4px 2px 0;
+  color: var(--viz-tone);
+}
+.ari-viz-trend svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.ari-viz-trend polyline {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.ari-viz-trend polygon {
+  fill: currentColor;
+  opacity: 0.1;
+}
+.ari-viz-trend i {
+  position: absolute;
+  right: -3px;
   width: 7px;
   height: 7px;
+  margin-top: -3.5px;
   border-radius: 50%;
-  background: var(--ari-accent);
+  background: currentColor;
+  box-shadow: 0 0 0 2px var(--ari-viz-surface);
+}
+
+/* Files in their folders: a list you read down, with a note where it helps. */
+.ari-viz-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ari-text-sm);
+}
+.ari-viz-files li {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  min-height: 27px;
+  margin: 0;
+  padding: 3px 0 3px calc(var(--viz-depth) * 18px);
+  /* One guide per level, drawn where the parent's name starts. */
+  background: repeating-linear-gradient(to right, var(--ari-border) 0 1px, transparent 1px 18px) 3px
+    0 / calc(var(--viz-depth) * 18px) 100% no-repeat;
+}
+.ari-viz-files li::before {
+  display: none;
+}
+.ari-viz-files li[data-folder] {
+  color: var(--ari-fg-subtle);
+}
+.ari-viz-file-name {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ari-font-mono);
+  font-size: 12.5px;
+}
+.ari-viz-files [data-change='removed'] .ari-viz-file-name {
+  color: var(--ari-fg-subtle);
+  text-decoration: line-through;
+}
+.ari-viz-file-note {
+  min-width: 0;
+  color: var(--ari-fg-muted);
+}
+.ari-viz-file-change {
+  margin-left: auto;
+  font-family: var(--ari-font-mono);
+  font-size: 11.5px;
+  color: var(--ari-fg-subtle);
+}
+.ari-viz-files [data-change='added'] .ari-viz-file-change {
+  color: var(--ari-success);
+}
+.ari-viz-files [data-change='modified'] .ari-viz-file-change {
+  color: var(--ari-info);
+}
+.ari-viz-files [data-change='removed'] .ari-viz-file-change {
+  color: var(--ari-danger);
 }
 .ari-viz-error {
   padding: 14px 20px;

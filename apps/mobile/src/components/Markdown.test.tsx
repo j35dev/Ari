@@ -21,7 +21,7 @@ describe('mobile reply visuals', () => {
   })
   it('shows incomplete visuals as pending only while the turn is running', () => {
     const { rerender } = render(<Markdown text={'```ari-viz\n{bad'} streaming />)
-    expect(screen.getByRole('status')).toHaveTextContent('Building visualization')
+    expect(screen.getByRole('status')).toHaveTextContent('Drawing…')
     rerender(<Markdown text={'```ari-viz\n{bad'} />)
     expect(screen.getByText('Visualization unavailable')).toBeInTheDocument()
   })

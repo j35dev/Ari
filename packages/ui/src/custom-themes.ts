@@ -219,9 +219,6 @@ export function customThemeCss(input: unknown): string {
       rules.push(`${scope} ${target}{${declarations(calm)}}`)
     }
   }
-  // The bundled dot art would cover the theme's own wallpaper.
-  if (theme.scene === 'none' || theme.wallpaper)
-    rules.push(`${scope} .ari-scene{visibility:hidden}`)
   // Preserve a visible keyboard focus indicator even in highly decorated themes. Text fields
   // are left out: they match :focus-visible on every click and already show a caret.
   rules.push(

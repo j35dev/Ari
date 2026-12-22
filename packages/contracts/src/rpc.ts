@@ -1205,6 +1205,12 @@ export const rpcParams = {
       .refine((pcm) => pcm.length > 0, 'Recording is empty'),
     language: z.string().max(20).optional(),
   }),
+  /** The words heard so far, while a recording is still running. An empty clip only loads the model. */
+  'speech.preview': z.object({
+    pcm: z
+      .instanceof(Float32Array)
+      .refine((pcm) => pcm.length <= 30 * 16_000, 'Send up to 30 seconds'),
+  }),
   'settings.update': settingsUpdateSchema,
   'git.status': gitScopeSchema,
   'scm.summary': gitScopeSchema.extend({ requestId: z.string().min(1).max(128).optional() }),
@@ -1769,6 +1775,11 @@ export interface RpcResults
   'speech.remove': { removed: boolean }
   'speech.discard': { discarded: boolean }
   'speech.transcribe': { text: string }
+  /** Null when the local model is not loaded or is busy; the next look may succeed. */
+  'speech.preview': {
+    text: string
+    words: Array<{ text: string; t0Ms: number; t1Ms: number }>
+  } | null
   'settings.update': Settings
   'scm.summary': SourceControlResult<GitSummary>
   'scm.requests': SourceControlResult<HostConnection>

@@ -39,7 +39,7 @@ describe('highlightCode', () => {
     expect(shiki.codeToHtml).toHaveBeenCalledWith(code, {
       lang: 'ts',
       themes: { light: 'github-light', dark: 'github-dark' },
-      defaultColor: 'dark',
+      defaultColor: 'light-dark()',
     })
     expect(shiki.loadLanguage).toHaveBeenCalledWith(expect.any(Function))
     expect(shiki.loadLanguage).toHaveBeenCalledTimes(1)
@@ -51,7 +51,7 @@ describe('highlightCode', () => {
     expect(shiki.codeToHtml).toHaveBeenCalledWith(expect.anything(), {
       lang: 'ts',
       themes: { light: 'github-light', dark: 'github-dark' },
-      defaultColor: 'dark',
+      defaultColor: 'light-dark()',
     })
   })
 

@@ -10,10 +10,15 @@ import {
   useState,
   type WheelEvent,
 } from 'react'
-import { ArrowDown, Check, Copy, Maximize2, Pencil } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Copy, Maximize2, Pencil } from 'lucide-react'
 import { Skeleton } from '@ari/ui/skeleton'
-import { iconButton } from '../../lib/recipes'
-import { pinnedAfterScroll } from './transcript-pin'
+import { iconButton, pictureEdge } from '../../lib/recipes'
+import { onTurnStepRequested } from './transcript-requests'
+import { ScaledImage } from '../../lib/ScaledImage'
+import { fileKindOf } from '@ari/ui/file-kinds'
+import { splitFileReferences } from '../../../../shared/prompt-files'
+import { FileKindIcon, fileTint } from '../shared-files/file-visuals'
+import { pinnedAfterScroll, readerScrolledUp } from './transcript-pin'
 import { splitBlocks } from './splitBlocks'
 import { groupBlocks, rowTurnId } from './groupBlocks'
 import { MarkdownBlock } from './MarkdownBlock'
@@ -111,6 +116,8 @@ function isAgentWake(message: Message): boolean {
   return kind === 'completion' || kind === 'question' || kind === 'coordination'
 }
 
+/** How long after opening a conversation its growth is layout, not new text. */
+const SETTLE_MS = 800
 /** Share of the remaining distance the tail-follow closes each frame. */
 const GLIDE_FRACTION = 0.24
 
@@ -327,6 +334,9 @@ export function TranscriptView({
   const ranHereRef = useRef(false)
   if (running) ranHereRef.current = true
 
+  const settlingUntilRef = useRef(0)
+  /** The shortest tail offset since the last scroll sample; see `readerScrolledUp`. */
+  const lowestTailRef = useRef(Infinity)
   /**
    * Lands a scroller that has just come into view: back where the reader left
    * off when they had scrolled up, otherwise on the tail. A `display:none`
@@ -345,20 +355,23 @@ export function TranscriptView({
       }
       atBottomRef.current = true
       setAtBottom(true)
+      settlingUntilRef.current = performance.now() + SETTLE_MS
       scrollToBottom(scroller, 'auto')
     },
     [sessionId],
   )
 
-  // First mount, a session switch, and every time a kept-alive view is shown
-  // again: its effects re-run then, after the hidden stretch reset the scroller.
+  // First mount, a session switch, history arriving, and every time a kept-alive
+  // view is shown again: its effects re-run then, after the hidden stretch
+  // reset the scroller.
+  const empty = rows.length === 0
   const landedSessionRef = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (landedSessionRef.current !== sessionId) ranHereRef.current = false
     landedSessionRef.current = sessionId
     const scroller = scrollRef.current
     if (scroller) land(scroller)
-  }, [sessionId, land])
+  }, [sessionId, land, empty])
 
   // Split-view zoom (and any other `display:none`) collapses the scroller
   // to height 0 and resets scrollTop. When it comes back, land it again.
@@ -429,10 +442,21 @@ export function TranscriptView({
   useLayoutEffect(() => {
     const inner = innerRef.current
     if (!inner || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(followTail)
+    // A conversation just opened is still finding its height as rows mount and
+    // code is coloured. That is not new text: keep the end in place.
+    const observer = new ResizeObserver(() => {
+      const scroller = scrollRef.current
+      if (scroller)
+        lowestTailRef.current = Math.min(
+          lowestTailRef.current,
+          scroller.scrollHeight - scroller.clientHeight,
+        )
+      if (performance.now() < settlingUntilRef.current) snapTail()
+      else followTail()
+    })
     observer.observe(inner)
     return () => observer.disconnect()
-  }, [followTail])
+  }, [followTail, snapTail])
 
   useEffect(() => {
     const inner = innerRef.current
@@ -469,6 +493,48 @@ export function TranscriptView({
     setAtBottom(false)
   }, [])
 
+  /** Puts the prompt before or after the one being read at the top of the view. */
+  const stepTurn = useCallback(
+    (direction: -1 | 1): void => {
+      const scroller = scrollRef.current
+      const inner = innerRef.current
+      if (!scroller || !inner) return
+      const offset = (node: Element): number =>
+        node.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      const prompts = [...inner.querySelectorAll<HTMLElement>("[data-prompt='first']")]
+      const target =
+        direction < 0
+          ? prompts.findLast((node) => offset(node) < -4)
+          : prompts.find((node) => offset(node) > 4)
+      if (!target) {
+        // Past the last prompt there is only the end of its reply.
+        if (direction > 0) {
+          atBottomRef.current = true
+          readingAtRef.current = null
+          setAtBottom(true)
+          scrollToBottom(scroller, 'auto')
+        }
+        return
+      }
+      stopFollowing()
+      // Rows on the way are only estimated until they mount, so the first jump
+      // can land short; a few frames later the page has its real heights.
+      let frames = 0
+      const align = (): void => {
+        const gap = offset(target)
+        if (Math.abs(gap) > 1) scroller.scrollTop += gap
+        readingAtRef.current = { sessionId, top: scroller.scrollTop }
+        if (++frames < 6) requestAnimationFrame(align)
+      }
+      align()
+    },
+    [sessionId, stopFollowing],
+  )
+  useEffect(() => {
+    if (hidden) return
+    return onTurnStepRequested(sessionId, stepTurn)
+  }, [hidden, sessionId, stepTurn])
+
   const handleWheel = (event: WheelEvent<HTMLDivElement>): void => {
     if (event.deltaY >= 0 || !atBottomRef.current) return
     atBottomRef.current = false
@@ -487,8 +553,12 @@ export function TranscriptView({
     const previous = lastScrollTopRef.current
     lastScrollTopRef.current = el.scrollTop
     const scrolledDown = previous !== null && el.scrollTop > previous
-    const scrolledUp = previous !== null && el.scrollTop < previous
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+    const tail = el.scrollHeight - el.clientHeight
+    const scrolledUp =
+      previous !== null &&
+      readerScrolledUp(el.scrollTop, previous, Math.min(lowestTailRef.current, tail))
+    lowestTailRef.current = tail
     const pinned = pinnedAfterScroll({
       wasPinned: atBottomRef.current,
       distanceFromBottom: distance,
@@ -542,7 +612,7 @@ export function TranscriptView({
           // Not a live region: a screen reader would re-announce every streamed
           // flush. The working status below announces instead.
           aria-live="off"
-          className="ari-scroll ari-transcript-scroll min-h-0 flex-1 overflow-y-auto pb-8 pt-6"
+          className="ari-scroll ari-transcript-scroll min-h-0 flex-1 overflow-y-auto pb-8 pt-6 [scrollbar-gutter:stable_both-edges]"
           data-session={sessionId}
         >
           <div ref={innerRef} className="ari-chat-column">
@@ -564,6 +634,7 @@ export function TranscriptView({
               return (
                 <TranscriptRowFrame
                   key={row.key}
+                  prompt={promptPart(row, rows[index - 1])}
                   rowKey={row.key}
                   index={index}
                   turnEnd={turnEnds.get(row.key)}
@@ -631,7 +702,7 @@ export function TranscriptView({
           </span>
 
           {working ? (
-            <div className="ari-chat-column mt-2 flex h-6 items-center" aria-live="polite">
+            <div className="ari-chat-column flex h-10 items-center" aria-live="polite">
               <WorkingPhaseContext.Provider value={workingPhase}>
                 {working}
               </WorkingPhaseContext.Provider>
@@ -646,25 +717,50 @@ export function TranscriptView({
         </div>
 
         {!atBottom && rows.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => {
-              const el = scrollRef.current
-              atBottomRef.current = true
-              readingAtRef.current = null
-              setAtBottom(true)
-              if (el) scrollToBottom(el, 'smooth')
-            }}
-            aria-label="Jump to latest"
-            className="ari-jump-latest absolute bottom-5 left-1/2 z-pane-chrome inline-flex h-8 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-border-strong bg-surface-1 px-3 text-[13px] font-medium text-fg-muted shadow-2 transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
-          >
-            <ArrowDown size={14} aria-hidden="true" />
-            <span className="ari-jump-latest-label">Jump to latest</span>
-          </button>
+          <div className="absolute bottom-5 left-1/2 z-pane-chrome flex h-8 -translate-x-1/2 items-center overflow-hidden rounded-full border border-border-strong bg-surface-1 text-[13px] font-medium text-fg-muted shadow-2">
+            <button
+              type="button"
+              onClick={() => stepTurn(-1)}
+              aria-label="Previous prompt"
+              title="Previous prompt (Ctrl+↑)"
+              className="grid h-full w-9 place-items-center border-e border-border transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
+            >
+              <ArrowUp size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const el = scrollRef.current
+                atBottomRef.current = true
+                readingAtRef.current = null
+                setAtBottom(true)
+                if (el) scrollToBottom(el, 'smooth')
+              }}
+              aria-label="Jump to latest"
+              className="inline-flex h-full items-center gap-1.5 whitespace-nowrap px-3 transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
+            >
+              <ArrowDown size={14} aria-hidden="true" />
+              <span className="ari-jump-latest-label">Jump to latest</span>
+            </button>
+          </div>
         ) : null}
       </div>
     </GalleryProvider>
   )
+}
+
+/** Your side of the conversation: the row that starts a turn. */
+function isPromptRow(row: TranscriptRow): boolean {
+  return (row.kind === 'markdown' || row.kind === 'image') && row.role === 'user'
+}
+
+/** An image and its text are one prompt: only its first row counts as the start. */
+function promptPart(
+  row: TranscriptRow,
+  previous: TranscriptRow | undefined,
+): 'first' | 'more' | undefined {
+  if (!isPromptRow(row)) return undefined
+  return previous?.kind === 'image' && isPromptRow(previous) ? 'more' : 'first'
 }
 
 /** Keeps the same target for the turn observer as a placeholder becomes a row. */
@@ -676,6 +772,7 @@ const TranscriptRowFrame = memo(function TranscriptRowFrame({
   observe,
   entrance,
   onSettleEntrance,
+  prompt,
   children,
 }: {
   rowKey: string
@@ -685,6 +782,8 @@ const TranscriptRowFrame = memo(function TranscriptRowFrame({
   observe: (element: HTMLElement | null) => (() => void) | undefined
   entrance?: Set<string>
   onSettleEntrance: () => void
+  /** Set on what the user sent; see `promptPart`. */
+  prompt?: 'first' | 'more'
   children: React.ReactNode
 }) {
   const placeholder = estimate !== undefined
@@ -694,6 +793,7 @@ const TranscriptRowFrame = memo(function TranscriptRowFrame({
       data-index={placeholder ? index : undefined}
       data-lazy-row={placeholder ? rowKey : undefined}
       data-turn-end={turnEnd}
+      data-prompt={prompt}
       aria-hidden={placeholder || undefined}
       style={placeholder ? { height: estimate } : undefined}
       className={entrance ? 'ari-enter-rise' : undefined}
@@ -945,21 +1045,28 @@ function ImageRow({ images, right }: { images: TranscriptImage[]; right: boolean
 
   if (images.length === 0) return null
   return (
-    <div className={`my-2 flex ${right ? 'justify-end' : 'justify-start'}`}>
+    <div className={`flex ${right ? 'mb-1 mt-7 justify-end' : 'my-2 justify-start'}`}>
       <div
         role="list"
         aria-label={right ? 'Attached images' : 'Generated images'}
-        className="flex max-w-[85%] flex-wrap gap-2"
+        className={`flex max-w-[85%] flex-wrap gap-2 ${right ? 'justify-end' : ''}`}
       >
         {images.map((image) => {
           const url = urls[image.attachmentId]
-          const frame = right ? 'h-20 w-20 rounded-lg' : 'max-h-[28rem] max-w-full rounded-lg'
+          // One picture is worth looking at; several are a row of thumbnails.
+          const row = right && images.length > 1
+          const frame = row
+            ? 'size-24 rounded-xl'
+            : right
+              ? 'max-h-56 max-w-[22rem] rounded-xl'
+              : 'max-h-[28rem] max-w-full rounded-xl'
           return (
             <div
               key={image.attachmentId}
               role="listitem"
               title={image.name}
-              className={`group relative overflow-hidden border border-border bg-surface-0 ${frame}`}
+              data-gallery-frame
+              className={`group relative overflow-hidden bg-surface-0 ${pictureEdge} ${frame}`}
             >
               {url === undefined ? (
                 <div className="h-full w-full" aria-label={`Loading ${image.name}`} />
@@ -980,14 +1087,18 @@ function ImageRow({ images, right }: { images: TranscriptImage[]; right: boolean
                   aria-label={`Open ${image.name}`}
                   className={`relative block cursor-zoom-in overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring ${frame}`}
                 >
-                  <img
+                  <ScaledImage
                     src={url}
+                    name={image.name}
                     alt={image.name}
-                    className={`transition-transform duration-300 ease-out group-hover:scale-[1.015] ${
-                      right
-                        ? 'h-full w-full object-cover'
-                        : 'max-h-[28rem] max-w-full object-contain'
-                    }`}
+                    data-gallery={attachmentKey(image.attachmentId)}
+                    className={
+                      row
+                        ? 'size-full object-cover'
+                        : right
+                          ? 'max-h-56 max-w-full object-contain'
+                          : 'max-h-[28rem] max-w-full object-contain'
+                    }
                   />
                   {right ? null : (
                     <span className="absolute right-2 top-2 grid size-7 place-items-center rounded-md bg-black/45 text-white opacity-0 backdrop-blur-sm transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
@@ -1016,7 +1127,7 @@ function SenderLabel({
 }) {
   const className = 'text-xs text-fg-subtle'
   return (
-    <p className="mt-6 text-right">
+    <p className="mt-7 text-right">
       {title !== undefined && onOpenSession ? (
         <button
           type="button"
@@ -1032,10 +1143,42 @@ function SenderLabel({
   )
 }
 
+/** The files that went with a message, as the composer showed them. */
+function SentFiles({ paths, spaced }: { paths: string[]; spaced: boolean }) {
+  return (
+    <span
+      role="list"
+      aria-label="Attached files"
+      className={`flex flex-wrap gap-2 ${spaced ? 'mt-2.5' : ''}`}
+    >
+      {paths.map((path) => {
+        const info = fileKindOf(path)
+        return (
+          <span
+            key={path}
+            role="listitem"
+            title={path}
+            className="flex h-11 min-w-0 max-w-64 items-center gap-2.5 rounded-lg bg-fg/[0.045] pl-1.5 pr-3.5"
+          >
+            <span
+              className={`grid size-8 shrink-0 place-items-center rounded-md ${fileTint(info.kind)}`}
+            >
+              <FileKindIcon kind={info.kind} size={16} />
+            </span>
+            <span className="min-w-0 truncate text-[13px] font-medium text-fg">
+              {path.split(/[\\/]/).filter(Boolean).at(-1) ?? path}
+            </span>
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
 /**
- * Right-aligned user message bubble (Zeron style) with hover copy and edit
- * affordances. Edit hands the bubble's text back via `onEdit`, which fills
- * the composer for an edit-and-resend flow.
+ * What you asked: a bubble on the right, so it is told apart from the reply at
+ * a glance. Copy and edit show on hover beside it. Edit hands the text back via
+ * `onEdit`, which fills the composer for an edit-and-resend flow.
  */
 function UserBubble({
   text,
@@ -1051,7 +1194,8 @@ function UserBubble({
   // A slash command reads as a command, not as a chat message.
   const command = useMemo(() => parseSlashCommand(text), [text])
   // A quote reply shows its quote as a card over the message it answers.
-  const reply = useMemo(() => splitReplyQuote(text), [text])
+  const sent = useMemo(() => splitFileReferences(text), [text])
+  const reply = useMemo(() => splitReplyQuote(sent.body), [sent])
   const copy = async (): Promise<void> => {
     try {
       await navigator.clipboard.writeText(text)
@@ -1061,11 +1205,10 @@ function UserBubble({
       // clipboard unavailable — affordance stays silent
     }
   }
-  // Right-aligned user message bubble with quiet hover actions on its left.
   const action = `${iconButton} mb-1 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100`
   return (
     <div
-      className={`ari-user-message group mb-2 flex items-end justify-end gap-0.5 ${labelled ? 'mt-1.5' : 'mt-5'}`}
+      className={`ari-user-message group mb-4 flex items-end justify-end gap-0.5 ${labelled ? 'mt-1.5' : 'mt-7'}`}
     >
       {onEdit ? (
         <button
@@ -1089,17 +1232,20 @@ function UserBubble({
       {command ? (
         <CommandChip command={command} />
       ) : (
-        <div className="ari-user-bubble ari-chat-copy ml-1 min-w-0 max-w-[76%] whitespace-pre-wrap break-words rounded-[18px] bg-surface-2 px-4 py-2 text-fg">
+        <div className="ari-user-bubble ari-chat-copy ml-1 min-w-0 max-w-[76%] whitespace-pre-wrap break-words rounded-[18px] bg-surface-2 px-4 py-2.5 text-fg">
           {reply ? (
             <>
-              <blockquote className="-mx-2 mb-1.5 mt-0.5 line-clamp-3 border-s-2 border-accent ps-2.5 text-[0.9em] text-fg-muted">
+              <blockquote className="mb-1.5 mt-0.5 line-clamp-3 border-s-2 border-accent ps-3 text-[0.9em] text-fg-muted">
                 {reply.quote}
               </blockquote>
               {reply.body}
             </>
           ) : (
-            text
+            sent.body
           )}
+          {sent.paths.length > 0 ? (
+            <SentFiles paths={sent.paths} spaced={sent.body !== ''} />
+          ) : null}
         </div>
       )}
     </div>

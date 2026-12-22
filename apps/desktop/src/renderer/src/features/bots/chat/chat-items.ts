@@ -3,7 +3,14 @@ import { groupBlocks } from '../../transcript/groupBlocks'
 import { pendingToolCallIds, splitBlocks } from '../../transcript/splitBlocks'
 import { effectiveToolName } from '../../transcript/toolLabels'
 import type { ToolGroupRow, TranscriptBlock, TranscriptImage } from '../../transcript/types'
-import { asPost, linksOnly, siteOf, splitCards, type Card, type PostPlatform } from '@ari/contracts/bot-cards'
+import {
+  asPost,
+  linksOnly,
+  siteOf,
+  splitCards,
+  type Card,
+  type PostPlatform,
+} from '@ari/contracts/bot-cards'
 
 /** When a turn ran, from the journal's `turn.started` and `turn.settled`. */
 export interface ChatTurn {
@@ -81,8 +88,7 @@ export function chatCards(items: readonly ChatItem[]): DatedCard[] {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!
     if (item.kind !== 'bot') continue
-    for (let j = item.pieces.length - 1; j >= 0; j--) {
-      const piece = item.pieces[j]!
+    for (const piece of item.pieces) {
       if (piece.kind !== 'card' || !piece.card.complete || seen.has(piece.card.id)) continue
       seen.add(piece.card.id)
       out.push({ card: piece.card, at: item.at })

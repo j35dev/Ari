@@ -30,3 +30,14 @@ export function pinnedAfterScroll(input: {
   }
   return input.scrolledDown && input.distanceFromBottom <= REENGAGE_BAND_PX
 }
+
+/**
+ * Whether an upward move was the reader's. When a list folds away the page gets
+ * shorter and the browser pulls the scroller up with it; by the time the scroll
+ * event arrives new text may have pushed the tail down again, which looks like
+ * someone scrolling back. Such a move never ends above `lowestTail`, the
+ * shortest tail offset seen since the last sample.
+ */
+export function readerScrolledUp(top: number, previous: number, lowestTail: number): boolean {
+  return top < previous && top < lowestTail - AT_BOTTOM_PX
+}

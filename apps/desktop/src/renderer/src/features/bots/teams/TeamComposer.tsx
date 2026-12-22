@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AtSign } from 'lucide-react'
 import type { Bot } from '@ari/contracts/bots'
 import { cx, iconButton, menu, menuItem } from '../../../lib/recipes'
@@ -27,6 +27,7 @@ export function TeamComposer({
   placeholder,
   members,
   working,
+  draft: given = null,
   onSend,
   onStop,
 }: {
@@ -34,6 +35,8 @@ export function TeamComposer({
   members: readonly Bot[]
   /** Bots are answering: an empty composer offers Stop instead of Send. */
   working: boolean
+  /** Text to put in the box, ready to finish or send; a new object puts it in again. */
+  draft?: { text: string } | null
   /** Resolves false when the message was not sent; the draft then stays. */
   onSend: (text: string, files: ChatFiles) => Promise<boolean>
   onStop: () => void
@@ -66,6 +69,14 @@ export function TeamComposer({
     input.current?.focus()
     input.current?.setSelectionRange(position, position)
   }, [text])
+
+  useEffect(() => {
+    if (given === null) return
+    pendingCaret.current = given.text.length
+    setText(given.text)
+    setCaret(given.text.length)
+    input.current?.focus()
+  }, [given])
 
   const moveCaret = (next: string, position: number): void => {
     if (next === text) {

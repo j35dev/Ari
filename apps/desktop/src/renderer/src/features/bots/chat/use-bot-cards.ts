@@ -42,7 +42,7 @@ export interface BotCards {
 export function useBotCards(botId: string): BotCards {
   const map = useSyncExternalStore(subscribe, () => states.get(botId) ?? EMPTY)
   useEffect(() => {
-    if (!states.has(botId)) load(botId)
+    if (botId && !states.has(botId)) load(botId)
   }, [botId])
   return {
     get: (id) => map.get(id),

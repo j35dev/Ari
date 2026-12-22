@@ -33,6 +33,7 @@ const visualTypes = [
   'timeline',
   'gantt',
   'metrics',
+  'files',
   'comparison',
 ] as const
 
@@ -67,7 +68,7 @@ describe('inline visualizations', () => {
   })
   it('shows bounded failures and treats HTML in labels as text', () => {
     const { container, rerender } = render(<Visualization source="{incomplete" pending />)
-    expect(screen.getByRole('status')).toHaveTextContent('Building visualization')
+    expect(screen.getByRole('status')).toHaveTextContent('Drawing…')
     rerender(<Visualization source="{incomplete" />)
     expect(screen.getByText('Visualization unavailable')).toBeInTheDocument()
     rerender(

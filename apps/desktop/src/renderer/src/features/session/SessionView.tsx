@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from 'react'
 import { ChildSessionActivity } from './ChildSessionActivity'
 import { SubagentView } from './SubagentView'
@@ -18,7 +19,7 @@ import {
   type BackgroundTask,
 } from '@ari/contracts/background-task'
 import { delegatedChildren, type SpawnRecord } from './delegation-view'
-import { EffortGlyph, effortLevels } from './effort-level'
+import type { EffortControl } from '../composer/EffortSteps'
 import { PICKER, PickerOption, sentenceCase } from './TextPicker'
 import { ModeMark } from './mode-mark'
 import { modeEntries, selectedModeEntry, type DiscoveredModeOption } from './permission-modes'
@@ -58,7 +59,6 @@ import { Popover } from '@ari/ui/popover'
 import { AriaMark } from '@ari/ui/aria-mark'
 import { chip, cx, outlineButton } from '../../lib/recipes'
 import type { ariaActivity } from '../aria/aria-activity'
-import { DitherScene } from '../scene/DitherScene'
 import { TranscriptView } from '../transcript'
 import {
   Composer,
@@ -79,6 +79,9 @@ import {
 import { ModelSelector } from '../composer/ModelSelector'
 import { rememberProjectModel } from '../composer/project-models'
 import { requestTriage } from '../triage/events'
+import { TriageBar } from '../triage/TriageBar'
+import { useTriageCase } from '../triage/triage-case'
+import { TRIAGE_GROUP_ID } from '../triage/triage-group'
 import { ApprovalCard, type ApprovalAnswer } from '../approvals/ApprovalCard'
 import { QuestionPanel } from '../approvals/QuestionPanel'
 import { PlanReviewRail } from '../approvals/PlanReviewRail'
@@ -339,6 +342,7 @@ function SessionViewContent({
   startedByAria = false,
   onOpenAria,
   ariaStatus,
+  ariaDesk,
   hidden = false,
   onComposerReady,
 }: {
@@ -358,10 +362,11 @@ function SessionViewContent({
   startedByAria?: boolean
   onOpenAria?: () => void
   /**
-   * What Aria's sessions are doing, for the header of her own chat. Without
-   * it the header shows her name alone.
+   * What Aria's sessions are doing, for her mark.
    */
   ariaStatus?: ReturnType<typeof ariaActivity>
+  /** Aria's empty chat: how things stand, and the work under the composer. */
+  ariaDesk?: { heading: string; list?: ReactNode }
   /**
    * Kept mounted behind the pane's current session. The journal subscription
    * stays live so the view is current when it returns, but its subtree's
@@ -2025,11 +2030,9 @@ function SessionViewContent({
   }, [pendingQuestion])
 
   /**
-   * Docked UI that needs an answer before anything else. Feeds the composer's
-   * resting state — the plate must never fold up under a question or an
-   * approval card, which would hide the thing the user has to act on. A plan
-   * approval is answered in the side panel, so it does not count here, and a
-   * child-session rail is a peek strip that does not pin either.
+   * Docked UI that needs an answer before anything else, so an empty session
+   * does not greet the user over it. A plan approval is answered in the side
+   * panel, so it does not count here.
    */
   const composerAttentionRequired =
     (pendingQuestion !== null && pendingPlan === null) || approvals.length > 0
@@ -2045,6 +2048,11 @@ function SessionViewContent({
 
   const backgroundShown = backgroundSummary(shellTasks, background.reporting) !== null
   const childrenShown = childSessions.length > 0 || subagents.length > 0
+  const [triageCase, setTriageCase] = useTriageCase(
+    projectId === TRIAGE_GROUP_ID ? sessionId : null,
+  )
+  // Something waiting on an answer comes before what to do with the result.
+  const triageShown = triageCase !== null && !composerAttentionRequired
   const queuedForComposer = useMemo(
     () =>
       queued.map((message) => ({
@@ -2098,6 +2106,7 @@ function SessionViewContent({
     () => (
       <Composer
         centered={centered}
+        placeholder={helm ? 'Ask Aria to start, check or finish work in any project…' : undefined}
         onReady={
           !hidden && centered && metadataReadySession === sessionId ? onComposerReady : undefined
         }
@@ -2124,7 +2133,6 @@ function SessionViewContent({
               : slashCommands.note
         }
         onCommandMenu={loadCommands}
-        attentionRequired={composerAttentionRequired}
         history={sentPrompts}
         footer={SESSION_STATUS_TAB}
         meter={SESSION_CONTEXT_METER}
@@ -2137,7 +2145,7 @@ function SessionViewContent({
           // A plan approval is answered in the side panel, so it mounts no
           // QuestionPanel and must not raise the strip on its own — an
           // `above` of empty children still draws the border.
-          composerAttentionRequired || childrenShown || backgroundShown ? (
+          composerAttentionRequired || childrenShown || backgroundShown || triageShown ? (
             <fieldset
               disabled={hostBlocked}
               className="min-w-0"
@@ -2233,6 +2241,21 @@ function SessionViewContent({
                   />
                 </>
               ) : null}
+              {triageShown ? (
+                <>
+                  {childrenShown || backgroundShown ? (
+                    <div className="border-t border-border" />
+                  ) : null}
+                  <TriageBar
+                    item={triageCase}
+                    onChange={setTriageCase}
+                    sessionId={sessionId}
+                    running={running}
+                    agent={defaults}
+                    onOpenSession={onOpenSession}
+                  />
+                </>
+              ) : null}
             </fieldset>
           ) : null
         }
@@ -2243,20 +2266,15 @@ function SessionViewContent({
               title={updateReason ?? undefined}
               className="contents"
             >
-              {/* One shared pill for the run settings, hairlines between them. */}
-              <div className="ari-composer-controls flex min-w-0 items-center rounded-lg bg-fg/[0.06]">
-                <ModelSelector
+              <div className="ari-picker-group">
+                <SessionModelPicker
                   hostCatalog={remote ? hostCatalog : undefined}
                   driverKind={defaults.driverKind}
                   modelId={defaults.modelId}
                   onChange={changeModel}
                   lockedTo={providerLocked ? defaults.driverKind : null}
-                />
-                <EffortChip
-                  driverKind={defaults.driverKind}
-                  modelId={defaults.modelId}
                   effort={defaults.effort}
-                  onChange={changeEffort}
+                  onEffortChange={changeEffort}
                   disabledReason={updateReason}
                 />
                 <PermissionModeChip
@@ -2331,6 +2349,9 @@ function SessionViewContent({
       childrenShown,
       shellTasks,
       backgroundShown,
+      triageShown,
+      triageCase,
+      setTriageCase,
       background,
       defaults.driverKind,
       defaults.modelId,
@@ -2398,13 +2419,6 @@ function SessionViewContent({
         )}
         inert={subagentOpen}
       >
-        {/* The scene belongs to the empty stage: it is mounted only while it
-            shows, so a conversation never paints or holds the art. It comes
-            first and unraised, so everything after it draws on top. */}
-        {centered ? (
-          <DitherScene kind={helm ? 'aria' : 'session'} className="ari-session-scene" />
-        ) : null}
-        {helm && !centered ? <AriaHeader status={ariaStatus} /> : null}
         <ParentSessionLink parentSession={parentSession} onOpenSession={onOpenSession} />
         {/* A remote session that cannot act says why on one row in the
             conversation column, with the one action that can fix it. */}
@@ -2491,7 +2505,14 @@ function SessionViewContent({
               chatStyle={engineSettings?.appearance.chatStyle ?? 'conversation'}
               header={<PlanPanel sessionId={sessionId} refreshNonce={planNonce} />}
               onDiffComment={handleDiffComment}
-              working={running ? <WorkingGlyph startedAt={telemetry.startedAt} /> : null}
+              working={
+                running ? (
+                  <WorkingGlyph
+                    startedAt={telemetry.startedAt}
+                    waiting={approvals.length > 0 || pendingQuestion !== null}
+                  />
+                ) : null
+              }
               delegations={delegations}
               providerSwitches={providerSwitches}
               modelLabel={modelLabel}
@@ -2585,6 +2606,8 @@ function SessionViewContent({
           onStart={startFromStarter}
           aria={helm}
           ariaState={ariaStatus?.state}
+          desk={helm ? ariaDesk?.list : undefined}
+          heading={helm ? ariaDesk?.heading : undefined}
         >
           <SessionStatusContext.Provider value={status}>{composer}</SessionStatusContext.Provider>
         </ComposerDock>
@@ -2601,43 +2624,6 @@ function SessionViewContent({
   // Hidden views keep their DOM and state; React defers their renders and
   // pauses the effects inside, so a background stream costs no layout.
   return <Activity mode={hidden ? 'hidden' : 'visible'}>{view}</Activity>
-}
-
-/**
- * Aria's header inside her stage: her mark, her name in pixel type, and one
- * sentence about the sessions she started, with what needs the user in the
- * accent. Without a status it is her name alone.
- */
-function AriaHeader({ status }: { status?: ReturnType<typeof ariaActivity> }) {
-  return (
-    <div className="flex h-[52px] shrink-0 items-center gap-3 border-b border-border px-5">
-      {/* Her name is right beside it, so the mark itself stays unannounced. */}
-      <span aria-hidden="true" className="flex shrink-0">
-        <AriaMark size={22} state={status?.state} />
-      </span>
-      <h2 className="ari-pixel shrink-0 text-[19px] leading-none text-fg">Aria</h2>
-      {status ? (
-        <p className="min-w-0 truncate text-sm text-fg-muted">
-          {status.working === 0 && status.attention === 0 ? (
-            'Nothing running.'
-          ) : (
-            <>
-              {status.working > 0
-                ? `${status.working} session${status.working === 1 ? '' : 's'} working`
-                : null}
-              {status.working > 0 && status.attention > 0 ? ', ' : null}
-              {status.attention > 0 ? (
-                <span className="text-accent">
-                  {status.attention} need{status.attention === 1 ? 's' : ''} you
-                </span>
-              ) : null}
-              .
-            </>
-          )}
-        </p>
-      ) : null}
-    </div>
-  )
 }
 
 interface EffortOption {
@@ -2664,7 +2650,7 @@ interface CatalogModelEfforts {
  * reasoning-capable models), so with a model selected the chip re-queries
  * that model's own levels and prefers them over the default-model catalog.
  */
-export function EffortChip({
+export function useEffortControl({
   driverKind,
   modelId,
   effort,
@@ -2676,12 +2662,10 @@ export function EffortChip({
   effort: string | null
   onChange: (effort: string | null) => void
   disabledReason?: string | null
-}) {
+}): EffortControl | null {
   const rpc = useSessionClient()
-  const [open, setOpen] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [options, setOptions] = useState<EffortOption[]>([])
-  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -2767,86 +2751,42 @@ export function EffortChip({
     if (!options.some((o) => o.id === effort)) onChange(null)
   }, [loaded, options, effort, onChange])
 
-  if (options.length === 0)
-    return rpc.scope.kind === 'remote' ? (
-      <button
-        type="button"
-        disabled
-        title={disabledReason ?? 'The host has not reported effort choices.'}
-        className={PICKER}
-      >
-        {effort === null ? 'Host default' : sentenceCase(effort)}
-      </button>
-    ) : null
+  const remote = rpc.scope.kind === 'remote'
+  const known = effort !== null && options.some((option) => option.id === effort)
+  if (options.length === 0 && !remote) return null
+  // A host that has not confirmed the saved level keeps showing it, untouched.
+  const unconfirmed = remote && !known && (effort !== null || options.length === 0)
+  const value = known ? effort : (options.find((o) => o.current)?.id ?? options[0]?.id ?? null)
+  return {
+    options,
+    value: unconfirmed ? null : value,
+    label: effort === null ? 'Host default' : sentenceCase(effort),
+    onChange,
+    disabled: disabledReason !== null || unconfirmed,
+    title:
+      disabledReason ?? (unconfirmed ? 'The host has not confirmed this effort level.' : undefined),
+  }
+}
 
-  const selectedId =
-    (effort !== null && options.some((o) => o.id === effort) ? effort : null) ??
-    options.find((o) => o.current)?.id ??
-    options[0]?.id
-  const unknownEffort =
-    rpc.scope.kind === 'remote' &&
-    effort !== null &&
-    !options.some((option) => option.id === effort)
-  const current = options.find((o) => o.id === selectedId) ?? options[0]
-  if (current === undefined) return null
-  const levels = effortLevels(options)
-
-  return (
-    <div ref={setAnchor} className="relative">
-      <button
-        type="button"
-        disabled={disabledReason !== null || unknownEffort}
-        onClick={() => setOpen((o) => !o)}
-        title={
-          disabledReason ??
-          (unknownEffort
-            ? 'The host has not confirmed this saved effort.'
-            : (current.description ?? `Effort: ${sentenceCase(current.label)}`))
-        }
-        aria-label={`Effort: ${unknownEffort ? effort : sentenceCase(current.label)}`}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        className={PICKER}
-      >
-        {/* A narrow pane shows the level's bars; the name stays in the label. */}
-        <span aria-hidden className="ari-picker-glyph">
-          <EffortGlyph {...(levels[options.indexOf(current)] ?? { filled: 1, bars: 2 })} />
-        </span>
-        <span className="ari-picker-label">
-          {unknownEffort ? effort : sentenceCase(current.label)}
-        </span>
-        <ChevronDown
-          size={12}
-          aria-hidden
-          className={`-ms-0.5 shrink-0 text-fg-subtle transition-transform duration-[var(--ari-dur-fast)] ${open ? 'rotate-180' : ''}`}
-        />
-      </button>
-      <Popover open={open} onOpenChange={setOpen} anchor={anchor}>
-        <Popover.Content
-          side="top"
-          align="start"
-          role="listbox"
-          aria-label="Effort"
-          className="w-44 overflow-hidden"
-        >
-          {options.map((option, index) => (
-            <PickerOption
-              key={option.id}
-              label={sentenceCase(option.label)}
-              // One line per level; the description is a hover away.
-              title={option.description}
-              mark={<EffortGlyph {...(levels[index] ?? { filled: 1, bars: 2 })} />}
-              selected={option.id === selectedId}
-              onSelect={() => {
-                onChange(option.id)
-                setOpen(false)
-              }}
-            />
-          ))}
-        </Popover.Content>
-      </Popover>
-    </div>
-  )
+/** The session's agent, model and effort, chosen in one panel. */
+export function SessionModelPicker({
+  effort,
+  onEffortChange,
+  disabledReason,
+  ...model
+}: Omit<ComponentProps<typeof ModelSelector>, 'effort'> & {
+  effort: string | null
+  onEffortChange: (effort: string | null) => void
+  disabledReason: string | null
+}) {
+  const control = useEffortControl({
+    driverKind: model.driverKind,
+    modelId: model.modelId,
+    effort,
+    onChange: onEffortChange,
+    disabledReason,
+  })
+  return <ModelSelector {...model} effort={control} />
 }
 
 /** Permission-mode chip in the composer foot. */

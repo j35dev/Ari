@@ -58,11 +58,11 @@ describe('oklchToHex', () => {
 describe('measured palette contrast', () => {
   // Regression guard on the exact ratios shipped with the six palettes.
   const expected: Record<string, [number, number, number]> = {
-    obsidian: [17.62, 9.22, 8.88],
+    obsidian: [15.71, 8.78, 8.16],
     graphite: [16.52, 9.21, 9.06],
     nocturne: [16.8, 9.38, 10.43],
     verdant: [16.75, 9.38, 11.07],
-    porcelain: [16.98, 7.44, 5.4],
+    porcelain: [16.99, 7.73, 5.89],
     sandstone: [15.06, 7, 5.7],
   }
 

@@ -194,7 +194,7 @@ export function OnboardingProjects({
       ) : (
         <motion.ul
           aria-label="Projects"
-          className="ari-scroll mt-5 flex max-h-[min(340px,42vh)] flex-col gap-0.5 overflow-y-auto"
+          className="ari-scroll mt-5 flex max-h-[clamp(148px,calc(100vh-548px),340px)] flex-col gap-0.5 overflow-y-auto"
           variants={staggerList(0.04)}
           initial={calm ? false : 'hidden'}
           animate="shown"

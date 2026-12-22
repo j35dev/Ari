@@ -13,6 +13,8 @@ import { setBotsRoute, useBots, type BotsRoute } from './bots-store'
 const ROW =
   'ari-theme-row grid h-11 w-full grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-xl px-2.5 text-left transition-colors hover:bg-fg/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring'
 const SELECTED = 'ari-theme-selected bg-fg/9'
+/** A short roster is read at a glance; past this many rows a filter earns its place. */
+const FILTER_FROM = 8
 const NAV_ITEM =
   'flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-[13.5px] font-medium text-fg-muted transition-colors hover:bg-fg/5 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring'
 
@@ -77,7 +79,7 @@ function BotRow({
         <span
           className={cx(
             'truncate text-[12.5px] leading-tight',
-            view.status === 'needs-you' ? 'text-accent' : 'text-fg-subtle',
+            view.status === 'needs-you' ? 'text-warning' : 'text-fg-subtle',
           )}
         >
           {botLine(view, now)}
@@ -231,15 +233,6 @@ export function BotRoster({ onExit }: { onExit?: () => void }) {
           <span className="min-w-0 flex-1 truncate px-1 text-[14px] font-semibold tracking-tight text-fg">
             Bots
           </span>
-          <button
-            type="button"
-            aria-label="New bot"
-            title="New bot"
-            onClick={() => setBotsRoute({ kind: 'new' })}
-            className={cx(iconButton, 'size-7')}
-          >
-            <Plus size={15} strokeWidth={1.8} aria-hidden />
-          </button>
         </div>
       ) : null}
 
@@ -253,7 +246,7 @@ export function BotRoster({ onExit }: { onExit?: () => void }) {
           <Inbox size={15} strokeWidth={1.75} aria-hidden className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">Home & Inbox</span>
           {attentionCount > 0 ? (
-            <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums text-accent">
+            <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums text-warning">
               {attentionCount}
             </span>
           ) : null}
@@ -269,7 +262,7 @@ export function BotRoster({ onExit }: { onExit?: () => void }) {
         </button>
       </div>
 
-      {bots !== null && bots.length > 0 ? (
+      {bots !== null && (bots.length >= FILTER_FROM || needle !== '') ? (
         <label className="relative mb-2 block shrink-0">
           <Search
             size={13}
@@ -292,8 +285,8 @@ export function BotRoster({ onExit }: { onExit?: () => void }) {
         {filteredBots === null ? (
           <p className="px-2.5 py-6 text-center text-xs text-fg-subtle">Loading bots…</p>
         ) : filteredBots.length === 0 ? (
-          <p className="px-2.5 py-8 text-center text-xs leading-relaxed text-fg-subtle">
-            {needle ? 'No matching bots.' : 'No bots yet. Click New bot above to make one.'}
+          <p className="px-2.5 py-2 text-xs leading-relaxed text-fg-subtle">
+            {needle ? 'No matching bots.' : 'No bots yet.'}
           </p>
         ) : (
           <>

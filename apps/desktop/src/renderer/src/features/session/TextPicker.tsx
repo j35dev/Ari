@@ -24,6 +24,7 @@ export function PickerOption({
   disabled = false,
   role = 'option',
   title,
+  shortcut,
   onSelect,
 }: {
   label: string
@@ -35,6 +36,8 @@ export function PickerOption({
   /** A listbox choice, or an action in a menu. */
   role?: 'option' | 'menuitem'
   title?: string
+  /** The key that does the same, in place of the check. */
+  shortcut?: string
   onSelect: () => void
 }) {
   return (
@@ -66,11 +69,17 @@ export function PickerOption({
         ) : null}
       </span>
       {/* Always laid out, so the text column is the same width on every row. */}
-      <Check
-        size={14}
-        aria-hidden
-        className={cx('shrink-0 text-fg', hint && 'mt-0.5', !selected && 'invisible')}
-      />
+      {shortcut !== undefined ? (
+        <span aria-hidden className="shrink-0 text-xs text-fg-subtle">
+          {shortcut}
+        </span>
+      ) : (
+        <Check
+          size={14}
+          aria-hidden
+          className={cx('shrink-0 text-fg', hint && 'mt-0.5', !selected && 'invisible')}
+        />
+      )}
     </button>
   )
 }
@@ -128,8 +137,10 @@ export function TextPicker({
         onClick={() => setOpen((next) => !next)}
         className={cx(PICKER, 'max-w-full')}
       >
-        {mark !== undefined ? <span className="flex shrink-0 text-fg-subtle">{mark}</span> : null}
-        <span className="min-w-0 truncate">{current?.label ?? placeholder}</span>
+        {mark !== undefined ? <span className="ari-picker-glyph shrink-0">{mark}</span> : null}
+        <span className={cx('min-w-0 truncate', mark !== undefined && 'ari-picker-label')}>
+          {current?.label ?? placeholder}
+        </span>
         <ChevronDown
           size={12}
           aria-hidden

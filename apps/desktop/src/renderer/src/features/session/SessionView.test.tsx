@@ -11,12 +11,13 @@ import type { AttachmentRef } from '@ari/contracts/attachments'
 import { decideCommand, type DispatchDecision } from '@ari/engine/dispatcher'
 import { applyEvent, initialReadModel } from '@ari/engine/projection'
 import {
-  EffortChip,
   PermissionModeChip,
   SessionView,
   contextTokensFromHint,
   type SessionDefaults,
+  useEffortControl,
 } from './SessionView'
+import { EffortSteps } from '../composer/EffortSteps'
 import {
   appendReviewNote,
   dropReviewDraftMemory,
@@ -49,11 +50,6 @@ const rpcMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../lib/rpc', () => ({ rpc: rpcMocks }))
-// The scene paints wallpaper art on a canvas and reads the theme; here it only
-// has to say that it is mounted, and for which view.
-vi.mock('../scene/DitherScene', () => ({
-  DitherScene: ({ kind }: { kind: string }) => <div data-testid="scene" data-kind={kind} />,
-}))
 
 const settleSoundMocks = vi.hoisted(() => ({ playSettleSound: vi.fn() }))
 
@@ -234,15 +230,9 @@ describe('SessionView question panel', () => {
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith('session.load', { sessionId: 'sess_1' }),
     )
-    expect(
-      screen.queryByRole('heading', { name: 'Make room for your next idea.' }),
-    ).not.toBeInTheDocument()
-    expect(screen.queryByTestId('scene')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'What should we build?' })).not.toBeInTheDocument()
     emitReplayDone()
-    expect(
-      await screen.findByRole('heading', { name: 'Make room for your next idea.' }),
-    ).toBeVisible()
-    expect(screen.getByTestId('scene')).toHaveAttribute('data-kind', 'session')
+    expect(await screen.findByRole('heading', { name: 'What should we build?' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Explain this codebase' }))
     expect(editor).toHaveValue(
       'Explain this codebase: what it does, how it is organised, and where to start reading.',
@@ -271,45 +261,50 @@ describe('SessionView question panel', () => {
         createdAt: 1,
       },
     })
-    expect(
-      screen.queryByRole('heading', { name: 'Make room for your next idea.' }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'What should we build?' })).not.toBeInTheDocument()
     expect(screen.getByLabelText('Message')).toBe(editor)
     expect((editor as HTMLTextAreaElement).selectionStart).toBe(4)
     expect((editor as HTMLTextAreaElement).selectionEnd).toBe(8)
     expect(screen.queryByRole('button', { name: 'Explain this codebase' })).not.toBeInTheDocument()
-    // The scene belongs to the empty stage; a conversation does not keep it.
-    expect(screen.queryByTestId('scene')).not.toBeInTheDocument()
   })
 
-  it("wears Aria's identity in her chat: her name over her scene, then a header", async () => {
+  it("opens Aria's empty chat on how things stand, over the work on her desk", async () => {
     const implementation = invokeMock.getMockImplementation()!
     invokeMock.mockImplementation(async (method, params) =>
       method === 'session.load'
         ? { session: { ...SESSION, projectId: 'helm', title: 'Aria' }, activeTurnId: null }
         : implementation(method, params),
     )
-    const view = (ariaStatus?: ComponentProps<typeof SessionView>['ariaStatus']) => (
+    const view = (ariaDesk: ComponentProps<typeof SessionView>['ariaDesk']) => (
       <ToastProvider>
         <SessionView
           sessionId="sess_1"
           defaults={DEFAULTS}
           onDefaultsChange={() => undefined}
-          ariaStatus={ariaStatus}
+          ariaDesk={ariaDesk}
         />
       </ToastProvider>
     )
-    const { rerender } = render(view({ state: 'attention', working: 2, attention: 1 }))
+    const { rerender } = render(
+      view({ heading: '2 sessions working, 1 needs you', list: <p>On her desk</p> }),
+    )
     await screen.findByLabelText('Message')
     emitReplayDone()
 
-    expect(await screen.findByRole('heading', { name: 'Aria' })).toBeVisible()
-    expect(screen.getByTestId('scene')).toHaveAttribute('data-kind', 'aria')
     expect(
-      screen.queryByRole('heading', { name: 'Make room for your next idea.' }),
-    ).not.toBeInTheDocument()
-    // Her empty chat has no header: the sentence waits for a conversation.
-    expect(screen.queryByText(/sessions working/)).not.toBeInTheDocument()
+      await screen.findByRole('heading', { name: '2 sessions working, 1 needs you' }),
+    ).toBeVisible()
+    expect(screen.getByText('On her desk')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'What needs me?' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Message')).toHaveAttribute(
+      'placeholder',
+      expect.stringContaining('Ask Aria'),
+    )
+
+    // With a clear desk her own first prompts stand there, not a codebase's.
+    rerender(view({ heading: 'What should Aria take on?' }))
+    expect(screen.getByRole('button', { name: 'What needs me?' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Explain this codebase' })).not.toBeInTheDocument()
 
     emitSessionEvent({
       seq: 1,
@@ -325,19 +320,6 @@ describe('SessionView question panel', () => {
         createdAt: 1,
       },
     })
-    expect(screen.queryByTestId('scene')).not.toBeInTheDocument()
-    const sentence = screen.getByText(/2 sessions working/)
-    expect(sentence).toHaveTextContent('2 sessions working, 1 needs you.')
-    expect(screen.getByText('1 needs you')).toHaveClass('text-accent')
-    expect(screen.getAllByRole('heading', { name: 'Aria' })).toHaveLength(1)
-
-    rerender(view({ state: 'idle', working: 0, attention: 0 }))
-    expect(screen.getByText('Nothing running.')).toBeInTheDocument()
-
-    // Without a status the header is her name alone.
-    rerender(view())
-    expect(screen.getByRole('heading', { name: 'Aria' })).toBeInTheDocument()
-    expect(screen.queryByText('Nothing running.')).not.toBeInTheDocument()
   })
 
   it('gives an ordinary session no header', async () => {
@@ -365,8 +347,7 @@ describe('SessionView question panel', () => {
   it('keeps the welcome plate open and docks it when approval requires attention', async () => {
     renderView()
     const editor = await screen.findByLabelText('Message')
-    await screen.findByRole('heading', { name: 'Make room for your next idea.' })
-    expect(editor.closest('.ari-composer-shell')).not.toHaveAttribute('data-resting')
+    await screen.findByRole('heading', { name: 'What should we build?' })
     emitSessionEvent({
       seq: 1,
       at: 1,
@@ -376,9 +357,7 @@ describe('SessionView question panel', () => {
       prompt: 'Which approach?',
       choicesJson: '["A","B"]',
     })
-    expect(
-      screen.queryByRole('heading', { name: 'Make room for your next idea.' }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'What should we build?' })).not.toBeInTheDocument()
     expect(screen.getByLabelText('Message')).toBe(editor)
     expect(await screen.findByText('Which approach?')).toBeVisible()
   })
@@ -2909,7 +2888,7 @@ describe('PermissionModeChip', () => {
     const listbox = screen.getByRole('listbox', { name: 'Permission mode' })
     expect(listbox).toBeInTheDocument()
 
-    await user.click(screen.getByRole('option', { name: /Full auto/ }))
+    await user.click(screen.getByRole('option', { name: /Full access/ }))
     expect(onChange).toHaveBeenCalledWith('full')
   })
 
@@ -2934,7 +2913,7 @@ describe('PermissionModeChip', () => {
     await user.click(await screen.findByRole('button', { name: 'Permission mode: Chat' }))
     // Native labels replace Ari's generic ones; the description doubles as hint.
     expect(screen.getByRole('option', { name: /Yolo/ })).toHaveTextContent('Skip every approval')
-    expect(screen.queryByRole('option', { name: /Full auto/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Full access/ })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('option', { name: /Yolo/ }))
     expect(onChange).toHaveBeenCalledWith('full')
@@ -2958,12 +2937,12 @@ describe('PermissionModeChip', () => {
     ])
     render(<PermissionModeChip driverKind="opencode" mode="full" onChange={vi.fn()} />)
 
-    await user.click(await screen.findByRole('button', { name: 'Permission mode: Full auto' }))
+    await user.click(await screen.findByRole('button', { name: 'Permission mode: Full access' }))
     const options = screen.getAllByRole('option')
     expect(options.map((option) => option.querySelector('span > span')?.textContent)).toEqual([
       'Plan',
       'Build',
-      'Full auto',
+      'Full access',
     ])
     // The description is on the row itself, not a tooltip over a cut-off line.
     const build = screen.getByRole('option', { name: /Build/ })
@@ -2971,7 +2950,7 @@ describe('PermissionModeChip', () => {
     expect(build).not.toHaveAttribute('title')
     // Each row carries a mark for what the level allows, and only one is current.
     for (const option of options) expect(option.querySelector('svg')).not.toBeNull()
-    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Full auto')
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Full access')
   })
 
   it("falls back to Ari's own vocabulary while the catalog is empty", async () => {
@@ -3055,7 +3034,7 @@ describe('SessionView mode change preserves the picked model', () => {
     expect(screen.getByTestId('defaults').textContent).toBe('opencode|gpt-5|ask')
 
     await user.click(screen.getByRole('button', { name: 'Permission mode: Ask' }))
-    await user.click(screen.getByRole('option', { name: /Full auto/ }))
+    await user.click(screen.getByRole('option', { name: /Full access/ }))
 
     expect(screen.getByTestId('defaults').textContent).toBe('opencode|gpt-5|full')
   })
@@ -3084,12 +3063,18 @@ describe('SessionView mode change preserves the picked model', () => {
     })
 
     expect(
-      await screen.findByRole('button', { name: 'Permission mode: Full auto' }),
+      await screen.findByRole('button', { name: 'Permission mode: Full access' }),
     ).toBeInTheDocument()
   })
 })
 
-describe('EffortChip', () => {
+/** The levels as the model panel shows them. */
+function Effort(props: Parameters<typeof useEffortControl>[0]) {
+  const effort = useEffortControl(props)
+  return effort === null ? null : <EffortSteps effort={effort} />
+}
+
+describe('effort levels', () => {
   beforeEach(() => {
     invokeMock.mockReset()
     rpcMocks.subscribe.mockReturnValue(() => undefined)
@@ -3097,9 +3082,9 @@ describe('EffortChip', () => {
 
   it('hides when the harness advertised no thought levels', async () => {
     invokeMock.mockResolvedValue([{ kind: 'grok', source: 'live', models: [], efforts: [] }])
-    render(<EffortChip driverKind="grok" effort={null} onChange={() => undefined} />)
+    render(<Effort driverKind="grok" effort={null} onChange={() => undefined} />)
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('providers.models', undefined))
-    expect(screen.queryByRole('button', { name: /Effort:/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Effort' })).not.toBeInTheDocument()
   })
 
   it('shows Grok levels from the models catalog', async () => {
@@ -3115,8 +3100,8 @@ describe('EffortChip', () => {
         ],
       },
     ])
-    render(<EffortChip driverKind="grok" effort={null} onChange={() => undefined} />)
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    render(<Effort driverKind="grok" effort={null} onChange={() => undefined} />)
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
   })
 
   it('shows Ari Core levels from the models catalog', async () => {
@@ -3132,8 +3117,8 @@ describe('EffortChip', () => {
         ],
       },
     ])
-    render(<EffortChip driverKind="ari-core" effort={null} onChange={() => undefined} />)
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    render(<Effort driverKind="ari-core" effort={null} onChange={() => undefined} />)
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
   })
 
   it('renders advertised levels and reports the pick', async () => {
@@ -3150,9 +3135,8 @@ describe('EffortChip', () => {
       },
     ])
     const user = userEvent.setup()
-    render(<EffortChip driverKind="grok" effort="low" onChange={onChange} />)
-    await user.click(await screen.findByRole('button', { name: 'Effort: Low' }))
-    await user.click(screen.getByRole('option', { name: /High/ }))
+    render(<Effort driverKind="grok" effort="low" onChange={onChange} />)
+    await user.click(await screen.findByRole('radio', { name: 'High' }))
     expect(onChange).toHaveBeenCalledWith('high')
   })
 
@@ -3176,15 +3160,10 @@ describe('EffortChip', () => {
       },
     ])
     render(
-      <EffortChip
-        driverKind="codex"
-        modelId="gpt-6-astra"
-        effort={null}
-        onChange={() => undefined}
-      />,
+      <Effort driverKind="codex" modelId="gpt-6-astra" effort={null} onChange={() => undefined} />,
     )
 
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
     expect(invokeMock).not.toHaveBeenCalledWith('providers.efforts', expect.anything())
   })
 
@@ -3204,14 +3183,14 @@ describe('EffortChip', () => {
       throw new Error(`unexpected method: ${method}`)
     })
     render(
-      <EffortChip
+      <Effort
         driverKind="opencode"
         modelId="opencode/muse-spark-1.3-contributor-free"
         effort={null}
         onChange={() => undefined}
       />,
     )
-    expect(await screen.findByRole('button', { name: 'Effort: Low' })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: 'Low', checked: true })).toBeInTheDocument()
     expect(invokeMock).toHaveBeenCalledWith('providers.efforts', {
       kind: 'opencode',
       modelId: 'opencode/muse-spark-1.3-contributor-free',
@@ -3243,7 +3222,7 @@ describe('EffortChip', () => {
     })
 
     render(
-      <EffortChip
+      <Effort
         driverKind="opencode"
         modelId="opencode/reasoner-1"
         effort="high"
@@ -3266,7 +3245,7 @@ describe('EffortChip', () => {
       await efforts
     })
 
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
   })
 
@@ -3283,7 +3262,7 @@ describe('EffortChip', () => {
     })
 
     render(
-      <EffortChip
+      <Effort
         driverKind="opencode"
         modelId="opencode/reasoner-1"
         effort="gone"
@@ -3297,7 +3276,7 @@ describe('EffortChip', () => {
   it('keeps a saved effort while the agent has reported no levels yet', async () => {
     const onChange = vi.fn()
     invokeMock.mockResolvedValue([{ kind: 'claude', source: 'cache', models: [], efforts: [] }])
-    render(<EffortChip driverKind="claude" effort="xhigh" onChange={onChange} />)
+    render(<Effort driverKind="claude" effort="xhigh" onChange={onChange} />)
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('providers.models', undefined))
     await act(async () => undefined)
     expect(onChange).not.toHaveBeenCalled()
@@ -3336,17 +3315,17 @@ describe('EffortChip', () => {
     })
 
     const { rerender } = render(
-      <EffortChip
+      <Effort
         driverKind="opencode"
         modelId="opencode/reasoner-1"
         effort="high"
         onChange={onChange}
       />,
     )
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
 
     rerender(
-      <EffortChip
+      <Effort
         driverKind="opencode"
         modelId="opencode/reasoner-2"
         effort="high"
@@ -3366,7 +3345,7 @@ describe('EffortChip', () => {
       await nextEfforts
     })
 
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
   })
 })

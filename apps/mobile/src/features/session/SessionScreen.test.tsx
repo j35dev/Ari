@@ -90,7 +90,7 @@ describe('session controls in the composer', () => {
     snapshot.session.status = 'running'
     render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Permissions: Ask' }))
-    fireEvent.click(screen.getByRole('button', { name: /^Full auto/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Full access/ }))
     await waitFor(() =>
       expect(app.session.send).toHaveBeenCalledWith({
         op: 'session.update',

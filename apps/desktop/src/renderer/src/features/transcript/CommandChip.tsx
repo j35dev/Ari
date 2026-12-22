@@ -6,8 +6,8 @@ import type { SlashInvocation } from '@ari/contracts/slash-commands'
 const FOLD_CHARS = 160
 
 /**
- * A user message that is a slash command, drawn as a compact chip — the
- * command's name, then its arguments — instead of a chat bubble. Long
+ * A user message that is a slash command, drawn as a compact chip: the
+ * command's name, then its arguments. Long
  * arguments fold behind "Show all" and always wrap inside the pane.
  */
 export function CommandChip({ command }: { command: SlashInvocation }) {
@@ -17,7 +17,7 @@ export function CommandChip({ command }: { command: SlashInvocation }) {
   return (
     <div
       data-slash-command={command.name}
-      className="ari-command-chip ml-1 flex min-w-0 max-w-[72%] items-start gap-2 rounded-xl border border-border bg-surface-2/60 px-3 py-1.5 text-[13px] text-fg"
+      className="ari-command-chip ml-1 flex min-w-0 max-w-[76%] items-start gap-2 rounded-xl border border-border bg-surface-2/60 px-3 py-1.5 text-[13px] text-fg"
     >
       <SquareSlash size={14} aria-hidden className="mt-[3px] shrink-0 text-fg-subtle" />
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">

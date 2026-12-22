@@ -11,6 +11,7 @@ import { cx, textButton } from '../../lib/recipes'
 import { driverLabel } from './agent-mark'
 import { partitionProviders } from './provider-readiness'
 import type { ProviderReadiness } from './provider-readiness'
+import { EffortSteps, effortName, type EffortControl } from './EffortSteps'
 import { ProviderLogo } from './provider-logo'
 
 export interface SelectorOption {
@@ -105,6 +106,7 @@ export function ModelSelector({
   lockedTo = null,
   hostCatalog,
   suggestedModelFor,
+  effort,
   disabled = false,
 }: {
   driverKind: DriverKind
@@ -116,6 +118,8 @@ export function ModelSelector({
   hostCatalog?: RemoteModelCatalog | null
   /** Prefocus a project's model when browsing another provider. */
   suggestedModelFor?: (kind: DriverKind) => string | null
+  /** The chosen model's effort levels, set in the same panel. */
+  effort?: EffortControl | null
   disabled?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -613,17 +617,21 @@ export function ModelSelector({
           loadCatalogs()
         }}
         aria-label={`Model: ${currentKindLabel} · ${triggerLabel}`}
+        title={effort ? `${triggerLabel}, ${effortName(effort)} effort` : undefined}
         aria-haspopup="listbox"
         disabled={disabled}
         aria-expanded={open}
         // Squeezed by a narrow pane it keeps the logo and clips the name,
         // never painting under the next chip.
-        className={cx(textButton, 'w-full min-w-8 max-w-56 overflow-hidden', open && 'bg-fg/6')}
+        className={cx(textButton, 'w-full min-w-8 max-w-72 overflow-hidden', open && 'bg-fg/6')}
       >
         <span className="flex shrink-0">
           <ProviderLogo kind={driverKind} size={13} />
         </span>
         <span className="min-w-0 flex-1 truncate font-medium text-fg">{triggerLabel}</span>
+        {effort && !(effort.resettable && effort.value === null) ? (
+          <span className="ari-picker-label shrink-0 text-fg-subtle">{effortName(effort)}</span>
+        ) : null}
         <ChevronDown
           size={13}
           strokeWidth={1.75}
@@ -716,8 +724,12 @@ export function ModelSelector({
             </div>
           ) : null}
 
-          {/* A fixed height: switching agents must not make the panel jump. */}
-          <div ref={listRef} className="ari-scroll h-[15.5rem] overflow-y-auto pt-1">
+          {/* A fixed height: switching agents must not make the panel jump. With
+              one agent there is nothing to switch, so the panel fits its list. */}
+          <div
+            ref={listRef}
+            className={`ari-scroll overflow-y-auto pt-1 ${lockedTo === null ? 'h-[15.5rem]' : 'max-h-[15.5rem]'}`}
+          >
             {searching ? (
               <div id={listboxId} role="listbox" aria-label="Search results">
                 {visibleCount === 0
@@ -772,6 +784,7 @@ export function ModelSelector({
               {withheldNote}
             </div>
           ) : null}
+          {effort ? <EffortSteps effort={effort} /> : null}
         </Popover.Content>
       </Popover>
     </div>

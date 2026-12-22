@@ -27,7 +27,7 @@ review what they change, and keep them going from your phone. Local-first, no ac
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.webp">
-  <img alt="Ari: a Claude Code session adding a dark mode toggle, with the working-tree diff open in the side panel" src="docs/images/hero-dark.webp">
+  <img alt="Ari: a finished session that fixed a cart total, with the working-tree diff open in the side panel" src="docs/images/hero-dark.webp">
 </picture>
 
 <br>
@@ -46,19 +46,19 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/feature-activity.webp" alt="An agent turn with its reads, searches, edits and test run grouped into an activity log">
+      <img src="docs/images/feature-activity.webp" alt="An agent turn with its reads and searches grouped into an activity log above the answer">
       <p><b>Every step, readable.</b> Reads, searches, edits and commands fold into a quiet
       activity log. Open any row for the diff or the full output.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/feature-split.webp" alt="A Claude session and a Codex session open side by side">
+      <img src="docs/images/feature-split.webp" alt="Two sessions open side by side">
       <p><b>Agents side by side.</b> Split the stage to run Claude and Codex in parallel, and
       keep separate spaces for separate work.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/feature-models.webp" alt="The model picker in a new session, with a tab for each installed provider">
+      <img src="docs/images/feature-models.webp" alt="The model picker on the start page, with a tab for each installed provider and an effort slider">
       <p><b>Every model in one picker.</b> Provider, model, reasoning effort and permissions
       sit in the composer. Ari remembers the last model you used with each provider in the project.
       A new session can start in its own Git worktree.</p>
@@ -80,6 +80,8 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
   panel or in any split pane before starting a chat, even with no project open. A project's menu
   opens its folder in VS Code, Cursor, Zed and other installed editors, and holds a setup command
   (such as `pnpm install`) that runs when a session you start gets its own worktree.
+- **A calm start.** A new session opens on one question and a composer. Change the project from the
+  question itself, or pick up one of your last three sessions.
 - **Find and diagrams.** <kbd>Ctrl/Cmd</kbd> <kbd>F</kbd> searches the conversation or the
   terminal, and Mermaid diagrams in a reply are drawn in your theme's colors.
 - **Awake while it works.** The computer does not go to sleep while an agent is running; turn this
@@ -87,7 +89,7 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
 - **Files shared in chat.** Ask an agent to share a file it made. Open its card to preview it beside
   the chat, or play audio from the card.
 - **A composer that keeps up.** `@file` mentions, each provider's own `/` commands, a prompt
-  stash, dictation, and steering a turn while it runs.
+  stash, dictation that writes while you speak, and steering a turn while it runs.
 - **Sub-agents you can follow.** Native sub-agents and delegated child sessions get their own
   transcripts instead of a wall of nested output.
 - **Machines.** Pair another computer over Tailscale and run projects, agents and terminals there.
@@ -98,8 +100,8 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
   routines with zero-token change watchers and bot-to-bot chaining. Review cards from every bot in
   the Global Inbox on desktop or mobile, bring bots together in teams, attach images and documents,
   and install browser playbooks, blueprints, connectors, and skills from the marketplace.
-- **Make it yours.** Choose a bundled or custom theme (including the luminous **Daylight** light
-  theme), wallpaper, bundled variable font, and chat width. Ask an agent to add a live widget to the
+- **Make it yours.** Choose a bundled or custom theme (**Obsidian** and **Porcelain** are the
+  defaults), wallpaper, bundled variable font, and chat width. Ask an agent to add a live widget to the
   sidebar or title bar with `/ari widget`. The command palette (<kbd>Ctrl/Cmd</kbd> <kbd>K</kbd>)
   reaches everything.
 - **Experiments.** Aria, a shared coordinator chat, is off by default; turn it on in
@@ -248,18 +250,19 @@ for what to check when a connection fails.
 
 ## Ari Triage
 
-When something goes wrong, Ari can investigate itself. Choose **Triage an Ari issue** from the
-command palette, **Report with Triage** beside an error, or type `/ari triage <what went wrong>`
-in a conversation. Review the diagnostics, pick your agent, and each case gets its own workspace.
+When something goes wrong, Ari can look into itself. Choose **Report a problem with Ari** from the
+command palette, **Look into it** beside an error, or type `/ari triage <what went wrong>` in a
+conversation. Say what happened, choose whether to share recent error messages, and your own agent
+looks into it in a session under **Ari Triage**. One row above the composer holds the next step.
 
 <details>
 <summary><b>How triage works</b></summary>
 
 <br>
 
-Triage also lives in **Settings → Advanced → Triage an issue**. Starting it from `/ari triage`
+It is also in **Settings → Advanced**, under _Something wrong with Ari?_. Starting it from `/ari triage`
 keeps the current agent, model, effort and permissions, and leaves your project conversation
-intact. Add screenshots in the triage conversation after starting it.
+intact. Add screenshots in the session after it opens.
 
 The agent can prepare an editable issue for `j35dev/Ari`, or work on a fix in a separate source
 checkout. Triage runs `pnpm verify` against the fix before it can publish a draft PR, using your

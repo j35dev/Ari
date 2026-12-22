@@ -13,20 +13,32 @@ const mock = vi.hoisted(() => ({
   cancel: vi.fn(),
   invoke: vi.fn(),
   copy: vi.fn(),
+  preview: vi.fn(),
 }))
 vi.mock('../speech/useSpeech', () => ({ useSpeech: () => ({ status: { ready: true } }) }))
 vi.mock('../speech/recorder', () => ({ startRecording: mock.record }))
-vi.mock('../../lib/rpc', () => ({ rpc: { invoke: mock.invoke, subscribe: () => () => undefined } }))
+vi.mock('../../lib/rpc', () => ({
+  rpc: {
+    // Looks at the running recording are their own thing; `invoke` is the real transcription.
+    invoke: (method: string, params?: unknown) =>
+      method === 'speech.preview' ? mock.preview(params) : mock.invoke(method, params),
+    subscribe: () => () => undefined,
+  },
+}))
 beforeEach(() => {
   dropDraftTextMemory()
   localStorage.clear()
-  mock.record
-    .mockReset()
-    .mockResolvedValue({ stop: mock.stop, cancel: mock.cancel, level: () => 0 })
+  mock.record.mockReset().mockResolvedValue({
+    stop: mock.stop,
+    cancel: mock.cancel,
+    level: () => 0,
+    peek: () => new Float32Array(32_000).fill(0.5),
+  })
   mock.stop.mockReset().mockResolvedValue(new Float32Array([0.1]))
   mock.cancel.mockReset()
   mock.invoke.mockReset().mockResolvedValue({ text: 'dictated' })
   mock.copy.mockReset().mockResolvedValue(undefined)
+  mock.preview.mockReset().mockResolvedValue(null)
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: { writeText: mock.copy },
@@ -66,6 +78,30 @@ it('dictates into the actual controlled session draft and replaces only its save
       'before dictated after',
     ),
   )
+})
+it('shows the words where they will land while they are spoken, and changes the draft only at the end', async () => {
+  mock.preview.mockResolvedValue({ text: 'spoken words.', words: [] })
+  render(<Composer sessionId="session-one" onSend={vi.fn()} />)
+  const input = await begin()
+  const live = await screen.findByText('spoken words', {
+    exact: false,
+    selector: '[data-dictation-live], [data-dictation-live] *',
+  })
+  expect(live.closest('[data-dictation-live]')).toHaveTextContent('before spoken words after')
+  expect(input.value).toBe('before OLD after')
+  fireEvent.keyDown(window, { key: 'Enter' })
+  await waitFor(() => expect(input.value).toBe('before dictated after'))
+  expect(document.querySelector('[data-dictation-live]')).toBeNull()
+})
+it('puts the draft back untouched when a live dictation is discarded', async () => {
+  mock.preview.mockResolvedValue({ text: 'spoken words.', words: [] })
+  render(<Composer sessionId="session-one" onSend={vi.fn()} />)
+  const input = await begin()
+  await waitFor(() => expect(document.querySelector('[data-dictation-live]')).not.toBeNull())
+  fireEvent.keyDown(window, { key: 'Escape' })
+  await waitFor(() => expect(document.querySelector('[data-dictation-live]')).toBeNull())
+  expect(input.value).toBe('before OLD after')
+  expect(mock.cancel).toHaveBeenCalled()
 })
 it('keeps a later session and its draft untouched when transcription finishes', async () => {
   let resolve!: (result: { text: string }) => void

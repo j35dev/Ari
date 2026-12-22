@@ -30,7 +30,8 @@ import { BotWash } from './BotWash'
 import { BotExtensionsCard } from './extensions/BotExtensionsCard'
 import { LookPicker } from './LookPicker'
 
-const CAPTION = 'mb-2 mt-[18px] flex items-center text-[13px] font-medium text-fg-subtle first:mt-0'
+const CAPTION =
+  'mb-2 mt-[18px] flex min-h-6 items-center text-[13px] font-medium text-fg-subtle first:mt-0'
 const SEGMENT =
   'inline-flex h-7 items-center rounded-md px-2.5 text-[13px] text-fg-subtle transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring aria-pressed:bg-bg aria-pressed:text-fg aria-pressed:shadow-1'
 const QUIET_FIELD =
@@ -134,7 +135,7 @@ export function BotProfile({
       className="ari-stage flex min-w-0 flex-1 flex-col"
     >
       <BotWash colour={bot.look.colour} tall />
-      <div className="ari-scroll relative min-h-0 flex-1 overflow-y-auto px-11 pb-10 pt-[30px]">
+      <div className="ari-scroll relative min-h-0 flex-1 overflow-y-auto px-11 pb-10 pt-[68px]">
         <header className="mb-[22px] flex items-center gap-[18px]">
           <BotAvatar look={bot.look} size={72} mood={moodOf(view)} />
           <div className="min-w-0 flex-1">
@@ -148,7 +149,10 @@ export function BotProfile({
                 if (next === '') setName(bot.name)
                 else if (next !== bot.name) update({ name: next })
               }}
-              className={cx(QUIET_FIELD, 'ari-pixel text-4xl leading-none text-fg')}
+              className={cx(
+                QUIET_FIELD,
+                'text-[28px] font-semibold leading-tight tracking-tight text-fg',
+              )}
             />
             <input
               aria-label="Role"
@@ -159,15 +163,13 @@ export function BotProfile({
               onBlur={() => {
                 if (role.trim() !== bot.role) update({ role: role.trim() })
               }}
-              className={cx(
-                QUIET_FIELD,
-                'mt-1.5 text-sm text-fg-subtle placeholder:text-fg-subtle',
-              )}
+              className={cx(QUIET_FIELD, 'mt-1 text-sm text-fg-muted placeholder:text-fg-subtle')}
             />
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
+              title="Copies this bot as text to send to someone, without its memory, files or sign-ins"
               onClick={() =>
                 act(async () => {
                   const blueprint = await rpc.invoke('bots.blueprint.export', { botId: bot.id })
@@ -178,7 +180,7 @@ export function BotProfile({
               }
               className={cx(outlineButton, 'h-[30px] px-3')}
             >
-              {exported ? 'Copied' : 'Export'}
+              {exported ? 'Copied' : 'Copy as text'}
             </button>
             <button
               type="button"
@@ -198,8 +200,8 @@ export function BotProfile({
             [
               ['general', 'General', undefined],
               ['routines', 'Routines', details.routines.length || undefined],
-              ['memory', 'Memory & Knowledge', details.facts.length || undefined],
-              ['tools', 'Tools & Computer', undefined],
+              ['memory', 'Memory and knowledge', details.facts.length || undefined],
+              ['tools', 'Tools and computer', undefined],
             ] as const
           ).map(([id, label, count]) => (
             <button
@@ -271,10 +273,10 @@ export function BotProfile({
                     aria-label="Instructions"
                     value={instructions}
                     maxLength={BOT_INSTRUCTIONS_MAX}
-                    rows={12}
+                    rows={8}
                     onChange={(event) => setInstructions(event.target.value)}
                     placeholder="How this bot should work, in your words."
-                    className="ari-scroll block w-full resize-y rounded-xl bg-transparent px-4 py-3.5 text-[13.5px] leading-[1.6] text-fg-muted placeholder:text-fg-subtle focus:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                    className="ari-scroll block max-h-[60vh] min-h-[180px] w-full resize-none rounded-xl bg-transparent px-4 py-3.5 text-[13.5px] leading-[1.6] text-fg [field-sizing:content] placeholder:text-fg-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
                   />
                   {dirty ? (
                     <div className="flex justify-end gap-2 border-t border-border px-3 py-2">

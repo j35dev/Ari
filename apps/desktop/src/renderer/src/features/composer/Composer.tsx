@@ -1,3 +1,4 @@
+import { chordLabel } from '../../lib/chord'
 import {
   forwardRef,
   useCallback,
@@ -47,7 +48,10 @@ import { clearComposerFocus, noteComposerFocus } from './composer-focus'
 import { useFileRefs } from './file-refs'
 import { noteFileDropUse, registerFileDropTarget } from '../../lib/file-drop'
 import type { FileDropTarget } from '../../lib/file-drop'
+import { ComposerAdd } from './ComposerAdd'
+import { DictationText } from './DictationText'
 import { SpeechButton, type SpeechState } from './SpeechButton'
+import type { LiveText } from '../speech/live-transcript'
 import { roundButton } from './round-button'
 import { captureTextTarget, detachTextTarget } from '../speech/target'
 import {
@@ -182,21 +186,14 @@ export interface ComposerProps {
    * send carries it as a blockquote over the typed message, then clears it.
    */
   reply?: { quote: string; label: string; onClear: () => void }
-  /**
-   * Something docked above the composer needs an answer (question panel,
-   * approval cards). Attention outranks the {@link Composer} resting state:
-   * the composer never folds to its compact bar under a card that is waiting
-   * on the user.
-   */
-  attentionRequired?: boolean
   /** The welcome composer: a taller field over the scene. */
   centered?: boolean
   /** Prompts already sent in this session, oldest first; ArrowUp in an empty field recalls them. */
   history?: readonly string[]
 }
 
-/** About two lines of draft: the field's floor in a session. */
-const MIN_HEIGHT = 62
+/** One line of draft: the field's floor in a session. It grows as you type. */
+const MIN_HEIGHT = 48
 /** The welcome composer's floor. */
 const CENTERED_MIN_HEIGHT = 88
 const MAX_HEIGHT = 260
@@ -221,14 +218,9 @@ const TOP_TAB = 'mx-3.5 border border-b-0 border-border-strong bg-bg'
  * to `onSend` alongside the text; the session view stages them in the main
  * process before dispatching the turn.
  *
- * The composer rests whenever the field is empty and unfocused — during a live
- * turn and after it — folding to one compact row (placeholder, microphone,
- * send) and handing the reclaimed height back to the transcript. Clicking or
- * focusing anywhere on it opens it again, and it stays open only for as long
- * as the user is actually in it. Resting is refused whenever it would hide
- * something the user owns: a draft, attached images, or docked attention UI.
- * The textarea is never unmounted, so tab order, focus and the caret survive
- * every transition.
+ * It keeps one shape: the pickers and the send button never move or hide while
+ * the field is empty, unfocused or waiting on a turn, so nothing shifts under
+ * the reader and the model in use is always on screen.
  *
  * While a dictation runs the control row belongs to it: "Listening", the
  * level meter and the timer replace the pickers, and the round button finishes
@@ -260,7 +252,6 @@ export function Composer({
   footer,
   meter,
   reply,
-  attentionRequired = false,
   centered = false,
   history,
   onReady,
@@ -317,36 +308,10 @@ export function Composer({
   /** The left of the control row, lent to the microphone for its status strip. */
   const [dictationSlot, setDictationSlot] = useState<HTMLSpanElement | null>(null)
   const dictating = dictation === 'recording' || dictation === 'transcribing'
-  const [focused, setFocused] = useState(false)
-
-  /**
-   * Resting is the compact one-row bar: it happens over any empty, unfocused
-   * field, whether or not a turn is live. It deliberately outlives the turn —
-   * a composer that springs back open the moment the agent finishes is the
-   * jumpiness this state exists to remove, and the user is usually reading the
-   * result, not typing. A draft or a pending image is enough to refuse:
-   * collapsing would hide text the user wrote, which reads as data loss even
-   * though the state is intact. A dictation holds the control row, so it
-   * refuses too.
-   */
-  const resting =
-    !centered &&
-    !disabled &&
-    !focused &&
-    !dictating &&
-    !attentionRequired &&
-    text.trim().length === 0 &&
-    intents.length === 0 &&
-    fileRefs.paths.length === 0 &&
-    recoveries.length === 0 &&
-    !draftIntent.delivery &&
-    !draftIntent.reattachRequired &&
-    !draftIntent.storageIssue &&
-    !textStorageIssue &&
-    !sendPending &&
-    !reply
-
-  /** Puts the caret back in the field and lets focus open the composer. */
+  /** Words heard so far, drawn where they will land; the draft changes only at the end. */
+  const [live, setLive] = useState<LiveText | null>(null)
+  const speaking = dictating && live !== null && (live.settled || live.fresh) !== ''
+  /** Puts the caret back at the end of the field. */
   const focusField = useCallback(() => {
     const el = textareaRef.current
     if (!el) return
@@ -354,32 +319,6 @@ export function Composer({
     const end = el.value.length
     el.setSelectionRange(end, end)
   }, [])
-
-  /**
-   * Focus leaving the composer is the collapse trigger. Blur on the textarea
-   * alone would be wrong: the model, effort and permission pickers are real
-   * buttons inside it, so picking a model would otherwise fold the composer
-   * out from under the menu being used.
-   */
-  const handleShellBlur = useCallback((e: React.FocusEvent<HTMLDivElement>) => {
-    const next = e.relatedTarget as Node | null
-    if (next !== null && e.currentTarget.contains(next)) return
-    setFocused(false)
-  }, [])
-
-  /**
-   * A click anywhere on the resting bar (its padding, not just the textarea)
-   * reopens the composer. Buttons are exempt so Stop does not also open it.
-   */
-  const handleShellMouseDown = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!resting) return
-      if ((e.target as HTMLElement).closest('button') !== null) return
-      e.preventDefault()
-      focusField()
-    },
-    [resting, focusField],
-  )
 
   /** Keeps the mention highlight glued to the textarea's scroll position. */
   const syncOverlayScroll = useCallback(() => {
@@ -474,10 +413,7 @@ export function Composer({
   const resize = useCallback(() => {
     const el = textareaRef.current
     if (!el) return
-    // Resting drops the floor: the control row is gone, so one line plus the
-    // resting padding is the whole bar. `resting` is a dependency so the
-    // field re-measures against the padding it now carries.
-    const floor = resting ? 0 : centered ? CENTERED_MIN_HEIGHT : MIN_HEIGHT
+    const floor = centered ? CENTERED_MIN_HEIGHT : MIN_HEIGHT
     const length = el.value.length
     const lines = el.value.split('\n').length
     const last = measuredRef.current
@@ -491,7 +427,7 @@ export function Composer({
     el.style.height = `${Math.min(Math.max(el.scrollHeight, floor), MAX_HEIGHT)}px`
     el.style.overflowY = el.scrollHeight > MAX_HEIGHT ? 'auto' : 'hidden'
     syncOverlayScroll()
-  }, [syncOverlayScroll, resting, centered])
+  }, [syncOverlayScroll, centered])
 
   useEffect(resize, [text, resize])
 
@@ -616,13 +552,13 @@ export function Composer({
       }
       if (intents.length > 0 || images.length > 0 || fileRefs.paths.length > 0) {
         setCommandIssue(
-          'Open triage without attachments, then add screenshots in its conversation. Your attachments have been kept.',
+          'Start without attachments, then add screenshots in the chat that opens. Yours have been kept.',
         )
         return
       }
       if (invocation.args.length > 16_000) {
         setCommandIssue(
-          'Keep the initial triage description under 16,000 characters. You can add more details in the triage conversation.',
+          'Keep this under 16,000 characters. You can add more in the chat that opens.',
         )
         return
       }
@@ -1081,13 +1017,9 @@ export function Composer({
       <div
         ref={shellRef}
         onFocus={() => {
-          setFocused(true)
           noteComposerFocus(sessionId)
           noteFileDropUse(dropTarget)
         }}
-        onBlur={handleShellBlur}
-        onMouseDown={handleShellMouseDown}
-        data-resting={resting || undefined}
         data-composer-draft={sessionId}
         data-dictation={dictating ? dictation : undefined}
         className="ari-composer-shell relative rounded-2xl"
@@ -1202,7 +1134,16 @@ export function Composer({
           </div>
         )}
         <div className="relative">
-          <MentionOverlay ref={overlayRef} text={text} />
+          {speaking ? (
+            <DictationText
+              before={text.slice(0, textareaRef.current?.selectionStart ?? text.length)}
+              after={text.slice(textareaRef.current?.selectionEnd ?? text.length)}
+              live={live}
+              minHeight={textareaRef.current?.offsetHeight ?? 0}
+            />
+          ) : (
+            <MentionOverlay ref={overlayRef} text={text} />
+          )}
           <textarea
             data-dictation-session={sessionId ?? ''}
             ref={textareaRef}
@@ -1221,13 +1162,7 @@ export function Composer({
             disabled={disabled}
             rows={1}
             aria-label="Message"
-            className={`ari-composer-field block max-h-[260px] w-full resize-none bg-transparent leading-relaxed text-fg placeholder:text-fg-subtle focus:outline-none disabled:opacity-50 [scrollbar-gutter:stable] ${
-              resting
-                ? // Even padding centres the single line, and the right inset
-                  // keeps the placeholder clear of the controls laid over it.
-                  'py-3.5 pl-5 pr-24'
-                : 'px-[18px] pb-1.5 pt-4'
-            }`}
+            className={`ari-composer-field block max-h-[260px] w-full resize-none bg-transparent px-[18px] pb-1.5 pt-4 leading-relaxed text-fg placeholder:text-fg-subtle focus:outline-none disabled:opacity-50 [scrollbar-gutter:stable] ${speaking ? 'absolute inset-x-0 top-0 opacity-0' : ''}`}
           />
           {/^\/ari\s+theme(?:\s|$)/i.test(text) && !commandMenuOpen && (
             <p className="px-[18px] pb-2 text-xs text-fg-subtle">
@@ -1243,7 +1178,7 @@ export function Composer({
           )}
           {/^\/ari[ \t]+triage(?:[ \t]|$)/i.test(text) && !commandMenuOpen && (
             <p className="px-[18px] pb-2 text-xs text-fg-subtle">
-              Opens Ari Triage with your agent. Add what went wrong after /ari triage.
+              Say what went wrong in Ari. Your agent looks into it in a session of its own.
             </p>
           )}
           {commandIssue && (
@@ -1253,24 +1188,34 @@ export function Composer({
           )}
         </div>
         <div
-          className={
-            resting
-              ? // The control row becomes an overlay on the field's own row,
-                // so the microphone and send sit beside the placeholder.
-                'absolute inset-y-0 right-2 flex items-center'
-              : 'flex items-center gap-0.5 px-2.5 pb-2.5'
-          }
+          className="flex items-center gap-0.5 px-2.5 pb-2.5"
+          // The gaps between the controls belong to the field above them.
+          onMouseDown={(e) => {
+            if (e.target !== e.currentTarget) return
+            e.preventDefault()
+            focusField()
+          }}
         >
-          {/* Hidden, not unmounted, while resting or while a dictation owns
-              the row: a picker keeps its state and its place in the tab order
-              comes back. */}
+          {/* Hidden, not unmounted, while a dictation owns the row: a picker
+              keeps its state and its place in the tab order comes back. */}
           <div
             className={
               // One row at every width: in a narrow pane the model picker
               // truncates its label instead of the pickers stacking.
-              resting || dictating ? 'hidden' : 'flex min-w-0 flex-1 items-center gap-0.5'
+              dictating ? 'hidden' : 'flex min-w-0 flex-1 items-center gap-0.5'
             }
           >
+            <ComposerAdd
+              disabled={disabled}
+              onFiles={receiveFiles}
+              onMention={() => {
+                const el = textareaRef.current
+                const at = el?.selectionStart ?? caret
+                insertAtCaret(el, caret, at > 0 && !/\s/.test(text[at - 1] ?? ' ') ? ' @' : '@')
+              }}
+              onCommand={text.trim() === '' ? () => insertRange(0, text.length, '/') : undefined}
+              onStash={text.trim() === '' ? undefined : stashDraft}
+            />
             {leading}
           </div>
           {/* The microphone draws "Listening", the meter and the timer here. */}
@@ -1295,18 +1240,13 @@ export function Composer({
           >
             Send
           </button>
-          <div
-            className={
-              resting
-                ? 'flex shrink-0 items-center gap-0.5'
-                : 'ms-auto flex shrink-0 items-center gap-0.5 self-end'
-            }
-          >
+          <div className="ms-auto flex shrink-0 items-center gap-0.5 self-end">
             {meter && !dictating ? meter : null}
             <div
               ref={setStashAnchor}
               className={
-                resting || dictating
+                // Nothing put aside, nothing to show: saving one is in the + menu.
+                dictating || (stash.length === 0 && recoveries.length === 0)
                   ? 'hidden'
                   : // Mod+S still reaches it when the narrowest pane hides it;
                     // saved messages to restore keep it on screen.
@@ -1322,7 +1262,7 @@ export function Composer({
                 title={
                   recoveries.length > 0
                     ? `${recoveries.length} saved message${recoveries.length === 1 ? '' : 's'} — open to restore`
-                    : 'Stash this prompt (Mod+S) or reuse a stashed one'
+                    : `Stash this prompt (${chordLabel('Mod+S')}) or reuse a stashed one`
                 }
                 onClick={() => setStashOpen((o) => !o)}
                 animate={stashedPulse > 0 ? { scale: [1, 1.25, 1] } : undefined}
@@ -1416,7 +1356,7 @@ export function Composer({
                     <p className="px-3 py-5 text-center text-xs leading-relaxed text-fg-subtle">
                       Nothing stashed yet.
                       <br />
-                      Press Mod+S to save the current draft.
+                      Press {chordLabel('Mod+S')} to save the current draft.
                     </p>
                   ) : (
                     stash.map((entry) => (
@@ -1467,6 +1407,7 @@ export function Composer({
                 disabled={disabled}
                 statusSlot={dictationSlot}
                 onStateChange={setDictation}
+                onLive={setLive}
               />
             ) : null}
             <SendStopButton

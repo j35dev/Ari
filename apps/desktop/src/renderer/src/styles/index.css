@@ -111,6 +111,93 @@
     overflow: hidden;
   }
 
+  /* Native selects, designed: the closed control and the list it opens both take
+     the app's own menu treatment. Falls back to the system list elsewhere. */
+  select:not([multiple], [size]) {
+    appearance: none;
+    /* Outranks a field's own padding utility: the chevron needs the room. */
+    padding-inline-end: 1.75rem !important;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--ari-fg-subtle) 50%),
+      linear-gradient(-45deg, transparent 50%, var(--ari-fg-subtle) 50%);
+    background-position:
+      right 14px center,
+      right 10px center;
+    background-size: 4px 4px;
+    background-repeat: no-repeat;
+    text-overflow: ellipsis;
+    cursor: default;
+  }
+  @supports (appearance: base-select) {
+    select:not([multiple], [size]),
+    ::picker(select) {
+      appearance: base-select;
+    }
+    select:not([multiple], [size]) {
+      /* A block, not the default flex box: only a block shortens a long value
+         with an ellipsis, so it never runs into the chevron. */
+      display: inline-block;
+      position: relative;
+      align-content: center;
+      overflow: hidden;
+      white-space: nowrap;
+      background-image: none;
+    }
+    select::picker-icon {
+      content: '';
+      position: absolute;
+      inset-block-start: calc(50% - 5px);
+      inset-inline-end: 0.75rem;
+      width: 6px;
+      height: 6px;
+      border: solid var(--ari-fg-subtle);
+      border-width: 0 1.5px 1.5px 0;
+      transform: rotate(45deg);
+    }
+    ::picker(select) {
+      min-width: anchor-size(width);
+      max-height: 320px;
+      margin-block: 4px;
+      padding: 5px;
+      border: 1px solid var(--ari-border-strong);
+      border-radius: var(--ari-radius-xl);
+      background: var(--ari-surface-1);
+      box-shadow: var(--ari-shadow-3);
+      color: var(--ari-fg-muted);
+      font-size: 13px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--ari-border-strong) transparent;
+    }
+    select option {
+      min-height: 30px;
+      padding: 0 8px;
+      border-radius: var(--ari-radius-md);
+      font-weight: 400;
+    }
+    select option:is(:hover, :focus-visible) {
+      outline: none;
+      background: color-mix(in oklab, var(--ari-fg) 7%, transparent);
+      color: var(--ari-fg);
+    }
+    select option:checked {
+      color: var(--ari-fg);
+      font-weight: 500;
+    }
+    select option::checkmark {
+      content: '';
+      order: 1;
+      width: 9px;
+      height: 5px;
+      margin-inline-start: auto;
+      border: solid var(--ari-accent);
+      border-width: 0 0 1.5px 1.5px;
+      transform: translateY(-1px) rotate(-45deg);
+    }
+    select option:not(:checked)::checkmark {
+      visibility: hidden;
+    }
+  }
+
   ::selection {
     background: var(--ari-accent-subtle);
   }

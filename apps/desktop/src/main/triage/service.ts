@@ -149,11 +149,11 @@ export class TriageService {
       await writeFile(contextFile, JSON.stringify(context, null, 2), 'utf8')
       const projectId = await this.deps.project(
         mode === 'fix' ? join(directory, 'fix') : directory,
-        `Ari Triage · ${item.description.split('\n')[0]!.slice(0, 55)}`,
+        'Ari Triage',
       )
       const sessionId = await this.deps.session(
         projectId,
-        mode === 'fix' ? 'Fix Ari issue' : 'Ari Triage',
+        `${mode === 'fix' ? 'Fix: ' : ''}${item.description.split('\n')[0]!.slice(0, 80)}`,
         agent,
       )
       item = await this.deps.store.save(
@@ -191,7 +191,7 @@ export class TriageService {
       await writeFile(playbook, guidance, 'utf8')
       await this.deps.prompt(
         sessionId,
-        `${mode === 'fix' ? 'Please prepare a source fix for this Ari issue.' : 'Please investigate this Ari issue.'}\n\n${item.description}\n\nStart by reading the Ari triage playbook at ${JSON.stringify(playbook)}.`,
+        `${item.description}\n\n${mode === 'fix' ? 'Fix this in Ari' : 'Look into this in Ari'}. Read .ari-triage-playbook.md in this folder first.`,
       )
       return { case: item, context: snapshot.context }
     })
@@ -424,6 +424,7 @@ export class TriageService {
       }
     })
     registry.register('triage.list', () => this.deps.store.list())
+    registry.register('triage.context', () => this.deps.context())
     registry.register('triage.prepare', ({ description }) => this.prepare(description))
     registry.register('triage.get', ({ id }) => this.queue(id, () => this.get(id)))
     registry.register('triage.recover', ({ id }) => this.recover(id))

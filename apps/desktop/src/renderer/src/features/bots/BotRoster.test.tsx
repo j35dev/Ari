@@ -163,8 +163,11 @@ describe('BotRoster', () => {
     expect(botsState().route).toEqual({ kind: 'home' })
   })
 
-  it('does not reorder a filtered roster', async () => {
-    serve([scout, forge, quill], [])
+  it('offers the filter once a roster is long, and does not reorder while it is used', async () => {
+    const more = ['Ada', 'Bix', 'Cid', 'Dax', 'Eli'].map((name) =>
+      viewFixture({}, { id: `bot_${name.toLowerCase()}0001`, name, role: 'Helps' }),
+    )
+    serve([scout, forge, quill, ...more], [])
     render(<BotRoster />)
     await userEvent.type(await screen.findByRole('searchbox', { name: 'Filter bots' }), 'o')
     const forgeRow = screen.getByRole('button', { name: /Forge/ })

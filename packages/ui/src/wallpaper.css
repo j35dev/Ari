@@ -101,29 +101,6 @@
   background: none;
 }
 
-/* The empty session (a title and the composer) shows the scene sharp. The art
-   is pinned to the window, the same geometry as the baked blur below, and
-   fades out toward the bottom, so it dissolves into the plate as a gradual
-   focus pull rather than a seam or a doubled image. The tint is heaviest
-   where the title sits. The welcome panel is too dense for sharp art behind
-   it and stays on the plate like the rest of the window. */
-[data-ari-wallpaper] {
-  --ari-haze-art:
-    linear-gradient(
-      to bottom,
-      color-mix(in oklab, var(--ari-surface-0) 22%, transparent) 0%,
-      color-mix(in oklab, var(--ari-surface-0) 50%, transparent) 38%,
-      color-mix(in oklab, var(--ari-surface-0) 62%, transparent) 85%
-    ),
-    var(--ari-wallpaper-image);
-  --ari-haze-fade: linear-gradient(to bottom, var(--ari-fg) 0%, var(--ari-fg) 42%, transparent 88%);
-}
-
-[data-ari-wallpaper] .ari-session-scene {
-  background: var(--ari-haze-art) var(--ari-wallpaper-position, center) / cover no-repeat fixed;
-  mask-image: var(--ari-haze-fade);
-}
-
 /* Reading lane: once a conversation runs, a faint band of the plate's own tone
    sits behind the text and feathers out at its sides. Same hue as the sidebar,
    only slightly denser, so long replies stay calm to read. */
@@ -178,14 +155,6 @@
   [data-ari-wallpaper][data-ari-wallpaper-baked] body::before {
     background-image: var(--ari-wallpaper-image);
     background-size: cover;
-  }
-  [data-ari-wallpaper] {
-    --ari-haze-art:
-      linear-gradient(
-        color-mix(in oklab, var(--ari-surface-0) 70%, transparent),
-        color-mix(in oklab, var(--ari-surface-0) 70%, transparent)
-      ),
-      var(--ari-wallpaper-image);
   }
   [data-ari-wallpaper] .ari-reading-lane::before {
     content: none;

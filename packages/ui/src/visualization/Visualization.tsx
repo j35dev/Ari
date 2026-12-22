@@ -16,6 +16,7 @@ import { GanttDiagram, MetricCards, TimelineDiagram } from './diagrams'
 import { GraphDiagram } from './GraphDiagram'
 import { InteractiveSurface } from './interaction'
 import { DataTable } from './DataTable'
+import { FileTree } from './FileTree'
 import { HorizontalBarsChart } from './HorizontalBarsChart'
 import { CheckIcon, CopyIcon, ExpandIcon, FlipIcon, TableIcon } from './icons'
 
@@ -65,7 +66,16 @@ function MeasuredVisual({
   )
 }
 
-function Panel({ spec, source }: { spec: VisualizationSpec; source: string }) {
+function Panel({
+  spec,
+  source,
+  fresh,
+}: {
+  spec: VisualizationSpec
+  source: string
+  /** Written while the user watched, so it draws itself in once. */
+  fresh: boolean
+}) {
   const titleId = useId()
   const [mode, setMode] = useState<'visual' | 'data'>('visual')
   const [hidden, setHidden] = useState<Set<number>>(() => new Set())
@@ -129,6 +139,8 @@ function Panel({ spec, source }: { spec: VisualizationSpec; source: string }) {
         return <TimelineDiagram spec={spec} />
       case 'metrics':
         return <MetricCards spec={spec} />
+      case 'files':
+        return <FileTree spec={spec} />
       case 'comparison':
         return null
     }
@@ -167,7 +179,7 @@ function Panel({ spec, source }: { spec: VisualizationSpec; source: string }) {
         )}
       </div>
       {/* The tooltip shows this to sighted users; here it is announced. */}
-      {mode === 'visual' && !['metrics', 'timeline', 'comparison'].includes(spec.type) && (
+      {mode === 'visual' && !['metrics', 'timeline', 'files', 'comparison'].includes(spec.type) && (
         <div className="ari-viz-sr-only" role="status">
           {inspected}
         </div>
@@ -221,7 +233,12 @@ function Panel({ spec, source }: { spec: VisualizationSpec; source: string }) {
   )
   return (
     <Dialog open={expanded} onOpenChange={setExpanded}>
-      <figure className="ari-viz" aria-labelledby={titleId} data-type={spec.type}>
+      <figure
+        className="ari-viz"
+        aria-labelledby={titleId}
+        data-type={spec.type}
+        data-fresh={fresh || undefined}
+      >
         <figcaption className="ari-viz-header">
           <div>
             <span className="ari-viz-title" id={titleId}>
@@ -260,6 +277,60 @@ function Panel({ spec, source }: { spec: VisualizationSpec; source: string }) {
   )
 }
 
+/**
+ * The visual while its data is still being written: its title as soon as that
+ * is readable, over a quiet plot of the size most charts take, so the reply
+ * does not jump when the real one lands.
+ */
+function PendingVisual({ source }: { source: string }) {
+  const type = /"type"\s*:\s*"(\w+)"/.exec(source)?.[1]
+  const title = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(source)?.[1]?.replace(/\\(.)/g, '$1')
+  return (
+    <div className="ari-viz ari-viz-pending" role="status">
+      <span className="ari-viz-title">{title ?? 'Drawing…'}</span>
+      {title === undefined ? null : <span className="ari-viz-sr-only">Drawing…</span>}
+      {type === undefined ? null : <PendingShape type={type} source={source} />}
+    </div>
+  )
+}
+
+const ROW_WIDTHS = [38, 62, 51, 70, 44, 58]
+
+/** The outline of what is coming: figures, rows that arrive as they are written, or a plot. */
+function PendingShape({ type, source }: { type: string; source: string }) {
+  if (type === 'metrics')
+    return (
+      <span className="ari-viz-pending-tiles" aria-hidden="true">
+        {Array.from({ length: Math.max(1, written(source, 'label')) }, (_, i) => (
+          <i key={i} />
+        ))}
+      </span>
+    )
+  if (type === 'files' || type === 'comparison' || type === 'timeline' || type === 'gantt')
+    return (
+      <span className="ari-viz-pending-rows" aria-hidden="true">
+        {Array.from(
+          { length: Math.max(1, written(source, type === 'files' ? 'path' : 'label')) },
+          (_, i) => (
+            <i key={i} style={{ width: `${ROW_WIDTHS[i % ROW_WIDTHS.length] ?? 50}%` }} />
+          ),
+        )}
+      </span>
+    )
+  return (
+    <span className="ari-viz-pending-plot" aria-hidden="true">
+      {[46, 70, 38, 84, 58, 92, 66].map((height, i) => (
+        <i key={i} style={{ height: `${height}%`, animationDelay: `${i * 90}ms` }} />
+      ))}
+    </span>
+  )
+}
+
+/** How many entries with this field the agent has written so far. */
+function written(source: string, field: string): number {
+  return Math.min(24, source.split(`"${field}"`).length - 1)
+}
+
 /** The only agent-authored input is bounded, schema-checked JSON. React escapes all labels. */
 export const Visualization = memo(function Visualization({
   source,
@@ -269,13 +340,8 @@ export const Visualization = memo(function Visualization({
   pending?: boolean
 }) {
   const parsed = useMemo(() => (pending ? null : parseVisualization(source)), [source, pending])
-  if (parsed === null)
-    return (
-      <div className="ari-viz ari-viz-pending" role="status">
-        <span className="ari-viz-pending-dot" />
-        Building visualization…
-      </div>
-    )
+  const watched = useRef(pending)
+  if (parsed === null) return <PendingVisual source={source} />
   if (!parsed.ok)
     return (
       <div className="ari-viz ari-viz-error">
@@ -284,5 +350,5 @@ export const Visualization = memo(function Visualization({
       </div>
     )
   // New source resets interactive state; appending ordinary reply text preserves it.
-  return <Panel key={source} spec={parsed.value} source={source} />
+  return <Panel key={source} spec={parsed.value} source={source} fresh={watched.current} />
 })

@@ -42,9 +42,9 @@ export function Switch({
         'relative inline-flex h-5 w-[34px] shrink-0 items-center rounded-full px-0.5 transition-colors duration-200',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring',
         'disabled:cursor-not-allowed disabled:opacity-50',
-        // Ink, not the accent. The thumb is the stage colour in both states,
-        // so only the track changes: a wash when off, solid ink when on.
-        on ? 'bg-fg' : 'bg-fg/20',
+        // The thumb is the stage colour in both states, so only the track
+        // changes: a wash when off, the accent when on.
+        on ? 'bg-accent' : 'bg-fg/20',
         className,
       ]
         .filter(Boolean)

@@ -68,7 +68,12 @@ import {
   sidebarOrder,
 } from './features/session/session-nav'
 import { descendantIds, parentOf } from './features/session/session-tree'
-import { LINK_FAILED_EVENT } from './lib/external-links'
+import { treePhaseOf } from './features/session/session-nav'
+import {
+  LINK_FAILED_EVENT,
+  OPEN_WORKSPACE_FILE_EVENT,
+  type OpenWorkspaceFile,
+} from './lib/external-links'
 import { BrowserPanel, browserTabFor } from './features/browser/BrowserPanel'
 import {
   deleteSessionDraftIntent,
@@ -98,15 +103,17 @@ import { UsageDialog } from './features/usage'
 import { ProviderUsagePill } from './features/usage/ProviderUsagePill'
 import { FileExplorer } from './features/files/FileExplorer'
 import { CommandPalette } from './features/palette/CommandPalette'
-import { TriageDialog } from './features/triage/TriageDialog'
+import { TriageStart } from './features/triage/TriageStart'
+import { TRIAGE_GROUP_ID } from './features/triage/triage-group'
 import { projectAgentSchema, type ProjectAgent } from '@ari/contracts/project'
 import { TRIAGE_EVENT, requestTriage } from './features/triage/events'
 import { useCommands } from './features/palette/useCommands'
 import { requestFind } from './features/find/find-requests'
+import { requestTurnStep, toggleEveryStep } from './features/transcript/transcript-requests'
 import { useEditors } from './features/projects/use-editors'
 import { WorktreeSetupDialog } from './features/projects/WorktreeSetupDialog'
 import { ContentSearchOverlay } from './features/search'
-import { AwakenSplash, AWAKEN_MAX_MS } from './features/moment'
+import { endLaunch, launchDrawn, LAUNCH_MAX_MS } from './features/moment'
 import { useSessionActivity } from './features/session/use-session-activity'
 import { formatPaneTitle } from './features/split/pane-title'
 import { SplitView } from './features/split/SplitView'
@@ -144,8 +151,13 @@ import { SidebarHeader, SessionsUnderProjects, type SidebarNavId } from './shell
 import { visibleProjects } from './features/aria/visibility'
 import { isHelmSession } from '@ari/contracts/helm'
 import { AriaRow } from './features/aria/AriaRow'
-import { AriaOverview } from './features/aria/AriaOverview'
-import { ariaActivity, startedByAria } from './features/aria/aria-activity'
+import { AriaDesk, ariaDeskItems, AriaOverview } from './features/aria/AriaOverview'
+import {
+  ariaActivity,
+  ariaHeadline,
+  ariaSummary,
+  startedByAria,
+} from './features/aria/aria-activity'
 import { isEditableTarget } from './shell/editable-target'
 import { anchorBelow, type MenuAnchor } from './shell/ContextMenu'
 import { NewSessionLauncher } from './shell/NewSessionLauncher'
@@ -160,6 +172,7 @@ import {
   type SessionPatch,
 } from './shell/session-patches'
 import { useSessionCollapse } from './shell/use-session-collapse'
+import { useFullLists } from './shell/use-list-fold'
 import { leaveBotsView, setSidebarView, useSidebarView } from './shell/use-sidebar-view'
 import { BotsSpace, botsCrumbs } from './features/bots/BotsSpace'
 import { CoworkSpace, coworkCrumbs } from './features/cowork/CoworkSpace'
@@ -207,8 +220,6 @@ const PREVIEW_TAB: PanelTab<InspectorId> = { id: 'preview', label: 'Preview' }
 
 /** The overview is a list, not a terminal: it never needs the dock's full width. */
 const OVERVIEW_MAX_WIDTH = 400
-/** Below this the overview would squeeze the chat, so it waits to be asked for. */
-const OVERVIEW_MIN_WINDOW_WIDTH = 1180
 
 /** What a docked panel can show, in tab order. */
 const PANEL_TABS: readonly PanelTab<InspectorId>[] = [
@@ -257,6 +268,17 @@ function Shell({
   useEffect(() => {
     if (sharedFile) setInspector('preview')
   }, [sharedFile])
+  // A source path clicked in a reply opens beside the chat.
+  const [fileRequest, setFileRequest] = useState<OpenWorkspaceFile | null>(null)
+  useEffect(() => {
+    const open = (event: Event): void => {
+      setFileRequest((event as CustomEvent<OpenWorkspaceFile>).detail)
+      setFullPage(null)
+      setInspector('files')
+    }
+    window.addEventListener(OPEN_WORKSPACE_FILE_EVENT, open)
+    return () => window.removeEventListener(OPEN_WORKSPACE_FILE_EVENT, open)
+  }, [])
   const [terminalDockOverride, setTerminalDockOverride] = useState<{
     sessionKey: string | null
     scope: SessionScope
@@ -339,6 +361,11 @@ function Shell({
         ...(pick.success ? { agent: pick.data } : {}),
         nonce: ++triageRequestNonce.current,
       })
+      leaveBotsView()
+      leaveCoworkStage()
+      setFullPage(null)
+      setWorkspaceDialog(null)
+      setHubOpen(false)
       setPaletteOpen(false)
     }
     window.addEventListener(TRIAGE_EVENT, open)
@@ -638,6 +665,7 @@ function Shell({
       // A session is not in the Bots space: opening one puts the session list back.
       leaveBotsView()
       leaveCoworkStage()
+      setTriageRequest(null)
       clearTransientInspector()
       leaveWorkspaceTool()
       setFullPage(null)
@@ -1092,7 +1120,24 @@ function Shell({
     setWorkspaceDialog('usage')
   }, [remoteActive, toast])
 
+  const paletteSessions = useMemo(
+    () =>
+      navigation.sessions
+        .filter((session) => !session.archived && session.id !== activeSessionId)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .map((session) => ({
+          id: session.id,
+          title: session.title,
+          project:
+            navigation.sidebarProjects.find((project) => project.id === session.projectId)?.name ??
+            null,
+          open: () => selectSessionRef.current(session.id),
+        })),
+    [navigation.sessions, navigation.sidebarProjects, activeSessionId],
+  )
+
   const commands = useCommands({
+    sessions: paletteSessions,
     editors:
       remoteActive || activeSessionId === null
         ? undefined
@@ -1192,14 +1237,28 @@ function Shell({
     (sidebarView === 'team' || (coworkChrome.onStage && sidebarView !== 'bots')) &&
     fullPage === null
   const activeSessionThread = useSessionThread(activeSessionId ?? '')
-  /** A place (Bots or Team) has the stage instead of the session spaces. */
-  const placeShown = botsShown || teamShown
+  /** A place (Bots, Team or a new triage) has the stage instead of the session spaces. */
+  const triageShown = triageRequest !== null && !botsShown && !teamShown && fullPage === null
+  const placeShown = botsShown || teamShown || triageShown
+  // Going to Bots or Team leaves the triage page; coming back is a fresh ask.
+  useEffect(() => {
+    if (botsShown || teamShown) setTriageRequest(null)
+  }, [botsShown, teamShown])
+  const fullLists = useFullLists()
+  const sidebarLook = useMemo(
+    () => ({
+      phaseOf: treePhaseOf(navigation.sessions, activityOf),
+      activeSessionId,
+      full: fullLists,
+    }),
+    [navigation.sessions, activityOf, activeSessionId, fullLists],
+  )
   const navOrder = useMemo(
     () =>
       sidebarView === 'sessions'
-        ? sessionsViewOrder(navigation.sessions)
-        : sidebarOrder(navigation.sessions, navigation.sidebarProjects),
-    [navigation.sessions, navigation.sidebarProjects, sidebarView, collapsedChildren],
+        ? sessionsViewOrder(navigation.sessions, sidebarLook)
+        : sidebarOrder(navigation.sessions, navigation.sidebarProjects, sidebarLook),
+    [navigation.sessions, navigation.sidebarProjects, sidebarView, collapsedChildren, sidebarLook],
   )
 
   const refreshProjects = useCallback((): void => {
@@ -1210,6 +1269,20 @@ function Shell({
   }, [])
 
   useEffect(() => rpc.subscribe('projects.changed', {}, refreshProjects), [refreshProjects])
+
+  /**
+   * Opens a session that something other than a draft just started. The list has
+   * to know it first: a pane showing an unlisted session is blanked as deleted.
+   */
+  const openStartedSession = useCallback(
+    (id: string): void => {
+      refreshProjects()
+      void reloadSessions()
+        .catch((error: unknown) => log.warn('rpc call failed', error))
+        .then(() => selectSessionRef.current(id))
+    },
+    [refreshProjects, reloadSessions],
+  )
 
   useEffect(() => {
     if (onboardingOutcome === null) return
@@ -1306,6 +1379,26 @@ function Shell({
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
         if (!paletteOpen && !searchOpen && !settingsOpen && requestFind(activeSessionId))
           e.preventDefault()
+      }
+      // A terminal keeps both: Ctrl+O saves in nano.
+      const inTerminal = e.target instanceof Element && e.target.closest('.xterm') !== null
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        !paletteOpen &&
+        !settingsOpen &&
+        !inTerminal
+      ) {
+        if (e.key.toLowerCase() === 'o') {
+          e.preventDefault()
+          toggleEveryStep()
+        }
+        // A draft keeps these keys for its own caret.
+        const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : null
+        const drafting =
+          isEditableTarget(e.target) && (e.target as HTMLTextAreaElement).value !== ''
+        if (step !== null && !drafting && requestTurnStep(activeSessionId, step)) e.preventDefault()
       }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
@@ -1409,7 +1502,6 @@ function Shell({
           setPaletteOpen(false)
           return
         }
-        if (settingsOpen) setWorkspaceDialog(null)
         if (hubOpen) setHubOpen(false)
       }
     }
@@ -1501,9 +1593,16 @@ function Shell({
           }
       // One draft per pane: earlier drafts here are parked.
       // A second owner made the send refuse the pane and fall back to a stale draft.
+      // Parked drafts with nothing in them are dropped, so blank ones never pile up.
       const next = [
         ...projectDrafts
-          .filter((draft) => draft.id !== entry.id)
+          .filter(
+            (draft) =>
+              draft.id !== entry.id &&
+              (!draft.paneId.startsWith('parked:') ||
+                holdsWork(draft) ||
+                localStorage.getItem(`ari.machines.projectDraft.attempt.v1:${draft.id}`) !== null),
+          )
           .map((draft) =>
             draft.spaceId === currentSpace && draft.paneId === paneId
               ? { ...draft, paneId: `parked:${draft.id}` }
@@ -1524,6 +1623,7 @@ function Shell({
       if (reveal) {
         leaveBotsView()
         leaveCoworkStage()
+        setTriageRequest(null)
         splitLayoutActions.clear(paneId)
         setNewSessionRequest(null)
         leaveWorkspaceTool()
@@ -1534,6 +1634,24 @@ function Shell({
     },
     [projectDrafts, draftRegistry.error, toast, leaveWorkspaceTool],
   )
+  /** Moves a draft to another project in place, so what is typed stays where it is. */
+  const switchDraftProject = (draftId: string, groupId: string) => {
+    const group = navigation.groups.find((item) => item.id === groupId)
+    if (!group) return
+    const next = projectDrafts.map((draft) =>
+      draft.id === draftId ? { ...draft, group, groupId, initialHostId: undefined } : draft,
+    )
+    try {
+      writeProjectDrafts(next)
+    } catch {
+      toast({
+        tone: 'warning',
+        title: 'Could not switch project. Free browser storage and try again.',
+      })
+      return
+    }
+    setProjectDrafts(next)
+  }
   const resolveSnapshotTarget = useCallback(
     (pinned?: string): string | null => {
       if (setupCovered) return null
@@ -1571,8 +1689,8 @@ function Shell({
         .sort((a, b) => b.updatedAt - a.updatedAt)[0]
       if (recent) return recent.id
       const group =
-        navigation.groups.find((entry) => entry.checkouts.some((checkout) => checkout.local)) ??
-        navigation.groups[0]
+        navigation.workGroups.find((entry) => entry.checkouts.some((checkout) => checkout.local)) ??
+        navigation.workGroups[0]
       if (!group) return null
       const id = openProjectDraft(group, false, local?.identity.machineId, undefined, false)
       return id ? `project-draft:${id}` : null
@@ -1581,7 +1699,7 @@ function Shell({
       setupCovered,
       openProjectDraft,
       navigation.sessions,
-      navigation.groups,
+      navigation.workGroups,
       activeSessionId,
       ariaEnabled,
       local?.identity.machineId,
@@ -1629,8 +1747,68 @@ function Shell({
     local,
     onLanded,
   ])
+  /**
+   * Home is a composer. With nothing open and a project to work in, the blank
+   * space opens a draft in the project used last, ready to type into, instead
+   * of a page that only links to one.
+   */
+  const homePane =
+    !setupCovered &&
+    onboardingDraft === null &&
+    draftRegistry.error === null &&
+    projects.length > 0 &&
+    paneCount(layout) === 1 &&
+    leaves(layout.root).every(isBlankLeaf) &&
+    !projectDrafts.some(
+      (draft) =>
+        draft.spaceId === spaceStore.activeSpaceId && draft.paneId === activePaneOf(layout),
+    )
+      ? activePaneOf(layout)
+      : null
+  const homeOpenedRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (homePane === null || homeOpenedRef.current === homePane) return
+    const latest = [...navigation.sessions]
+      .filter((session) => session.projectId !== TRIAGE_GROUP_ID)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+    const recentProject = [...projects].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0]
+    const groupOf = (projectId: string | undefined) =>
+      navigation.workGroups.find(
+        (group) =>
+          group.id === projectId ||
+          group.checkouts.some((checkout) => checkout.local && checkout.projectId === projectId),
+      )
+    const group =
+      groupOf(latest?.projectId) ?? groupOf(recentProject?.id) ?? navigation.workGroups[0]
+    if (!group) return
+    // A group's id settles once its local checkout is catalogued. Remote
+    // inventories come and go with every poll, so they are not waited for.
+    const settled = group.checkouts.every(
+      (checkout) =>
+        !checkout.local ||
+        local?.catalog.projects.some((project) => project.id === checkout.projectId) === true,
+    )
+    // Read and still not there: open anyway rather than hold the pane empty.
+    if (!settled && !inventoryReady) return
+    // Once per pane: a refused draft must not retry on every render.
+    homeOpenedRef.current = homePane
+    openProjectDraft(group, false, undefined, undefined, false)
+  }, [
+    homePane,
+    navigation.sessions,
+    navigation.workGroups,
+    projects,
+    local,
+    inventoryReady,
+    openProjectDraft,
+  ])
+
   const createSession = useCallback(
     (projectId: string, overrides?: Partial<SessionDefaults>) => {
+      if (projectId === TRIAGE_GROUP_ID) {
+        requestTriage()
+        return
+      }
       const group = navigation.groups.find(
         (entry) =>
           entry.id === projectId ||
@@ -1755,18 +1933,30 @@ function Shell({
 
   const activeSession = sessions.find((s) => s.id === activeSessionId)
   const ariaActive = activeSession !== undefined && isHelmSession(activeSession)
-  // Aria's overview is part of her page: it opens beside her chat when there
-  // is room and nothing else is docked, and leaves with her. Once the user
-  // closes it, it stays closed until they ask for it again.
-  const overviewDismissedRef = useRef(false)
+  // Aria's overview belongs to her page and leaves with her. It opens only when
+  // asked for: her empty page lists the same work, and the title bar counts it.
   useEffect(() => {
-    if (!ariaActive) {
-      setInspector((current) => (current === 'overview' ? null : current))
-      return
-    }
-    if (overviewDismissedRef.current || window.innerWidth < OVERVIEW_MIN_WINDOW_WIDTH) return
-    setInspector((current) => current ?? 'overview')
+    if (!ariaActive) setInspector((current) => (current === 'overview' ? null : current))
   }, [ariaActive])
+  const ariaNote = ariaActive ? ariaSummary(ariaStatus) : null
+  const ariaDesk = useMemo(() => {
+    const items = ariaDeskItems(sessions, activityOf, attentionCountOf)
+    const finished = items.filter((item) => item.state === 'done').length
+    return {
+      heading: ariaHeadline(ariaStatus, finished),
+      list:
+        items.length > 0 ? (
+          <AriaDesk
+            items={items}
+            projectNameOf={(projectId) =>
+              projects.find((project) => project.id === projectId)?.name ?? null
+            }
+            onOpen={selectSession}
+            onShowAll={() => setInspector('overview')}
+          />
+        ) : undefined,
+    }
+  }, [sessions, activityOf, attentionCountOf, ariaStatus, projects, selectSession])
   // The usage chip names the driver of whichever session is active, which in a
   // split is the focused pane's — not the shell's seed for new sessions.
   const activeDriverKind =
@@ -1945,8 +2135,17 @@ function Shell({
     if (!entry) return undefined
     return (
       <ProjectDraftPane
-        key={entry.id}
+        // Moving to another project starts its choices over; the text is kept by draft id.
+        key={`${entry.id}:${entry.groupId}`}
         entry={entry}
+        projectChoices={navigation.workGroups}
+        onSwitchProject={(groupId) => switchDraftProject(entry.id, groupId)}
+        recents={navigation.sessions
+          .filter((session) => session.projectId === entry.groupId && !session.archived)
+          .filter((session) => !session.parentSessionId)
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, 3)}
+        onOpenRecent={selectSession}
         projects={projects}
         defaults={defaults}
         createLocal={sessionStart.createDraft}
@@ -2076,9 +2275,42 @@ function Shell({
     activeDraftGroup &&
     `${activeDraftGroup.name}${activeDraftGroup.label ? ` · ${activeDraftGroup.label}` : ''}`
 
+  // Bots and Team take the whole stage; the spaces wait behind them.
+  const spaceStripShown =
+    coworkChrome.tabs.length > 0 || (!placeShown && spaceStore.spaces.length > 1)
+  /** Whether the stage has a side panel at all: a page without one shows no toggle. */
+  const panelAvailable = workspaceToolOpen
+    ? false
+    : teamShown
+      ? coworkChrome.route.kind === 'thread'
+      : botsShown
+        ? botsChrome.route.kind === 'chat' || botsChrome.route.kind === 'team'
+        : !triageShown
+  /** An unnamed space is called after what it holds: its session, or its draft's project. */
+  const spaceTitle = (space: (typeof spaceStore.spaces)[number]): string => {
+    if (!/^Space \d+$/.test(space.name)) return space.name
+    const session = navigation.sessions.find((row) => row.id === activeSessionOf(space.layout))
+    if (session) return isHelmSession(session) ? 'Aria' : session.title
+    const draft = projectDrafts.find(
+      (entry) => entry.spaceId === space.id && entry.paneId === activePaneOf(space.layout),
+    )
+    return draft ? `New in ${draft.group.name}` : space.name
+  }
+
   return (
     <div className="ari-wallpaper-pane flex h-full flex-col bg-surface-0">
       <ScopedTitlebar
+        onNewSpace={spaceStripShown || workspaceToolOpen || placeShown ? undefined : createSpace}
+        sessionLabel={
+          // The space strip under the titlebar already names it.
+          spaceStripShown ||
+          ariaActive ||
+          workspaceToolOpen ||
+          placeShown ||
+          activeSessionId === null
+            ? undefined
+            : navigation.sessions.find((session) => session.id === activeSessionId)?.title
+        }
         scope={
           inspector === 'changes' || fullPage === 'changes' || fullPage === 'source-control'
             ? changesClientScope
@@ -2095,47 +2327,64 @@ function Shell({
               ? botsCrumbs(botsChrome)
               : teamShown
                 ? coworkCrumbs(coworkChrome)
-                : undefined
+                : triageShown
+                  ? ['Ari Triage']
+                  : ariaActive
+                    ? ['Aria']
+                    : undefined
+        }
+        placeNote={
+          ariaNote !== null && !workspaceToolOpen && !placeShown
+            ? {
+                text: ariaNote,
+                attention: ariaStatus.attention > 0,
+                onOpen: () => setInspector('overview'),
+              }
+            : undefined
         }
         panelOpen={
           botsShown ? botsChrome.panelOpen : teamShown ? coworkChrome.panelOpen : inspector !== null
         }
-        onTogglePanel={() => {
-          // In a team thread the toggle is for the thread's own panel.
-          if (teamShown) {
-            if (coworkChrome.route.kind === 'thread') toggleCoworkPanel()
-            return
-          }
-          // In a bot's or a team's chat the toggle is for that chat's own panel.
-          if (botsShown) {
-            if (botsChrome.route.kind === 'chat' || botsChrome.route.kind === 'team')
-              toggleBotsPanel()
-            return
-          }
-          if (inspector !== null) {
-            // Closing her overview is a choice; it stays closed.
-            if (inspector === 'overview') overviewDismissedRef.current = true
-            if (inspector === 'browser') setBrowserAutoReveal(false)
-            setInspector(null)
-            return
-          }
-          const last = lastPanelRef.current
-          const next: InspectorId =
-            last === 'overview'
-              ? ariaActive
-                ? 'overview'
-                : 'changes'
-              : (last === 'browser' && remoteActive) || (last === 'preview' && !sharedFile)
-                ? 'changes'
-                : last
-          leaveWorkspaceTool()
-          setFullPage(null)
-          if (next === 'changes') setSourceControlTab('changes')
-          if (next === 'browser') setBrowserAutoReveal(true)
-          setInspector(next)
-        }}
+        onTogglePanel={
+          !panelAvailable
+            ? undefined
+            : () => {
+                // In a team thread the toggle is for the thread's own panel.
+                if (teamShown) {
+                  toggleCoworkPanel()
+                  return
+                }
+                // In a bot's or a team's chat the toggle is for that chat's own panel.
+                if (botsShown) {
+                  toggleBotsPanel()
+                  return
+                }
+                if (inspector !== null) {
+                  if (inspector === 'browser') setBrowserAutoReveal(false)
+                  setInspector(null)
+                  return
+                }
+                const last = lastPanelRef.current
+                const next: InspectorId =
+                  last === 'overview'
+                    ? ariaActive
+                      ? 'overview'
+                      : 'changes'
+                    : (last === 'browser' && remoteActive) || (last === 'preview' && !sharedFile)
+                      ? 'changes'
+                      : last
+                leaveWorkspaceTool()
+                setFullPage(null)
+                if (next === 'changes') setSourceControlTab('changes')
+                if (next === 'browser') setBrowserAutoReveal(true)
+                setInspector(next)
+              }
+        }
         leading={
-          sidebarOpen && !workspaceToolOpen ? (
+          // The hub brings a list of its own where the sidebar was.
+          workspaceToolOpen ? (
+            <SidebarHeader />
+          ) : sidebarOpen ? (
             <SidebarHeader
               onSearch={() => sidebarSearchRef.current?.focus()}
               onCollapse={toggleSidebar}
@@ -2144,7 +2393,8 @@ function Shell({
         }
         leadingWidth={sidebar.width}
         usage={
-          remoteActive ? undefined : (
+          // Ari Core talks to an endpoint of yours: there is no plan to run out of.
+          remoteActive || activeDriverKind === 'ari-core' ? undefined : (
             <ProviderUsagePill sessionId={activeSessionId} kind={activeDriverKind} />
           )
         }
@@ -2204,6 +2454,7 @@ function Shell({
           projects={projects}
           initialProjectId={activeSession?.projectId ?? projects[0]?.id ?? null}
           onBack={() => setHubOpen(false)}
+          sidebarWidth={sidebar.width}
         />
       ) : null}
       <div
@@ -2228,7 +2479,7 @@ function Shell({
             >
               {ariaEnabled && (
                 <AriaRow
-                  selected={isHelmSession(activeSession)}
+                  selected={ariaActive && !placeShown}
                   activity={ariaStatus}
                   onOpen={() => openAria()}
                   onNewChat={() => openAria(true)}
@@ -2299,7 +2550,7 @@ function Shell({
                   const id = localProjectIdFor(groupId)
                   if (id) openProjectViaDialog(id)
                 }}
-                activeSessionId={teamShown ? null : activeSessionId}
+                activeSessionId={teamShown || triageShown ? null : activeSessionId}
                 startedByAria={(id) => ariaStartedIds.has(id)}
                 activityOf={activityOf}
                 hostOf={(id) => navigation.hosts.get(id)}
@@ -2400,14 +2651,13 @@ function Shell({
         ) : null}
 
         <main
-          className={`flex min-w-0 flex-1 flex-col pb-[var(--ari-frame-gap)] pr-[var(--ari-frame-gap)] ${
-            sidebarOpen ? '' : 'pl-[var(--ari-frame-gap)]'
-          }`}
+          className={`flex min-w-0 flex-1 flex-col bg-bg ${sidebarOpen ? 'ari-stage-edge' : ''}`}
         >
-          {/* Spaces hold sessions; team threads kept as tabs follow them. The Team
-              view on its own needs neither. */}
-          {teamShown && coworkChrome.tabs.length === 0 ? null : (
+          {/* Spaces hold sessions; team threads kept as tabs follow them. A lone
+              space has nothing to be told apart from, so it takes no row. */}
+          {!spaceStripShown ? null : (
             <SpaceTabs
+              titleOf={spaceTitle}
               spaces={spaceStore.spaces}
               activeSpaceId={teamShown ? '' : spaceStore.activeSpaceId}
               extra={<CoworkTabs shown={teamShown} />}
@@ -2479,16 +2729,26 @@ function Shell({
                 projectNameOf={(projectId) =>
                   projects.find((project) => project.id === projectId)?.name ?? null
                 }
-                onOpenSession={(id) => {
-                  refreshSessions()
-                  selectSession(id)
-                }}
+                onOpenSession={openStartedSession}
               />
             </ErrorBoundary>
           ) : null}
           {teamShown ? (
             <ErrorBoundary label="Team">
               <CoworkSpace />
+            </ErrorBoundary>
+          ) : null}
+          {triageShown ? (
+            <ErrorBoundary label="Ari Triage">
+              <TriageStart
+                key={triageRequest.nonce}
+                description={triageRequest.description}
+                defaults={triageRequest.agent ?? defaults}
+                isKnownSession={(id) =>
+                  navigation.sessions.some((session) => session.id === id && !session.archived)
+                }
+                onOpenSession={openStartedSession}
+              />
             </ErrorBoundary>
           ) : null}
           <div
@@ -2524,26 +2784,34 @@ function Shell({
                     ) &&
                     (leaves(layout.root)[0] === undefined ||
                       isBlankLeaf(leaves(layout.root)[0]!)) ? (
-                      // Nothing open at all: the welcome panel is still the view.
+                      // Nothing open at all. With a project to work in, a draft is
+                      // about to open here: hold its scene rather than flash the
+                      // first-run card. Without one, the welcome panel is the view.
                       <ErrorBoundary label="Welcome">
-                        <WelcomePanel
-                          hasProjects={projects.length > 0}
-                          startPending={sessionStart.pending}
-                          onStartIntent={() =>
-                            sessionStart.canStart() ? captureStartIntent() : null
-                          }
-                          onCreateSession={beginNewSession}
-                          onConnect={(endpointId, anchor, intent) =>
-                            beginNewSession(
-                              anchor,
-                              {
-                                driverKind: 'ari-core',
-                                modelId: `ep:${endpointId}`,
-                              },
-                              intent,
-                            )
-                          }
-                        />
+                        {homePane !== null &&
+                        activePaneOf(layout) === homePane &&
+                        homeOpenedRef.current !== homePane ? (
+                          <div className="relative h-full" aria-busy="true" />
+                        ) : (
+                          <WelcomePanel
+                            hasProjects={projects.length > 0}
+                            startPending={sessionStart.pending}
+                            onStartIntent={() =>
+                              sessionStart.canStart() ? captureStartIntent() : null
+                            }
+                            onCreateSession={beginNewSession}
+                            onConnect={(endpointId, anchor, intent) =>
+                              beginNewSession(
+                                anchor,
+                                {
+                                  driverKind: 'ari-core',
+                                  modelId: `ep:${endpointId}`,
+                                },
+                                intent,
+                              )
+                            }
+                          />
+                        )}
                       </ErrorBoundary>
                     ) : (
                       <ErrorBoundary label="Session">
@@ -2652,6 +2920,7 @@ function Shell({
                                       onOpenAria={ariaEnabled ? () => openAria() : undefined}
                                       startedByAria={ariaStartedIds.has(sessionId)}
                                       ariaStatus={ariaStatus}
+                                      ariaDesk={ariaDesk}
                                       hidden={hidden}
                                       onComposerReady={
                                         composerFocusRequest?.sessionId === sessionId &&
@@ -2670,9 +2939,11 @@ function Shell({
                                       localModelCatalog={localModels}
                                       // A child session opens in the pane it was opened from,
                                       // rather than yanking the whole shell to it.
-                                      onOpenSession={(childId) =>
-                                        splitLayoutActions.assign(paneId, childId)
-                                      }
+                                      onOpenSession={(childId) => {
+                                        if (navigation.sessions.some(({ id }) => id === childId))
+                                          splitLayoutActions.assign(paneId, childId)
+                                        else openStartedSession(childId)
+                                      }}
                                       activityOf={activityOf}
                                       childSessions={navigation.sessions
                                         .filter(
@@ -2737,7 +3008,7 @@ function Shell({
                   title="Drag to resize · double-click to reset"
                   {...dock.handleProps}
                   data-dragging={dock.dragging ? '' : undefined}
-                  className="ari-sidebar-resize w-[var(--ari-frame-gap)] shrink-0 cursor-col-resize focus-visible:outline-none"
+                  className="ari-sidebar-resize z-pane-chrome -mx-1 w-2 shrink-0 cursor-col-resize focus-visible:outline-none"
                 />
                 <motion.aside
                   data-ari-part="panel"
@@ -2769,8 +3040,6 @@ function Shell({
                       setInspector(id)
                     }}
                     onClose={() => {
-                      // Closing her overview is a choice; it stays closed.
-                      if (inspector === 'overview') overviewDismissedRef.current = true
                       if (inspector === 'browser') setBrowserAutoReveal(false)
                       if (inspector === 'preview') closeSharedFile()
                       setInspector(null)
@@ -2868,7 +3137,13 @@ function Shell({
                           <SessionClientProvider
                             scope={activeSessionScope ?? { kind: 'local', sessionId: '' }}
                           >
-                            <FileExplorer root={activeProjectPath} scope={activeScope} />
+                            <FileExplorer
+                              root={activeProjectPath}
+                              scope={activeScope}
+                              request={
+                                fileRequest?.sessionId === activeSessionId ? fileRequest : null
+                              }
+                            />
                           </SessionClientProvider>
                         ) : (
                           <div className="flex h-full items-center justify-center p-8 text-center text-sm text-fg-subtle">
@@ -2928,22 +3203,10 @@ function Shell({
         scope={remoteActive ? null : activeScope}
       />
       {setupCovered ? null : <KeyboardCheatSheet />}
-      <TriageDialog
-        key={triageRequest?.nonce}
-        open={triageRequest !== null}
-        onOpenChange={(open) => {
-          if (!open) setTriageRequest(null)
-        }}
-        initialDescription={triageRequest?.description}
-        defaults={triageRequest?.agent ?? defaults}
-        onOpenSession={(id) => {
-          selectSession(id)
-          setTriageRequest(null)
-        }}
-      />
       <NewSessionLauncher
         open={newSessionRequest !== null}
         projects={navigation.sidebarProjects
+          .filter((project) => project.id !== TRIAGE_GROUP_ID)
           .filter(
             (project) =>
               !newSessionRequest?.preferredHostId ||
@@ -3028,35 +3291,25 @@ function UpdateToastWatcher() {
 const log = createLogger('app:shell')
 
 /**
- * Startup: the launch animation is the window's own first frame, so the
- * splash overlays the shell rather than living in a second window. The shell
- * mounts underneath as soon as the engine answers, and the splash's outro
- * wipes away to reveal it already painted.
+ * The launch screen is part of the page, not a second window (see
+ * features/moment/launch.css). The shell mounts underneath it as soon as the
+ * engine answers, and the screen hands over once the shell has settled.
  */
 export function App() {
   const [booted, setBooted] = useState(false)
-  const [launched, setLaunched] = useState(false)
 
   useEffect(() => {
-    void rpc
-      .invoke('ping')
-      .then(() => setBooted(true))
-      .catch(() => setBooted(true))
-    // A wedged engine must not hide the UI behind the splash forever; the
-    // splash lifts at the same ceiling, so the shell is what's underneath.
-    const ceiling = setTimeout(() => setBooted(true), AWAKEN_MAX_MS)
+    void Promise.allSettled([rpc.invoke('ping'), launchDrawn()]).then(() => setBooted(true))
+    // A wedged engine must not hide the UI behind the launch screen forever.
+    const ceiling = setTimeout(() => setBooted(true), LAUNCH_MAX_MS)
     return () => clearTimeout(ceiling)
   }, [])
 
-  const finishLaunch = useCallback(() => {
-    setLaunched(true)
-    delete document.documentElement.dataset['ariBooting']
-  }, [])
+  useEffect(() => (booted ? endLaunch() : undefined), [booted])
 
   return (
     <AppProviders>
       {booted ? <OnboardingGate>{(props) => <Shell {...props} />}</OnboardingGate> : null}
-      {launched ? null : <AwakenSplash ready={booted} onDone={finishLaunch} />}
     </AppProviders>
   )
 }

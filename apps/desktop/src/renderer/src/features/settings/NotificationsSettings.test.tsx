@@ -55,7 +55,7 @@ describe('NotificationsSettings', () => {
   it('defaults the switch to on while settings load', () => {
     mocks.holder.settings = null
     render(<NotificationsSettings />)
-    expect(screen.getByRole('switch', { name: 'Completion sound' })).toHaveAttribute(
+    expect(screen.getByRole('switch', { name: 'Sounds' })).toHaveAttribute(
       'aria-checked',
       'true',
     )
@@ -67,7 +67,7 @@ describe('NotificationsSettings', () => {
       notifications: { settleSound: false, desktop: true, discordPresence: true },
     }
     render(<NotificationsSettings />)
-    const toggle = screen.getByRole('switch', { name: 'Completion sound' })
+    const toggle = screen.getByRole('switch', { name: 'Sounds' })
     expect(toggle).toHaveAttribute('aria-checked', 'false')
 
     const user = userEvent.setup()

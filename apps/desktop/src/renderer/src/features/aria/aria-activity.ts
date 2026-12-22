@@ -40,3 +40,33 @@ export function ariaActivity(
     state: attention > 0 ? 'attention' : thinking ? 'thinking' : working > 0 ? 'working' : 'idle',
   }
 }
+
+const sessions = (count: number): string => `${count} session${count === 1 ? '' : 's'}`
+
+/** Aria's empty page says how things stand, or asks for work when all is quiet. */
+export function ariaHeadline(
+  status: { attention: number; working: number },
+  finished: number,
+): string {
+  const { attention, working } = status
+  if (attention > 0) {
+    const verb = attention === 1 ? 'needs' : 'need'
+    return working > 0
+      ? `${sessions(working)} working, ${attention} ${verb} you`
+      : `${sessions(attention)} ${verb} you`
+  }
+  if (working > 0) return `${sessions(working)} working`
+  if (finished > 0) return `${sessions(finished)} finished. What’s next?`
+  return 'What should Aria take on?'
+}
+
+/** What her sessions are doing, for the title bar. Null when nothing is. */
+export function ariaSummary(status: { attention: number; working: number }): string | null {
+  const parts = [
+    status.working > 0 ? `${status.working} working` : null,
+    status.attention > 0
+      ? `${status.attention} need${status.attention === 1 ? 's' : ''} you`
+      : null,
+  ].filter((part) => part !== null)
+  return parts.length > 0 ? parts.join(', ') : null
+}

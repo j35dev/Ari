@@ -12,7 +12,6 @@ Element.prototype.getBoundingClientRect = () => ({ height: 64 }) as DOMRect
 
 const rpcMocks = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn() }))
 vi.mock('../../lib/rpc', () => ({ rpc: rpcMocks }))
-vi.mock('../scene/DitherScene', () => ({ DitherScene: () => <div data-testid="scene" /> }))
 vi.mock('../moment/settle-sound', () => ({ playSettleSound: vi.fn() }))
 
 const invokeMock = rpcMocks.invoke as unknown as Mock<

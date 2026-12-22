@@ -157,7 +157,7 @@ describe('splitCards', () => {
       metric: { value: '96.4', unit: '%', delta: '+2.1%', trend: 'up' },
     })
     expect(cardKind(parsed[0]!)).toBe('Decision')
-    expect(cardKind(parsed[1]!)).toBe('Metric')
+    expect(cardKind(parsed[1]!)).toBe('Reading')
   })
 })
 

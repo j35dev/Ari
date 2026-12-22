@@ -92,11 +92,10 @@ export function BotKnowledgeCard({ botId }: { botId: string }) {
   const full = files.length >= BOT_KNOWLEDGE_MAX_FILES
 
   return (
-    <div className="divide-y divide-border">
+    <div>
       {files.length === 0 && !addingNote ? (
-        <p className="px-4 py-3 text-[13px] text-fg-subtle">
-          Drop reference files here — resumes, brand guides, SOPs or notes. The bot reads them when
-          needed without filling up its memory.
+        <p className="px-4 py-1.5 text-[13px] text-fg-subtle">
+          Files it can look things up in: a resume, a brand guide, meeting notes.
         </p>
       ) : null}
 
@@ -168,7 +167,7 @@ export function BotKnowledgeCard({ botId }: { botId: string }) {
         </p>
       ) : null}
 
-      <div className="flex items-center gap-2 px-4 py-2">
+      <div className="flex items-center gap-1 px-2 py-1.5">
         <input
           ref={picker}
           type="file"
@@ -197,9 +196,11 @@ export function BotKnowledgeCard({ botId }: { botId: string }) {
           <Plus size={13} strokeWidth={1.8} aria-hidden />
           Write note
         </button>
-        <span className="ml-auto text-xs tabular-nums text-fg-subtle">
-          {files.length}/{BOT_KNOWLEDGE_MAX_FILES}
-        </span>
+        {files.length > 0 ? (
+          <span className="ml-auto text-xs tabular-nums text-fg-subtle">
+            {files.length} of {BOT_KNOWLEDGE_MAX_FILES}
+          </span>
+        ) : null}
       </div>
     </div>
   )

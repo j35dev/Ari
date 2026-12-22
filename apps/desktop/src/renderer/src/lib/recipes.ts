@@ -64,10 +64,17 @@ export const tabSelected = 'ari-theme-selected bg-fg/[0.08] font-medium text-fg!
 export const chip =
   'inline-flex h-6 items-center gap-1.5 rounded-md border border-border px-2 font-mono text-xs text-fg-muted'
 
-/** Unread or needs-you count. The only filled accent in the chrome. */
+/** Unread or needs-you count: the one warm mark in the chrome. */
 export const countBadge =
-  'ari-theme-badge inline-grid h-[18px] min-w-[18px] place-items-center rounded-full bg-accent px-1 text-[11px] font-semibold leading-none text-fg-on-accent'
+  'ari-theme-badge inline-grid h-[18px] min-w-[18px] place-items-center rounded-full bg-warning px-1 text-[11px] font-semibold leading-none text-bg'
 
 export function cx(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(' ')
 }
+
+/**
+ * Edge for a cropped picture's frame, drawn over the picture: a white
+ * screenshot on a white page has none of its own. The frame is `relative`.
+ */
+export const pictureEdge =
+  'after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-inset after:ring-fg/12'

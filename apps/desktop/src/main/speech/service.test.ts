@@ -177,6 +177,31 @@ it('uses one warm inference process and clears selection when its own model is r
   expect(store.current.speech).toMatchObject({ enabled: false, modelPath: null, modelId: null })
   await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
 })
+it('previews a running recording without standing in the way of the real transcription', async () => {
+  const { dir, service } = await setup()
+  expect(await service.preview(new Float32Array([0.1]))).toBeNull()
+  const folder = join(dir, 'speech', 'models')
+  await mkdir(folder, { recursive: true })
+  const path = join(folder, 'custom.gguf')
+  await writeFile(path, 'gguf')
+  const entry = (await service.models()).find(
+    (model) => model.installed && model.installed.path === path,
+  )!
+  await selectReady(service, { modelId: entry.id })
+  expect(await service.preview(new Float32Array([0.1]))).toEqual({
+    text: 'local transcript',
+    words: [],
+  })
+  // An empty clip only warms the model up.
+  expect(await service.preview(new Float32Array(0))).toBeNull()
+  mocks.manual = true
+  const { postMessage } = mocks.fork.mock.results[0]!.value
+  const sent = postMessage.mock.calls.length
+  void service.transcribe(new Float32Array([0.1])).catch(() => undefined)
+  await vi.waitFor(() => expect(postMessage.mock.calls.length).toBe(sent + 1))
+  expect(await service.preview(new Float32Array([0.1]))).toBeNull()
+  expect(postMessage.mock.calls.length).toBe(sent + 1)
+})
 it('never removes Handy models and leaves an invalid selected model unarmed', async () => {
   const { dir, service } = await setup()
   const folder = join(handyDataDirectory(process.platform, dir, process.env), 'models')

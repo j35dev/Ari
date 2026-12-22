@@ -1,7 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { BOT_STARTERS, NewBot } from './NewBot'
+import { NewBot } from './NewBot'
+import { BOT_STARTERS } from './starters'
 import { viewFixture } from './test-fixtures'
 
 const invoke = vi.hoisted(() => vi.fn())
@@ -31,7 +32,6 @@ describe('NewBot', () => {
     ])
     for (const starter of BOT_STARTERS)
       expect(screen.getByRole('button', { name: new RegExp(starter.name) })).toBeInTheDocument()
-    expect(screen.getByText('Say who you need. You can change anything after.')).toBeInTheDocument()
   })
 
   it('defaults permissions to full access and cannot create an unnamed bot', () => {

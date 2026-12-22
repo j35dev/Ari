@@ -37,8 +37,7 @@ describe('Toast', () => {
       'border-border-strong',
       'rounded-xl',
       'shadow-3',
-      'p-3',
-      'w-80',
+      'w-[260px]',
     )
   })
 
@@ -182,7 +181,7 @@ describe('Toast', () => {
     }
   })
 
-  it('anchors the viewport at the top right below the titlebar', async () => {
+  it('anchors the viewport at the foot of the sidebar, above the profile row', async () => {
     const user = userEvent.setup()
     render(
       <ToastProvider>
@@ -192,12 +191,7 @@ describe('Toast', () => {
     await user.click(screen.getByRole('button', { name: 'show' }))
     const viewport = document.querySelector('[data-toast-viewport]')
     expect(viewport).not.toBeNull()
-    expect(viewport).toHaveClass(
-      'fixed',
-      'top-12',
-      'right-[calc(var(--ari-native-inset-right,0px)+1rem)]',
-    )
-    expect(viewport).not.toHaveClass('bottom-4')
+    expect(viewport).toHaveClass('fixed', 'bottom-14', 'left-2.5')
   })
 
   it('keeps a durationMs of 0 until dismissed', async () => {

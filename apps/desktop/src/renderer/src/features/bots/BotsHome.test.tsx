@@ -1,7 +1,8 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BotRun } from '@ari/contracts/bots'
-import { BotsHome, todayTimeline } from './BotsHome'
+import { BotsHome, comingUp, recentRuns } from './BotsHome'
+import { botsState } from './bots-store'
 import { homeStatus, scheduleText } from '@ari/contracts/bot-format'
 import { routineFixture, teamFixture, viewFixture } from './test-fixtures'
 
@@ -32,25 +33,30 @@ beforeEach(() => {
   invoke.mockReset()
 })
 
-describe('todayTimeline', () => {
-  it('orders today’s runs, then the routines still due today', () => {
-    const rows = todayTimeline(
+describe('the schedule', () => {
+  it('lists what runs next, soonest first, without paused routines', () => {
+    const rows = comingUp(
       [
-        run({ id: 'run_0002', startedAt: at(9), detail: '3 pull requests' }),
-        run({ id: 'run_0001', name: 'Dependency check', startedAt: at(2), detail: 'Nothing new' }),
-        run({ id: 'run_0000', startedAt: at(9, 0, 8) }),
-      ],
-      [
-        routineFixture({ id: 'rt_usage', name: 'Usage report', nextAt: at(18) }),
         routineFixture({ id: 'rt_tomorrow', name: 'Tomorrow', nextAt: at(9, 0, 10) }),
+        routineFixture({ id: 'rt_usage', name: 'Usage report', nextAt: at(18) }),
         routineFixture({ id: 'rt_paused', name: 'Paused', enabled: false, nextAt: at(20) }),
       ],
       NOW,
     )
-    expect(rows.map((row) => [row.name, row.detail, row.upcoming])).toEqual([
-      ['Dependency check', 'Nothing new', false],
-      ['Morning PR sweep', '3 pull requests', false],
-      ['Usage report', 'Scheduled', true],
+    expect(rows.map((row) => row.name)).toEqual(['Usage report', 'Tomorrow'])
+  })
+
+  it('lists what ran, newest first, with how it went', () => {
+    const rows = recentRuns(
+      [
+        run({ id: 'run_0001', name: 'Dependency check', startedAt: at(2), detail: 'Nothing new' }),
+        run({ id: 'run_0002', startedAt: at(9), detail: '3 pull requests' }),
+      ],
+      NOW,
+    )
+    expect(rows.map((row) => [row.name, row.detail])).toEqual([
+      ['Morning PR sweep', '3 pull requests'],
+      ['Dependency check', 'Nothing new'],
     ])
   })
 })
@@ -97,16 +103,15 @@ describe('BotsHome', () => {
         error={null}
       />,
     )
-    expect(screen.getByRole('heading', { name: 'Bots' })).toHaveClass('ari-pixel')
-    expect(screen.getByText(/1 working/)).toHaveTextContent('1 working, 1 needs you.')
+    expect(screen.getByRole('heading', { name: 'Bots' })).toBeInTheDocument()
+    expect(screen.getByText(/1 working/)).toHaveTextContent('1 needs you, 1 working.')
     for (const name of ['Marketplace', 'New team', 'New bot'])
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     const scout = screen.getByRole('button', { name: /^Scout/ })
-    expect(within(scout).getByText('Reviews pull requests')).toBeInTheDocument()
+    expect(scout).toHaveAttribute('title', 'Reviews pull requests')
     expect(within(scout).getByText('Asked you about #607')).toBeInTheDocument()
-    expect(within(scout).getByText('3 routines')).toBeInTheDocument()
     expect(
-      within(screen.getByRole('button', { name: /^Forge/ })).getByText('1 routine'),
+      within(screen.getByRole('button', { name: /^Forge/ })).getByText('Running the dry run'),
     ).toBeInTheDocument()
     expect(await screen.findByText('Morning PR sweep')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /launch/ })).toHaveTextContent('Scout, Forge')
@@ -115,10 +120,13 @@ describe('BotsHome', () => {
 
   it('handles a backend that is not there yet', async () => {
     invoke.mockImplementation(() => Promise.reject(new Error('Unknown method')))
-    render(<BotsHome bots={[]} teams={[]} error="The roster is unavailable." />)
-    expect(screen.getByText('No bots yet')).toBeInTheDocument()
+    const view = render(<BotsHome bots={[]} teams={[]} error="The roster is unavailable." />)
+    // With no bots, the page offers ready-made ones to begin from.
+    fireEvent.click(screen.getByRole('button', { name: /^Reviewer/ }))
+    expect(botsState().route).toEqual({ kind: 'new', starter: 'Reviewer' })
     expect(screen.getByRole('status')).toHaveTextContent('The roster is unavailable.')
-    // The timeline says why it is empty instead of throwing.
+    // With bots, the schedule says why it is empty instead of throwing.
+    view.rerender(<BotsHome bots={[viewFixture()]} teams={[]} error={null} />)
     expect(await screen.findByText('Unknown method')).toBeInTheDocument()
   })
 })

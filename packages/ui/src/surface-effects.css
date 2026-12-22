@@ -10,7 +10,7 @@
 /* The composer is one object on the stage: a clean hairline and ambient shadow.
    Focus subtly deepens the edge without harsh chrome. */
 .ari-composer-shell {
-  border-radius: 20px;
+  border-radius: var(--ari-radius-xl);
   background: var(--ari-surface-1);
   border: 1px solid var(--ari-border);
   box-shadow: var(--ari-shadow-2);
@@ -95,4 +95,12 @@
   );
   background-repeat: no-repeat;
   background-attachment: local;
+}
+
+/* What dims the app behind a dialog, a sheet or the palette. */
+:root {
+  --ari-scrim: color-mix(in oklab, black 56%, transparent);
+}
+[data-ari-scheme='light'] {
+  --ari-scrim: color-mix(in oklab, var(--ari-fg) 26%, transparent);
 }

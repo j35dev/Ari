@@ -176,7 +176,7 @@ export function ChildSessionActivity({
                       <span className="shrink-0 text-[12px] text-fg-subtle">{entry.tag}</span>
                     ) : null}
                     <span
-                      className={`min-w-0 flex-1 truncate ${needsUser ? 'text-accent' : 'text-fg-muted'}`}
+                      className={`min-w-0 flex-1 truncate ${needsUser ? 'text-warning' : 'text-fg-muted'}`}
                     >
                       {activity?.phase === 'working'
                         ? 'working'
@@ -226,7 +226,7 @@ export function ChildSessionActivity({
             {blocked.length > 0 ? (
               <>
                 {quiet.length > 0 ? ', ' : ''}
-                <span className="text-accent">
+                <span className="text-warning">
                   {blocked.length === 1
                     ? `${firstBlocked?.title ?? 'One'} needs you`
                     : `${blocked.length} need you`}

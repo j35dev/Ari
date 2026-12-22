@@ -105,7 +105,7 @@ export function routeSlashCommand(
       kind: 'blocked',
       invocation,
       message:
-        '/ari triage opens the dedicated Ari Triage workflow from the desktop composer. It was not sent to the provider.',
+        '/ari triage starts from the desktop composer, in a session of its own. It was not sent to the provider.',
     }
   if (invocation === null || invocation.name === 'ari theme' || invocation.name === 'ari widget')
     return { kind: 'prompt' }

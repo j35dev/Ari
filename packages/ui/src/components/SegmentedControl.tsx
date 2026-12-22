@@ -47,7 +47,7 @@ export function SegmentedControl({
 
   return (
     <div
-      className={['inline-flex items-center rounded-lg bg-surface-2 p-[3px]', className]
+      className={['inline-flex items-center rounded-lg bg-fg/[0.05] p-[3px]', className]
         .filter(Boolean)
         .join(' ')}
       {...rest}
@@ -72,7 +72,7 @@ export function SegmentedControl({
                 layoutId={thumbId}
                 data-thumb=""
                 aria-hidden
-                className="absolute inset-0 rounded-md bg-bg shadow-1"
+                className="absolute inset-0 rounded-[6px] bg-surface-3 shadow-1"
                 transition={{ duration: 0.2, ease: 'easeOut' }}
               />
             )}

@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { installExternalLinkInterceptor, isExternalHref, LINK_FAILED_EVENT } from './external-links'
+import {
+  installExternalLinkInterceptor,
+  isExternalHref,
+  LINK_FAILED_EVENT,
+  OPEN_WORKSPACE_FILE_EVENT,
+} from './external-links'
 import { renderMarkdown } from '../features/transcript/markdown'
 
 describe('isExternalHref', () => {
@@ -36,6 +41,26 @@ describe('installExternalLinkInterceptor', () => {
       expect(event.defaultPrevented).toBe(true)
       expect(invoke).toHaveBeenCalledWith('shell.openUrl', { url: 'http://localhost:3000' })
     } finally {
+      cleanup()
+    }
+  })
+
+  it('opens a source path from a session beside its chat', () => {
+    const cleanup = installExternalLinkInterceptor()
+    const opened = vi.fn()
+    const listen = (event: Event): void => opened((event as CustomEvent<unknown>).detail)
+    window.addEventListener(OPEN_WORKSPACE_FILE_EVENT, listen)
+    try {
+      document.body.innerHTML = `<div data-session="sess_1">${renderMarkdown('`src/cart.ts:9`')}</div>`
+      document.querySelector('a')?.click()
+      expect(opened).toHaveBeenCalledWith({ sessionId: 'sess_1', path: 'src/cart.ts' })
+      // Outside a session there is no panel to open it in, and a scripted click may not leave Ari.
+      document.body.innerHTML = renderMarkdown('`src/cart.ts`')
+      document.querySelector('a')?.click()
+      expect(opened).toHaveBeenCalledTimes(1)
+      expect(invoke).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener(OPEN_WORKSPACE_FILE_EVENT, listen)
       cleanup()
     }
   })

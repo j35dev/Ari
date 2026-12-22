@@ -9,7 +9,6 @@ import { reviewRows } from './review-rows'
 import { useDiffHighlight } from './use-diff-highlight'
 import { useEngineSettings } from '../settings/useEngineSettings'
 import { iconButton, menuItem } from '../../lib/recipes'
-import './diff-surface.css'
 
 export type DiffRange = Pick<GitReviewNote, 'side' | 'startLine' | 'endLine' | 'context'>
 /**

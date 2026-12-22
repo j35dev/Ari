@@ -1,3 +1,4 @@
+import { chordLabel } from '../../lib/chord'
 import { useMemo } from 'react'
 import {
   ChevronLeft,
@@ -10,17 +11,22 @@ import {
   GitBranch,
   Globe,
   Images,
+  LifeBuoy,
+  ListTree,
   Maximize2,
   MessageSquare,
+  MessagesSquare,
   PanelBottom,
   PanelRight,
   Plus,
   Settings,
+  Sparkles,
   TerminalSquare,
   X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { PaneEdge } from '../split/split-layout'
+import { toggleEveryStep } from '../transcript/transcript-requests'
 import { GithubMark } from '../github/GithubMark'
 
 /** A runnable entry in the command palette. */
@@ -31,6 +37,10 @@ export interface PaletteCommand {
   label: string
   /** Optional keyboard hint rendered as a kbd chip. */
   hint?: string
+  /** Quiet text at the right of a row, such as a session's project. */
+  detail?: string
+  /** A session to jump to; only the latest few show before a search. */
+  session?: true
   /** Optional leading icon. */
   icon?: LucideIcon
   /** Invoked when the command is chosen. */
@@ -91,6 +101,8 @@ export interface CommandsContext {
   onOpenTriage?: () => void
   /** Opens the active workspace in each installed editor. */
   editors?: readonly { id: string; label: string; open: () => void }[]
+  /** Sessions to jump to, most recent first. */
+  sessions?: readonly { id: string; title: string; project: string | null; open: () => void }[]
   panes?: PaneCommands
   spaces?: SpaceCommands
 }
@@ -194,17 +206,37 @@ function spaceCommands(spaces: SpaceCommands): PaletteCommand[] {
 export function buildAppCommands(ctx: CommandsContext): PaletteCommand[] {
   const { panes, spaces } = ctx
   return [
-    ...(ctx.onOpenTriage
-      ? [{ id: 'support.triage', label: 'Triage an Ari issue', run: ctx.onOpenTriage }]
-      : []),
+    ...(ctx.sessions ?? []).map((session) => ({
+      id: `session.${session.id}`,
+      label: session.title,
+      detail: session.project ?? undefined,
+      session: true as const,
+      icon: MessageSquare,
+      run: session.open,
+    })),
     ...(ctx.onOpenAria
-      ? [{ id: 'nav.aria', label: 'Open Aria', hint: 'Mod+0', run: ctx.onOpenAria }]
+      ? [
+          {
+            id: 'nav.aria',
+            label: 'Open Aria',
+            hint: chordLabel('Mod+0'),
+            icon: Sparkles,
+            run: ctx.onOpenAria,
+          },
+        ]
       : []),
     {
       id: 'nav.sessions',
       label: 'Go to Sessions',
-      icon: MessageSquare,
+      icon: MessagesSquare,
       run: () => ctx.onNavigate('sessions'),
+    },
+    {
+      id: 'view.steps',
+      label: 'Show or fold every step',
+      icon: ListTree,
+      hint: 'Ctrl+O',
+      run: toggleEveryStep,
     },
     {
       id: 'nav.terminal',
@@ -276,6 +308,16 @@ export function buildAppCommands(ctx: CommandsContext): PaletteCommand[] {
     },
     ...(panes === undefined ? [] : paneCommands(panes)),
     ...(spaces === undefined ? [] : spaceCommands(spaces)),
+    ...(ctx.onOpenTriage
+      ? [
+          {
+            id: 'support.triage',
+            label: 'Report a problem with Ari',
+            icon: LifeBuoy,
+            run: ctx.onOpenTriage,
+          },
+        ]
+      : []),
   ]
 }
 
@@ -288,6 +330,7 @@ export function useCommands(ctx: CommandsContext): PaletteCommand[] {
     onOpenAria,
     onOpenTriage,
     editors,
+    sessions,
     panes,
     spaces,
   } = ctx
@@ -300,9 +343,20 @@ export function useCommands(ctx: CommandsContext): PaletteCommand[] {
         onOpenAria,
         onOpenTriage,
         editors,
+        sessions,
         panes,
         spaces,
       }),
-    [onNavigate, onOpenGallery, onOpenSearch, onOpenAria, onOpenTriage, editors, panes, spaces],
+    [
+      onNavigate,
+      onOpenGallery,
+      onOpenSearch,
+      onOpenAria,
+      onOpenTriage,
+      editors,
+      sessions,
+      panes,
+      spaces,
+    ],
   )
 }

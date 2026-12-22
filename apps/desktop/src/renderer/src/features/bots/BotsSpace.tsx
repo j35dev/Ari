@@ -59,6 +59,8 @@ export function BotsSpace({
     >
       {route.kind === 'new' ? (
         <NewBot
+          key={route.starter}
+          initialStarter={route.starter}
           onCreated={(created) => {
             upsertBot(created)
             setBotsRoute({ kind: 'chat', botId: created.bot.id })

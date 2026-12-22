@@ -41,7 +41,7 @@ export function TeamPanel({
     <aside
       data-ari-part="panel"
       aria-label={`${team.name} details`}
-      className="ari-stage flex w-[380px] max-w-[42vw] shrink-0 flex-col"
+      className="ari-stage flex w-[380px] min-w-[300px] max-w-[34vw] shrink-0 flex-col"
     >
       <div
         role="tablist"

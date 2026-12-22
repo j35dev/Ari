@@ -2006,6 +2006,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   // session in a hidden project (see `getProjectStore`), so the engine runs it
   // like any other while every list of projects and sessions leaves it out.
   const bots = new BotService({
+    teamReplies: () => teamsRef?.replies() ?? Promise.resolve([]),
+    tellTeam: async (teamId, text) => teamsRef?.send(teamId, text),
     dir: botsRoot(),
     store: getSessionStore(),
     createSession: async (session) => {
@@ -2519,6 +2521,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('speech.transcribe', ({ pcm, language }) =>
     speech.transcribe(new Float32Array(pcm), language),
   )
+  r.register('speech.preview', ({ pcm }) => speech.preview(pcm))
 
   r.register('settings.update', async (params) => {
     await settingsReady()
@@ -2949,7 +2952,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           status: row.binaryPath ? (row.authStatus ?? 'unknown') : 'not installed',
         })),
       }),
-    project: async (path, name) => (await getProjectStore().add(path, name)).id,
+    project: async (path, name) => (await getProjectStore().open(path, name)).id,
     session: async (projectId, title, agent) =>
       (await createSession(sessionDeps, { ...agent, projectId, title, workspaceMode: 'shared' }))
         .sessionId,

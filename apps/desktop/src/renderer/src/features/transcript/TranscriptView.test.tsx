@@ -363,6 +363,21 @@ describe('TranscriptView loading state', () => {
     expect(screen.getByRole('button', { name: /Jump to latest/ })).toBeInTheDocument()
   })
 
+  it('opens history at its end in the same frame it arrives', () => {
+    const view = (messages: Message[], loading: boolean) => (
+      <TranscriptView sessionId="sess_1" messages={messages} loading={loading} />
+    )
+    const { container, rerender } = render(view([], true))
+    const scroller = container.querySelector<HTMLElement>('[aria-label="Conversation transcript"]')!
+    const scrollTo = vi.fn()
+    scroller.scrollTo = scrollTo as typeof scroller.scrollTo
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 4000 })
+
+    rerender(view([message('m1'), message('m2')], false))
+
+    expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 4000 }))
+  })
+
   it('re-pins to the tail when switching sessions', () => {
     const { rerender, container } = render(
       createElement(TranscriptView, { sessionId: 'sess_1', messages: [message('m1')] }),

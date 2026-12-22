@@ -1,4 +1,4 @@
-import { Gauge, Settings } from 'lucide-react'
+import { CircleUserRound, Gauge, Settings } from 'lucide-react'
 import { FocusPill } from '../features/focus'
 import { MemberCardHost } from '../features/cowork/MemberCard'
 import { PersonAvatar } from '../features/profile/PersonAvatar'
@@ -63,12 +63,16 @@ function ProfileChip() {
       onClick={() => editProfile()}
       className="mr-auto inline-flex h-7 min-w-0 items-center gap-2 rounded-lg pl-1 pr-2 text-[12.5px] text-fg-muted transition-colors hover:bg-fg/[0.05] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
     >
-      <PersonAvatar
-        name={name || '?'}
-        colour={nameColour(name)}
-        picture={view?.picture?.dataUrl ?? null}
-        size={20}
-      />
+      {name || view?.picture ? (
+        <PersonAvatar
+          name={name}
+          colour={nameColour(name)}
+          picture={view?.picture?.dataUrl ?? null}
+          size={20}
+        />
+      ) : (
+        <CircleUserRound size={17} strokeWidth={1.6} aria-hidden className="mx-px shrink-0" />
+      )}
       <span className="min-w-0 truncate">{name || 'Add your name'}</span>
     </button>
   )

@@ -51,7 +51,9 @@ function TaskCard({
       </span>
       <span className="flex w-full items-center gap-2 text-[12px] text-fg-subtle">
         {project ? (
-          <span className="ari-pixel shrink-0 text-[11px]">{coworkTaskLabel(project, task)}</span>
+          <span className="tabular-nums shrink-0 text-[11px]">
+            {coworkTaskLabel(project, task)}
+          </span>
         ) : null}
         {run ? (
           <span

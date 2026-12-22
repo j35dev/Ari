@@ -8,4 +8,9 @@ describe('packaged content security policy', () => {
     expect(PACKAGED_CONTENT_SECURITY_POLICY).toContain("media-src 'self' https: blob:")
     expect(PACKAGED_CONTENT_SECURITY_POLICY).not.toContain('media-src *')
   })
+
+  it('lets the syntax highlighter compile its engine, and nothing more', () => {
+    expect(PACKAGED_CONTENT_SECURITY_POLICY).toContain("script-src 'self' 'wasm-unsafe-eval';")
+    expect(PACKAGED_CONTENT_SECURITY_POLICY).not.toContain("'unsafe-eval'")
+  })
 })

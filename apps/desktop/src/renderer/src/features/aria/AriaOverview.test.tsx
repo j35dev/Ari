@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { HELM_PROJECT_ID } from '@ari/contracts/helm'
 import type { SessionActivity } from '../session/session-activity'
-import { AriaOverview, ariaOverview } from './AriaOverview'
+import { ariaHeadline } from './aria-activity'
+import { AriaDesk, ariaDeskItems, AriaOverview, ariaOverview } from './AriaOverview'
 
 type Row = Parameters<typeof ariaOverview>[0][number]
 
@@ -39,6 +40,14 @@ describe('ariaOverview', () => {
       .flat()
       .map((item) => item.session.id)
     expect(ids.sort()).toEqual(['lead', 'worker'])
+  })
+
+  it('lists what waits on the user whoever started it, as her badge counts it', () => {
+    const sessions = [session('mine', { createdBy: undefined }), session('lead')]
+    const waiting = activity({ mine: { phase: 'paused', startedAt: 1, pauseReason: 'approval' } })
+    expect(ariaOverview(sessions, waiting).needsYou.map((item) => item.session.id)).toEqual([
+      'mine',
+    ])
   })
 
   it('puts what needs the user first, then running work, then results', () => {
@@ -111,5 +120,41 @@ describe('AriaOverview', () => {
       />,
     )
     expect(screen.getByText('Nothing running')).toBeInTheDocument()
+  })
+})
+
+describe('AriaDesk', () => {
+  it('lists the first few sessions, opens them, and points to the rest', async () => {
+    const onOpen = vi.fn()
+    const onShowAll = vi.fn()
+    const sessions = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => session(id))
+    const running = activity(
+      Object.fromEntries(sessions.map(({ id }) => [id, { phase: 'working', startedAt: 1 }])),
+    )
+    render(
+      <AriaDesk
+        items={ariaDeskItems(sessions, running)}
+        projectNameOf={() => 'atlas'}
+        onOpen={onOpen}
+        onShowAll={onShowAll}
+      />,
+    )
+    expect(screen.getAllByText('Working')).toHaveLength(5)
+    await userEvent.click(screen.getByRole('button', { name: /^g/ }))
+    expect(onOpen).toHaveBeenCalledWith('g')
+    await userEvent.click(screen.getByRole('button', { name: 'Show all 7' }))
+    expect(onShowAll).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ariaHeadline', () => {
+  it.each([
+    [{ attention: 0, working: 0 }, 0, 'What should Aria take on?'],
+    [{ attention: 0, working: 0 }, 1, '1 session finished. What’s next?'],
+    [{ attention: 0, working: 1 }, 2, '1 session working'],
+    [{ attention: 1, working: 0 }, 0, '1 session needs you'],
+    [{ attention: 2, working: 3 }, 0, '3 sessions working, 2 need you'],
+  ])('%o with %i finished reads "%s"', (status, finished, text) => {
+    expect(ariaHeadline(status, finished)).toBe(text)
   })
 })

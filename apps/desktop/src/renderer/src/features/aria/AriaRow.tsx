@@ -3,6 +3,7 @@ import { MoreHorizontal, Plus, X } from 'lucide-react'
 import { AriaMark } from '@ari/ui/aria-mark'
 import { ContextMenu, type MenuAnchor } from '../../shell/ContextMenu'
 import { countBadge, cx, rowAction, rowSelected } from '../../lib/recipes'
+import { chordLabel } from '../../lib/chord'
 import type { ariaActivity } from './aria-activity'
 
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring'
@@ -68,7 +69,7 @@ export function AriaRow({
         aria-current={selected ? 'page' : undefined}
         onClick={onOpen}
         onContextMenu={openMenu}
-        title="Open Aria (Mod+0)"
+        title={`Open Aria (${chordLabel('Mod+0')})`}
         className={cx(
           NAV_ROW,
           selected

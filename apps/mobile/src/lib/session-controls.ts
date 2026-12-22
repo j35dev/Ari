@@ -10,7 +10,7 @@ export interface ModeChoice {
 const ARI_MODES: readonly ModeChoice[] = [
   { value: 'ask', label: 'Ask', description: 'Confirm every edit and command' },
   { value: 'allow-edits', label: 'Edits', description: 'Auto-approve edits; ask before commands' },
-  { value: 'full', label: 'Full auto', description: 'Approve everything automatically' },
+  { value: 'full', label: 'Full access', description: 'Approve everything automatically' },
 ]
 
 function provider(

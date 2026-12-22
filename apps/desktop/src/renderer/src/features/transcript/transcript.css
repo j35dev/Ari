@@ -22,6 +22,18 @@
   z-index: var(--ari-z-base);
 }
 
+/* The same at the top, under the window's header, which shares this ground. */
+.ari-reading-lane::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 20px;
+  pointer-events: none;
+  background: linear-gradient(to top, transparent, var(--ari-bg));
+  z-index: 1;
+}
+
 [data-ari-wallpaper] .ari-reading-lane::after {
   content: none;
 }
@@ -30,13 +42,47 @@
   --ari-well-text: var(--ari-chat-text);
 }
 
+/*
+ * One turn: what you asked in a bubble on the right, everything the agent does
+ * and says flush on the left. Agents differ in what they stream (thoughts,
+ * tool calls, or only text), so no row depends on the one above it.
+ */
+.ari-reading-lane {
+  /* A step's glyph and its gap: what a step opens to starts under its words. */
+  --ari-step-indent: 21.5px;
+}
+
+.ari-step-glyph[data-live] {
+  color: var(--ari-accent);
+}
+.ari-step-glyph[data-failed] {
+  color: var(--ari-danger);
+}
+
+.ari-step-rail,
+.ari-step-indent {
+  padding-inline-start: var(--ari-step-indent);
+}
+
+/* The words under a picture belong to it, not to a prompt of their own. */
+[data-prompt='more'] .ari-user-message {
+  margin-top: 0.375rem;
+}
+
+/* The terminal style keeps its own hairline beside opened steps. */
+[data-chat-style='terminal'] .ari-step-rail {
+  margin-inline-start: 0.5rem;
+  padding-inline-start: 1rem;
+  border-inline-start: 1px solid var(--ari-border-strong);
+}
+
 /* Assistant prose: unboxed modern editorial sans, scoped under .ari-md. */
 
 .ari-md {
   font-family: var(--ari-font-ui);
   font-size: var(--ari-chat-text, var(--ari-text-md));
   line-height: 1.68;
-  letter-spacing: -0.008em;
+  letter-spacing: 0;
   color: var(--ari-fg);
   word-break: break-word;
 }
@@ -116,7 +162,7 @@
   margin: 1.625rem 0 0.5rem;
   font-weight: 600;
   line-height: 1.35;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
 .ari-md h1 {
@@ -269,6 +315,44 @@
   font-size: 0.875rem;
 }
 
+.ari-table {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  /* Room for the copy button beside the table, never over a cell. */
+  padding-inline-end: 3.75rem;
+}
+.ari-table-copy {
+  position: absolute;
+  inset-block-start: 0.35rem;
+  inset-inline-end: 0;
+  opacity: 0;
+}
+.ari-table:is(:hover, :focus-within) > .ari-table-copy {
+  opacity: 1;
+}
+
+.ari-md a:focus-visible {
+  outline: 2px solid var(--ari-accent-ring);
+  outline-offset: 2px;
+  border-radius: var(--ari-radius-sm);
+}
+
+/* A path that opens its file: the code chip, underlined on hover. */
+.ari-md a[href^='#ari-workspace-file='] {
+  color: inherit;
+  text-decoration: none;
+}
+.ari-md a[href^='#ari-workspace-file='] > code {
+  transition:
+    border-color 120ms,
+    color 120ms;
+}
+.ari-md a[href^='#ari-workspace-file=']:hover > code {
+  border-color: color-mix(in oklab, var(--ari-accent) 55%, transparent);
+  color: var(--ari-accent);
+}
+
 .ari-md th,
 .ari-md td {
   border-bottom: 1px solid var(--ari-border);
@@ -279,6 +363,16 @@
      rather than breaking words mid-letter to fit. */
   overflow-wrap: normal;
   word-break: normal;
+}
+
+/* The column alignment the reply asked for, which the rule above would undo. */
+.ari-md :is(th, td)[align='right'] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ari-md :is(th, td)[align='center'] {
+  text-align: center;
 }
 
 .ari-md th {
@@ -354,7 +448,7 @@
 }
 
 /* A burst that just finished folds its steps away rather than vanishing. */
-.ari-fold {
+.ari-steps-away {
   display: grid;
   grid-template-rows: 1fr;
   transition:
@@ -362,12 +456,12 @@
     opacity var(--ari-dur-base) ease-out;
 }
 
-.ari-fold[data-folded] {
+.ari-steps-away[data-folded] {
   grid-template-rows: 0fr;
   opacity: 0;
 }
 
-.ari-fold > * {
+.ari-steps-away > * {
   min-height: 0;
   overflow: hidden;
 }
@@ -381,7 +475,7 @@
   .ari-burst-live > .ari-step-enter {
     animation: none;
   }
-  .ari-fold {
+  .ari-steps-away {
     transition: none;
   }
 }

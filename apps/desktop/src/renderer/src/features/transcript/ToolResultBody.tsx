@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
+import { ScaledImage } from '../../lib/ScaledImage'
 import { useOpenImage } from '../media-viewer/gallery'
 import { DiffViewer } from '../diffs'
 import { CodeBlock } from './CodeBlock'
@@ -170,21 +171,28 @@ function McpContentBody({ items, expanded }: { items: McpContentItem[]; expanded
 /** A bounded thumbnail; the full image opens in the image viewer. */
 function McpImage({ dataUrl, label }: { dataUrl: string; label: string }) {
   const openImage = useOpenImage()
+  const key = `url:${dataUrl.length}:${dataUrl.slice(-48)}`
   return (
     <div className={`${SECTION} p-3`}>
       <button
         type="button"
         onClick={() =>
           openImage({
-            key: `url:${dataUrl.length}:${dataUrl.slice(-48)}`,
+            key,
             name: label,
             source: { kind: 'url', url: dataUrl },
           })
         }
         aria-label="Open image"
+        data-gallery-frame
         className="block max-w-full cursor-zoom-in overflow-hidden rounded-md border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
       >
-        <img src={dataUrl} alt={label} className="max-h-60 max-w-full object-contain" />
+        <ScaledImage
+          src={dataUrl}
+          alt={label}
+          data-gallery={key}
+          className="max-h-60 max-w-full object-contain"
+        />
       </button>
     </div>
   )

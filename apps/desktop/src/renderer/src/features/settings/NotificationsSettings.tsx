@@ -1,11 +1,20 @@
 import { createLogger } from '@ari/shared/logger'
 import { Switch } from '@ari/ui/switch'
+import { Play } from 'lucide-react'
+import { playSettleSound, type SettleSoundKind } from '../moment'
+import { textButton } from '../../lib/recipes'
 import { SettingsPage } from './SettingsPage'
 import { SettingsRow } from './SettingsRow'
 import { SettingsSection } from './SettingsSection'
 import { useEngineSettings } from './useEngineSettings'
 
 const log = createLogger('settings:notifications')
+
+const CUES: { kind: SettleSoundKind; label: string }[] = [
+  { kind: 'complete', label: 'Done' },
+  { kind: 'attention', label: 'Needs you' },
+  { kind: 'error', label: 'Failed' },
+]
 
 /**
  * Notification settings: how a turn settling reaches the user. The chime is
@@ -43,15 +52,28 @@ export function NotificationsSettings() {
       description="How Ari signals that a turn finished, and what others see."
     >
       <SettingsSection title="Turn alerts">
-        <SettingsRow
-          label="Completion sound"
-          hint="A soft chime when the agent finishes a turn; failures get a lower tone."
-        >
+        <SettingsRow label="Sounds" hint="A short cue when a turn is done, needs you, or fails.">
           <Switch
             checked={settleSound}
             onCheckedChange={handleSettleSoundChange}
-            aria-label="Completion sound"
+            aria-label="Sounds"
           />
+        </SettingsRow>
+        <SettingsRow label="Listen" hint="Hear each one, whether or not sounds are on.">
+          <div className="flex items-center gap-1">
+            {CUES.map((cue) => (
+              <button
+                key={cue.kind}
+                type="button"
+                aria-label={`Play the ${cue.label} sound`}
+                onClick={() => playSettleSound(cue.kind)}
+                className={textButton}
+              >
+                <Play size={12} strokeWidth={0} fill="currentColor" aria-hidden />
+                {cue.label}
+              </button>
+            ))}
+          </div>
         </SettingsRow>
         <SettingsRow
           label="Desktop notifications"

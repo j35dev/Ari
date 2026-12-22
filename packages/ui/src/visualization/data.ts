@@ -58,6 +58,11 @@ export function visualizationData(spec: VisualizationSpec): {
         columns: ['Metric', 'Value', 'Detail'],
         rows: spec.items.map((item) => [item.label, item.value, item.detail ?? '']),
       }
+    case 'files':
+      return {
+        columns: ['File', 'Change', 'Note'],
+        rows: spec.files.map((file) => [file.path, file.change ?? '', file.note ?? '']),
+      }
     case 'comparison':
       return {
         columns: ['', ...spec.columns],

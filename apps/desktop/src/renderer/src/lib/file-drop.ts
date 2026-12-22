@@ -65,17 +65,38 @@ export function fileDropTargetAt(point: EventTarget | null): FileDropTarget | nu
   return best
 }
 
+let marked: HTMLElement | null = null
+
+/** Shows which composer the files in hand would land in. */
+function mark(element: HTMLElement | null): void {
+  if (marked === element) return
+  marked?.removeAttribute('data-drop-target')
+  element?.setAttribute('data-drop-target', '')
+  marked = element
+}
+
 function install(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
   // Bubble phase: a drop zone that handled the event (a pane split, a sidebar
   // row, the field itself) has already called preventDefault by now.
   window.addEventListener('dragover', (event) => {
-    if (event.defaultPrevented || !hasFiles(event.dataTransfer)) return
-    if (!fileDropTargetAt(event.target)) return
+    if (!hasFiles(event.dataTransfer)) return
+    const element = fileDropTargetAt(event.target)?.element() ?? null
+    if (event.defaultPrevented) {
+      // The field takes its own drops; any other zone means it for itself.
+      mark(element?.contains(event.target as Node) ? element : null)
+      return
+    }
+    mark(element)
+    if (!element) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
   })
+  window.addEventListener('dragleave', (event) => {
+    if (event.relatedTarget === null) mark(null)
+  })
+  window.addEventListener('drop', () => mark(null), true)
   window.addEventListener('drop', (event) => {
     if (event.defaultPrevented || !hasFiles(event.dataTransfer)) return
     const target = fileDropTargetAt(event.target)

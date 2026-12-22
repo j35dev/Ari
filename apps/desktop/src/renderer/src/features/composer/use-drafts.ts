@@ -79,6 +79,11 @@ function writeDraft(sessionId: string, text: string): void {
   emit()
 }
 
+/** Empties a draft whose id is used again, unlike a deleted session's. */
+export function clearSessionDraftText(sessionId: string): void {
+  writeDraft(sessionId, '')
+}
+
 export function deleteSessionDraftText(sessionId: string): void {
   deleted.add(sessionId)
   cache.set(sessionId, EMPTY)

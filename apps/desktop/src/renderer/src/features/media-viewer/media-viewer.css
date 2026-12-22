@@ -1,16 +1,13 @@
-/* Image viewer: the app stays behind, deep in blur, so the image is all that reads. */
-.ari-lightbox {
-  background:
-    radial-gradient(120% 90% at 50% 45%, rgb(8 8 10 / 0.4), rgb(8 8 10 / 0.72)), rgb(0 0 0 / 0.12);
-  backdrop-filter: blur(28px) saturate(1.35);
-  -webkit-backdrop-filter: blur(28px) saturate(1.35);
+/* Image viewer: a solid ground a shade off the theme's own closes over the app,
+   so the image is all that reads and a white screenshot still has an edge. */
+.ari-lightbox-ground {
+  background: color-mix(in oklab, var(--ari-bg) 94%, var(--ari-fg));
 }
 
 .ari-lightbox-image {
   box-shadow:
-    0 1px 0 rgb(255 255 255 / 0.06) inset,
-    0 2px 6px rgb(0 0 0 / 0.25),
-    0 32px 90px -24px rgb(0 0 0 / 0.7);
+    0 0 0 1px color-mix(in oklab, var(--ari-fg) 10%, transparent),
+    0 18px 50px -24px rgb(0 0 0 / 0.3);
   transform-origin: center;
   transition: transform 160ms cubic-bezier(0.2, 0, 0, 1);
   will-change: transform;
@@ -20,26 +17,13 @@
   transition: none;
 }
 
-.ari-lightbox-glass {
-  background: rgb(255 255 255 / 0.07);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.09);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-
-.ari-lightbox-glass:hover {
-  background: rgb(255 255 255 / 0.15);
-}
-
 .ari-lightbox-strip {
-  background: rgb(255 255 255 / 0.05);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
   scrollbar-width: none;
 }
 
 .ari-lightbox-loading {
-  border: 2px solid rgb(255 255 255 / 0.12);
-  border-top-color: rgb(255 255 255 / 0.7);
+  border: 2px solid color-mix(in oklab, var(--ari-fg) 12%, transparent);
+  border-top-color: var(--ari-fg-muted);
   animation: ari-lightbox-spin 0.8s linear infinite;
 }
 

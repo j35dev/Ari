@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -18,6 +18,7 @@ import { EASE_OUT_EXPO, durations } from '@ari/ui/motion'
 import { useOverlayFocus } from '@ari/ui/overlay-focus'
 import { useOverlayRef } from '@ari/ui/overlay-registry'
 import { cx } from '../../lib/recipes'
+import { ScaledImage } from '../../lib/ScaledImage'
 import { useWindowCaption } from '../../lib/window-caption'
 import { openLocalFile } from '../shared-files/shared-file-store'
 import {
@@ -26,6 +27,7 @@ import {
   useImageViewer,
   type GalleryItem,
 } from './media-viewer-store'
+import { CLOSE_MS, flyImage, pictureInChat } from './image-flight'
 import { forgetGalleryImages, loadGalleryImage, useGalleryImage } from './use-gallery-image'
 import './media-viewer.css'
 
@@ -41,7 +43,8 @@ interface View {
 const FIT: View = { scale: 1, x: 0, y: 0 }
 
 /**
- * Images from the chat, one at a time over a blurred app: arrows and the
+ * Images from the chat, one at a time. The image grows out of its place in the
+ * chat and goes back to it on closing, so it never loses its bearings. Arrows and the
  * filmstrip step through the rest of the chat's images; the wheel, a click on
  * the image and the zoom button look closer, and a zoomed image drags.
  */
@@ -76,6 +79,23 @@ function Lightbox({ items, index }: { items: GalleryItem[]; index: number }) {
   // buttons that Electron draws over it: Windows caption buttons (plus the
   // overflow of a maximized window) on the right, macOS traffic lights on the left.
   const windowCaption = useWindowCaption()
+
+  const imageRef = useRef<HTMLImageElement | null>(null)
+  const flown = useRef(false)
+  const present = useIsPresent()
+  useLayoutEffect(() => {
+    if (!present && imageRef.current) flyImage(imageRef.current, item.key, 'close')
+    // Runs once, when the viewer starts to leave.
+  }, [present])
+  // The picture in the chat is the same object as the one on the stage.
+  useLayoutEffect(() => {
+    const picture = pictureInChat(item.key)
+    if (!picture) return
+    picture.style.visibility = 'hidden'
+    return () => {
+      picture.style.visibility = ''
+    }
+  }, [item.key])
 
   // The viewer opens no menus of its own, so Escape always closes it.
   useOverlayFocus({ active: true, panelRef, layer: null, onEscape: closeImageViewer })
@@ -207,12 +227,17 @@ function Lightbox({ items, index }: { items: GalleryItem[]; index: number }) {
       tabIndex={-1}
       data-ari-part="image-viewer"
       className="ari-lightbox fixed inset-0 z-overlay flex flex-col outline-none"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: durations.panel, ease: 'easeOut' }}
     >
-      <div
+      <motion.div
+        aria-hidden
+        className="ari-lightbox-ground absolute inset-0"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: CLOSE_MS / 1000, ease: 'easeOut' }}
+      />
+      <motion.div
+        {...CHROME}
         data-ari-part="image-viewer-header"
         className="relative z-10 flex h-14 shrink-0 items-center gap-3"
         style={{
@@ -221,10 +246,10 @@ function Lightbox({ items, index }: { items: GalleryItem[]; index: number }) {
         }}
       >
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[14px] font-medium leading-5 text-white" title={loaded?.path}>
+          <p className="truncate text-[14px] font-medium leading-5 text-fg" title={loaded?.path}>
             {title}
           </p>
-          <p className="truncate text-xs leading-4 text-white/55 tabular-nums">
+          <p className="truncate text-xs leading-4 text-fg-subtle tabular-nums">
             {caption || '\u00a0'}
           </p>
         </div>
@@ -262,12 +287,12 @@ function Lightbox({ items, index }: { items: GalleryItem[]; index: number }) {
               <Download size={16} aria-hidden />
             </a>
           ) : null}
-          <span className="mx-1 h-5 w-px bg-white/12" aria-hidden />
+          <span className="mx-1 h-5 w-px bg-border" aria-hidden />
           <GlassButton label="Close" onClick={closeImageViewer}>
             <X size={17} aria-hidden />
           </GlassButton>
         </div>
-      </div>
+      </motion.div>
 
       <div
         ref={stageRef}
@@ -299,21 +324,27 @@ function Lightbox({ items, index }: { items: GalleryItem[]; index: number }) {
                 aria-label="Loading image"
               />
             ) : image === 'missing' ? (
-              <div className="flex flex-col items-center gap-3 text-sm text-white/60">
+              <div className="flex flex-col items-center gap-3 text-sm text-fg-subtle">
                 <ImageOff size={28} strokeWidth={1.5} aria-hidden />
                 This image is no longer available.
               </div>
             ) : (
-              <img
+              <ScaledImage
+                ref={imageRef}
                 src={image.url}
+                name={item.name}
+                full={zoomed}
                 alt={title}
                 draggable={false}
-                onLoad={(event) =>
+                onLoad={(event) => {
                   setNatural({
                     width: event.currentTarget.naturalWidth,
                     height: event.currentTarget.naturalHeight,
                   })
-                }
+                  // Only the image that was clicked flies; the rest slide in.
+                  if (!flown.current) flyImage(event.currentTarget, item.key, 'open')
+                  flown.current = true
+                }}
                 data-dragging={dragging || undefined}
                 className={cx(
                   'ari-lightbox-image pointer-events-auto max-h-full max-w-full rounded-[10px] object-contain',
@@ -356,7 +387,14 @@ function fileSessionId(item: GalleryItem): string | null {
 }
 
 const glassButton =
-  'ari-lightbox-glass inline-flex size-9 shrink-0 items-center justify-center rounded-full text-white/80 transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60'
+  'inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-fg/8 hover:text-fg disabled:pointer-events-none disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring'
+
+/** The viewer's own controls arrive with the image and leave before it lands. */
+const CHROME = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: { duration: durations.panel, delay: 0.08 } },
+  exit: { opacity: 0, transition: { duration: 0.1 } },
+}
 
 function GlassButton({
   label,
@@ -429,12 +467,15 @@ function Filmstrip({
     active?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'smooth' })
   }, [index])
   return (
-    <div className="flex h-[84px] shrink-0 items-center justify-center px-6 pb-4 pt-2">
+    <motion.div
+      {...CHROME}
+      className="relative flex h-[84px] shrink-0 items-center justify-center px-6 pb-4 pt-2"
+    >
       <div
         ref={strip}
         role="toolbar"
         aria-label="Images in this chat"
-        className="ari-lightbox-strip flex max-w-full items-center gap-1.5 overflow-x-auto rounded-2xl p-1.5"
+        className="ari-lightbox-strip flex max-w-full items-center gap-2 overflow-x-auto p-1.5"
       >
         {items.map((entry, entryIndex) => (
           <Thumb
@@ -445,7 +486,7 @@ function Filmstrip({
           />
         ))}
       </div>
-    </div>
+    </motion.div>
   )
 }
 
@@ -467,16 +508,22 @@ function Thumb({
       title={item.title ?? item.name}
       onClick={onClick}
       className={cx(
-        'relative size-12 shrink-0 overflow-hidden rounded-lg bg-white/6 transition-[opacity,transform,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
+        'relative size-12 shrink-0 overflow-hidden rounded-lg bg-fg/6 transition-[opacity,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring',
         active
-          ? 'opacity-100 shadow-[0_0_0_2px_rgb(255_255_255/0.9)]'
+          ? 'opacity-100 shadow-[0_0_0_2px_var(--ari-bg),0_0_0_4px_var(--ari-accent)]'
           : 'opacity-45 hover:opacity-85',
       )}
     >
       {typeof image === 'object' ? (
-        <img src={image.url} alt="" draggable={false} className="size-full object-cover" />
+        <ScaledImage
+          src={image.url}
+          name={item.name}
+          alt=""
+          draggable={false}
+          className="size-full object-cover"
+        />
       ) : image === 'missing' ? (
-        <ImageOff size={14} className="m-auto text-white/50" aria-hidden />
+        <ImageOff size={14} className="m-auto text-fg-subtle" aria-hidden />
       ) : null}
     </button>
   )

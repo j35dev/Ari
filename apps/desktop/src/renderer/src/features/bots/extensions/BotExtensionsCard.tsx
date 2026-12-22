@@ -8,7 +8,7 @@ import { errorText, serverState } from './extensions-data'
 import { MarketplaceDialog, type MarketplaceStart } from './MarketplaceDialog'
 import { StateText } from './parts'
 
-const CAPTION = 'mb-2 flex items-center text-[13px] font-medium text-fg-subtle'
+const CAPTION = 'mb-2 flex min-h-6 items-center text-[13px] font-medium text-fg-subtle'
 const ROW = 'group/ext flex min-h-11 items-center gap-3 px-4 py-2'
 
 /**

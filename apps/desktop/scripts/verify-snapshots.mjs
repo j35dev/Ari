@@ -64,7 +64,7 @@ async function run() {
     await until(
       () =>
         main.webContents.executeJavaScript(
-          "typeof window.ari?.invoke === 'function' && document.querySelector('[aria-label=\"Open Aria\"]') !== null && document.querySelector('[data-testid=\"awaken-splash\"]') === null",
+          "typeof window.ari?.invoke === 'function' && document.querySelector('[aria-label=\"Open Aria\"]') !== null && document.getElementById('ari-launch') === null",
         ),
       'ready shell',
     )

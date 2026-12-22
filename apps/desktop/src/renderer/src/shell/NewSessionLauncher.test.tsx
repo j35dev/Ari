@@ -250,7 +250,7 @@ describe('NewSessionLauncher', () => {
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     // The scrim covers the app; the list is height-capped so scale happens in
     // the search field, not in an ever-taller column.
-    expect(dialog.parentElement?.style.background).toContain('black')
+    expect(dialog.parentElement?.style.background).toBe('var(--ari-scrim)')
     expect(dialog.querySelector('[role="listbox"]')).toHaveStyle({ maxHeight: '320px' })
   })
 })

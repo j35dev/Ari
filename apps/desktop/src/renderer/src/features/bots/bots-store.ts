@@ -8,7 +8,8 @@ export type BotsRoute =
   | { kind: 'chat'; botId: string }
   | { kind: 'profile'; botId: string }
   | { kind: 'team'; teamId: string }
-  | { kind: 'new' }
+  /** `starter` names one of the ready-made bots to begin from. */
+  | { kind: 'new'; starter?: string }
 
 export interface BotsState {
   /** Null until the first answer; an empty list after a failed first read. */

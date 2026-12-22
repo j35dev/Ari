@@ -32,6 +32,28 @@ describe('useUpdateToasts', () => {
     setOnboardingShown(false)
   })
 
+  it('announces several updates in one notice and runs them all', async () => {
+    let onFrame: ((payload: unknown) => void) | undefined
+    subscribeFn.mockImplementation((_name, _params, cb) => {
+      onFrame = cb
+      return () => undefined
+    })
+    invokeFn.mockResolvedValue({ started: true })
+    render(
+      <ToastProvider>
+        <Watcher />
+      </ToastProvider>,
+    )
+    const update = (kind: string) => ({ kind, updateAvailable: true, latestVersion: '2.0.0' })
+    onFrame?.({ type: 'detections', detections: [update('claude'), update('codex')] })
+    expect(await screen.findByText('Updates for Claude and Codex')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Update all' }))
+    for (const kind of ['claude', 'codex'])
+      expect(invokeFn).toHaveBeenCalledWith('providers.install', { kind, operation: 'upgrade' })
+    expect(screen.getByText('Updating Claude…')).toBeInTheDocument()
+    expect(screen.getByText('Updating Codex…')).toBeInTheDocument()
+  })
+
   it('shows an Update toast and runs providers.install on click', async () => {
     let onFrame: ((payload: unknown) => void) | undefined
     subscribeFn.mockImplementation(

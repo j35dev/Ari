@@ -3,6 +3,7 @@ import type { DriverKind } from '@ari/contracts/common'
 import type { ProvidersUpdateFrame, RpcResults } from '@ari/contracts/rpc'
 import { useToast } from '@ari/ui/toast'
 import { rpc } from '../../lib/rpc'
+import { driverLabel } from '../composer/agent-mark'
 import {
   isOnboardingShown,
   onOnboardingShownChange,
@@ -11,14 +12,12 @@ import {
 
 type Detections = RpcResults['providers.detect']
 
+/** An available update is news, not a blocker: the notice leaves and Settings keeps it. */
+const ANNOUNCE_MS = 10_000
 /** Grace after launch so the toast never races the boot splash's own scan. */
 const GRACE_MS = 30_000
 /** After a setup the user went through, their first minutes in the workspace stay quiet. */
 export const AFTER_SETUP_QUIET_MS = 90_000
-
-function capitalize(value: string): string {
-  return value.charAt(0).toUpperCase() + value.slice(1)
-}
 
 function versionLabel(version: string | null | undefined): string | null {
   if (version == null || version.length === 0) return null
@@ -26,7 +25,7 @@ function versionLabel(version: string | null | undefined): string | null {
 }
 
 /**
- * Announces provider updates as toasts (T3-style, top-right): one per kind per
+ * Announces provider updates as toasts (at the foot of the sidebar): one per kind per
  * version per launch. Clicking Update runs the upgrade in place, then the
  * settle frame refreshes the toast and Settings auto-syncs the new version.
  *
@@ -56,16 +55,17 @@ export function useUpdateToasts(): void {
       settledKinds.delete(kind)
       toastByKind.set(kind, id)
       toastApi.current.update(id, {
-        title: `Updating ${capitalize(kind)}…`,
+        title: `Updating ${driverLabel(kind)}…`,
         description: 'Preparing the updater…',
         tone: 'info',
         durationMs: 0,
         action: undefined,
+        quiet: false,
       })
       const failed = (reason: string): void => {
         inflight.delete(kind)
         toastApi.current.update(id, {
-          title: `Could not update ${capitalize(kind)}`,
+          title: `Could not update ${driverLabel(kind)}`,
           description: reason,
           tone: 'danger',
           durationMs: 0,
@@ -99,6 +99,7 @@ export function useUpdateToasts(): void {
         }, wait)
         return
       }
+      const fresh: { kind: DriverKind; version: string }[] = []
       for (const detection of detections) {
         if (detection.updateAvailable !== true || detection.latestVersion == null) continue
         const kind = detection.kind as DriverKind
@@ -106,19 +107,31 @@ export function useUpdateToasts(): void {
         const key = `${kind}@${detection.latestVersion}`
         if (seen.has(key)) continue
         seen.add(key)
-        const id = toastApi.current.toast({
-          title: `${capitalize(kind)} ${detection.latestVersion} available`,
-          description: 'Update now, without opening Settings.',
-          tone: 'info',
-          durationMs: 0,
-          dismissOnAction: false,
-          action: {
-            label: 'Update',
-            onClick: () => run(kind, 'upgrade', id),
-          },
-        })
-        toastByKind.set(kind, id)
+        fresh.push({ kind, version: detection.latestVersion })
       }
+      const [first, ...rest] = fresh
+      if (!first) return
+      // Several at once are one piece of news, not a stack over the sidebar.
+      const id = toastApi.current.toast({
+        title:
+          rest.length === 0
+            ? `${driverLabel(first.kind)} ${first.version} available`
+            : `Updates for ${new Intl.ListFormat('en').format(fresh.map((entry) => driverLabel(entry.kind)))}`,
+        tone: 'info',
+        durationMs: ANNOUNCE_MS,
+        quiet: true,
+        dismissOnAction: false,
+        action: {
+          label: rest.length === 0 ? 'Update' : 'Update all',
+          onClick: () => {
+            run(first.kind, 'upgrade', id)
+            // Each of the others reports in a notice of its own.
+            for (const { kind } of rest)
+              run(kind, 'upgrade', toastApi.current.toast({ title: driverLabel(kind) }))
+          },
+        },
+      })
+      toastByKind.set(first.kind, id)
     }
 
     const settleToast = (
@@ -128,7 +141,7 @@ export function useUpdateToasts(): void {
       settledKinds.add(frame.kind)
       inflight.delete(frame.kind)
       const id = toastByKind.get(frame.kind)
-      const name = capitalize(frame.kind)
+      const name = driverLabel(frame.kind)
       const version = versionLabel(frame.version)
       const payload = frame.ok
         ? {
@@ -173,7 +186,7 @@ export function useUpdateToasts(): void {
         settledKinds.delete(frame.kind)
         inflight.add(frame.kind)
         const payload = {
-          title: `${frame.operation === 'install' ? 'Installing' : 'Updating'} ${capitalize(frame.kind)}…`,
+          title: `${frame.operation === 'install' ? 'Installing' : 'Updating'} ${driverLabel(frame.kind)}…`,
           description: 'Preparing the updater…',
           tone: 'info' as const,
           durationMs: 0,

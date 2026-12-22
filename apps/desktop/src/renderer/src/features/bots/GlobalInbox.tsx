@@ -89,38 +89,41 @@ export function GlobalInbox() {
     [items, load],
   )
 
-  if (!loaded || items.length === 0) return null
+  // Until it is read there is nothing to say; the space is kept beside the schedule.
+  if (!loaded) return <div />
 
   return (
-    <section aria-labelledby="bots-inbox" className="mt-[34px]">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+    <section aria-labelledby="bots-inbox" className="min-w-0">
+      <div className="mb-2 flex min-h-7 flex-wrap items-center gap-2">
         <h2 id="bots-inbox" className="text-[13px] font-medium text-fg-subtle">
           Inbox
         </h2>
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => {
-              setView('open')
-              setBotFilter(null)
-            }}
-            className={cx(tab, 'h-7 px-2', view === 'open' && tabSelected)}
-          >
-            Open
-            <span className="text-xs tabular-nums text-fg-subtle">{openItems.length}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setView('done')
-              setBotFilter(null)
-            }}
-            className={cx(tab, 'h-7 px-2', view === 'done' && tabSelected)}
-          >
-            Done
-            <span className="text-xs tabular-nums text-fg-subtle">{doneItems.length}</span>
-          </button>
-        </div>
+        {items.length === 0 ? null : (
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setView('open')
+                setBotFilter(null)
+              }}
+              className={cx(tab, 'h-7 px-2', view === 'open' && tabSelected)}
+            >
+              Open
+              <span className="text-xs tabular-nums text-fg-subtle">{openItems.length}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setView('done')
+                setBotFilter(null)
+              }}
+              className={cx(tab, 'h-7 px-2', view === 'done' && tabSelected)}
+            >
+              Done
+              <span className="text-xs tabular-nums text-fg-subtle">{doneItems.length}</span>
+            </button>
+          </div>
+        )}
         {senders.length > 1 ? (
           <div
             className="ml-auto flex flex-wrap items-center gap-1"
@@ -140,11 +143,12 @@ export function GlobalInbox() {
                 key={sender.id}
                 type="button"
                 aria-pressed={botFilter === sender.id}
+                aria-label={`${sender.name}, ${String(sender.count)}`}
+                title={`Only ${sender.name}`}
                 onClick={() => setBotFilter(botFilter === sender.id ? null : sender.id)}
                 className={CHIP}
               >
-                <BotAvatar look={sender.look} size={15} />
-                <span className="max-w-[100px] truncate">{sender.name}</span>
+                <BotAvatar look={sender.look} size={17} />
                 <span className="tabular-nums text-fg-subtle">{sender.count}</span>
               </button>
             ))}
@@ -153,13 +157,15 @@ export function GlobalInbox() {
       </div>
 
       {visible.length === 0 ? (
-        <p className="border-t border-border py-3 text-[13px] text-fg-subtle">
-          {view === 'open'
-            ? 'All caught up across your bots.'
-            : 'Nothing finished or dismissed yet.'}
+        <p className="border-t border-border py-2.5 text-[13px] leading-5 text-fg-subtle">
+          {view === 'done'
+            ? 'Nothing finished or dismissed yet.'
+            : items.length === 0
+              ? 'Drafts, lists and finds your bots make for you land here.'
+              : 'All caught up.'}
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
           {visible.slice(0, 12).map((item) => (
             <CardView
               key={`${item.botId}:${item.card.id}`}
@@ -169,7 +175,13 @@ export function GlobalInbox() {
               botBadge={{
                 name: item.botName,
                 look: item.botLook,
-                onOpen: () => setBotsRoute({ kind: 'chat', botId: item.botId }),
+                team: item.team?.name,
+                onOpen: () =>
+                  setBotsRoute(
+                    item.team
+                      ? { kind: 'team', teamId: item.team.id }
+                      : { kind: 'chat', botId: item.botId },
+                  ),
               }}
               compact
             />

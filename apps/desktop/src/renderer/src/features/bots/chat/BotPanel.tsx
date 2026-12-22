@@ -7,13 +7,14 @@ import type { OpenedSharedFile } from '../../shared-files/shared-file-store'
 import { ErrorBoundary } from '../../../shell/ErrorBoundary'
 import { BotComputer } from '../computer/BotComputer'
 import type { BotDetails } from '../bot-details'
+import { ModelBadge, PERMISSION_OPTIONS } from '../BotBrain'
 import { BotKnowledgeCard } from '../BotKnowledge'
 import { FactList, RoutineDialog, RoutineList } from '../BotRoutines'
 import type { DatedCard } from './chat-items'
 import { InboxTab } from './InboxTab'
 import { useBotCards } from './use-bot-cards'
 
-type PanelTab = 'overview' | 'preview' | 'inbox' | 'computer' | 'routines' | 'memory' | 'files'
+type PanelTab = 'overview' | 'preview' | 'inbox' | 'computer' | 'files'
 
 export interface NeedsYou {
   key: string
@@ -25,10 +26,38 @@ const GROUP = `${sectionLabel} px-4 pb-1 pt-4 font-normal`
 const ITEM =
   'grid w-full grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 text-left'
 
+/** A section's caption, with the one thing you can start from it. */
+function Head({
+  title,
+  action,
+  onAction,
+}: {
+  title: string
+  action?: string
+  onAction?: () => void
+}) {
+  return (
+    <div className="flex items-end justify-between pr-2">
+      <h3 className={GROUP}>{title}</h3>
+      {action ? (
+        <button
+          type="button"
+          aria-label={`${action}: ${title}`}
+          onClick={onAction}
+          className={cx(quietButton, 'h-6 px-2 text-xs')}
+        >
+          {action}
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
 /**
- * The panel beside a bot's chat. Overview answers "what is this bot doing and
- * what does it want from me"; the other tabs are its routines, what it
- * remembers and the files in its home.
+ * The panel beside a bot's chat. Overview answers "what is this bot doing,
+ * what does it want from me and what does it go by", and is where its routines
+ * and memory are changed; the other tabs are what it handed over, its computer
+ * and the files in its home.
  */
 export function BotPanel({
   view,
@@ -38,6 +67,7 @@ export function BotPanel({
   preview = null,
   projectNameOf,
   onOpenSession,
+  onOpenProfile,
 }: {
   view: BotView
   details: BotDetails
@@ -48,6 +78,8 @@ export function BotPanel({
   preview?: OpenedSharedFile | null
   projectNameOf: (projectId: string) => string | null
   onOpenSession: (sessionId: string) => void
+  /** Where the model and permissions are changed. */
+  onOpenProfile: () => void
 }) {
   const [picked, setActive] = useState<PanelTab>(preview ? 'preview' : 'overview')
   const active = picked === 'preview' && !preview ? 'overview' : picked
@@ -63,10 +95,9 @@ export function BotPanel({
     ...(preview ? [{ id: 'preview' as const, label: 'Preview' }] : []),
     ...(handed.length > 0 ? [{ id: 'inbox' as const, label: 'Inbox', count: open }] : []),
     { id: 'computer', label: 'Computer' },
-    { id: 'routines', label: 'Routines', count: details.routines.length },
-    { id: 'memory', label: 'Memory' },
     { id: 'files', label: 'Files' },
   ]
+  const permission = PERMISSION_OPTIONS.find((entry) => entry.value === view.bot.permissionMode)
   const toggle = (routine: BotRoutine, enabled: boolean): void => {
     void details.setRoutineEnabled(routine.id, enabled)
   }
@@ -75,7 +106,7 @@ export function BotPanel({
     <aside
       data-ari-part="panel"
       aria-label={`${view.bot.name} details`}
-      className="ari-stage flex w-[380px] max-w-[42vw] shrink-0 flex-col"
+      className="ari-stage flex w-[380px] min-w-[300px] max-w-[34vw] shrink-0 flex-col"
     >
       <div
         role="tablist"
@@ -127,7 +158,7 @@ export function BotPanel({
                   <span className="ari-status" data-status="attention" aria-hidden />
                   <span className="truncate text-sm font-medium text-fg">{item.title}</span>
                   <span className="text-xs text-fg-subtle">now</span>
-                  <span className="col-span-2 col-start-2 truncate text-[13px] text-accent">
+                  <span className="col-span-2 col-start-2 truncate text-[13px] text-warning">
                     {item.detail}
                   </span>
                 </div>
@@ -162,12 +193,40 @@ export function BotPanel({
             </section>
           ) : null}
           <section aria-label="Routines">
-            <h3 className={GROUP}>Routines</h3>
-            <RoutineList routines={details.routines} compact onToggle={toggle} />
+            <Head title="Routines" action="New" onAction={() => setEditing('new')} />
+            {details.routines.length === 0 ? (
+              <p className="px-4 py-1.5 text-[13px] text-fg-subtle">
+                Nothing scheduled. A routine runs on its own and reports in this chat.
+              </p>
+            ) : (
+              <RoutineList
+                routines={details.routines}
+                compact
+                onToggle={toggle}
+                onRun={(routine) => void details.runRoutine(routine.id)}
+                onEdit={setEditing}
+                onRemove={(routine) => void details.removeRoutine(routine.id)}
+              />
+            )}
           </section>
           <section aria-label="Remembers">
-            <h3 className={GROUP}>Remembers</h3>
-            <FactList facts={details.facts} />
+            <Head title="Remembers" />
+            <FactList
+              facts={details.facts}
+              onAdd={details.addFact}
+              onRemove={(fact) => void details.removeFact(fact.id)}
+            />
+          </section>
+          <section aria-label="Knowledge">
+            <Head title="Knowledge" />
+            <BotKnowledgeCard botId={view.bot.id} />
+          </section>
+          <section aria-label="Runs on">
+            <Head title="Runs on" action="Change" onAction={onOpenProfile} />
+            <p className="flex items-center gap-2 px-4 py-1.5 text-[13px] text-fg-muted">
+              <ModelBadge driverKind={view.bot.driverKind} modelId={view.bot.modelId} />
+              <span className="text-fg-subtle">{permission?.label}</span>
+            </p>
           </section>
         </div>
       ) : active === 'preview' && preview ? (
@@ -180,41 +239,6 @@ export function BotPanel({
         <div role="tabpanel" aria-label="Inbox" className="flex min-h-0 flex-1 flex-col">
           <InboxTab handed={handed} cards={cards} botId={view.bot.id} />
         </div>
-      ) : active === 'routines' ? (
-        <div
-          role="tabpanel"
-          aria-label="Routines"
-          className="ari-scroll min-h-0 flex-1 overflow-y-auto py-2"
-        >
-          <RoutineList
-            routines={details.routines}
-            onToggle={toggle}
-            onRun={(routine) => void details.runRoutine(routine.id)}
-            onEdit={setEditing}
-            onRemove={(routine) => void details.removeRoutine(routine.id)}
-          />
-          <div className="px-2 pt-1">
-            <button type="button" onClick={() => setEditing('new')} className={quietButton}>
-              New routine
-            </button>
-          </div>
-        </div>
-      ) : active === 'memory' ? (
-        <div
-          role="tabpanel"
-          aria-label="Memory"
-          className="ari-scroll min-h-0 flex-1 overflow-y-auto py-2"
-        >
-          <FactList
-            facts={details.facts}
-            onAdd={details.addFact}
-            onRemove={(fact) => void details.removeFact(fact.id)}
-          />
-          <section aria-label="Knowledge" className="mt-3 border-t border-border pt-1">
-            <h3 className={GROUP}>Knowledge</h3>
-            <BotKnowledgeCard botId={view.bot.id} />
-          </section>
-        </div>
       ) : active === 'computer' ? (
         <div role="tabpanel" aria-label="Computer" className="flex min-h-0 flex-1 flex-col">
           <BotComputer botId={view.bot.id} />
@@ -223,7 +247,12 @@ export function BotPanel({
         <div role="tabpanel" aria-label="Files" className="min-h-0 flex-1">
           {view.bot.sessionId ? (
             // Paths are relative to the bot's home; its session is the capability.
-            <FileExplorer root="." scope={{ sessionId: view.bot.sessionId }} />
+            <FileExplorer
+              root="."
+              title={`${view.bot.name}’s files`}
+              emptyText="Files this bot makes and saves show up here."
+              scope={{ sessionId: view.bot.sessionId }}
+            />
           ) : (
             <p className="p-4 text-[13px] text-fg-subtle">No files yet.</p>
           )}

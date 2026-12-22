@@ -1,10 +1,22 @@
 import { useEffect, useRef } from 'react'
 import { useReducedMotionConfig } from 'motion/react'
+import { ScaledImage } from '../../lib/ScaledImage'
 import { playSnapshotSound, takeSnapshotArrival, snapshotFileId } from './arrival'
 import { snapshotFlightFrames, SNAPSHOT_FLIGHT_DURATION } from './snapshot-flight'
 
-/** A single floating image settles into the existing 28px attachment thumbnail. */
-export function SnapshotThumbnail({ file, src }: { file: File; src?: string }) {
+/** A single floating image settles into its attachment thumbnail. */
+export function SnapshotThumbnail({
+  file,
+  src,
+  gallery,
+  className = 'size-7 shrink-0 rounded-md object-cover',
+}: {
+  file: File
+  src?: string
+  /** Names the picture to the image viewer. */
+  gallery?: string
+  className?: string
+}) {
   const destination = useRef<HTMLImageElement>(null)
   const reducedMotion = useReducedMotionConfig()
   useEffect(() => {
@@ -122,13 +134,15 @@ export function SnapshotThumbnail({ file, src }: { file: File; src?: string }) {
     }
   }, [file, src, reducedMotion])
   return (
-    <img
+    <ScaledImage
       ref={destination}
+      name={file.name}
       data-snapshot-id={snapshotFileId(file)}
       src={src}
       alt={file.name}
       title={file.name}
-      className="size-7 shrink-0 rounded-md object-cover"
+      data-gallery={gallery}
+      className={className}
     />
   )
 }

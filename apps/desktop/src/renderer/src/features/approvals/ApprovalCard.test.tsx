@@ -18,8 +18,8 @@ function card() {
 
 describe('ApprovalCard', () => {
   it.each([
-    [{ command: 'pnpm test' }, 'Command', 'pnpm test'],
-    [{ file_path: 'src/app.ts' }, 'File', 'src/app.ts'],
+    [{ command: 'pnpm test' }, 'Allow this command?', 'pnpm test'],
+    [{ file_path: 'src/app.ts' }, 'Allow access to this file?', 'src/app.ts'],
   ])('shows ACP raw input details: %j', (rawInput, label, detail) => {
     render(
       <ApprovalCard
@@ -192,10 +192,9 @@ describe('ApprovalCard', () => {
         onRespond={vi.fn()}
       />,
     )
-    const sheet =
-      document.querySelector('[data-approval-id] [data-ari-shield]')!.shadowRoot!.querySelector(
-        'style',
-      )!.textContent
+    const sheet = document
+      .querySelector('[data-approval-id] [data-ari-shield]')!
+      .shadowRoot!.querySelector('style')!.textContent
     const rule = sheet.match(/\.choices\{[^}]*\}/)?.[0] ?? ''
     expect(rule).toContain('flex-wrap:wrap')
     expect(rule).toContain('min-width:0')
@@ -247,7 +246,7 @@ describe('ApprovalCard', () => {
         onRespond={vi.fn()}
       />,
     )
-    expect(card().getByText('Command')).toBeInTheDocument()
+    expect(card().getByText('Allow this command?')).toBeInTheDocument()
     expect(card().getByText('rm -rf dist')).toBeInTheDocument()
   })
 
@@ -261,7 +260,7 @@ describe('ApprovalCard', () => {
         onRespond={vi.fn()}
       />,
     )
-    expect(card().getByText('File')).toBeInTheDocument()
+    expect(card().getByText('Allow access to this file?')).toBeInTheDocument()
     expect(card().getByText('src/app.ts')).toBeInTheDocument()
   })
 

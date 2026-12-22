@@ -254,7 +254,7 @@ it('derives status, line and unread from the chat and from the sessions the bot 
   await bots.observe(chat, { type: 'approval.requested' } as unknown as JournalEvent)
   expect(await bots.get(bot.id)).toMatchObject({
     status: 'needs-you',
-    line: 'Needs your approval: Bash',
+    line: 'Wants to run a command',
     unread: true,
   })
   engine.models.get(chat)!.pendingApprovals.length = 0

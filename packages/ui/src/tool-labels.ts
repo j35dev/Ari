@@ -481,6 +481,21 @@ export function isImageGenerationCall(block: ToolCallRef): boolean {
   )
 }
 
+/** The tools agents use to put a question to the user, whatever the provider calls them. */
+const QUESTION_TOOLS = new Set(['askuserquestion', 'askuser', 'askquestion', 'requestuserinput'])
+
+/** True for a call that asks the user something. */
+export function isQuestionCall(block: ToolCallRef): boolean {
+  const name = effectiveToolName(block.name, block.argsJson)
+  return QUESTION_TOOLS.has(name.toLowerCase().replace(/[^a-z]+/g, ''))
+}
+
+/** The question a call asks: its own, or the first of a list. */
+function questionText(records: Record<string, unknown>[]): string {
+  const listed = records.flatMap((record) => asRecordList(record['questions']) ?? [])
+  return oneLine(firstString([...listed, ...records], ['question', 'prompt', 'header']) ?? '')
+}
+
 export interface ToolStepLabel {
   kind: ToolKind
   /** Leading verb, tensed for the step's state. */
@@ -516,6 +531,9 @@ export function describeToolCall(block: ToolCallRef, live = false): ToolStepLabe
   const kind = classifyTool(name)
   const verb = live ? LIVE_VERB[kind] : PAST_VERB[kind]
   const records = recordList(block.argsJson)
+  if (isQuestionCall(block)) {
+    return { kind, verb: live ? 'Asking' : 'Asked', target: questionText(records) || 'a question' }
+  }
   if (records.length > 0) {
     if (kind === 'search') {
       return { kind, verb, target: searchTarget(records) }

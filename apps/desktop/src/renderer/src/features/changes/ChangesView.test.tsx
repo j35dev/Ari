@@ -9,6 +9,7 @@ vi.mock('../../lib/rpc', () => ({ rpc: mocks }))
 vi.mock('./ReviewWorkspace', () => ({
   ReviewWorkspace: (props: ReviewWorkspaceProps) => (
     <div>
+      {props.title ? <h1>{props.title}</h1> : null}
       <pre data-testid="review">
         {JSON.stringify({
           scope: props.scope,

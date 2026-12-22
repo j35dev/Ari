@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Dialog } from '@ari/ui/dialog'
+import { Skeleton } from '@ari/ui/skeleton'
 import { X } from 'lucide-react'
 import { iconButton, outlineButton } from '../../lib/recipes'
 import { rpc } from '../../lib/rpc'
@@ -36,7 +37,7 @@ function Segmented<T>({
     <div
       role="group"
       aria-label={label}
-      className="inline-flex items-center rounded-lg bg-surface-2 p-[3px]"
+      className="inline-flex items-center rounded-lg bg-fg/[0.05] p-[3px]"
     >
       {options.map((option) => {
         const active = option.value === value
@@ -47,7 +48,7 @@ function Segmented<T>({
             aria-pressed={active}
             onClick={() => onChange(option.value)}
             className={`inline-flex h-6 items-center justify-center whitespace-nowrap rounded-md px-2.5 text-[13px] transition-colors duration-[var(--ari-dur-fast)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring motion-reduce:transition-none ${
-              active ? 'bg-bg text-fg shadow-1' : 'text-fg-subtle hover:text-fg'
+              active ? 'bg-surface-3 text-fg shadow-1' : 'text-fg-subtle hover:text-fg'
             }`}
           >
             {option.label}
@@ -104,8 +105,8 @@ export function UsageDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content size="lg" className="w-[min(800px,94vw)]! bg-surface-0!">
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-4 sm:px-7">
+      <Dialog.Content size="lg" className="w-[min(800px,94vw)]! bg-bg!">
+        <header className="flex shrink-0 items-start justify-between gap-3 px-4 pb-3 pt-5 sm:px-7">
           <div className="min-w-0">
             <Dialog.Title className="text-[22px]! leading-7 tracking-[-0.02em]">
               Your usage
@@ -136,9 +137,14 @@ export function UsageDialog({
           </div>
           <div className="flex min-w-0 flex-col gap-3">
             {report === null && error === null && (
-              <p role="status" className="text-[13px] text-fg-subtle">
-                Loading usage…
-              </p>
+              <div role="status" aria-label="Loading usage" className="flex flex-col gap-8 pt-1">
+                <div className="flex flex-col gap-2.5">
+                  <Skeleton h={12} w={150} />
+                  <Skeleton h={38} w={190} />
+                </div>
+                <Skeleton h={150} />
+                <Skeleton h={44} />
+              </div>
             )}
             {error !== null && (
               <div className="flex flex-wrap items-center gap-3">

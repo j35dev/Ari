@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Brain, ChevronRight } from 'lucide-react'
 import { thoughtPreview } from './toolLabels'
+import { useOpenOverride } from './transcript-requests'
 import { useSmoothText } from './use-smooth-text'
 
 /** "Thought for 6s"; a thought that never ran here has no measured length. */
@@ -31,8 +32,8 @@ export function ThinkingBlock({
   /** The turn is on this thought right now. */
   live?: boolean
 }) {
-  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
-  const open = openOverride ?? expanded
+  const [openOverride, setOpenOverride, everyStep] = useOpenOverride()
+  const open = openOverride ?? (expanded || everyStep)
   const startedRef = useRef<number | null>(live ? performance.now() : null)
   const [tookMs, setTookMs] = useState<number | null>(null)
   useEffect(() => {
@@ -50,25 +51,34 @@ export function ThinkingBlock({
     <div className={compact ? undefined : 'my-2'}>
       <button
         type="button"
-        onClick={() => setOpenOverride((previous) => !(previous ?? expanded))}
+        onClick={() => setOpenOverride(!open)}
         aria-expanded={open}
         aria-label="Reasoning"
-        className={`group flex max-w-full items-center rounded-lg text-left transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring ${
+        className={`group relative flex max-w-full items-center rounded-lg text-left transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring ${
           compact
             ? '-mx-2 h-7 w-[calc(100%+1rem)] gap-2 px-2 text-[13px] text-fg-muted'
             : '-mx-2 h-7 w-fit gap-2 px-2 text-[13px] text-fg-subtle'
         }`}
       >
-        <Brain size={13.5} className="shrink-0 text-fg-subtle/80" aria-hidden="true" />
-        <span className={compact && live ? 'ari-shimmer shrink-0 font-medium' : 'shrink-0 font-medium'}>
+        <Brain
+          size={13.5}
+          className="ari-step-glyph shrink-0 text-fg-subtle"
+          data-live={live || undefined}
+          aria-hidden="true"
+        />
+        <span
+          className={compact && live ? 'ari-shimmer shrink-0 font-medium' : 'shrink-0 font-medium'}
+        >
           {compact && live ? 'Thinking' : thoughtLabel(tookMs)}
         </span>
         <span
           className={`min-w-0 truncate text-[12.5px] ${
-            compact ? 'text-fg-subtle/85 transition-colors group-hover:text-fg-muted' : 'text-fg-subtle/80'
+            compact
+              ? 'text-fg-subtle/85 transition-colors group-hover:text-fg-muted'
+              : 'text-fg-subtle/80'
           }`}
         >
-          {thoughtPreview(text)}
+          {open ? null : thoughtPreview(text)}
         </span>
         {compact ? null : (
           <ChevronRight
@@ -86,10 +96,8 @@ export function ThinkingBlock({
         <div className="overflow-hidden">
           {open ? (
             <p
-              className={`ari-enter-rise max-w-[660px] whitespace-pre-wrap text-[13.5px] leading-[1.68] text-fg-muted ${
-                compact
-                  ? 'pb-2 pl-6 pt-1'
-                  : 'ml-2 mt-1 border-l-2 border-border-strong/70 py-1 pl-4'
+              className={`ari-enter-rise ari-step-indent max-w-[660px] whitespace-pre-wrap text-[13.5px] leading-[1.68] text-fg-muted ${
+                compact ? 'pb-2 pt-1' : 'mt-1 py-1'
               }`}
             >
               {text}
@@ -117,13 +125,19 @@ function LiveThought({ text }: { text: string }) {
   }, [paced])
   return (
     <div className="my-1.5" role="status" aria-label="Thinking">
-      <div className="flex h-7 items-center gap-1.5 text-[13.5px]">
+      <div className="relative -mx-2 flex h-7 items-center gap-2 px-2 text-[13px]">
+        <Brain
+          size={13.5}
+          className="ari-step-glyph shrink-0 text-fg-subtle"
+          data-live
+          aria-hidden="true"
+        />
         <span className="ari-shimmer font-medium">Thinking</span>
       </div>
       {paced.trim().length > 0 ? (
         <div
           ref={windowRef}
-          className="ari-thought-window ml-1.5 mt-0.5 border-l border-border-strong/80 pl-3.5 text-[13px] leading-[1.65] text-fg-subtle"
+          className="ari-thought-window ari-step-indent mt-0.5 text-[13px] leading-[1.65] text-fg-subtle"
         >
           <p className="whitespace-pre-wrap py-0.5">{paced}</p>
         </div>

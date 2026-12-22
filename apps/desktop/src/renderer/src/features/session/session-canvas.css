@@ -2,21 +2,46 @@
   container-type: size;
 }
 
-/* The scene is a band across the top of the empty stage. The dock sizes it so
-   the dissolve is finished before the heading starts. */
-.ari-scene.ari-session-scene {
-  bottom: auto;
-  height: var(--ari-scene-height, 100%);
-}
-
-/* The empty session's heading sits on clear page, flush with the composer. */
+/* The empty session's heading: the one large line on the page. */
 .ari-session-intro .ari-session-heading {
-  font-family: var(--ari-font-serif);
-  font-size: 34px;
-  font-weight: 450;
-  letter-spacing: -0.025em;
+  font-size: 30px;
+  font-weight: 560;
+  letter-spacing: -0.022em;
   line-height: 1.15;
   text-wrap: balance;
+}
+
+/* The command menu opens where the heading is; one at a time. */
+.ari-composer-dock:has(.ari-slash-popup) .ari-session-intro {
+  visibility: hidden;
+}
+
+/* The project named in the heading is also how to change it. The rest of the
+   line steps back, so the name reads as the part that answers to a click. */
+.ari-heading-ask {
+  color: var(--ari-fg-muted);
+}
+
+.ari-heading-pick {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  margin: -2px -8px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  color: var(--ari-fg);
+  pointer-events: auto;
+  vertical-align: bottom;
+  transition: background-color var(--ari-dur-fast) var(--ari-ease-out-expo);
+}
+
+.ari-heading-pick:is(:hover, [aria-expanded='true']) {
+  background: var(--ari-wash-hover);
+}
+
+.ari-heading-pick:focus-visible {
+  outline: 2px solid var(--ari-accent-ring);
 }
 
 /* The meta line under the composer owns the gap to the stage edge. */
@@ -76,25 +101,6 @@
   }
 }
 
-/* The composer's model, effort and permission chips share one pill; a short
-   hairline sits between each chip that renders (effort can be absent). */
-.ari-composer-controls > * + * {
-  position: relative;
-  margin-inline-start: 1px;
-}
-
-.ari-composer-controls > * + *::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: -1px;
-  top: 50%;
-  width: 1px;
-  height: 14px;
-  translate: 0 -50%;
-  background: var(--ari-border-strong);
-  pointer-events: none;
-}
-
 /* Effort and permission chips lead with their mark, sized to the model chip's
    logo; a narrow pane keeps only the mark. */
 .ari-picker-glyph {
@@ -106,7 +112,7 @@
   height: 13px;
 }
 
-@container (max-width: 340px) {
+@container (max-width: 460px) {
   .ari-picker-label {
     display: none;
   }

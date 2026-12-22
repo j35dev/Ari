@@ -151,6 +151,15 @@ export function botLine(view: BotView, now: number, idle?: string): string {
   return idle ?? (view.bot.role || 'Say hello')
 }
 
+/** What a bot waits for permission to do, from the tool it reached for. */
+export function askedFor(toolName: string): string {
+  const name = toolName.toLowerCase()
+  if (/bash|shell|exec|command|terminal/.test(name)) return 'Wants to run a command'
+  if (/edit|write|patch/.test(name)) return 'Wants to change a file'
+  if (/fetch|browser|navigate|web/.test(name)) return 'Wants to open a web page'
+  return `Wants to use ${toolName.replace(/[_-]+/g, ' ').trim()}`
+}
+
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`
 }

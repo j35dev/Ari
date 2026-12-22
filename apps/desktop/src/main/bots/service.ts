@@ -28,7 +28,7 @@ import {
 } from '@ari/contracts/bots'
 import type { Command } from '@ari/contracts/commands'
 import type { JournalEvent } from '@ari/contracts/events'
-import type { MessageOrigin } from '@ari/contracts/message'
+import type { Message, MessageOrigin } from '@ari/contracts/message'
 import type { Session } from '@ari/contracts/session'
 import { BotMemory } from '@ari/engine/bot-memory'
 import {
@@ -68,7 +68,19 @@ const NEVER_STARTED_MS = 10 * 60_000
 /** Deleted bots' session ids kept to recognise a late report; the oldest fall off. */
 const RETIRED_SESSIONS_MAX = 500
 
+/** Something a bot said in a team chat. */
+export interface TeamReply {
+  botId: string
+  text: string
+  at: number | null
+  team?: { id: string; name: string }
+}
+
 export interface BotServiceDeps {
+  /** What bots said in their teams, so what they handed over there reaches the Inbox too. */
+  teamReplies?: () => Promise<TeamReply[]>
+  /** Posts the user's words in a team chat. */
+  tellTeam?: (teamId: string, text: string) => Promise<unknown>
   /** One folder per bot, plus `teams/`: `<userData>/bots`. */
   dir: string
   store: Pick<SessionStore, 'load' | 'loadExisting' | 'listSessions'>
@@ -141,6 +153,24 @@ function agentReceipt(bot: Bot) {
 
 function newSessionId(now: number): string {
   return `sess_${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+/**
+ * What a reply says, as one text. A stream is stored in many small pieces, so
+ * neighbours join as they are: anything put between them would break the JSON
+ * of a card that was cut across two. Only a tool call starts a new paragraph.
+ */
+export function spokenText(parts: Message['parts']): string {
+  let text = ''
+  let broken = false
+  for (const part of parts) {
+    if (part.type === 'text') {
+      if (broken && text !== '') text += '\n\n'
+      broken = false
+      text += part.text
+    } else if (part.type !== 'thinking') broken = true
+  }
+  return text
 }
 
 /**
@@ -637,9 +667,11 @@ export class BotService {
       choice?: string | null
     },
   ): Promise<BotCardState[]> {
-    await this.#require(botId)
-    return this.#cards(botId).mutate((items) => {
+    const bot = await this.#require(botId)
+    let picked: string | null = null
+    const saved = await this.#cards(botId).mutate((items) => {
       const before = items.find((item) => item.id === change.id)
+      if (change.choice && change.choice !== before?.choice) picked = change.choice
       const next: BotCardState = {
         id: change.id,
         status: change.status === undefined ? (before?.status ?? null) : change.status,
@@ -658,6 +690,55 @@ export class BotService {
       const trimmed = kept.slice(-BOT_CARD_STATES_MAX)
       return { items: trimmed, result: trimmed }
     })
+    if (picked !== null) await this.#tellChoice(bot, change.id, picked)
+    return saved
+  }
+
+  #teamReplies(): Promise<TeamReply[]> {
+    return this.#deps.teamReplies?.().catch(() => []) ?? Promise.resolve([])
+  }
+
+  /** Every card a bot handed over, in its chat and its teams: newest reply first, each once. */
+  async #handedOver(
+    bot: Bot,
+    teamReplies: readonly TeamReply[],
+  ): Promise<Pick<GlobalInboxItem, 'card' | 'at' | 'team'>[]> {
+    const model = bot.sessionId ? await this.#deps.store.loadExisting(bot.sessionId) : null
+    const said: Omit<TeamReply, 'botId'>[] = (model?.messages ?? [])
+      .filter((message) => message.role === 'assistant')
+      .map((message) => ({ text: spokenText(message.parts), at: message.createdAt ?? null }))
+    for (const reply of teamReplies) if (reply.botId === bot.id) said.push(reply)
+    said.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+    const hint = platformHint(bot)
+    const seen = new Set<string>()
+    // The cards of one reply keep the order they were written in.
+    return said.flatMap(({ text, at, team }) =>
+      splitCards(text, false).flatMap((segment) => {
+        if (segment.kind !== 'card' || !segment.card.complete) return []
+        const card =
+          segment.card.type === 'text' && hint ? asPost(segment.card, hint) : segment.card
+        if (seen.has(card.id)) return []
+        seen.add(card.id)
+        return [{ card, at, ...(team ? { team } : {}) }]
+      }),
+    )
+  }
+
+  /** The user picked an option on a card, so the bot that asked is told, where it asked. */
+  async #tellChoice(bot: Bot, cardId: string, choice: string): Promise<void> {
+    const handed = await this.#handedOver(bot, await this.#teamReplies())
+    const entry = handed.find(({ card }) => card.id === cardId)
+    const option = entry?.card.options.find(({ value }) => value === choice)
+    if (!entry || !option) return
+    const text = entry.card.title ? `${entry.card.title}\n${option.label}` : option.label
+    if (entry.team) await this.#deps.tellTeam?.(entry.team.id, `@${bot.name} ${text}`)
+    else if (bot.sessionId)
+      await this.#deps.dispatch({
+        type: 'message.enqueue',
+        sessionId: bot.sessionId,
+        text,
+        attachments: [],
+      })
   }
 
   /**
@@ -669,44 +750,18 @@ export class BotService {
   ): Promise<GlobalInboxItem[]> {
     const includeDone = options.includeDone ?? false
     const limit = options.limit ?? 80
-    const bots = await this.bots.list()
+    const [bots, teamReplies] = await Promise.all([this.bots.list(), this.#teamReplies()])
     const items: GlobalInboxItem[] = []
     for (const bot of bots) {
-      if (!bot.sessionId) continue
-      const [model, states] = await Promise.all([
-        this.#deps.store.loadExisting(bot.sessionId),
+      const [handed, states] = await Promise.all([
+        this.#handedOver(bot, teamReplies),
         this.#cards(bot.id).read(),
       ])
-      if (!model) continue
       const stateById = new Map(states.map((s) => [s.id, s]))
-      const hint = platformHint(bot)
-      const seen = new Set<string>()
-      for (let i = model.messages.length - 1; i >= 0; i--) {
-        const message = model.messages[i]
-        if (!message || message.role !== 'assistant') continue
-        const text = message.parts
-          .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
-          .map((part) => part.text)
-          .join('\n')
-        if (!text.trim()) continue
-        const segments = splitCards(text, false)
-        for (let j = segments.length - 1; j >= 0; j--) {
-          const seg = segments[j]
-          if (!seg || seg.kind !== 'card' || !seg.card.complete) continue
-          const card = seg.card.type === 'text' && hint ? asPost(seg.card, hint) : seg.card
-          if (seen.has(card.id)) continue
-          seen.add(card.id)
-          const state = stateById.get(card.id) ?? null
-          if (!includeDone && state?.status) continue
-          items.push({
-            botId: bot.id,
-            botName: bot.name,
-            botLook: bot.look,
-            card,
-            state,
-            at: message.createdAt ?? null,
-          })
-        }
+      for (const entry of handed) {
+        const state = stateById.get(entry.card.id) ?? null
+        if (!includeDone && state?.status) continue
+        items.push({ botId: bot.id, botName: bot.name, botLook: bot.look, state, ...entry })
       }
     }
     return items.sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, limit)

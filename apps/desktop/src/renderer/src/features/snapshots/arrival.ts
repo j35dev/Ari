@@ -1,3 +1,5 @@
+import { wakeCueAudio } from '../../lib/cue-audio'
+
 export interface SnapshotArrivalOptions {
   capturedAt: number
   animation: boolean
@@ -23,7 +25,8 @@ export function takeSnapshotArrival(file: File): SnapshotArrivalOptions | undefi
 /** A quiet camera click, synthesized locally; never asks for an audio asset. */
 export function playSnapshotSound(): void {
   try {
-    const context = new AudioContext()
+    const context = wakeCueAudio(() => {})
+    if (!context) return
     const oscillator = context.createOscillator()
     const gain = context.createGain()
     oscillator.type = 'triangle'
@@ -34,9 +37,6 @@ export function playSnapshotSound(): void {
     oscillator.connect(gain).connect(context.destination)
     oscillator.start()
     oscillator.stop(context.currentTime + 0.09)
-    oscillator.onended = () => {
-      void context.close()
-    }
   } catch {
     /* Visual delivery remains available when audio is unavailable. */
   }

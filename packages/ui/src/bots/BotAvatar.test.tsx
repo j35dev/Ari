@@ -135,7 +135,8 @@ describe('bot look geometry', () => {
     // One run per filled row, plus the single antenna cell above the top row.
     expect(cells[0]).toMatchObject({ x: 8 * cell, width: cell })
     expect(cells.slice(1).every((run) => run.width > cell)).toBe(true)
-    expect(pixelEyes('block', 'work')).toHaveLength(2)
+    expect(pixelEyes('block', 'sleep')).toHaveLength(2)
+    expect(pixelEyes('block', 'work')).toHaveLength(4)
     expect(pixelEyes('block', 'need')).toHaveLength(4)
     expect(pixelEyes('block', 'idle')).toHaveLength(6)
   })

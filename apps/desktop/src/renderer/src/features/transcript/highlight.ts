@@ -107,8 +107,12 @@ export async function highlightCode(code: string, lang: string): Promise<string 
   }
 }
 
-/** The dual-theme options every highlight in the transcript shares. */
-export const HIGHLIGHT_THEME_OPTIONS = { themes: THEMES, defaultColor: 'dark' } as const
+/**
+ * The dual-theme options every highlight in the transcript shares. Each token
+ * carries both colours in `light-dark()`, so code follows a theme change with
+ * nothing to repaint.
+ */
+export const HIGHLIGHT_THEME_OPTIONS = { themes: THEMES, defaultColor: 'light-dark()' } as const
 
 /** The warmed highlighter when it already holds `lang`; null until it does. */
 export function warmHighlighter(lang: string): Highlighter | null {

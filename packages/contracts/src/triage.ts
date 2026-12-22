@@ -93,6 +93,7 @@ const caseParam = z.object({ id: triageIdSchema }).strict()
 export const triageRpcParams = {
   'triage.account': z.undefined(),
   'triage.list': z.undefined(),
+  'triage.context': z.undefined(),
   'triage.prepare': z.object({ description: z.string().trim().min(1).max(16_000) }).strict(),
   'triage.get': caseParam,
   'triage.recover': caseParam,
@@ -127,6 +128,8 @@ export const triageRpcParams = {
 export interface TriageRpcResults {
   'triage.account': { account: string | null; error: string | null }
   'triage.list': TriageCase[]
+  /** What a triage would share about this computer, before one is started. */
+  'triage.context': TriageContext
   'triage.prepare': TriageSnapshot
   'triage.get': TriageSnapshot
   'triage.recover': TriageCase

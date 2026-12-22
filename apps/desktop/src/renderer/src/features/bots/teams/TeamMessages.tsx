@@ -1,10 +1,13 @@
-import { Fragment, useLayoutEffect, useRef } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
 import { FileText, Image as ImageIcon, Workflow } from 'lucide-react'
 import type { Bot, BotLook, TeamMessage } from '@ari/contracts/bots'
 import { mentionSpans } from '../../../../../shared/team-mentions'
 import { MarkdownBlock } from '../../transcript/MarkdownBlock'
 import { BotAvatar, botHue, botTint } from '@ari/ui/bot-avatar'
+import { asPost, platformHint, splitCards } from '@ari/contracts/bot-cards'
+import { CardView } from '../chat/CardView'
 import { ChatEvent, ChatPresence, ChatTime } from '../chat/chat-parts'
+import { useBotCards } from '../chat/use-bot-cards'
 
 const MENTION = 'bot-tint bot-name-ink font-medium'
 /** The face of a member whose bot has since been deleted. */
@@ -117,8 +120,25 @@ function MessageFiles({ message }: { message: TeamMessage }) {
   )
 }
 
-function BotBubble({ message, bots }: { message: TeamMessage; bots: ReadonlyMap<string, Bot> }) {
+function BotBubble({
+  message,
+  bot,
+  bots,
+}: {
+  message: TeamMessage
+  bot: Bot | undefined
+  bots: ReadonlyMap<string, Bot>
+}) {
   const ref = useRef<HTMLDivElement>(null)
+  const cards = useBotCards(bot?.id ?? '')
+  const segments = useMemo(() => {
+    const hint = bot ? platformHint(bot) : null
+    return splitCards(message.text).map((segment) =>
+      segment.kind === 'card' && segment.card.type === 'text' && hint
+        ? { ...segment, card: asPost(segment.card, hint) }
+        : segment,
+    )
+  }, [message.text, bot])
   const mentioned = named(message, bots)
   // Names and colours, so a renamed or recoloured bot is picked up, and
   // nothing reruns while the roster poll returns the same bots.
@@ -129,7 +149,18 @@ function BotBubble({ message, bots }: { message: TeamMessage; bots: ReadonlyMap<
   }, [message.text, signature])
   return (
     <div ref={ref} data-message={message.id} className="bot-bubble bot-team-body">
-      <MarkdownBlock text={message.text} />
+      {segments.map((segment, index) =>
+        segment.kind === 'card' && bot ? (
+          <CardView
+            key={segment.card.id || index}
+            card={segment.card}
+            cards={cards}
+            botId={bot.id}
+          />
+        ) : segment.kind === 'text' ? (
+          <MarkdownBlock key={index} text={segment.text} />
+        ) : null,
+      )}
     </div>
   )
 }
@@ -180,7 +211,7 @@ export function TeamMessages({
               <span className="bot-name-ink">{bot?.name ?? 'A bot'}</span>
               <ChatTime at={item.message.at} />
             </header>
-            <BotBubble message={item.message} bots={bots} />
+            <BotBubble message={item.message} bot={bot} bots={bots} />
           </article>
         )
       })}

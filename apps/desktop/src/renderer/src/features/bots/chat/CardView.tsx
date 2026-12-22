@@ -14,7 +14,6 @@ import {
   Minus,
   PenLine,
   RotateCcw,
-  Sparkles,
   Square,
   X as Close,
 } from 'lucide-react'
@@ -33,6 +32,7 @@ import {
   siteOf,
   type Card,
 } from '@ari/contracts/bot-cards'
+import { PlatformMark } from './PlatformMark'
 import type { BotCards } from './use-bot-cards'
 
 const COPIED_RESET_MS = 1400
@@ -41,27 +41,13 @@ function openUrl(url: string): void {
   void rpc.invoke('shell.openUrl', { url }).catch(() => undefined)
 }
 
-function XGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden className="bot-card-mark">
-      <path
-        fill="currentColor"
-        d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.77L17.75 3Zm-1.08 16.17h1.7L7.4 4.74H5.58l11.09 14.43Z"
-      />
-    </svg>
-  )
-}
-
 /** The card's mark: the platform's for a post, an icon for everything else. */
 export function CardMark({ card }: { card: Pick<Card, 'type' | 'platform'> }) {
   const icon = { size: 13, strokeWidth: 1.8, 'aria-hidden': true } as const
   switch (card.type) {
     case 'post':
-      if (card.platform === 'x') return <XGlyph />
       return card.platform ? (
-        <span className="bot-card-monogram" aria-hidden>
-          {PLATFORM[card.platform].name[0]}
-        </span>
+        <PlatformMark platform={card.platform} className="bot-card-mark" />
       ) : (
         <PenLine {...icon} />
       )
@@ -197,7 +183,7 @@ function Writing({
         ref={area}
         value={value}
         aria-label="Edit"
-        rows={Math.min(card.type === 'doc' ? 18 : 12, Math.max(3, Math.ceil(value.length / 64)))}
+        rows={3}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Escape') onCancel()
@@ -243,7 +229,7 @@ export function CardView({
   /** When set, editing or dismissing a card offers a quick "Teach bot" memory save. */
   botId?: string
   /** Shown in the cross-bot Inbox so each card identifies which bot handed it over. */
-  botBadge?: { name: string; look: BotLook; onOpen: () => void }
+  botBadge?: { name: string; look: BotLook; team?: string; onOpen: () => void }
 }) {
   const state = cards.get(card.id)
   const text = state?.text ?? card.text
@@ -297,7 +283,7 @@ export function CardView({
     cards.set(card.id, { text: changed ? next : null })
     setEditing(false)
     if (changed && botId) {
-      setLearnPrompt('Teach this preference to memory?')
+      setLearnPrompt('What should it do like this next time?')
       setLearnText('')
       setLearnState('idle')
     }
@@ -305,7 +291,7 @@ export function CardView({
   const dismissCard = (): void => {
     cards.set(card.id, { status: 'dismissed' })
     if (botId) {
-      setLearnPrompt('Tell the bot what to skip next time?')
+      setLearnPrompt('What should it skip next time?')
       setLearnText('')
       setLearnState('idle')
     }
@@ -366,7 +352,12 @@ export function CardView({
             className="inline-flex items-center gap-1.5 rounded-md pr-1 text-fg transition-colors hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
           >
             <BotAvatar look={botBadge.look} size={18} />
-            <span className="max-w-[110px] truncate text-xs font-medium">{botBadge.name}</span>
+            <span className="max-w-[180px] truncate text-xs font-medium">
+              {botBadge.name}
+              {botBadge.team ? (
+                <span className="font-normal text-fg-subtle"> in {botBadge.team}</span>
+              ) : null}
+            </span>
           </button>
         ) : null}
         <CardMark card={card} />
@@ -438,14 +429,13 @@ export function CardView({
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  onClick={() =>
-                    cards.set(card.id, {
-                      choice: selected ? null : option.value,
-                      status: selected ? null : 'done',
-                    })
-                  }
+                  // Picking answers the bot, so picking the same one again does nothing.
+                  onClick={() => {
+                    if (!selected) cards.set(card.id, { choice: option.value, status: 'done' })
+                  }}
                   className={cx(
                     'flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring',
+                    chosen !== null && !selected && 'opacity-55',
                     selected
                       ? 'border-accent bg-accent/10 text-fg'
                       : 'border-border bg-surface-0/50 text-fg-muted hover:border-border-strong hover:text-fg',
@@ -486,14 +476,8 @@ export function CardView({
             ) : null}
             {card.metric.delta ? (
               <span
-                className={cx(
-                  'inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums',
-                  card.metric.trend === 'up'
-                    ? 'bg-accent/12 text-accent'
-                    : card.metric.trend === 'down'
-                      ? 'bg-danger/12 text-danger'
-                      : 'bg-fg/8 text-fg-muted',
-                )}
+                // Up is not always good: a price that falls is what the watcher waited for.
+                className="inline-flex items-center gap-0.5 rounded-md bg-fg/8 px-1.5 py-0.5 text-xs font-medium tabular-nums text-fg"
               >
                 {card.metric.trend === 'up' ? (
                   <ArrowUpRight size={12} strokeWidth={2} aria-hidden />
@@ -616,21 +600,24 @@ export function CardView({
               </Action>
             ) : null}
             <span className="ml-auto flex items-center gap-0.5">
-              {status ? (
+              {status && chosen !== null ? (
+                <span className="px-2 text-xs text-fg-subtle">Sent to the bot</span>
+              ) : status ? (
                 <Action onClick={() => cards.set(card.id, { status: null })}>
                   <RotateCcw size={13} strokeWidth={1.8} aria-hidden />
                   Undo
                 </Action>
               ) : (
                 <>
-                  {card.type === 'checklist' ? null : (
+                  {card.type === 'checklist' || card.type === 'decision' ? null : (
                     <Action
                       onClick={() => cards.set(card.id, { status: 'done' })}
                       quiet
                       title={verbs.mark}
+                      label={verbs.mark}
                     >
                       <Check size={13} strokeWidth={2} aria-hidden />
-                      {verbs.mark}
+                      <span className="bot-card-action-text">{verbs.mark}</span>
                     </Action>
                   )}
                   <Action onClick={dismissCard} quiet title="Dismiss" label="Dismiss">
@@ -645,9 +632,8 @@ export function CardView({
 
       {learnPrompt ? (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
-          <Sparkles size={12} strokeWidth={1.8} aria-hidden className="shrink-0 text-accent" />
           {learnState === 'saved' ? (
-            <span className="text-xs text-fg-muted">Saved to memory.</span>
+            <span className="text-xs text-fg-muted">It will remember that.</span>
           ) : (
             <>
               <input

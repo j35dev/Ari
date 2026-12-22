@@ -45,13 +45,19 @@ import type { PaneEdge } from '../features/split/split-layout'
 import { cx, iconButton, rowAction, rowSelected, sectionLabel } from '../lib/recipes'
 import { ContextMark } from './ContextMark'
 import {
-  inboxSplit,
+  EARLIER_FOLD,
+  inboxSections,
+  PROJECT_FOLD,
   sidebarGroups,
+  treePhaseOf,
+  visibleRows,
+  type SidebarLook,
   UNFILED_GROUP_ID,
   type SidebarGroup,
 } from '../features/session/session-nav'
 import { useProjectDrag } from './use-project-drag'
 import { useProjectExpand } from './use-project-expand'
+import { toggleListFull, useFullLists } from './use-list-fold'
 import { useStableHandlers } from './use-stable-handlers'
 import { useSessionCollapse } from './use-session-collapse'
 import { leaveBotsView, useSidebarView, type SidebarView } from './use-sidebar-view'
@@ -62,6 +68,7 @@ import {
   openCoworkThread,
   useSessionThread,
 } from '../features/cowork/cowork-store'
+import { resolveChord } from '../lib/chord'
 import { setBotsRoute } from '../features/bots/bots-store'
 import {
   archiveTargetIds,
@@ -70,6 +77,7 @@ import {
   selectionRoots,
   sessionTree,
 } from '../features/session/session-tree'
+import { formatRelativeTime } from './relative-time'
 import {
   ContextMenu,
   anchorBelow,
@@ -144,8 +152,6 @@ const NAV_ROW_SHAPE = `group/nav flex h-[32px] w-full min-w-0 items-center gap-2
 /** The row at rest; a selected row swaps this hover wash for {@link rowSelected}. */
 const NAV_ROW_IDLE = 'text-fg-muted hover:bg-fg/[0.045] hover:text-fg'
 
-const NAV_ROW = `${NAV_ROW_SHAPE} ${NAV_ROW_IDLE}`
-
 /**
  * 34px bucket header: a project, Unfiled, the Archived shelf. The wash hangs
  * off the header row (`group/head`) so it holds while the pointer is over the
@@ -158,6 +164,9 @@ const COMPACT_ROW = `flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-
 
 /** Sessions-view rows: one line of provider, title, project and age. */
 const CARD_ROW = `flex h-8 min-w-0 flex-1 items-center rounded-lg px-2.5 text-left text-[13px] transition-colors ${FOCUS_RING}`
+
+/** The same row while the session has something to say: a second line says what. */
+const LIVE_CARD_ROW = `flex min-h-[46px] min-w-0 flex-1 items-center rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors ${FOCUS_RING}`
 
 /** The quiet project and age of a Sessions-view row; they make way for the hover actions. */
 const CARD_META =
@@ -248,20 +257,7 @@ export function SidebarHeader({
   )
 }
 
-/** Compact relative time for session rows: now · 5m · 3h · 2d · date. */
-export function formatRelativeTime(timestamp: number, now = Date.now()): string {
-  const deltaMs = Math.max(0, now - timestamp)
-  const minutes = Math.floor(deltaMs / 60_000)
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d`
-  return new Date(timestamp).toLocaleDateString()
-}
-
-/** The card's right-hand status: phase → one quiet word and the full hint. */
+/** A phase in words. */
 function activityStatus(activity: SessionActivity): { label: string; hint: string } {
   switch (activity.phase) {
     case 'queued':
@@ -294,24 +290,37 @@ function ElapsedSince({ startedAt }: { startedAt: number }) {
   )
 }
 
-/**
- * The words beside a card's status glyph, in the caption ink: how long a
- * thread has been running, or why it stopped (the glyph alone cannot tell an
- * approval from a question). Colour stays with the glyph.
- */
-function ActivityStatus({ activity }: { activity: SessionActivity }) {
-  const status = activityStatus(activity)
-  // The forging mark already says a thread is running. A "Working" word beside
-  // it just competes with the card.
-  if (activity.phase === 'working') {
-    if (activity.startedAt === null) return null
-    return (
-      <span title={status.hint}>
-        <ElapsedSince startedAt={activity.startedAt} />
-      </span>
-    )
-  }
-  return <span title={status.hint}>{status.label}</span>
+/** A live row's second line: how long it has run, or what it is held on. */
+function LiveStatus({ activity }: { activity: SessionActivity }) {
+  if (activity.phase === 'working' && activity.startedAt !== null)
+    return <ElapsedSince startedAt={activity.startedAt} />
+  return activityStatus(activity).hint
+}
+
+/** One list's way to the rest of it, in the column its titles start in. */
+function FoldRow({
+  listId,
+  hidden,
+  full,
+  indent,
+}: {
+  listId: string
+  hidden: number
+  /** Shown whole, so the row folds it again. */
+  full: boolean
+  indent: number
+}) {
+  if (hidden === 0 && !full) return null
+  return (
+    <button
+      type="button"
+      onClick={() => toggleListFull(listId)}
+      className={`flex h-7 w-full items-center rounded-lg pr-2.5 text-left text-[12px] text-fg-subtle transition-colors hover:text-fg ${FOCUS_RING}`}
+      style={{ paddingLeft: indent }}
+    >
+      {full ? 'Show less' : `Show ${hidden} more`}
+    </button>
+  )
 }
 
 /** This session works for a shared team thread. */
@@ -481,6 +490,9 @@ function SessionRow({
   // tree line and the fold control follow it.
   const shift = selecting ? SELECT_COL_PX : 0
   const current = selected || isActive
+  // Finished while the user was elsewhere: full ink until they look.
+  const unread = activity?.phase === 'done' && !isActive
+  const live = !compact && activity !== undefined && activity.phase !== 'done'
 
   // Quiet marks after the title: who started it, and whether it is pinned.
   // The age / status slot at the right is the only thing that changes state.
@@ -589,13 +601,18 @@ function SessionRow({
             ? (projectName ?? undefined)
             : [projectName ?? 'Unfiled', session.branch].filter(Boolean).join(' · ')
         }
-        className={cx(compact ? COMPACT_ROW : CARD_ROW, current ? rowSelected : ROW_IDLE)}
+        className={cx(
+          compact ? COMPACT_ROW : live ? LIVE_CARD_ROW : CARD_ROW,
+          current ? rowSelected : ROW_IDLE,
+        )}
         style={compact ? { paddingLeft: indent } : undefined}
       >
         {compact ? (
           <>
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              <span className="min-w-0 truncate">{session.title}</span>
+              <span className={cx('min-w-0 truncate', unread && 'font-medium text-fg')}>
+                {session.title}
+              </span>
               {titleMarks}
               {/* A folded parent says how many it is holding; once the children
                   are listed underneath, the number is for screen readers only. */}
@@ -641,42 +658,69 @@ function SessionRow({
                 <span aria-hidden className="ari-status" data-status="idle" />
               )}
             </span>
-            <span
-              className={cx(
-                'min-w-0 flex-[0_1_auto] truncate transition-colors',
-                current ? 'font-medium text-fg' : 'text-fg-muted group-hover/row:text-fg',
-              )}
-            >
-              {session.title}
-            </span>
-            <span className="ms-1.5 flex shrink-0 items-center gap-1.5 empty:hidden">
-              {titleMarks}
-            </span>
-            {/* The project gives way before the title loses a letter, and goes
-                whole: when it no longer fits it wraps onto a clipped second
-                line behind the zero-width first item, instead of being cut.
-                min-w-11 matches the two-icon hover cluster so a long title
-                truncates before the overlay instead of running under it. */}
-            <span
-              className={cx(
-                CARD_META,
-                'ms-auto flex h-4 min-w-11 flex-[0_1000_auto] items-center justify-end overflow-hidden',
-              )}
-            >
-              <span className="flex h-4 min-w-0 flex-[0_1000_auto] flex-wrap justify-end overflow-hidden">
-                <span aria-hidden className="h-4 w-0" />
-                <span className="max-w-[118px] shrink-0 truncate ps-2.5 leading-4">
-                  {projectName ?? 'Unfiled'} <span aria-hidden className="opacity-60">·</span>
+            {live ? (
+              <span className="flex min-w-0 flex-1 flex-col group-hover/row:pe-10 group-focus-within/row:pe-10">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 truncate font-medium text-fg">{session.title}</span>
+                  {titleMarks}
+                </span>
+                <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-fg-subtle">
+                  <span className="min-w-0 truncate">{projectName ?? 'Unfiled'}</span>
+                  <span aria-hidden className="opacity-60">
+                    ·
+                  </span>
+                  <span
+                    className={cx(
+                      'shrink-0 tabular-nums',
+                      activity.phase === 'paused' && 'text-warning',
+                      activity.phase === 'error' && 'text-danger',
+                    )}
+                  >
+                    <LiveStatus activity={activity} />
+                  </span>
                 </span>
               </span>
-              <span className="flex shrink-0 items-center ps-1.5 leading-4 tabular-nums">
-                {activity !== undefined ? (
-                  <ActivityStatus activity={activity} />
-                ) : (
-                  formatRelativeTime(session.updatedAt)
-                )}
-              </span>
-            </span>
+            ) : (
+              <>
+                <span
+                  className={cx(
+                    'min-w-0 flex-[0_1_auto] truncate transition-colors',
+                    current || unread
+                      ? 'font-medium text-fg'
+                      : 'text-fg-muted group-hover/row:text-fg',
+                  )}
+                >
+                  {session.title}
+                </span>
+                <span className="ms-1.5 flex shrink-0 items-center gap-1.5 empty:hidden">
+                  {titleMarks}
+                </span>
+                {/* The project gives way before the title loses a letter, and goes
+                whole: when it no longer fits it wraps onto a clipped second
+                line behind the zero-width first item, instead of being cut. */}
+                {/* min-w-11 matches the two-icon hover cluster, so a long title
+                    ends before it instead of running under it. */}
+                <span
+                  className={cx(
+                    CARD_META,
+                    'ms-auto flex h-4 min-w-11 flex-[0_99999_auto] items-center justify-end overflow-hidden',
+                  )}
+                >
+                  <span className="flex h-4 min-w-0 flex-[0_99999_auto] flex-wrap justify-end overflow-hidden">
+                    <span aria-hidden className="h-4 w-0" />
+                    <span className="max-w-[118px] shrink-0 truncate ps-2.5 leading-4">
+                      {projectName ?? 'Unfiled'}
+                      <span aria-hidden className="ms-1 opacity-60">
+                        ·
+                      </span>
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center ps-1 leading-4 tabular-nums">
+                    {formatRelativeTime(session.updatedAt)}
+                  </span>
+                </span>
+              </>
+            )}
           </>
         )}
       </button>
@@ -1153,6 +1197,8 @@ export interface ProjectActions {
  * folder vanished renders muted with Locate / Close affordances; its sessions
  * still load and stay selectable.
  */
+const NO_FULL_LISTS: ReadonlySet<string> = new Set()
+
 function ProjectGroupSection({
   name,
   project,
@@ -1165,6 +1211,7 @@ function ProjectGroupSection({
   canMoveUp,
   canMoveDown,
   bulk,
+  look,
 }: {
   name: string
   project: SidebarProject | null
@@ -1187,12 +1234,22 @@ function ProjectGroupSection({
     onArchiveAll: () => void
     onDeleteAll: () => void
   }
+  /** What the sidebar keeps in view; a long group folds the rest away. */
+  look: SidebarLook
 }) {
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false)
   const menu = useContextMenu()
   const menuId = project?.id ?? UNFILED_GROUP_ID
   const empty = sessions.length === 0
+  // Choosing among sessions needs all of them on screen.
+  const { shown, hidden } = bulk?.selecting
+    ? { shown: sessions, hidden: 0 }
+    : visibleRows(menuId, sessions, PROJECT_FOLD, look)
+  const canFold =
+    !bulk?.selecting &&
+    look.full.has(menuId) &&
+    visibleRows(menuId, sessions, PROJECT_FOLD, { ...look, full: NO_FULL_LISTS }).hidden > 0
   const allSelected = bulk?.allSelected ?? false
   const scope = project ? 'this project' : 'Unfiled'
   // Distinguishes the click that follows a header release from the drag that
@@ -1488,7 +1545,8 @@ function ProjectGroupSection({
         {expanded ? (
           sessions.length > 0 ? (
             <div className="pb-2 pt-px">
-              <SessionList sessions={sessions} handlers={handlers} />
+              <SessionList sessions={shown} handlers={handlers} />
+              <FoldRow listId={menuId} hidden={hidden} full={canFold} indent={ROW_INDENT_PX} />
             </div>
           ) : (
             <p
@@ -1555,6 +1613,7 @@ function DraggableProjectGroup({
   canMoveDown,
   onHeaderPointerDown,
   bulk,
+  look,
   raised,
   animateLayout,
   targetAt,
@@ -1571,6 +1630,7 @@ function DraggableProjectGroup({
   canMoveUp: boolean
   canMoveDown: boolean
   onHeaderPointerDown: (event: React.PointerEvent) => void
+  look: SidebarLook
   bulk?: {
     administrationReason?: string
     selecting: boolean
@@ -1619,6 +1679,7 @@ function DraggableProjectGroup({
         canMoveDown={canMoveDown}
         drag={{ onHeaderPointerDown }}
         bulk={bulk}
+        look={look}
       />
     </motion.div>
   )
@@ -1897,9 +1958,27 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
     [sessions],
   )
   const sessionOrder = useSessionOrder()
+  const fullLists = useFullLists()
+  const look = useMemo<SidebarLook>(
+    () => ({
+      phaseOf: activityOf ? treePhaseOf(sessions, activityOf) : () => undefined,
+      activeSessionId,
+      full: fullLists,
+    }),
+    [sessions, activityOf, activeSessionId, fullLists],
+  )
   const inbox = useMemo(
-    () => (view === 'sessions' ? inboxSplit(sessions, sessionOrder) : null),
-    [sessions, view, sessionOrder],
+    () =>
+      view === 'sessions' ? inboxSections(sessions, look.phaseOf, Date.now(), sessionOrder) : null,
+    [sessions, view, look, sessionOrder],
+  )
+  const needsYou = useMemo(
+    () =>
+      sessions.filter(
+        (session) =>
+          !session.archived && !session.parentSessionId && look.phaseOf(session.id) === 'paused',
+      ).length,
+    [sessions, look],
   )
   // Select mode owns the click and the drag; reordering waits until it ends.
   const reorderIn = (section: SessionSummary[]) =>
@@ -1958,43 +2037,48 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
       </p>
     ) : view === 'sessions' ? (
       <>
-        {inbox === null || (inbox.pinned.length === 0 && inbox.active.length === 0) ? (
+        {inbox === null || inbox.length === 0 ? (
           <p className="px-2.5 py-6 text-center text-xs text-fg-subtle">No sessions yet.</p>
         ) : (
-          <>
-            {inbox.pinned.length > 0 ? (
-              <section aria-label="Pinned" className="mb-2">
+          inbox.map((section) => {
+            const { shown, hidden } =
+              section.id === 'earlier'
+                ? visibleRows('earlier', section.sessions, EARLIER_FOLD, look)
+                : { shown: section.sessions, hidden: 0 }
+            return (
+              <section key={section.id} aria-label={section.label} className="mb-2.5">
                 <h3
-                  className={`${sectionLabel} flex h-7 items-center justify-between px-2.5 font-normal`}
+                  className={cx(
+                    sectionLabel,
+                    'flex h-7 items-center gap-1.5 px-2.5',
+                    section.id === 'needs-you' && 'text-warning!',
+                  )}
                 >
-                  <span>Pinned</span>
-                  <span className="tabular-nums">{inbox.pinned.length}</span>
+                  {section.label}
+                  {section.id === 'needs-you' || section.id === 'working' ? (
+                    <span className="tabular-nums opacity-70">{section.sessions.length}</span>
+                  ) : null}
                 </h3>
                 <SessionList
-                  sessions={inbox.pinned}
+                  sessions={shown}
                   flat
                   activityScope={liveSessions}
                   projectNameOf={projectNameOf}
                   handlers={handlers}
                   variant="card"
-                  onReorder={reorderIn(inbox.pinned)}
+                  onReorder={reorderIn(section.sessions)}
                 />
+                {section.id === 'earlier' ? (
+                  <FoldRow
+                    listId="earlier"
+                    hidden={hidden}
+                    full={fullLists.has('earlier') && section.sessions.length > EARLIER_FOLD + 1}
+                    indent={32}
+                  />
+                ) : null}
               </section>
-            ) : null}
-            {inbox.active.length > 0 ? (
-              <section aria-label="Active">
-                <SessionList
-                  sessions={inbox.active}
-                  flat
-                  activityScope={liveSessions}
-                  projectNameOf={projectNameOf}
-                  handlers={handlers}
-                  variant="card"
-                  onReorder={reorderIn(inbox.active)}
-                />
-              </section>
-            ) : null}
-          </>
+            )
+          })
         )}
         {archivedShelf}
       </>
@@ -2030,6 +2114,7 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
                 canMoveDown={index < projectGroups.length - 1}
                 onHeaderPointerDown={(event) => projectDrag.start(group.id, event)}
                 bulk={bulkFor(group.id)}
+                look={look}
                 raised={isRaised}
                 animateLayout={projectDrag.draggingId === null && projectDrag.settlingId === null}
                 targetAt={targetAt}
@@ -2050,6 +2135,7 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
               handlers={handlersFor(UNFILED_GROUP_ID)}
               actions={actions}
               bulk={bulkFor(UNFILED_GROUP_ID)}
+              look={look}
             />
           </div>
         ) : null}
@@ -2094,15 +2180,14 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
               type="button"
               data-new-session-trigger
               aria-label="New session"
-              title="New session (Mod+N)"
+              title={`New session (${resolveChord('Mod+N').join('+')})`}
               onClick={(e) => onNewSession?.(anchorBelow(e.currentTarget))}
-              className={NAV_ROW}
+              className={cx(NAV_ROW_SHAPE, 'text-fg hover:bg-fg/[0.045]')}
             >
               <SquarePen size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />
               <span className="min-w-0 flex-1 truncate">New session</span>
-              {/* The shortcut is a hint, not a control: quiet text, shown on reach. */}
-              <span className="shrink-0 text-xs text-fg-subtle opacity-0 transition-opacity group-hover/nav:opacity-100 group-focus-visible/nav:opacity-100">
-                Mod+N
+              <span aria-hidden className="shrink-0 text-xs font-normal text-fg-subtle">
+                {resolveChord('Mod+N').join(' ')}
               </span>
             </button>
             {/* Bots is a place, not a list order: its own row, and always the way
@@ -2139,9 +2224,9 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
           </div>
           {/* The list's shape and the one way to grow it. The switch steps aside
               while a search flattens the list; Bots has no project to add. */}
-          <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1.5 pt-1.5">
+          <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1 pt-4">
             {trimmed === '' ? (
-              <SidebarViewSwitch view={view} onChange={setView} />
+              <SidebarViewSwitch view={view} onChange={setView} needsYou={needsYou} />
             ) : (
               <span className="flex-1" />
             )}
@@ -2274,14 +2359,17 @@ function BotsHubIcon({ className }: { className?: string }) {
 }
 
 /**
- * Projects / Sessions: two equal halves of one quiet track, the current one
- * lifted in full ink. Neither is pressed while the Bots row is.
+ * Projects / Sessions: the list's own heading, as two words. The current one is
+ * in full ink. Neither is pressed while the Bots row is.
  */
 function SidebarViewSwitch({
   view,
   onChange,
+  needsYou = 0,
 }: {
   view: SidebarView
+  /** Sessions held on the user; counted beside Sessions while another view is open. */
+  needsYou?: number
   onChange: (view: SidebarView) => void
 }) {
   const tab = (id: Exclude<SidebarView, 'bots'>, label: string) => {
@@ -2291,22 +2379,31 @@ function SidebarViewSwitch({
         key={id}
         type="button"
         aria-pressed={selected}
+        aria-label={
+          id === 'sessions' && needsYou > 0 && !selected
+            ? `${label}, ${needsYou} waiting for you`
+            : undefined
+        }
         onClick={() => onChange(id)}
         className={cx(
-          `min-w-0 truncate rounded-[5px] text-[12.5px] leading-6 transition-colors ${FOCUS_RING}`,
-          selected ? 'ari-theme-selected bg-fg/9 text-fg' : 'text-fg-subtle hover:text-fg-muted',
+          `min-w-0 truncate rounded-md px-2.5 text-[12.5px] leading-7 transition-colors ${FOCUS_RING}`,
+          selected ? 'font-medium text-fg' : 'text-fg-subtle hover:text-fg-muted',
         )}
       >
         {label}
+        {id === 'sessions' && needsYou > 0 && !selected ? (
+          <span
+            title={`${needsYou} waiting for you`}
+            className="ms-1.5 text-[11.5px] font-medium tabular-nums text-warning"
+          >
+            {needsYou}
+          </span>
+        ) : null}
       </button>
     )
   }
   return (
-    <div
-      role="group"
-      aria-label="Sidebar view"
-      className="grid h-7 min-w-0 flex-1 grid-cols-2 gap-0.5 rounded-md bg-fg/4 p-0.5"
-    >
+    <div role="group" aria-label="Sidebar view" className="flex h-7 min-w-0 flex-1 items-center">
       {tab('projects', 'Projects')}
       {tab('sessions', 'Sessions')}
     </div>

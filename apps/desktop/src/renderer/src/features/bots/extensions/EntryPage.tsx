@@ -187,6 +187,7 @@ export function EntryPage({
   server,
   bots,
   botId,
+  nameOf = (slug) => slug,
   onBack,
   onChanged,
   onBotCreated,
@@ -197,6 +198,8 @@ export function EntryPage({
   bots: readonly BotView[]
   /** Preselects this bot for something not installed yet. */
   botId?: string
+  /** Another entry's name, for what a ready-made bot comes with. */
+  nameOf?: (slug: string) => string
   onBack: () => void
   onChanged: () => Promise<void>
   onBotCreated?: (view: BotView) => void
@@ -270,7 +273,12 @@ export function EntryPage({
 
   if (entry.kind === 'blueprint' && entry.blueprint) {
     return (
-      <BlueprintPage entry={entry} onBack={onBack} onCreated={(view) => onBotCreated?.(view)} />
+      <BlueprintPage
+        entry={entry}
+        nameOf={nameOf}
+        onBack={onBack}
+        onCreated={(view) => onBotCreated?.(view)}
+      />
     )
   }
 
@@ -330,10 +338,13 @@ export function EntryPage({
 
 function BlueprintPage({
   entry,
+  nameOf,
   onBack,
   onCreated,
 }: {
   entry: MarketplaceItem['entry']
+  /** The catalog's name for something the bot comes with. */
+  nameOf: (slug: string) => string
   onBack: () => void
   onCreated: (view: BotView) => void
 }) {
@@ -381,7 +392,7 @@ function BlueprintPage({
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-[16px] font-medium text-fg">{entry.name}</h3>
           <p className="truncate text-[13px] text-fg-subtle">
-            Blueprint · {CATEGORY_LABEL[entry.category]}
+            Ready-made bot · {CATEGORY_LABEL[entry.category]}
           </p>
         </div>
       </div>
@@ -392,7 +403,7 @@ function BlueprintPage({
         {blueprint.extensions.length > 0 ? (
           <>
             <dt className="text-fg-subtle">Includes</dt>
-            <dd className="text-fg-muted">{blueprint.extensions.join(', ')}</dd>
+            <dd className="text-fg-muted">{blueprint.extensions.map(nameOf).join(', ')}</dd>
           </>
         ) : null}
         {blueprint.routines.length > 0 ? (

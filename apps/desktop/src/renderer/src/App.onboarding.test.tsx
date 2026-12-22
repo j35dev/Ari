@@ -306,8 +306,8 @@ describe('App onboarding integration', () => {
       expect(invoke.mock.calls.some(([method]) => method === 'project.list')).toBe(true),
     )
     expect(spaceStoreSnapshot().activeSpaceId).toBe(newerSpace)
-    expect(readProjectDrafts()).toHaveLength(0)
-    expect(screen.queryByRole('button', { name: 'Execution machine' })).toBeNull()
+    // The new space opens its own composer; nothing is handed to the space that was left.
+    expect(readProjectDrafts().every((draft) => draft.spaceId === newerSpace)).toBe(true)
     expect(invoke.mock.calls.some(([method]) => method === 'session.create')).toBe(false)
   })
   it('opens Aria on startup when there is no session to restore', async () => {

@@ -74,7 +74,15 @@ export function MachinePicker({
         />
       </button>
       {children}
-      <span className="min-w-0 truncate pl-1 text-xs text-fg-subtle" role="status">
+      {/* A machine picked by hand is already named on the button; only an automatic
+          choice, or none yet, needs its reason on screen. */}
+      <span
+        className={cx(
+          'min-w-0 truncate pl-1 text-xs text-fg-subtle',
+          selection.mode === 'manual' && selected && 'sr-only',
+        )}
+        role="status"
+      >
         {selection.reason}
       </span>
       <Popover open={open && !locked} onOpenChange={setOpen} anchor={anchor}>

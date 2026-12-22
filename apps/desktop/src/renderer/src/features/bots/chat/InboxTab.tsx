@@ -73,7 +73,7 @@ export function InboxTab({
           days.map((day) => (
             <section key={day.label} aria-label={day.label}>
               <h3 className="px-1 pb-1.5 pt-3.5 text-xs text-fg-subtle">{day.label}</h3>
-              <div className="grid gap-2">
+              <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
                 {day.entries.map((entry) => (
                   <CardView
                     key={entry.card.id}

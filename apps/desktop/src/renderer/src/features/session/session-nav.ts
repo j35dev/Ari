@@ -2,6 +2,7 @@ import type { SessionSummary } from '@ari/contracts/rpc'
 import { sessionTree } from './session-tree'
 import { collapsedSessions } from '../../shell/use-session-collapse'
 import { visibleProjects, visibleSessions } from '../aria/visibility'
+import { treeActivity, type SessionActivity, type SessionActivityPhase } from './session-activity'
 import { applySessionOrder, readSessionOrder, sessionOrderSavedAt } from './session-order'
 
 /**
@@ -76,6 +77,54 @@ export function sidebarGroups(sessions: SessionSummary[], projects: NavProject[]
   return unfiled.sessions.length > 0 ? [...groups, unfiled] : groups
 }
 
+/** Sessions a project lists before the rest fold away. */
+export const PROJECT_FOLD = 5
+/** The same for sessions older than a week in the Sessions view. */
+export const EARLIER_FOLD = 6
+
+export interface FoldedSessions {
+  shown: SessionSummary[]
+  /** Root sessions left out; their children go with them. */
+  hidden: number
+}
+
+/**
+ * The first `limit` root sessions of a sorted list, with their children. A
+ * session that `keep` names (open, pinned, or with something to say) is never
+ * folded away, and neither is a single leftover: "Show 1 more" takes the row
+ * it would have needed.
+ */
+export function foldSessions(
+  sessions: SessionSummary[],
+  limit: number,
+  keep: (session: SessionSummary) => boolean,
+): FoldedSessions {
+  const byId = new Map(sessions.map((session) => [session.id, session]))
+  const rootOf = (session: SessionSummary): string => {
+    let at = session
+    const seen = new Set([at.id])
+    while (at.parentSessionId) {
+      const parent = byId.get(at.parentSessionId)
+      if (!parent || seen.has(parent.id)) break
+      seen.add(parent.id)
+      at = parent
+    }
+    return at.id
+  }
+  const roots = new Map<string, boolean>()
+  for (const session of sessions) {
+    const root = rootOf(session)
+    roots.set(root, (roots.get(root) ?? false) || keep(session))
+  }
+  const ordered = sessions.filter((session) => roots.has(session.id))
+  const shown = new Set(
+    ordered.filter((root, i) => i < limit || roots.get(root.id)).map((root) => root.id),
+  )
+  const hidden = ordered.length - shown.size
+  if (hidden <= 1) return { shown: sessions, hidden: 0 }
+  return { shown: sessions.filter((session) => shown.has(rootOf(session))), hidden }
+}
+
 /** The Sessions view's flat inbox: pinned roots, then every other root. */
 export interface SessionInboxSplit {
   /** Pinned root threads, newest first. */
@@ -111,14 +160,137 @@ export function inboxSplit(
   }
 }
 
+export type InboxSectionId =
+  'needs-you' | 'working' | 'pinned' | 'today' | 'yesterday' | 'week' | 'earlier'
+
+export interface InboxSection {
+  id: InboxSectionId
+  label: string
+  sessions: SessionSummary[]
+}
+
+const SECTION_LABEL: Record<InboxSectionId, string> = {
+  'needs-you': 'Needs you',
+  working: 'Working',
+  pinned: 'Pinned',
+  today: 'Today',
+  yesterday: 'Yesterday',
+  week: 'Past week',
+  earlier: 'Earlier',
+}
+
+/** What a root session's whole tree is doing right now, when it is doing something. */
+export type PhaseOf = (sessionId: string) => SessionActivityPhase | undefined
+
+/** Each session's phase with its delegated work counted in (see `treeActivity`). */
+export function treePhaseOf(
+  sessions: readonly SessionSummary[],
+  activityOf: (sessionId: string) => SessionActivity | undefined,
+): PhaseOf {
+  const parentOf = new Map(sessions.map((session) => [session.id, session.parentSessionId]))
+  const below = new Map<string, SessionActivity[]>()
+  for (const { id } of sessions) {
+    const activity = activityOf(id)
+    if (!activity) continue
+    const seen = new Set([id])
+    for (let at = parentOf.get(id); at && !seen.has(at); at = parentOf.get(at)) {
+      seen.add(at)
+      const list = below.get(at)
+      if (list) list.push(activity)
+      else below.set(at, [activity])
+    }
+  }
+  return (id) => treeActivity(activityOf(id), below.get(id) ?? [])?.phase
+}
+
+const NO_PHASE: PhaseOf = () => undefined
+
 /**
- * The Sessions view's visible order: pinned roots, then the flat active
- * threads, matching what `SessionsUnderProjects` renders so keyboard traversal
- * never jumps to a row the eye cannot place.
+ * The Sessions view, in the order a person looks for things: what waits on
+ * them, what is running, what they pinned, then the rest by day. Empty
+ * sections are left out.
  */
-export function sessionsViewOrder(sessions: SessionSummary[]): SessionSummary[] {
-  const { pinned, active } = inboxSplit(sessions)
-  return [...pinned, ...active]
+export function inboxSections(
+  sessions: SessionSummary[],
+  phaseOf: PhaseOf = NO_PHASE,
+  now: number = Date.now(),
+  order?: readonly string[],
+): InboxSection[] {
+  const { pinned, active } = inboxSplit(sessions, order)
+  const midnight = new Date(now).setHours(0, 0, 0, 0)
+  const day = 24 * 60 * 60 * 1000
+  const buckets = new Map<InboxSectionId, SessionSummary[]>()
+  const place = (session: SessionSummary, otherwise: InboxSectionId): void => {
+    const phase = phaseOf(session.id)
+    const id =
+      phase === 'paused' || phase === 'error'
+        ? 'needs-you'
+        : phase === 'working' || phase === 'queued'
+          ? 'working'
+          : otherwise
+    const bucket = buckets.get(id)
+    if (bucket) bucket.push(session)
+    else buckets.set(id, [session])
+  }
+  for (const session of pinned) place(session, 'pinned')
+  for (const session of active) {
+    const at = session.updatedAt
+    place(
+      session,
+      at >= midnight
+        ? 'today'
+        : at >= midnight - day
+          ? 'yesterday'
+          : at >= midnight - 6 * day
+            ? 'week'
+            : 'earlier',
+    )
+  }
+  return (Object.keys(SECTION_LABEL) as InboxSectionId[]).flatMap((id) => {
+    const found = buckets.get(id)
+    return found ? [{ id, label: SECTION_LABEL[id], sessions: found }] : []
+  })
+}
+
+/** How the sidebar is showing its lists; shared by the rows and the keyboard. */
+export interface SidebarLook {
+  phaseOf: PhaseOf
+  activeSessionId: string | null
+  /** Lists shown whole, by project id or `earlier`. */
+  full: ReadonlySet<string>
+}
+
+/** The rows of one list under a sidebar's current look. */
+export function visibleRows(
+  id: string,
+  sessions: SessionSummary[],
+  limit: number,
+  look: SidebarLook,
+): FoldedSessions {
+  if (look.full.has(id)) return { shown: sessions, hidden: 0 }
+  return foldSessions(
+    sessions,
+    limit,
+    (session) =>
+      session.pinned === true ||
+      session.id === look.activeSessionId ||
+      look.phaseOf(session.id) !== undefined,
+  )
+}
+
+/**
+ * The Sessions view's visible order, matching what `SessionsUnderProjects`
+ * renders so keyboard traversal never jumps to a row the eye cannot place.
+ */
+export function sessionsViewOrder(
+  sessions: SessionSummary[],
+  look?: SidebarLook,
+): SessionSummary[] {
+  return inboxSections(sessions, look?.phaseOf).flatMap((section) =>
+    look && section.id === 'earlier'
+      ? visibleRows('earlier', section.sessions, EARLIER_FOLD, look).shown
+      : section.sessions,
+  )
 }
 
 /**
@@ -130,6 +302,7 @@ export function sessionsViewOrder(sessions: SessionSummary[]): SessionSummary[] 
 export function sidebarOrder(
   sessions: SessionSummary[],
   projects: NavProject[] = [],
+  look?: SidebarLook,
 ): SessionSummary[] {
   if (projects.length === 0) {
     return sessionTree(
@@ -140,7 +313,10 @@ export function sidebarOrder(
     ).map((row) => row.session)
   }
   return sidebarGroups(sessions, projects).flatMap((g) =>
-    sessionTree(g.sessions, collapsedSessions()).map((row) => row.session),
+    sessionTree(
+      look ? visibleRows(g.id, g.sessions, PROJECT_FOLD, look).shown : g.sessions,
+      collapsedSessions(),
+    ).map((row) => row.session),
   )
 }
 

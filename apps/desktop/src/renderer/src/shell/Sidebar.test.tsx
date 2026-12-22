@@ -5,12 +5,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import type { SessionActivity } from '../features/session/session-activity'
-import {
-  formatRelativeTime,
-  SessionsUnderProjects,
-  SidebarHeader,
-  type SidebarProject,
-} from './Sidebar'
+import { formatRelativeTime } from './relative-time'
+import { SessionsUnderProjects, SidebarHeader, type SidebarProject } from './Sidebar'
 import { PROJECT_EXPAND_STORAGE_KEY } from './use-project-expand'
 import { SIDEBAR_VIEW_STORAGE_KEY } from './use-sidebar-view'
 import { botsState, resetBotsStore, setBotsRoute } from '../features/bots/bots-store'
@@ -240,7 +236,7 @@ describe('SessionsUnderProjects', () => {
     // No status words on a compact row: the glyph and its label carry it.
     expect(waiting).not.toHaveTextContent(/Approval|Waiting|Working/)
     const running = within(ari).getByText('Session b').closest('button') as HTMLElement
-    expect(running.querySelectorAll('.ari-forge-cell')).toHaveLength(8)
+    expect(running.querySelector('[data-fold]')).not.toBeNull()
   })
 
   it('surfaces the Working mark on a group header while a session in it runs', () => {
@@ -526,11 +522,8 @@ describe('SessionsUnderProjects', () => {
     expect(screen.queryByRole('region', { name: 'Ari' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Unfiled' })).not.toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Pinned' })).toHaveTextContent('Session pinned')
-    const active = screen.getByRole('region', { name: 'Active' })
-    expect(active).toHaveTextContent('Session fresh')
-    expect(active).toHaveTextContent('Session stale')
-    expect(screen.queryByRole('region', { name: 'Today' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Previous 7 days' })).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Today' })).toHaveTextContent('Session fresh')
+    expect(screen.getByRole('region', { name: 'Past week' })).toHaveTextContent('Session stale')
     // Origin survives as a tooltip so a flat row still says where it lives.
     expect(screen.getByText('Session fresh').closest('button')).toHaveAttribute('title', 'Ari')
 
@@ -557,7 +550,7 @@ describe('SessionsUnderProjects', () => {
       />,
     )
     expect(screen.getByRole('button', { name: 'Sessions', pressed: true })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Active' })).toHaveTextContent('Session live')
+    expect(screen.getByRole('region', { name: 'Today' })).toHaveTextContent('Session live')
     expect(screen.queryByText('Session old')).not.toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Archived' }))
@@ -568,7 +561,11 @@ describe('SessionsUnderProjects', () => {
     localStorage.clear()
     resetSessionOrderCache()
     localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, 'sessions')
-    const list = [session('a', 0, 'proj-1'), session('b', 1, 'proj-1'), session('c', 2, 'proj-1')]
+    const list = [
+      session('a', 0, 'proj-1'),
+      session('b', 0.001, 'proj-1'),
+      session('c', 0.002, 'proj-1'),
+    ]
     const props = {
       projects,
       activeSessionId: null,
@@ -580,12 +577,12 @@ describe('SessionsUnderProjects', () => {
     }
     const { rerender } = render(<SessionsUnderProjects {...props} sessions={list} />)
     const order = () =>
-      within(screen.getByRole('region', { name: 'Active' }))
+      within(screen.getByRole('region', { name: 'Today' }))
         .getAllByRole('listitem')
         .map((item) => /Session (\w)/.exec(item.textContent ?? '')?.[1])
     expect(order()).toEqual(['a', 'b', 'c'])
     const card = (id: string) =>
-      within(screen.getByRole('region', { name: 'Active' }))
+      within(screen.getByRole('region', { name: 'Today' }))
         .getAllByRole('listitem')
         .find((item) => item.textContent?.includes(`Session ${id}`))!
     const dataTransfer = {
@@ -634,12 +631,12 @@ describe('SessionsUnderProjects', () => {
             : undefined,
       },
     )
-    await user.click(screen.getByRole('button', { name: 'Sessions' }))
+    await user.click(screen.getByRole('button', { name: 'Sessions, 1 waiting for you' }))
 
-    const active = screen.getByRole('region', { name: 'Active' })
+    const active = screen.getByRole('region', { name: 'Needs you' })
     expect(active).toHaveTextContent('Ari')
     expect(active).toHaveTextContent('Session card')
-    expect(active).toHaveTextContent('Approval')
+    expect(active).toHaveTextContent(/approv/i)
     // The branch rides in the row's tooltip, beside the project.
     expect(within(active).getByTitle('Ari · feat/session-inbox')).toBeInTheDocument()
     // The live mark takes the provider logo's place while the session waits.
@@ -670,7 +667,7 @@ describe('SessionsUnderProjects', () => {
     ])
     await user.click(screen.getByRole('button', { name: 'Sessions' }))
 
-    const active = screen.getByRole('region', { name: 'Active' })
+    const active = screen.getByRole('region', { name: 'Today' })
     expect(active).toHaveTextContent('Session root')
     expect(active).toHaveTextContent('Ari')
     expect(active).not.toHaveTextContent('Session child')
@@ -683,21 +680,20 @@ describe('SessionsUnderProjects', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('keeps a running thread on the card, with the working mark and no Working shelf', async () => {
+  it('lifts a running thread into its own section, with the working mark', async () => {
     const user = userEvent.setup()
     const now = Date.now()
-    renderSidebar([session('run', 0, 'proj-1'), session('idle', 1, 'proj-1')], null, {
+    renderSidebar([session('run', 0, 'proj-1'), session('idle', 0, 'proj-1')], null, {
       activityOf: (id) => (id === 'run' ? { phase: 'working', startedAt: now } : undefined),
     })
     await user.click(screen.getByRole('button', { name: 'Sessions' }))
 
-    const active = screen.getByRole('region', { name: 'Active' })
-    expect(active).toHaveTextContent('Session run')
-    expect(active).toHaveTextContent('Session idle')
-    expect(active).toHaveTextContent('Ari')
-    expect(within(active).getByRole('status', { name: 'Working' })).toBeInTheDocument()
-    expect(within(active).queryByText('Working')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Working sessions' })).not.toBeInTheDocument()
+    const working = screen.getByRole('region', { name: 'Working' })
+    expect(working).toHaveTextContent('Session run')
+    expect(working).toHaveTextContent('Ari')
+    expect(within(working).getByRole('status', { name: 'Working' })).toBeInTheDocument()
+    expect(working).not.toHaveTextContent('Session idle')
+    expect(screen.getByRole('region', { name: 'Today' })).toHaveTextContent('Session idle')
   })
 
   it('animates the parent card while a child agent works, without listing the child', async () => {
@@ -712,7 +708,7 @@ describe('SessionsUnderProjects', () => {
     )
     await user.click(screen.getByRole('button', { name: 'Sessions' }))
 
-    const active = screen.getByRole('region', { name: 'Active' })
+    const active = screen.getByRole('region', { name: 'Working' })
     expect(active).toHaveTextContent('Session root')
     expect(active).not.toHaveTextContent('Session child')
     expect(within(active).getByRole('status', { name: 'Working' })).toBeInTheDocument()
@@ -727,7 +723,7 @@ describe('SessionsUnderProjects', () => {
       renderSidebar([session('fresh', 0, 'proj-1')])
       await user.click(screen.getByRole('button', { name: 'Sessions' }))
       expect(screen.getByRole('button', { name: 'Sessions', pressed: true })).toBeInTheDocument()
-      expect(screen.getByRole('region', { name: 'Active' })).toHaveTextContent('Session fresh')
+      expect(screen.getByRole('region', { name: 'Today' })).toHaveTextContent('Session fresh')
     } finally {
       setItem.mockRestore()
     }
@@ -795,7 +791,7 @@ describe('SessionsUnderProjects', () => {
     renderSidebar([], null, { onNewSession })
     const user = userEvent.setup()
     const action = screen.getByRole('button', { name: 'New session' })
-    expect(action).toHaveAttribute('title', 'New session (Mod+N)')
+    expect(action).toHaveAttribute('title', 'New session (Ctrl+N)')
     expect(action.querySelector('svg.lucide-square-pen')).not.toBeNull()
     await user.click(action)
     expect(onNewSession).toHaveBeenCalledOnce()

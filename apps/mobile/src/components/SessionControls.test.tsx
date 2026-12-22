@@ -87,7 +87,7 @@ describe('session controls', () => {
     expect(screen.getByRole('dialog', { name: 'Permissions' }).textContent).toContain(
       'Approve everything automatically',
     )
-    fireEvent.click(screen.getByRole('button', { name: /^Full auto/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Full access/ }))
     expect(onMode).toHaveBeenCalledWith('full')
   })
 

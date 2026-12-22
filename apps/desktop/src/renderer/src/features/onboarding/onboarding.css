@@ -4,6 +4,8 @@
  */
 
 .ari-onboarding-stage {
+  border: 1px solid var(--ari-border);
+  border-radius: var(--ari-radius-2xl);
   box-shadow: var(--ari-shadow-3);
 }
 

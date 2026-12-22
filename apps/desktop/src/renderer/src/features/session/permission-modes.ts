@@ -4,7 +4,7 @@ import { sentenceCase } from './TextPicker'
 export const PERMISSION_MODES: readonly { value: PermissionMode; label: string; hint: string }[] = [
   { value: 'ask', label: 'Ask', hint: 'Confirm every edit and command' },
   { value: 'allow-edits', label: 'Edits', hint: 'Auto-approve edits; ask before commands' },
-  { value: 'full', label: 'Full auto', hint: 'Approve everything automatically' },
+  { value: 'full', label: 'Full access', hint: 'Approve everything automatically' },
 ]
 
 export const DEFAULT_PERMISSION_MODE_ENTRY = PERMISSION_MODES[0] as (typeof PERMISSION_MODES)[number]
@@ -29,12 +29,17 @@ export interface ModeEntry {
   nativeCurrent?: boolean
 }
 
+/** Ari maps a harness's plan mode to `ask`, whose hint would describe the wrong thing. */
+function isPlanMode(option: DiscoveredModeOption): boolean {
+  return /^plan\b/i.test(option.label) || /^plan\b/i.test(option.id)
+}
+
 /**
  * Picker rows for a session's permission mode: per Ari mode, the harness's own
  * modes (codex `yolo`, claude `bypassPermissions`, antigravity `accept-edits`)
  * when the probe classified any, otherwise Ari's generic label. Harnesses that
  * omit a native full-auto mode (Antigravity, OpenCode) still keep Ari's `Full
- * auto` row, because Ari enforces `full` itself on top of the agent.
+ * access` row, because Ari enforces `full` itself on top of the agent.
  */
 export function modeEntries(discovered: readonly DiscoveredModeOption[]): ModeEntry[] {
   const entries: ModeEntry[] = []
@@ -48,7 +53,9 @@ export function modeEntries(discovered: readonly DiscoveredModeOption[]): ModeEn
       entries.push({
         value: fallback.value,
         label: sentenceCase(option.label),
-        hint: option.description ?? fallback.hint,
+        hint:
+          option.description ??
+          (isPlanMode(option) ? 'Look around and propose a plan; change nothing' : fallback.hint),
         nativeId: option.id,
         nativeCurrent: option.current === true,
       })

@@ -3,9 +3,8 @@ import type { DriverKind, PermissionMode } from '@ari/contracts/common'
 import type { RpcResults } from '@ari/contracts/rpc'
 import { rpc } from '../../lib/rpc'
 import { driverLabel } from '../composer/agent-mark'
-import { ModelSelector } from '../composer/ModelSelector'
 import { hasProviderLogo, ProviderLogo } from '../composer/provider-logo'
-import { EffortChip } from '../session/SessionView'
+import { SessionModelPicker } from '../session/SessionView'
 import { TextPicker } from '../session/TextPicker'
 
 type Catalog = RpcResults['providers.models']
@@ -90,8 +89,8 @@ export function BrainPickers({
   permissions?: boolean
 }) {
   return (
-    <>
-      <ModelSelector
+    <div className="ari-picker-group">
+      <SessionModelPicker
         driverKind={brain.driverKind}
         modelId={brain.modelId}
         onChange={(next) =>
@@ -101,12 +100,9 @@ export function BrainPickers({
             ...(next.driverKind !== brain.driverKind ? { effort: null } : {}),
           })
         }
-      />
-      <EffortChip
-        driverKind={brain.driverKind}
-        modelId={brain.modelId}
         effort={brain.effort}
-        onChange={(effort) => onChange({ effort })}
+        onEffortChange={(effort) => onChange({ effort })}
+        disabledReason={null}
       />
       {permissions ? (
         <TextPicker
@@ -116,6 +112,6 @@ export function BrainPickers({
           onChange={(value) => onChange({ permissionMode: value as PermissionMode })}
         />
       ) : null}
-    </>
+    </div>
   )
 }

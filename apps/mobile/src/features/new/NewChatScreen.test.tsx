@@ -88,7 +88,7 @@ describe('starting a new chat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Project: Ari' }))
     fireEvent.click(screen.getByRole('button', { name: /^Website/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Permissions: Ask' }))
-    fireEvent.click(screen.getByRole('button', { name: /^Full auto/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Full access/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Effort: High' }))
     fireEvent.click(screen.getByRole('button', { name: /^Low/ }))
     write('Ship it')

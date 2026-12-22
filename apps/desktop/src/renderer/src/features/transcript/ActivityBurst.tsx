@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useOpenOverride } from './transcript-requests'
 import { ChevronRight, FolderSearch } from 'lucide-react'
 import { describeActivity, formatToolSummary } from './groupBlocks'
 import { ActivityStep, StepBody } from './ActivityStep'
@@ -11,8 +12,8 @@ import type { ToolGroupRow, TranscriptBlock } from './types'
 /** How long a row that just went quiet stays open before it folds away. */
 const CLOSE_HOLD_MS = 300
 
-/** The single hairline an opened burst's steps hang on. */
-const STEP_RAIL = 'ml-2 mt-0.5 border-l border-border-strong/75 pl-4'
+/** Opened steps sit under the words of the line that opened them. */
+const STEP_RAIL = 'ari-step-rail mt-0.5'
 
 /**
  * Holds `live` for a beat after the turn stops running. A settled turn that
@@ -64,12 +65,12 @@ export function ActivityBurst({
   active: boolean
   terminal?: boolean
 }) {
-  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
+  const [openOverride, setOpenOverride, everyStep] = useOpenOverride()
   const [showAll, setShowAll] = useState(false)
   const live = useHeldLive(active)
   const activity = useMemo(() => describeActivity(row, live), [row, live])
   const { verb, subject, more, label, summary } = activity
-  const open = openOverride ?? terminal
+  const open = openOverride ?? (terminal || everyStep)
   const steps = useMemo(() => row.blocks.filter((block) => block.kind !== 'tool-result'), [row])
   const segments = useMemo(() => burstSegments(steps), [steps])
   // The lone-call shortcut trades the step list for the call's own body. Held
@@ -151,7 +152,7 @@ export function ActivityBurst({
     >
       <button
         type="button"
-        onClick={() => setOpenOverride((prev) => !(prev ?? terminal))}
+        onClick={() => setOpenOverride(!open)}
         aria-expanded={open}
         aria-label={named.join(' · ')}
         title={tally.length > 0 ? tally : undefined}
@@ -228,7 +229,7 @@ function FoldAway({ children, onDone }: { children: React.ReactNode; onDone: () 
     }
   }, [])
   return (
-    <div className="ari-fold" data-folded={folded ? '' : undefined} aria-hidden="true">
+    <div className="ari-steps-away" data-folded={folded ? '' : undefined} aria-hidden="true">
       <div>{children}</div>
     </div>
   )
@@ -253,14 +254,14 @@ function ExploreSegment({
   /** The burst is still live. */
   live: boolean
 }) {
-  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
+  const [openOverride, setOpenOverride, everyStep] = useOpenOverride()
   const [wasWorking, setWasWorking] = useState(working)
   const [folding, setFolding] = useState(false)
   if (wasWorking !== working) {
     setWasWorking(working)
     if (wasWorking && openOverride === null) setFolding(true)
   }
-  const open = openOverride ?? working
+  const open = openOverride ?? (working || everyStep)
 
   // Thoughts with no reading around them stay thought lines.
   if (segment.calls.length === 0)
@@ -301,12 +302,17 @@ function ExploreSegment({
     <div>
       <button
         type="button"
-        onClick={() => setOpenOverride((previous) => !(previous ?? working))}
+        onClick={() => setOpenOverride(!open)}
         aria-expanded={open}
         aria-label={`${working ? 'Exploring' : 'Explored'} ${tally}${failed ? ', error' : ''}`}
-        className="group -mx-2 flex h-8 w-[calc(100%+1rem)] min-w-0 items-center gap-2.5 rounded-lg px-2 text-left text-[13.5px] text-fg-muted transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
+        className="group relative -mx-2 flex h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] text-fg-muted transition-colors hover:bg-fg/[0.045] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring"
       >
-        <FolderSearch size={14} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+        <FolderSearch
+          size={13.5}
+          className="ari-step-glyph shrink-0 text-fg-subtle"
+          data-live={working || undefined}
+          aria-hidden="true"
+        />
         <span className={`shrink-0 font-medium ${working ? 'ari-shimmer' : ''}`}>
           {working ? 'Exploring' : 'Explored'}
         </span>
@@ -318,9 +324,7 @@ function ExploreSegment({
           aria-hidden="true"
           className={`shrink-0 text-fg-subtle transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
         />
-        {failed ? (
-          <span className="ari-status ml-auto" data-status="error" aria-hidden="true" />
-        ) : null}
+        {failed ? <span className="ari-status" data-status="error" aria-hidden="true" /> : null}
       </button>
       {open
         ? list(

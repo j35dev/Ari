@@ -2,6 +2,7 @@ import { DEFAULT_PERMISSION_MODE } from '@ari/contracts/common'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import type { ProjectAgent } from '@ari/contracts/project'
+import type { SessionSummary } from '@ari/contracts/rpc'
 import { projectAgentSchema } from '@ari/contracts/project'
 import type { RemoteModelCatalog, RemoteProjectWorkspaces } from '@ari/contracts/remote'
 import type { SessionScope } from '../session/session-client'
@@ -16,13 +17,12 @@ import {
   rememberProjectModel,
 } from '../composer/project-models'
 import { ComposerDock } from '../session/ComposerDock'
-import { DitherScene } from '../scene/DitherScene'
 import { MachinePicker, type DraftMachineSelection } from './MachinePicker'
+import { HeadingProject } from './HeadingProject'
 import { outlineButton } from '../../lib/recipes'
 import { TextPicker, sentenceCase } from '../session/TextPicker'
 import { ModeMark } from '../session/mode-mark'
 import { modeEntries, modeEntryKey, selectedModeEntry } from '../session/permission-modes'
-import { EffortGlyph, effortLevels } from '../session/effort-level'
 import { checkoutChoices, type RepositoryGroup } from './repository-groups'
 import {
   manualEligibility,
@@ -107,9 +107,20 @@ export function ProjectDraft({
   autoReady = true,
   onRememberHost,
   onCreated,
+  projectChoices = [],
+  onSwitchProject,
+  recents = [],
+  onOpenRecent,
 }: {
   draftId: string
   group: RepositoryGroup
+  /** Every project this draft could move to, the current one included. */
+  projectChoices?: readonly { id: string; name: string }[]
+  /** Moves the draft, with what is typed in it, to another project. */
+  onSwitchProject?: (groupId: string) => void
+  /** The project's latest sessions, offered under the composer. */
+  recents?: readonly SessionSummary[]
+  onOpenRecent?: (sessionId: string) => void
   hosts: SelectionHost[]
   initialHostId?: string
   autoEnabled: boolean
@@ -250,7 +261,8 @@ export function ProjectDraft({
     defaultProvider &&
     saved.driverKind === defaultProvider.driverKind &&
     (saved.modelId === null ||
-      (defaultModel !== null && projectModelOffered(defaultProvider, saved.modelId) === defaultModel))
+      (defaultModel !== null &&
+        projectModelOffered(defaultProvider, saved.modelId) === defaultModel))
       ? saved.effort
       : null
   const rememberedMatches =
@@ -575,15 +587,29 @@ export function ProjectDraft({
       className="ari-session-canvas relative isolate flex h-full min-h-0 flex-col"
       ref={canvasRef}
     >
-      {/* The same scene as any empty session: a draft is one, before it is sent. */}
-      <DitherScene kind="session" className="ari-session-scene" />
-      {/* The project is named in the titlebar, as for any session; the scene stays clear. */}
       <div className="min-h-0 flex-1" />
       <ComposerDock
         centered
+        heading={
+          <>
+            <span className="ari-heading-ask">What should we build in</span>{' '}
+            {onSwitchProject && projectChoices.length > 1 ? (
+              <HeadingProject
+                current={group}
+                choices={projectChoices}
+                disabled={locked || pending}
+                onSwitch={onSwitchProject}
+              />
+            ) : (
+              <span>{group.name}?</span>
+            )}
+          </>
+        }
         canvasRef={canvasRef}
         reducedMotion={false}
         onStart={(prompt) => send(prompt, [])}
+        recents={pending || handingOff || attempt ? [] : recents}
+        onOpenRecent={onOpenRecent}
       >
         {(pending || handingOff) && (
           <p role="status" className="mb-3 px-1 text-[13px] text-fg-subtle">
@@ -630,7 +656,7 @@ export function ProjectDraft({
           onSend={send}
           placeholder="Describe what you want to do in this project…"
           leading={
-            <>
+            <div className="ari-picker-group">
               <ModelSelector
                 driverKind={pick?.driverKind ?? 'ari-core'}
                 modelId={pick?.modelId ?? null}
@@ -662,43 +688,19 @@ export function ProjectDraft({
                   })
                   setModelSelected(true)
                 }}
+                effort={
+                  pick && (efforts.length > 0 || pick.effort !== null)
+                    ? {
+                        options: efforts,
+                        value: pick.effort,
+                        label: pick.effort ? sentenceCase(pick.effort) : 'Agent default',
+                        onChange: (effort) => setChosenPick({ ...pick, effort }),
+                        resettable: true,
+                        disabled: attempt !== null || pending,
+                      }
+                    : null
+                }
               />
-              {pick && (
-                <TextPicker
-                  label="Reasoning effort"
-                  disabled={attempt !== null || pending}
-                  value={pick.effort ?? ''}
-                  onChange={(value) => {
-                    setChosenPick({ ...pick, effort: value || null })
-                  }}
-                  options={[
-                    // The spacer keeps this row's label in line with the ones that carry bars.
-                    { value: '', label: 'Agent default', mark: <span className="size-[15px]" /> },
-                    ...efforts.map((effort, index) => ({
-                      value: effort.id,
-                      label: sentenceCase(effort.label),
-                      // One line per level: with six of them, descriptions made the menu a wall.
-                      title: effort.description,
-                      mark: (
-                        <EffortGlyph
-                          {...(effortLevels(efforts)[index] ?? { filled: 1, bars: 2 })}
-                        />
-                      ),
-                    })),
-                    // Until the host's catalog lands, the saved level still reads
-                    // by name instead of the picker's "Choose" placeholder.
-                    ...(catalog === null && pick.effort
-                      ? [
-                          {
-                            value: pick.effort,
-                            label: sentenceCase(pick.effort),
-                            mark: <span className="size-[15px]" />,
-                          },
-                        ]
-                      : []),
-                  ]}
-                />
-              )}
               {pick && (
                 <TextPicker
                   label="Permission mode"
@@ -724,7 +726,7 @@ export function ProjectDraft({
                   }))}
                 />
               )}
-            </>
+            </div>
           }
           belowControls={
             <>
