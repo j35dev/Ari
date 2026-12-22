@@ -27,7 +27,7 @@ review what they change, and keep them going from your phone. Local-first, no ac
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.webp">
-  <img alt="Ari: a Claude Code session adding a dark mode toggle, with the working-tree diff open in the side panel" src="docs/images/hero-dark.webp">
+  <img alt="Ari: a finished session that fixed a cart total, with the working-tree diff open in the side panel" src="docs/images/hero-dark.webp">
 </picture>
 
 <br>
@@ -46,19 +46,19 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/feature-activity.webp" alt="An agent turn with its reads, searches, edits and test run grouped into an activity log">
+      <img src="docs/images/feature-activity.webp" alt="An agent turn with its reads and searches grouped into an activity log above the answer">
       <p><b>Every step, readable.</b> Reads, searches, edits and commands fold into a quiet
       activity log. Open any row for the diff or the full output.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/feature-split.webp" alt="A Claude session and a Codex session open side by side">
+      <img src="docs/images/feature-split.webp" alt="Two sessions open side by side">
       <p><b>Agents side by side.</b> Split the stage to run Claude and Codex in parallel, and
       keep separate spaces for separate work.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/feature-models.webp" alt="The model picker in a new session, with a tab for each installed provider">
+      <img src="docs/images/feature-models.webp" alt="The model picker on the start page, with a tab for each installed provider and an effort slider">
       <p><b>Every model in one picker.</b> Provider, model, reasoning effort and permissions
       sit in the composer. Ari remembers the last model you used with each provider in the project.
       A new session can start in its own Git worktree.</p>
