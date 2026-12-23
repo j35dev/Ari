@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { DictationPlace } from '../../../../shared/dictation'
+import { dictationInsertion } from '../../../../shared/dictation-format'
+import { followEdit } from '../speech/target'
 
 /** localStorage key holding the `sessionId -> draft text` map (M6.7). */
 export const DRAFTS_STORAGE_KEY = 'ari.drafts'
@@ -82,6 +85,20 @@ function writeDraft(sessionId: string, text: string): void {
 /** Empties a draft whose id is used again, unlike a deleted session's. */
 export function clearSessionDraftText(sessionId: string): void {
   writeDraft(sessionId, '')
+}
+
+/**
+ * Puts dictated words into the draft of a chat that is no longer on screen, at
+ * the place they were spoken for. False when that chat is gone.
+ */
+export function dictateIntoDraft(sessionId: string, place: DictationPlace, text: string): boolean {
+  if (sessionId === '' || deleted.has(sessionId)) return false
+  const draft = loadDraft(sessionId).text
+  const { start, end } = followEdit(place.draft, draft, place)
+  const before = draft.slice(0, start)
+  const after = draft.slice(end)
+  writeDraft(sessionId, before + dictationInsertion(before, text, after) + after)
+  return true
 }
 
 export function deleteSessionDraftText(sessionId: string): void {

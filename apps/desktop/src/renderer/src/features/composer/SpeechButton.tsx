@@ -6,9 +6,9 @@ import { iconButton } from '../../lib/recipes'
 import { useKeepDictation } from '../speech/DictationRecovery'
 import { followRecording, type LiveText } from '../speech/live-transcript'
 import { startRecording } from '../speech/recorder'
-import { keyBelongsToDictation } from '../speech/target'
+import { heldKey, keyBelongsToDictation } from '../speech/target'
 import { useSpeech } from '../speech/useSpeech'
-import type { DictationTarget } from '../../../../shared/dictation'
+import type { DictationPlace, DictationTarget } from '../../../../shared/dictation'
 import { hasDictationText } from '../../../../shared/dictation-format'
 import {
   LEVEL_BARS,
@@ -47,7 +47,8 @@ interface Attempt {
   releaseLease?: () => void
   /** Ends the running look at the words spoken so far. */
   unfollow?: () => void
-  keepText(text: string): void
+  /** Looks after text whose field is gone. */
+  keep(text: string): void
 }
 
 /** `0:07`, `12:40`: elapsed recording time. */
@@ -60,6 +61,7 @@ export function SpeechButton({
   statusSlot,
   onStateChange,
   onLive,
+  keepInDraft,
 }: {
   disabled?: boolean
   /** Takes the field and the place in it; the callback says that field is gone. */
@@ -74,11 +76,14 @@ export function SpeechButton({
   onStateChange?: (state: SpeechState) => void
   /** The words heard so far; null once they have landed or been discarded. */
   onLive?: (text: LiveText | null) => void
+  /** Adds words to the draft they were spoken for once its field is gone; false when it cannot. */
+  keepInDraft?: (text: string, place: DictationPlace) => boolean
 }) {
   const { status } = useSpeech()
   const keepText = useKeepDictation()
   const active = useRef<Attempt | null>(null)
   const button = useRef<HTMLButtonElement>(null)
+  const held = useRef(heldKey())
   const [state, setState] = useState<SpeechState>('idle')
   const [meter, setMeter] = useState<Meter>(EMPTY_METER)
   const [error, setError] = useState<string | null>(null)
@@ -110,10 +115,10 @@ export function SpeechButton({
         if (!hasDictationText(text)) return
         transcript = text
         if (current() && attempt.target) await attempt.target.insert(text, current)
-        else if (attempt.disposition === 'recover') attempt.keepText(text)
+        else if (attempt.disposition === 'recover') attempt.keep(text)
       } catch (reason) {
         if (attempt.disposition === 'discard') return
-        if (transcript !== undefined) attempt.keepText(transcript)
+        if (transcript !== undefined) attempt.keep(transcript)
         else if (current()) setError(reason instanceof Error ? reason.message : String(reason))
       } finally {
         if (current()) {
@@ -201,16 +206,13 @@ export function SpeechButton({
   // Esc, a lost microphone or the chat going away do.
   useLayoutEffect(() => {
     const key = (event: KeyboardEvent): void => {
+      if (held.current.repeats(event)) return
       const attempt = active.current
-      if (!attempt || (event.key !== 'Enter' && event.key !== 'Escape')) return
+      if (!attempt || (event.key !== 'Enter' && event.key !== 'Escape') || event.isComposing) return
       if (!keyBelongsToDictation(event, attempt.target, button.current)) return
-      if (event.key === 'Enter' && !event.isComposing) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        void stop(attempt)
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault()
+      held.current.take(event)
+      if (event.key === 'Enter') void stop(attempt)
+      else {
         discard(attempt)
         setState('idle')
       }
@@ -224,7 +226,10 @@ export function SpeechButton({
     const attempt: Attempt = {
       listening: crypto.randomUUID(),
       disposition: 'insert',
-      keepText,
+      keep: (text) => {
+        const place = attempt.target?.place?.()
+        keepText(text, place !== undefined && keepInDraft?.(text, place) === true)
+      },
     }
     active.current = attempt
     setError(null)

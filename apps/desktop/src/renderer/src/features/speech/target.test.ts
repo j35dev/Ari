@@ -1,6 +1,12 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { registerOverlay } from '@ari/ui/overlay-registry'
-import { captureTextTarget, detachTextTarget, followEdit, keyBelongsToDictation } from './target'
+import {
+  captureTextTarget,
+  detachTextTarget,
+  followEdit,
+  installDictationTarget,
+  keyBelongsToDictation,
+} from './target'
 
 afterEach(() => document.body.replaceChildren())
 function input(): HTMLTextAreaElement {
@@ -78,6 +84,11 @@ it.each([
 ])('keeps its place through %s', (_name, before, after, at, expected) => {
   expect(followEdit(before, after, { start: at, end: at }).start).toBe(expected)
 })
+it('does not speak over what was typed in place of the selection', () => {
+  const range = { start: 4, end: 7 }
+  expect(followEdit('one OLD two', 'one new two', range)).toEqual({ start: 7, end: 7 })
+  expect(followEdit('one OLD two', 'one OL two', range)).toEqual({ start: 4, end: 6 })
+})
 it('leaves Enter and Esc to the field, control or menu they were pressed in', () => {
   const field = input()
   const target = captureTextTarget(field)
@@ -98,8 +109,10 @@ it('leaves Enter and Esc to the field, control or menu they were pressed in', ()
     expect(ours(key, document.body)).toBe(true)
     expect(ours(key, text)).toBe(true)
     expect(ours(key, other)).toBe(false)
-    expect(ours(key, row)).toBe(false)
   }
+  // Enter presses the button; Esc would only pass through it and stop the turn.
+  expect(ours('Enter', row)).toBe(false)
+  expect(ours('Escape', row)).toBe(true)
   const menu = document.body.appendChild(document.createElement('div'))
   menu.setAttribute('role', 'menu')
   const close = registerOverlay(menu)
@@ -167,4 +180,21 @@ it('inserts a standalone paragraph command, then continues repeated speech on th
   await captureTextTarget(field).insert('\n\n')
   await captureTextTarget(field).insert('Second sentence.')
   expect(field.value).toBe('First sentence.\n\nSecond sentence.')
+})
+
+it('uses up the Esc that cancels a shortcut dictation, held down or not, and no other', () => {
+  installDictationTarget()
+  const field = input()
+  const seen = vi.fn()
+  field.addEventListener('keydown', seen)
+  const press = (repeat = false): boolean =>
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, repeat }),
+    )
+  window.ariDictation!.capture('one')
+  expect(press()).toBe(false)
+  expect(press(true)).toBe(false)
+  expect(seen).not.toHaveBeenCalled()
+  expect(press()).toBe(true)
+  expect(seen).toHaveBeenCalledOnce()
 })

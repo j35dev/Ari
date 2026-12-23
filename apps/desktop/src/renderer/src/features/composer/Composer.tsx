@@ -43,7 +43,7 @@ import { mentionRanges } from './mention-ranges'
 import { loadStash, persistStash, stashPrompt, type StashEntry } from './prompt-stash'
 import { promptHistory, stepPromptHistory } from './prompt-history'
 import { createPasteId, decidePasteFile } from './paste-as-file'
-import { useDrafts } from './use-drafts'
+import { dictateIntoDraft, useDrafts } from './use-drafts'
 import { clearComposerFocus, noteComposerFocus } from './composer-focus'
 import { useFileRefs } from './file-refs'
 import { noteFileDropUse, registerFileDropTarget } from '../../lib/file-drop'
@@ -115,8 +115,6 @@ export interface QueuedMessageView {
 }
 
 export interface ComposerProps {
-  /** The destination can change while a project draft keeps the same editor. */
-  dictationTargetKey?: string
   /** Announces a mounted, enabled editor; the owner decides whether to focus it. */
   onReady?: (input: HTMLTextAreaElement) => void
   /** Called with the message text and pending image files when the user sends. */
@@ -248,7 +246,6 @@ export function Composer({
   disabled = false,
   seed,
   sessionId,
-  dictationTargetKey,
   above,
   footer,
   meter,
@@ -285,7 +282,7 @@ export function Composer({
     return () => {
       if (input) detachTextTarget(input)
     }
-  }, [sessionId, dictationTargetKey, disabled, remote])
+  }, [sessionId, disabled, remote])
   useEffect(() => {
     const input = textareaRef.current
     if (onReady && input && !disabled) onReady(input)
@@ -1419,6 +1416,7 @@ export function Composer({
                 statusSlot={dictationSlot}
                 onStateChange={setDictation}
                 onLive={setLive}
+                keepInDraft={(spoken, place) => dictateIntoDraft(sessionId ?? '', place, spoken)}
               />
             ) : null}
             <SendStopButton

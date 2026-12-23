@@ -47,6 +47,11 @@ export function followEdit(
   const editEnd = before.length - tail
   const move = (at: number): number =>
     at >= editEnd ? at + after.length - before.length : at <= head ? at : after.length - tail
+  // Selected words that were replaced meanwhile are not the ones to speak over.
+  if (range.end > range.start && head <= range.start && editEnd >= range.end) {
+    const at = after.length - tail
+    return { start: at, end: at }
+  }
   const start = move(range.start)
   return { start, end: Math.max(start, move(range.end)) }
 }
@@ -94,6 +99,8 @@ export function captureTextTarget(element: Element | null, onLost?: () => void):
       follow()
       return range
     },
+    // Not followed: by now the field may show the draft of another chat.
+    place: () => ({ draft: value, ...range }),
     insert(text, current = () => true) {
       if (!hasDictationText(text)) {
         cancel()
@@ -141,12 +148,15 @@ export function captureTextTarget(element: Element | null, onLost?: () => void):
 
 /** Menus, dialogs and pickers: an Esc or Enter while one is open is meant for it. */
 const LAYER = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
-const CONTROL =
-  'a[href], button, input, select, textarea, summary, [contenteditable=""], [contenteditable="true"], [role="button"], [role="switch"], [role="checkbox"], [role="tab"], [role="option"], [role="menuitem"], [role="treeitem"]'
+const FIELD = 'input, select, textarea, [contenteditable=""], [contenteditable="true"]'
+const CONTROL = `${FIELD}, a[href], button, summary, [role="button"], [role="switch"], [role="checkbox"], [role="tab"], [role="option"], [role="menuitem"], [role="treeitem"]`
 
 /**
  * Whether Enter or Esc is meant for the running dictation. It is, unless the
- * person has moved on to another field, control or menu, which then gets the key.
+ * person has moved on to another field or a menu, which then gets the key.
+ * Enter also presses a focused button. Esc does nothing to one, and a click
+ * leaves the focus on it, so there Esc still discards the dictation: handing it
+ * on would stop the agent's turn instead.
  */
 export function keyBelongsToDictation(
   event: KeyboardEvent,
@@ -154,17 +164,48 @@ export function keyBelongsToDictation(
   button: Element | null,
 ): boolean {
   const at = event.target
+  // A list the draft itself brought up, for a command, a file or a bot.
+  if (target?.element?.closest('.ari-composer-shell, .bot-chat-composer')?.querySelector(LAYER))
+    return false
   // Losing words to an Esc that was meant to close a menu cannot be undone.
-  if (event.key === 'Escape') {
-    const picker = target?.element?.closest('.ari-composer-shell')?.querySelector(LAYER)
-    if (
-      picker ||
-      openOverlays().some((layer) => layer.matches(LAYER) || layer.querySelector(LAYER))
-    )
-      return false
-  }
+  if (
+    event.key === 'Escape' &&
+    openOverlays().some((layer) => layer.matches(LAYER) || layer.querySelector(LAYER))
+  )
+    return false
   if (!(at instanceof Element) || at === target?.element || button?.contains(at)) return true
-  return at.closest(LAYER) === null && at.closest(CONTROL) === null
+  return at.closest(LAYER) === null && at.closest(event.key === 'Escape' ? FIELD : CONTROL) === null
+}
+
+/**
+ * Uses up a key press entirely. A key that is held down repeats, and those
+ * repeats would reach the composer after the dictation is over: Esc would stop
+ * the agent's turn and Enter would send the draft.
+ */
+export function heldKey(): {
+  take(event: KeyboardEvent): void
+  /** Swallows a repeat of the key that was taken; true when it was one. */
+  repeats(event: KeyboardEvent): boolean
+} {
+  let taken: string | null = null
+  const use = (event: KeyboardEvent): void => {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+  return {
+    take(event) {
+      taken = event.key
+      use(event)
+    },
+    repeats(event) {
+      if (event.repeat && event.key === taken) {
+        use(event)
+        return true
+      }
+      taken = null
+      return false
+    },
+  }
 }
 
 declare global {
@@ -184,10 +225,15 @@ export function installDictationTarget(): void {
     targets.clear()
   }
   // Cancel locally too, in case the native Escape notification and insert IPC cross.
+  // That Esc is used up here: it must not go on to stop a running turn.
+  const cancelled = heldKey()
   window.addEventListener(
     'keydown',
     (event) => {
-      if (event.key === 'Escape') clear()
+      if (cancelled.repeats(event)) return
+      if (event.key !== 'Escape' || !targets.size) return
+      cancelled.take(event)
+      clear()
     },
     true,
   )
