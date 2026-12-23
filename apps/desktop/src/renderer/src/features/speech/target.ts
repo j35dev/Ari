@@ -1,3 +1,4 @@
+import { openOverlays } from '@ari/ui/overlay-registry'
 import type { DictationTarget } from '../../../../shared/dictation'
 import { dictationInsertion, hasDictationText } from '../../../../shared/dictation-format'
 
@@ -10,7 +11,7 @@ function canInsert(input: TextInput): boolean {
     input.isConnected &&
     !input.matches(':disabled') &&
     !input.readOnly &&
-    !input.closest('[hidden], [inert]') &&
+    !input.closest('[hidden]') &&
     (input.checkVisibility?.({ visibilityProperty: true }) ?? true)
   )
 }
@@ -20,51 +21,79 @@ export function detachTextTarget(input: HTMLTextAreaElement): void {
   input.dispatchEvent(new Event(TARGET_DETACHED))
 }
 
-/** A recording owns one unchanged draft and selection, never the next focused field. */
-export function captureTextTarget(
-  element: Element | null,
-  onFocusLost?: () => void,
-): DictationTarget {
+/**
+ * Where a remembered place is after the text around it was edited: it moves
+ * with the words it stood between, and text typed right there, or in its stead,
+ * comes before it.
+ */
+export function followEdit(
+  before: string,
+  after: string,
+  range: { start: number; end: number },
+): { start: number; end: number } {
+  if (before === after) return range
+  const most = Math.min(before.length, after.length)
+  let tail = 0
+  // The end is matched first, so typing at the place itself pushes it along.
+  while (
+    tail < most - Math.min(range.start, most) &&
+    before[before.length - 1 - tail] === after[after.length - 1 - tail]
+  )
+    tail++
+  let head = 0
+  while (head < most - tail && before[head] === after[head]) head++
+  while (tail < most - head && before[before.length - 1 - tail] === after[after.length - 1 - tail])
+    tail++
+  const editEnd = before.length - tail
+  const move = (at: number): number =>
+    at >= editEnd ? at + after.length - before.length : at <= head ? at : after.length - tail
+  const start = move(range.start)
+  return { start, end: Math.max(start, move(range.end)) }
+}
+
+/**
+ * The field a recording belongs to and the place in it, never the next focused
+ * field. Focus may go anywhere meanwhile, and the draft may be edited: the
+ * place follows. Only the field going away ends it.
+ */
+export function captureTextTarget(element: Element | null, onLost?: () => void): DictationTarget {
   if (!(element instanceof HTMLTextAreaElement) && !(element instanceof HTMLInputElement))
     throw new Error('Focus a text field before dictating.')
   const input: TextInput = element
   if (input instanceof HTMLInputElement && !INPUT_TYPES.has(input.type))
     throw new Error('Dictation is unavailable in this field.')
-  if (!canInsert(input)) throw new Error('This text field is unavailable.')
-  const value = input.value
-  const start = input.selectionStart
-  const end = input.selectionEnd
+  if (!canInsert(input) || input.closest('[inert]'))
+    throw new Error('This text field is unavailable.')
+  const { selectionStart, selectionEnd } = input
   const session = input.dataset.dictationSession
-  if (start === null || end === null) throw new Error('This field does not support text selection.')
+  if (selectionStart === null || selectionEnd === null)
+    throw new Error('This field does not support text selection.')
+  let value = input.value
+  let range = { start: selectionStart, end: selectionEnd }
   let valid = true
-  const invalidate = (): void => {
+  // A draft can also change without an input event, so this runs before each use.
+  const follow = (): void => {
+    range = followEdit(value, input.value, range)
+    value = input.value
+  }
+  const lost = (): void => {
     valid = false
+    onLost?.()
   }
-  const focusLost = (): void => {
-    invalidate()
-    onFocusLost?.()
-  }
-  const focus = (event: FocusEvent): void => {
-    if (event.target !== input) focusLost()
-  }
-  // Minimizing or switching apps blurs the field but leaves it the active
-  // element; only focus moving elsewhere in the page loses the target.
-  const blur = (): void => {
-    if (document.activeElement !== input) focusLost()
-  }
-  input.addEventListener('input', invalidate)
-  input.addEventListener('blur', blur)
-  input.addEventListener(TARGET_DETACHED, focusLost)
-  document.addEventListener('focusin', focus)
+  input.addEventListener('input', follow)
+  input.addEventListener(TARGET_DETACHED, lost)
   const cancel = (): void => {
     valid = false
-    input.removeEventListener('input', invalidate)
-    input.removeEventListener('blur', blur)
-    input.removeEventListener(TARGET_DETACHED, focusLost)
-    document.removeEventListener('focusin', focus)
+    input.removeEventListener('input', follow)
+    input.removeEventListener(TARGET_DETACHED, lost)
   }
   return {
     cancel,
+    element: input,
+    range() {
+      follow()
+      return range
+    },
     insert(text, current = () => true) {
       if (!hasDictationText(text)) {
         cancel()
@@ -75,20 +104,24 @@ export function captureTextTarget(
         current() &&
         canInsert(input) &&
         (!(input instanceof HTMLInputElement) || INPUT_TYPES.has(input.type)) &&
-        input.dataset.dictationSession === session &&
-        input.value === value &&
-        document.activeElement === input &&
-        input.selectionStart === start &&
-        input.selectionEnd === end
+        input.dataset.dictationSession === session
       cancel()
       if (!available)
         return Promise.reject(
           new Error('The dictation target changed. Dictate again in the intended field.'),
         )
+      follow()
+      const { start, end } = range
       const before = value.slice(0, start)
       const after = value.slice(end)
       const inserted = dictationInsertion(before, text, after)
       const next = before + inserted + after
+      const landed = start + inserted.length
+      // A caret someone has put elsewhere in the draft since then stays with its words.
+      const caret = { start: input.selectionStart ?? landed, end: input.selectionEnd ?? landed }
+      const moved = document.activeElement === input && (caret.start !== start || caret.end !== end)
+      const place = (at: number): number =>
+        at <= start ? at : at >= end ? at + next.length - value.length : landed
       // The native setter lets React's controlled onChange observe this input event.
       const prototype =
         input instanceof HTMLTextAreaElement
@@ -96,10 +129,42 @@ export function captureTextTarget(
           : HTMLInputElement.prototype
       Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(input, next)
       input.dispatchEvent(new Event('input', { bubbles: true }))
-      input.setSelectionRange(start + inserted.length, start + inserted.length)
+      // This moves the caret inside the field and leaves focus where it is.
+      input.setSelectionRange(
+        moved ? place(caret.start) : landed,
+        moved ? place(caret.end) : landed,
+      )
       return Promise.resolve()
     },
   }
+}
+
+/** Menus, dialogs and pickers: an Esc or Enter while one is open is meant for it. */
+const LAYER = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
+const CONTROL =
+  'a[href], button, input, select, textarea, summary, [contenteditable=""], [contenteditable="true"], [role="button"], [role="switch"], [role="checkbox"], [role="tab"], [role="option"], [role="menuitem"], [role="treeitem"]'
+
+/**
+ * Whether Enter or Esc is meant for the running dictation. It is, unless the
+ * person has moved on to another field, control or menu, which then gets the key.
+ */
+export function keyBelongsToDictation(
+  event: KeyboardEvent,
+  target: DictationTarget | undefined,
+  button: Element | null,
+): boolean {
+  const at = event.target
+  // Losing words to an Esc that was meant to close a menu cannot be undone.
+  if (event.key === 'Escape') {
+    const picker = target?.element?.closest('.ari-composer-shell')?.querySelector(LAYER)
+    if (
+      picker ||
+      openOverlays().some((layer) => layer.matches(LAYER) || layer.querySelector(LAYER))
+    )
+      return false
+  }
+  if (!(at instanceof Element) || at === target?.element || button?.contains(at)) return true
+  return at.closest(LAYER) === null && at.closest(CONTROL) === null
 }
 
 declare global {

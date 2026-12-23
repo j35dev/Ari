@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest'
-import { captureTextTarget, detachTextTarget } from './target'
+import { registerOverlay } from '@ari/ui/overlay-registry'
+import { captureTextTarget, detachTextTarget, followEdit, keyBelongsToDictation } from './target'
 
 afterEach(() => document.body.replaceChildren())
 function input(): HTMLTextAreaElement {
@@ -16,25 +17,11 @@ it('inserts at the captured selection without replacing surrounding text or send
   expect(field.value).toBe('before new after')
   expect(field.selectionStart).toBe(10)
 })
-it.each(['focus', 'blur', 'caret', 'edit', 'disabled', 'readonly', 'session', 'removed', 'cancel'])(
+it.each(['disabled', 'readonly', 'session', 'removed', 'cancel'])(
   'rejects a stale %s target',
   async (change) => {
     const field = input()
     const target = captureTextTarget(field)
-    if (change === 'focus') {
-      const other = input()
-      other.focus()
-      field.focus()
-    }
-    if (change === 'blur') {
-      field.blur()
-      field.focus()
-    }
-    if (change === 'caret') field.setSelectionRange(0, 0)
-    if (change === 'edit') {
-      field.value += '!'
-      field.dispatchEvent(new Event('input'))
-    }
     if (change === 'disabled') field.disabled = true
     if (change === 'readonly') field.readOnly = true
     if (change === 'session') field.dataset.dictationSession = 'another'
@@ -57,6 +44,68 @@ it('keeps its target when the whole window loses focus', async () => {
   expect(lost).toBe(false)
   await target.insert('new')
   expect(field.value).toBe('before new after')
+})
+it('lands in its own field while another one has the focus, and leaves the focus there', async () => {
+  const field = input()
+  const target = captureTextTarget(field)
+  const other = input()
+  other.value = 'elsewhere'
+  other.focus()
+  await target.insert('new')
+  expect(field.value).toBe('before new after')
+  expect(other.value).toBe('elsewhere')
+  expect(document.activeElement).toBe(other)
+})
+it('follows edits to the draft and keeps the caret where the person put it', async () => {
+  const field = input()
+  const target = captureTextTarget(field)
+  for (const edited of ['well before OLD after', 'well before OLD after!']) {
+    field.value = edited
+    field.dispatchEvent(new Event('input'))
+  }
+  field.setSelectionRange(22, 22)
+  expect(target.range!()).toEqual({ start: 12, end: 15 })
+  await target.insert('newer')
+  expect(field.value).toBe('well before newer after!')
+  expect(field.selectionStart).toBe(24)
+})
+it.each([
+  ['typing at the place', 'one two', 'one more two', 4, 9],
+  ['typing at the end', 'one', 'one two', 3, 7],
+  ['an edit before it', 'one two', 'two', 4, 0],
+  ['an edit after it', 'one two', 'one twenty', 3, 3],
+  ['a cleared draft', 'one two', '', 5, 0],
+])('keeps its place through %s', (_name, before, after, at, expected) => {
+  expect(followEdit(before, after, { start: at, end: at }).start).toBe(expected)
+})
+it('leaves Enter and Esc to the field, control or menu they were pressed in', () => {
+  const field = input()
+  const target = captureTextTarget(field)
+  const other = input()
+  const row = document.body.appendChild(document.createElement('button'))
+  const text = document.body.appendChild(document.createElement('p'))
+  const ours = (key: string, at: EventTarget): boolean => {
+    let result = false
+    const listen = (event: Event): void => {
+      result = keyBelongsToDictation(event as KeyboardEvent, target, null)
+    }
+    window.addEventListener('keydown', listen, { capture: true, once: true })
+    at.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    return result
+  }
+  for (const key of ['Enter', 'Escape']) {
+    expect(ours(key, field)).toBe(true)
+    expect(ours(key, document.body)).toBe(true)
+    expect(ours(key, text)).toBe(true)
+    expect(ours(key, other)).toBe(false)
+    expect(ours(key, row)).toBe(false)
+  }
+  const menu = document.body.appendChild(document.createElement('div'))
+  menu.setAttribute('role', 'menu')
+  const close = registerOverlay(menu)
+  expect(ours('Escape', document.body)).toBe(false)
+  close()
+  expect(ours('Escape', document.body)).toBe(true)
 })
 it('rejects a detached composer even if its textarea is still mounted and focused', async () => {
   const field = input()
