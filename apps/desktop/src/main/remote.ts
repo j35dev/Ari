@@ -31,6 +31,9 @@ import type { SecretBox } from '@ari/ari-core/endpoints'
 const log = createLogger('desktop:remote')
 const IDENTITY_ERROR =
   'The host identity could not be loaded or saved. Existing data has been preserved; check the remote profile permissions or restore its identity from a backup, then restart Ari before enabling remote access.'
+/** Usual on a Linux desktop without GNOME Keyring or KWallet. */
+const KEYRING_ERROR =
+  'Phone access keeps its key in your system’s password keyring, and this computer has none that is unlocked. Install or unlock GNOME Keyring or KWallet, then restart Ari.'
 
 const persistedPairingSchema = z
   .object({
@@ -153,6 +156,8 @@ export class RemoteService {
   readonly #deps: RemoteServiceDeps
   readonly #identity: HostIdentity | null
   readonly #routeSigner: HostRouteSigner | null
+  /** Why other devices cannot connect. This computer's own sessions work without them. */
+  readonly #refused: string | null
   #gateway: RemoteGateway | null = null
   #managedGateway: RemoteGateway | null = null
   #managedClientUrl: string | null = null
@@ -177,20 +182,26 @@ export class RemoteService {
 
   constructor(deps: RemoteServiceDeps, options: { port?: number } = {}) {
     this.#deps = deps
+    let identity: HostIdentity | null = null
+    let signer: HostRouteSigner | null = null
+    let refused: string | null = null
     try {
-      this.#identity = loadMachineIdentity(deps.dir, deps.ariVersion ?? 'unknown')
-      this.#routeSigner =
-        deps.routeSigning === undefined
-          ? null
-          : loadHostSigningIdentity(deps.dir, this.#identity.machineId, deps.routeSigning.secretBox)
+      identity = loadMachineIdentity(deps.dir, deps.ariVersion ?? 'unknown')
+      if (deps.routeSigning !== undefined) {
+        const box = deps.routeSigning.secretBox()
+        if (box === null) refused = KEYRING_ERROR
+        else signer = loadHostSigningIdentity(deps.dir, identity.machineId, () => box)
+      }
     } catch {
       // Host identity is required for remote access, not for local RPC startup.
       // Never replace unreadable identity data or publish a temporary identity.
-      this.#identity = null
-      this.#routeSigner = null
-      this.#error = IDENTITY_ERROR
-      log.warn('host machine identity unavailable; remote access disabled')
+      refused = IDENTITY_ERROR
     }
+    this.#identity = identity
+    this.#routeSigner = signer
+    this.#refused = refused
+    this.#error = refused
+    if (refused !== null) log.warn('remote access disabled', { reason: refused })
     this.#integration = new RemoteIntegration(
       new ManagedWorkspaces(join(dirname(deps.dir), 'worktrees')),
       deps.engine,
@@ -313,8 +324,8 @@ export class RemoteService {
   async #start(generation: number, port?: number): Promise<RemoteState> {
     if (generation !== this.#generation) return this.state()
     if (port !== undefined) this.#port = port
-    if (this.#identity === null) {
-      this.#error = IDENTITY_ERROR
+    if (this.#identity === null || this.#refused !== null) {
+      this.#error = this.#refused ?? IDENTITY_ERROR
       return this.#changed()
     }
     if (this.#gateway !== null) return this.state()
@@ -482,8 +493,8 @@ export class RemoteService {
     verifier: () => ConnectLeaseVerifier | null
   }): Promise<number | null> {
     const identity = this.#identity
-    if (identity === null) {
-      this.#error = IDENTITY_ERROR
+    if (identity === null || this.#refused !== null) {
+      this.#error = this.#refused ?? IDENTITY_ERROR
       this.#changed()
       return Promise.resolve(null)
     }

@@ -132,6 +132,8 @@ mac:
   extendInfo:
     NSMicrophoneUsageDescription: Ari uses your microphone for local speech to text.
 linux:
+  # Names the menu entry after `desktopName`, which is how a dock finds Ari's icon.
+  syncDesktopName: true
   files:
     - '!**/node_modules/sherpa-onnx-{win,darwin}-*/**'
   target:

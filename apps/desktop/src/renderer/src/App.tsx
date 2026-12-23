@@ -197,6 +197,7 @@ import {
   useDockWidth,
   useSidebarWidth,
 } from './shell/use-pane-width'
+import { useSidebarOpen } from './shell/use-sidebar-open'
 import { WelcomePanel } from './features/welcome'
 import { OnboardingGate, type OnboardingWorkspaceProps } from './features/onboarding/OnboardingGate'
 import './features/transcript/transcript.css'
@@ -593,22 +594,11 @@ function Shell({
     )
   }, [])
 
-  // Sidebar collapse: ephemeral UI state, so localStorage (not engine settings)
-  // is the right home. Ctrl+B toggles; a rail button restores it.
-  const [sidebarOpen, setSidebarOpen] = useState(
-    () => localStorage.getItem('ari.sidebar.open') !== '0',
-  )
+  const { sidebarOpen, toggleSidebar } = useSidebarOpen()
   const sidebar = useSidebarWidth()
   const sidebarSearchRef = useRef<HTMLInputElement>(null)
   const [sidebarQuery, setSidebarQuery] = useState('')
   const dock = useDockWidth()
-  const toggleSidebar = useCallback(() => {
-    setSidebarOpen((open) => {
-      localStorage.setItem('ari.sidebar.open', open ? '0' : '1')
-      return !open
-    })
-  }, [])
-
   // Workspace navigation dismisses the dialogs and the GitHub hub.
   const leaveWorkspaceTool = useCallback(() => {
     setWorkspaceDialog(null)

@@ -112,12 +112,18 @@ export function createMainWindow(): BrowserWindow {
     height: settings?.height ?? 800,
     x: settings?.x,
     y: settings?.y,
-    minWidth: 960,
-    minHeight: 600,
+    // A tiling window manager gives a window the space it has. One that insists on more is drawn
+    // past its edge, Close button and all.
+    minWidth: process.platform === 'linux' ? 480 : 960,
+    minHeight: process.platform === 'linux' ? 360 : 600,
     show: false,
     title: appDisplayName(app.isPackaged),
     backgroundColor: chrome.backgroundColor,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    // Centred in Ari's 44px title bar.
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 15 } } : {}),
+    // Ari draws its own buttons; X11 desktops otherwise add a white border around the window.
+    frame: process.platform !== 'linux',
     titleBarOverlay:
       process.platform === 'win32'
         ? { color: '#00000000', symbolColor: chrome.symbolColor, height: 44 }

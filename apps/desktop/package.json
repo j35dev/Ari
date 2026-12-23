@@ -1,5 +1,6 @@
 {
   "name": "@ari/desktop",
+  "desktopName": "ari.desktop",
   "version": "0.4.9",
   "private": true,
   "type": "module",
