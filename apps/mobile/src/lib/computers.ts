@@ -1,3 +1,4 @@
+import { PHONE_PAGE } from './phone-page'
 import type { ConnectionState } from './session'
 
 export const COMPUTERS_KEY = 'ari.remote.computers.v1'
@@ -18,10 +19,10 @@ export function computerAddress(address: string, tailnetOnly = true): URL {
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   if (url.username || url.password) throw new Error('That link has a name or password in it. Use the one your computer shows.')
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))
-    throw new Error('That is not a phone link. On your computer, open Ari, then Settings, Phone, and use the link there.')
+    throw new Error(`That is not a phone link. On your computer, open Ari, then ${PHONE_PAGE}, and use the link there.`)
   if (tailnetOnly && !loopback && !url.hostname.endsWith('.ts.net'))
-    throw new Error('That link does not belong to a computer running Ari. Use the one in Settings, Phone on your computer.')
-  if (url.pathname !== '/') throw new Error('That link has something extra at the end. Use the one in Settings, Phone on your computer.')
+    throw new Error(`That link cannot be typed here. On that computer, open ${PHONE_PAGE} and scan its code with this phone’s camera.`)
+  if (url.pathname !== '/') throw new Error(`That link has something extra at the end. Use the one in ${PHONE_PAGE} on your computer.`)
   return url
 }
 

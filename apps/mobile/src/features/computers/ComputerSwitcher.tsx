@@ -5,6 +5,7 @@ import { useApp } from '../../lib/app-state'
 import { computerName } from '../../lib/computers'
 import { IS_CONNECT_BUILD } from '../../lib/connect'
 import { connectionLabel, relativeTime } from '../../lib/format'
+import { PHONE_PAGE } from '../../lib/phone-page'
 
 /** The active computer is visible where sessions are chosen, not only in settings. */
 export function ComputerButton({ compact = false }: { compact?: boolean }): ReactNode {
@@ -128,7 +129,7 @@ export function ComputerSwitcher({ onClose }: { onClose: () => void }): ReactNod
           }}
         >
           <label className="block text-[13px] text-fg-muted" htmlFor="computer-address">
-            Its link, from Settings, Phone on that computer
+            Its link, from {PHONE_PAGE} on that computer
           </label>
           <input
             id="computer-address"

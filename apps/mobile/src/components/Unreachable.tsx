@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useApp } from '../lib/app-state'
+import { PHONE_PAGE } from '../lib/phone-page'
 
 /** The computer did not answer: the two likely reasons, and the one thing to do. */
 export function Unreachable({ className }: { className?: string }): ReactNode {
@@ -21,8 +22,8 @@ export function Unreachable({ className }: { className?: string }): ReactNode {
       </button>
       {!old && (
         <p className="mt-6 max-w-[20rem] text-[14px] leading-relaxed text-fg-subtle">
-          Still nothing? Its link may have changed. On your computer, open Ari, then Settings,
-          Phone, and scan the new code.
+          Still nothing? Its link may have changed. On your computer, open Ari, then {PHONE_PAGE},
+          and scan the new code.
         </p>
       )}
     </div>
