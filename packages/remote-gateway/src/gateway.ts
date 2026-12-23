@@ -103,8 +103,8 @@ export interface RemoteGatewayOptions {
    * came from is the visitor's to choose.
    */
   exposure?: 'public'
-  /** A paired device used this listener. */
-  onDevice?: (deviceId: string) => void
+  /** A paired device used this listener, from this allowed origin. */
+  onDevice?: (deviceId: string, origin: string) => void
   /**
    * Where command deduplication records go if they are to outlive the
    * process. Absent, they live as long as the gateway does, which is exactly
@@ -214,6 +214,13 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     return isOriginAllowed(origin, allowedOriginsNow())
   }
 
+  /** Only an origin that passed the allowlist is reported; a request may name any other. */
+  function noteDevice(deviceId: string, req: IncomingMessage): void {
+    const origin = requestOrigin(req.headers)
+    if (origin !== undefined && originAllowed(origin))
+      options.onDevice?.(deviceId, origin.toLowerCase())
+  }
+
   function allowedOriginsNow(): readonly string[] {
     return typeof options.allowedOrigins === 'function'
       ? options.allowedOrigins()
@@ -256,7 +263,7 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     const device = pairing.authenticate(token, routeAudience())
     if (device === undefined) return refuseUpgrade(socket, 401)
     pairing.touch(device.deviceId)
-    options.onDevice?.(device.deviceId)
+    noteDevice(device.deviceId, req)
 
     const lease = authorizeManaged(
       protocols.find((value) => value.startsWith('lease.'))?.slice(6),
@@ -1106,7 +1113,7 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     const device = pairing.authenticate(token, routeAudience())
     if (device === undefined) return undefined
     pairing.touch(device.deviceId)
-    options.onDevice?.(device.deviceId)
+    noteDevice(device.deviceId, req)
     return device
   }
 

@@ -27,6 +27,18 @@ describe('KeepAwake', () => {
     expect(blocker.stop).toHaveBeenCalledExactlyOnceWith(7)
   })
 
+  it('holds for phones without a turn, whatever the agent setting says', () => {
+    const awake = new KeepAwake(blocker, 1_000)
+    awake.setAlways(true)
+    expect(blocker.start).toHaveBeenCalledTimes(1)
+    awake.setEnabled(false)
+    vi.advanceTimersByTime(5_000)
+    expect(blocker.stop).not.toHaveBeenCalled()
+    awake.setAlways(false)
+    vi.advanceTimersByTime(1_000)
+    expect(blocker.stop).toHaveBeenCalledExactlyOnceWith(7)
+  })
+
   it('keeps the same hold when a turn starts inside the grace', () => {
     const awake = new KeepAwake(blocker, 1_000)
     awake.setEnabled(true)

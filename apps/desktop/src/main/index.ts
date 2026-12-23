@@ -184,6 +184,7 @@ if (!gotLock) {
         onSettingsChanged: (settings) => {
           presence.setEnabled(settings.notifications.discordPresence)
           keepAwake.setEnabled(settings.sessions.keepAwake ?? true)
+          keepAwake.setAlways(settings.remote.enabled && settings.remote.stayAwake === true)
           void widget?.configure(settings)
         },
         backgroundReady: firstPaint,
@@ -206,6 +207,9 @@ if (!gotLock) {
       })
       presence.setEnabled(settings.current.notifications.discordPresence)
       keepAwake.setEnabled(settings.current.sessions.keepAwake ?? true)
+      keepAwake.setAlways(
+        settings.current.remote.enabled && settings.current.remote.stayAwake === true,
+      )
       void widget.configure(settings.current)
     })
     .catch(async (error: unknown) => {

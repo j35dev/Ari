@@ -42,7 +42,10 @@ async function post(
   path: string,
   body: unknown,
   headers: Record<string, string> = {},
-): Promise<{ status: number; body: { ok: boolean; result?: any; error?: { code: string } } }> {
+): Promise<{
+  status: number
+  body: { ok: boolean; result?: Record<string, string>; error?: { code: string } }
+}> {
   const response = await fetch(`${gateway.origin}${path}`, {
     method: 'POST',
     headers: { origin: LINK, 'content-type': 'application/json', ...headers },
@@ -59,14 +62,14 @@ async function pair(gateway: RemoteGateway) {
     displayName: 'Phone',
     publicKey: key.jwk,
   })
-  gateway.pairing.approve(invitationId, asked.body.result.confirmationCode)
-  const { nonce } = asked.body.result
+  gateway.pairing.approve(invitationId, asked.body.result?.['confirmationCode'] ?? '')
+  const nonce = asked.body.result?.['nonce'] ?? ''
   const done = await post(gateway, '/pair/redeem', {
     invitationId,
     nonce,
     signature: key.sign(nonce),
   })
-  return { key, ...(done.body.result as { deviceId: string; token: string }) }
+  return { key, ...(done.body.result as unknown as { deviceId: string; token: string }) }
 }
 
 async function raw(gateway: RemoteGateway, text: string): Promise<string> {
@@ -128,9 +131,9 @@ describe('a public listener', () => {
     const gateway = await start()
     // Not JSON: an answer about the credential shows the body was never parsed.
     expect((await post(gateway, '/command', 'x'.repeat(50_000))).status).toBe(401)
-    expect(
-      (await post(gateway, '/pair/request', { invitationId: 'x'.repeat(9_000) })).status,
-    ).toBe(413)
+    expect((await post(gateway, '/pair/request', { invitationId: 'x'.repeat(9_000) })).status).toBe(
+      413,
+    )
   })
 
   it('runs strangers out of guesses while a paired phone still gets in', async () => {
@@ -143,7 +146,7 @@ describe('a public listener', () => {
     expect((await post(gateway, '/pair/resolve', { code: '7F3K2Q9D' })).status).toBe(429)
 
     const challenge = await post(gateway, '/device/challenge', { deviceId })
-    const { nonce } = challenge.body.result
+    const nonce = challenge.body.result?.['nonce'] ?? ''
     const authorized = await post(gateway, '/device/authorize', {
       deviceId,
       nonce,
@@ -157,7 +160,7 @@ describe('a public listener', () => {
     const gateway = await start({ onDevice })
     const { deviceId, token } = await pair(gateway)
     await post(gateway, '/query', { op: 'session.list' }, { authorization: `Bearer ${token}` })
-    expect(onDevice).toHaveBeenCalledWith(deviceId)
+    expect(onDevice).toHaveBeenCalledWith(deviceId, LINK)
   })
 
   it('does not let another site frame the app', async () => {

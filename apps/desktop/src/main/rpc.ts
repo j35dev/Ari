@@ -73,6 +73,10 @@ import { cachedEffortLookup } from './remote-efforts'
 import { resolveSecretBox, safeStorageBox } from './secret-box'
 import { RemoteOrigins } from './remote-origins'
 import { TailscaleServe, type TailscaleState } from './tailscale'
+import { TailscaleFunnel } from './tailscale-funnel'
+import { PhoneLink } from './phone-link'
+import { probeLink } from './phone-link-probe'
+import { CoworkTunnel, ensureCloudflared } from './cowork-tunnel'
 import { mobileWebRoot } from './mobile-web-root'
 import { descendantIds } from './subtree-ids'
 import { destroyArchivedRecord, emptyArchive, type ArchiveRow } from './empty-archive'
@@ -1020,6 +1024,11 @@ function ariaThread(): AriaThread {
 let machinesRef: MachinesService | null = null
 let remoteConnectRef: RemoteConnectService | null = null
 
+function requireRemote(): RemoteService {
+  if (remoteRef === null) throw new Error('Phone access is still starting on this computer.')
+  return remoteRef
+}
+
 /** The port the gateway is bound to, or the one settings name before it runs. */
 function gatewayPort(): number {
   const origin = remoteRef?.state().origin ?? null
@@ -1027,7 +1036,12 @@ function gatewayPort(): number {
   return Number.isInteger(bound) && bound > 0 ? bound : getSettingsStore().current.remote.port
 }
 
-let remoteServicesRef: { origins: RemoteOrigins; tailscale: TailscaleServe } | null = null
+interface RemoteServices {
+  origins: RemoteOrigins
+  tailscale: TailscaleServe
+  link: PhoneLink
+}
+let remoteServicesRef: RemoteServices | null = null
 
 /**
  * Tailscale Serve and the origins it contributes, built once per process.
@@ -1036,11 +1050,52 @@ let remoteServicesRef: { origins: RemoteOrigins; tailscale: TailscaleServe } | n
  * from the {@linkcode RemoteOrigins} instance: a second window refreshing a
  * private copy would leave the listener trusting an origin set nobody updates.
  */
-function remoteServices(): { origins: RemoteOrigins; tailscale: TailscaleServe } {
+function remoteServices(): RemoteServices {
   if (remoteServicesRef !== null) return remoteServicesRef
-  const tailscale = new TailscaleServe({ port: gatewayPort, profileDir: app.getPath('userData') })
+  const userData = app.getPath('userData')
+  const tailscale: TailscaleServe = new TailscaleServe({
+    port: gatewayPort,
+    profileDir: userData,
+    ours: (mapping) => funnel.owns(mapping),
+  })
+  const funnel = new TailscaleFunnel({ serve: tailscale, profileDir: userData })
+  // The same program and folder Team hosting uses, so it is downloaded once.
+  const cloudflared = join(userData, 'cowork-host', 'cloudflared')
+  const link = new PhoneLink({
+    file: join(userData, 'remote', 'phone-link.json'),
+    listen: (options) => requireRemote().startLink(options),
+    unlisten: () => requireRemote().stopLink(),
+    tunnel: (changed) =>
+      new CoworkTunnel({
+        binary: () => ensureCloudflared({ dir: cloudflared }),
+        home: join(cloudflared, 'home'),
+        onChange: changed,
+      }),
+    funnel,
+    probe: probeLink,
+    secrets: () => {
+      if (!safeStorage.isEncryptionAvailable()) return null
+      if (
+        process.platform === 'linux' &&
+        safeStorage.getSelectedStorageBackend() === 'basic_text'
+      )
+        return null
+      return safeStorageBox(safeStorage)
+    },
+    remember: async (kind) => {
+      const store = getSettingsStore()
+      const next = kind ?? 'none'
+      if ((store.current.remote.link ?? 'none') !== next)
+        await store.update({ remote: { link: next } })
+    },
+    devices: () => remoteRef?.state().devices ?? [],
+    forget: (deviceId) => void remoteRef?.revokeDevice(deviceId),
+    openExternal: (url) => shell.openExternal(url),
+    onChange: () => void remoteRef?.publish(),
+  })
   remoteServicesRef = {
     tailscale,
+    link,
     origins: new RemoteOrigins({
       status: () => tailscale.status(),
       configured: () => getSettingsStore().current.remote.allowedOrigins,
@@ -2576,7 +2631,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   // the same origin, so the phone's app talks to an API it is not cross-origin
   // with. The Serve state is process-wide for the same reason the gateway is:
   // the running listener reads its allowlist from this instance.
-  const { origins, tailscale } = remoteServices()
+  const { origins, tailscale, link } = remoteServices()
   /**
    * Re-reads Tailscale and republishes, because a tailnet address appearing is
    * exactly what turns the panel's pairing notice into a QR code.
@@ -2760,6 +2815,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
             return state.serving && state.owned === true && state.origin ? [state.origin] : []
           },
         },
+        link,
         webRoot: () =>
           mobileWebRoot({
             isPackaged: app.isPackaged,
@@ -2833,17 +2889,26 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('remote.enable', async (params) => {
     // The setting is written first: it is what makes the choice survive a
     // restart, and a gateway that failed to listen must not look enabled.
-    await getSettingsStore().update({ remote: { enabled: true, port: params.port } })
+    const settings = await getSettingsStore().update({
+      remote: { enabled: true, port: params.port },
+    })
+    options.onSettingsChanged?.(settings)
     const state = await remote.start(params.port)
     // Now there is a listener for Serve to point at, and a tailnet address is
     // what the pairing panel needs before it can show a QR code.
     if (remote.running) await tailscale.resume(gatewayPort())
     await refreshTailscale()
     await connect.status()
+    const kind = getSettingsStore().current.remote.link ?? 'none'
+    if (remote.running && kind !== 'none') void resumeLink(kind)
     return state
   })
   r.register('remote.disable', async () => {
-    await getSettingsStore().update({ remote: { enabled: false } })
+    options.onSettingsChanged?.(
+      await getSettingsStore().update({ remote: { enabled: false } }),
+    )
+    // The kind of link stays chosen; its address stops leading here.
+    await link.stop({ withdraw: true })
     await connect.stop()
     await remote.stop()
     // Leaving the mapping would send every phone to a listener that is gone,
@@ -2868,6 +2933,45 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('remote.updateDeviceGrants', (params) =>
     remote.updateDeviceGrants(params.deviceId, params.projectIds, params.allowTerminal),
   )
+
+  const resumeLink = (kind: Parameters<PhoneLink['resume']>[0]): Promise<void> =>
+    link
+      .resume(kind)
+      .catch((error: unknown) => log.warn('phone link did not start', { error: String(error) }))
+  /** One press turns phone access on and starts the link it needs. */
+  const withPhoneAccess = async (task: () => Promise<void>): Promise<RpcResults['remote.status']> => {
+    if (!remote.running) {
+      options.onSettingsChanged?.(
+        await getSettingsStore().update({ remote: { enabled: true } }),
+      )
+      const started = await remote.start(getSettingsStore().current.remote.port)
+      if (!remote.running) throw new Error(started.error ?? 'Phone access could not start.')
+      void tailscale.resume(gatewayPort()).then(refreshTailscale)
+      void connect.status()
+    }
+    await task()
+    return remote.state()
+  }
+  r.register('remote.link.use', (params) => withPhoneAccess(() => link.use(params.kind)))
+  r.register('remote.link.custom', (params) =>
+    withPhoneAccess(() => link.setCustom(params.address, params.token)),
+  )
+  r.register('remote.link.check', async () => {
+    await link.check()
+    return remote.state()
+  })
+  r.register('remote.link.continue', async () => {
+    await link.continue()
+    return remote.state()
+  })
+  r.register('remote.link.cancel', async () => {
+    await link.cancel()
+    return remote.state()
+  })
+  r.register('remote.link.off', async () => {
+    await link.off()
+    return remote.state()
+  })
 
   r.register('remote.tailscale.status', () => refreshTailscale())
   r.register('remote.tailscale.enable', async (params) => {
@@ -2902,6 +3006,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         await remote.stop()
         return
       }
+      // The internet link does not wait for Tailscale's answers.
+      const kind = settings.remote.link ?? 'none'
+      if (remote.running && kind !== 'none') void resumeLink(kind)
       if (remote.running) await tailscale.resume(gatewayPort())
       await refreshTailscale()
       if (stopping) return
@@ -2910,7 +3017,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     .catch(() => log.error('remote access did not start on boot'))
 
   shutdownTasks.push(async () => {
-    await Promise.allSettled([connect.stop(), remote.stop()])
+    await Promise.allSettled([link.stop(), connect.stop(), remote.stop()])
     if (remoteStarting) await remoteReady
     await Promise.all([connect.stop(), remote.stop()])
   })

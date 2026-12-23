@@ -1317,7 +1317,7 @@ export const rpcParams = {
   'remote.enable': z.object({ port: z.number().int().min(0).max(65535).optional() }),
   'remote.disable': z.undefined(),
   /** Mint a single-use invitation to show as a QR code. */
-  'remote.invite': z.object({ method: z.enum(['tailscale', 'connect']) }).optional(),
+  'remote.invite': z.object({ method: z.enum(['tailscale', 'connect', 'link']) }).optional(),
   'remote.cancelInvite': z.undefined(),
   /**
    * The user's decision on the device that asked. All current/future projects are included.
@@ -1339,6 +1339,25 @@ export const rpcParams = {
     projectIds: z.array(z.string().min(1)).default([]),
     allowTerminal: z.boolean(),
   }),
+  /**
+   * Turns phone access on over an internet link and starts making it. A link
+   * that is already in use keeps working until the new one has been checked.
+   */
+  'remote.link.use': z.object({ kind: z.enum(['stable', 'quick', 'custom']) }).strict(),
+  /** Re-reads what the fixed link is waiting for, and carries on once it is there. */
+  'remote.link.check': z.undefined(),
+  /** Opens the page for the step the fixed link is waiting for. */
+  'remote.link.continue': z.undefined(),
+  /** Drops a new link that is still being made, or takes the link in use down. */
+  'remote.link.cancel': z.undefined(),
+  'remote.link.off': z.undefined(),
+  /** The user's own Cloudflare address. A missing token keeps the saved one. */
+  'remote.link.custom': z
+    .object({
+      address: z.string().trim().min(1).max(300),
+      token: z.string().trim().max(4_000).optional(),
+    })
+    .strict(),
   /**
    * Tailscale Serve (P3). The desktop owns the mapping; these methods only
    * read its state and ask for it to be added or removed.
@@ -1837,6 +1856,12 @@ export interface RpcResults
   'remote.deny': RemoteState
   'remote.revokeDevice': RemoteState
   'remote.updateDeviceGrants': RemoteState
+  'remote.link.use': RemoteState
+  'remote.link.check': RemoteState
+  'remote.link.continue': RemoteState
+  'remote.link.cancel': RemoteState
+  'remote.link.off': RemoteState
+  'remote.link.custom': RemoteState
   'remote.tailscale.status': TailscaleState
   /**
    * Enabling Serve exposes the running gateway, so both fresh states come
@@ -1864,6 +1889,42 @@ export interface RemoteDeviceView {
   pairedAt: number
   lastSeenAt: number | null
   allowTerminal?: boolean
+  /** It last connected through an internet link that no longer exists, so it cannot come back. */
+  oldLink?: boolean
+}
+
+export type PhoneLinkKind = 'stable' | 'quick' | 'custom'
+
+/** What the fixed link still needs from the user, in the order it needs it. */
+export type PhoneLinkStep =
+  | 'install'
+  | 'open'
+  | 'sign-in'
+  | 'connect'
+  | 'approve-computer'
+  | 'allow'
+
+/** One internet address for phones, from being asked for to being checked. */
+export interface PhoneLinkRoute {
+  kind: PhoneLinkKind
+  /**
+   * 'waiting' needs the user (see `step`); 'checking' has an address that has
+   * not answered from the internet yet; only 'online' has.
+   */
+  status: 'waiting' | 'downloading' | 'starting' | 'checking' | 'online' | 'failed'
+  step: PhoneLinkStep | null
+  address: string | null
+  error: string | null
+}
+
+export interface PhoneLinkState {
+  /** The link phones use now. */
+  current: PhoneLinkRoute | null
+  /** Its replacement, while that is being made and checked. */
+  next: PhoneLinkRoute | null
+  /** The local port a user's own Cloudflare address has to point at. */
+  port: number
+  custom: { address: string | null; hasToken: boolean }
 }
 
 /** Hosted identity and tunnel status; credentials never cross the renderer boundary. */
@@ -1928,6 +1989,8 @@ export interface RemoteState {
   pending: RemotePairingRequestView | null
   /** Why the gateway is not running, when the user asked it to be. */
   error: string | null
+  /** The internet link for phones. Absent from hosts that do not offer one. */
+  link?: PhoneLinkState
 }
 
 /**

@@ -7,7 +7,7 @@ import {
   type MachinesLocalSnapshot,
   type RemoteModelCatalog,
 } from '@ari/contracts/remote'
-import type { RemoteDeviceView, RemoteState } from '@ari/contracts/rpc'
+import type { PhoneLinkState, RemoteDeviceView, RemoteState } from '@ari/contracts/rpc'
 import { PairingService, type PersistedPairing } from '@ari/remote-gateway/pairing'
 import {
   createRemoteGateway,
@@ -113,6 +113,12 @@ export interface RemoteServiceDeps {
    * without restarting the gateway.
    */
   clientOrigin: () => string | null
+  /** The internet link's address once it answers, and which devices used one that is gone. */
+  link?: {
+    state: () => PhoneLinkState
+    origin: () => string | null
+    isOld: (deviceId: string) => boolean
+  }
   /** Exact extra origins to allow, beyond the gateway's own. */
   allowedOrigins: () => readonly string[]
   /** Verified configured exposures only; neither clientOrigin nor allowedOrigins supplies authority. */
@@ -141,6 +147,8 @@ export class RemoteService {
   #gateway: RemoteGateway | null = null
   #managedGateway: RemoteGateway | null = null
   #managedClientUrl: string | null = null
+  /** The listener an internet link points at; see {@link startLink}. */
+  #linkGateway: RemoteGateway | null = null
   #terminals: RemoteTerminals | undefined
   readonly #integration: RemoteIntegration
   readonly #managedInvitations = new Set<string>()
@@ -246,6 +254,37 @@ export class RemoteService {
     })
   }
 
+  /** What a phone paired with this computer can reach, by whichever address it came. */
+  #createDirectHost(): ReturnType<typeof createRemoteHost> {
+    return createRemoteHost({
+      engine: this.#deps.engine,
+      store: this.#deps.store,
+      driverKinds: this.#deps.driverKinds,
+      defaultPermissionMode: this.#deps.defaultPermissionMode,
+      defaultDriverKind: this.#deps.defaultDriverKind,
+      hasProject: this.#deps.hasProject,
+      listProjects: this.#deps.listProjects,
+      listModels: this.#deps.listModels,
+      pairing: this.#pairing,
+      mintSessionId: this.#deps.mintSessionId,
+      ...(this.#deps.desktop ? { desktop: this.#deps.desktop } : {}),
+      attachments: new AttachmentStore(join(dirname(this.#deps.dir), 'attachments')),
+      integration: this.#integration,
+      ...(this.#deps.fork === undefined ? {} : { fork: this.#deps.fork }),
+      ...(this.#deps.tasks === undefined ? {} : { tasks: this.#deps.tasks }),
+      ...(this.#deps.effortsForModel === undefined
+        ? {}
+        : { effortsForModel: this.#deps.effortsForModel }),
+      ...(this.#deps.allowance === undefined ? {} : { allowance: this.#deps.allowance }),
+      ...(this.#deps.redeemReset === undefined ? {} : { redeemReset: this.#deps.redeemReset }),
+      ...(this.#deps.accounts === undefined ? {} : { accounts: this.#deps.accounts }),
+      ...(this.#deps.aria === undefined ? {} : { aria: this.#deps.aria }),
+      ...(this.#deps.bots === undefined ? {} : { bots: this.#deps.bots }),
+      ...(this.#deps.push === undefined ? {} : { push: this.#deps.push }),
+      ...(this.#terminals === undefined ? {} : { terminals: this.#terminals }),
+    })
+  }
+
   /** Starts the gateway and records that remote access is on. */
   start(port?: number): Promise<RemoteState> {
     if (this.#starting !== null) return this.#starting
@@ -311,33 +350,7 @@ export class RemoteService {
                 },
               },
             }),
-        host: createRemoteHost({
-          engine: this.#deps.engine,
-          store: this.#deps.store,
-          driverKinds: this.#deps.driverKinds,
-          defaultPermissionMode: this.#deps.defaultPermissionMode,
-          defaultDriverKind: this.#deps.defaultDriverKind,
-          hasProject: this.#deps.hasProject,
-          listProjects: this.#deps.listProjects,
-          listModels: this.#deps.listModels,
-          pairing: this.#pairing,
-          mintSessionId: this.#deps.mintSessionId,
-          ...(this.#deps.desktop ? { desktop: this.#deps.desktop } : {}),
-          attachments: new AttachmentStore(join(dirname(this.#deps.dir), 'attachments')),
-          integration: this.#integration,
-          ...(this.#deps.fork === undefined ? {} : { fork: this.#deps.fork }),
-          ...(this.#deps.tasks === undefined ? {} : { tasks: this.#deps.tasks }),
-          ...(this.#deps.effortsForModel === undefined
-            ? {}
-            : { effortsForModel: this.#deps.effortsForModel }),
-          ...(this.#deps.allowance === undefined ? {} : { allowance: this.#deps.allowance }),
-          ...(this.#deps.redeemReset === undefined ? {} : { redeemReset: this.#deps.redeemReset }),
-          ...(this.#deps.accounts === undefined ? {} : { accounts: this.#deps.accounts }),
-          ...(this.#deps.aria === undefined ? {} : { aria: this.#deps.aria }),
-          ...(this.#deps.bots === undefined ? {} : { bots: this.#deps.bots }),
-          ...(this.#deps.push === undefined ? {} : { push: this.#deps.push }),
-          ...(this.#terminals === undefined ? {} : { terminals: this.#terminals }),
-        }),
+        host: this.#createDirectHost(),
         // Exact origins, plus whatever the gateway is bound to. A phone on
         // the tailnet reaches it through the tailnet address, and the managed
         // PWA through the Connect origin; both are named here, never a pattern.
@@ -386,6 +399,7 @@ export class RemoteService {
     await this.#terminals?.close()
     this.#terminals = undefined
     await this.#stopManaged()
+    await this.#stopLink()
     const gateway = this.#gateway
     this.#gateway = null
     this.#invitation = null
@@ -394,6 +408,63 @@ export class RemoteService {
     if (gateway !== null) await gateway.close()
     log.info('remote access stopped')
     this.#changed()
+  }
+
+  /**
+   * The listener for an internet link, apart from the private one. What it
+   * tells a stranger and what a stranger may cost it are fixed by which port
+   * was reached; a request that came through a tunnel has nothing trustworthy
+   * to decide it by. It accepts the link's own origins only.
+   */
+  startLink(options: {
+    port: number
+    allowedOrigins: () => readonly string[]
+    onDevice: (deviceId: string, origin: string) => void
+  }): Promise<number> {
+    const generation = this.#generation
+    return this.#serialize(async () => {
+      if (this.#linkGateway !== null) return this.#linkGateway.port
+      const identity = this.#identity
+      if (generation !== this.#generation || !this.running || identity === null)
+        throw new Error(this.#error ?? 'Phone access is off.')
+      const webRoot = this.#deps.webRoot?.()
+      const gateway = await (this.#deps.createGateway ?? createRemoteGateway)({
+        exposure: 'public',
+        identity,
+        host: this.#createDirectHost(),
+        allowedOrigins: options.allowedOrigins,
+        port: options.port,
+        pairing: this.#pairing,
+        onDevice: options.onDevice,
+        idempotency: {
+          restore: this.#read('link-idempotency.json') ?? undefined,
+          persist: (json) => this.#write('link-idempotency.json', json),
+        },
+        ...(this.#deps.now === undefined ? {} : { now: this.#deps.now }),
+        ...(webRoot === undefined ? {} : { webRoot }),
+      })
+      if (generation !== this.#generation) {
+        await gateway.close()
+        throw new Error('Phone access is off.')
+      }
+      this.#linkGateway = gateway
+      return gateway.port
+    })
+  }
+
+  stopLink(): Promise<void> {
+    return this.#serialize(() => this.#stopLink())
+  }
+
+  async #stopLink(): Promise<void> {
+    const gateway = this.#linkGateway
+    this.#linkGateway = null
+    if (gateway !== null) await gateway.close()
+  }
+
+  /** Shows what changed around the gateway, such as the link's address. */
+  publish(): RemoteState {
+    return this.#changed()
   }
 
   /** An independent listener makes a forged Origin unable to bypass managed membership. */
@@ -562,6 +633,7 @@ export class RemoteService {
             },
       pending,
       error: this.#error,
+      ...(this.#deps.link === undefined ? {} : { link: this.#deps.link.state() }),
     }
   }
 
@@ -570,12 +642,17 @@ export class RemoteService {
    * as a QR code, which anyone who can see the screen can photograph, so it is
    * the user's approval that pairs a device and never the code alone.
    */
-  invite(method: 'tailscale' | 'connect' = 'tailscale'): RemoteState {
+  invite(method: 'tailscale' | 'connect' | 'link' = 'tailscale'): RemoteState {
     const gateway = this.#gateway
     if (gateway === null) return this.state()
     const base =
-      method === 'connect' ? this.#managedClientUrl : (this.#deps.clientOrigin() ?? gateway.origin)
+      method === 'connect'
+        ? this.#managedClientUrl
+        : method === 'link'
+          ? (this.#deps.link?.origin() ?? null)
+          : (this.#deps.clientOrigin() ?? gateway.origin)
     if (base === null) return this.state()
+    this.#withdraw()
     const invitation = gateway.pairing.begin(new URL(base).origin)
     if (method === 'connect') this.#managedInvitations.add(invitation.invitationId)
     this.#invitation = {
@@ -588,7 +665,13 @@ export class RemoteService {
     return this.#changed()
   }
 
+  /** A code that is no longer shown must not work either. */
+  #withdraw(): void {
+    if (this.#invitation !== null) this.#gateway?.pairing.cancel(this.#invitation.invitationId)
+  }
+
   cancelInvite(): RemoteState {
+    this.#withdraw()
     this.#invitation = null
     return this.#changed()
   }
@@ -700,6 +783,7 @@ export class RemoteService {
       pairedAt: device.pairedAt,
       lastSeenAt: device.lastSeenAt,
       allowTerminal: device.allowTerminal === true,
+      ...(this.#deps.link?.isOld(device.deviceId) === true ? { oldLink: true } : {}),
     }))
   }
 
