@@ -16,20 +16,36 @@ const log = createLogger('desktop:remote-shared-files')
 
 const refuse = (error: string): RemoteSharedFile => ({ file: null, error })
 
+/**
+ * A reply's text as the chat draws it. It is saved in the small pieces it was
+ * streamed in, so one share block usually spans many of them; whatever stands
+ * between two texts keeps them apart.
+ */
+function drawnTexts(message: Message): string[] {
+  const texts: string[] = []
+  let joins = false
+  for (const part of message.parts) {
+    if (part.type === 'text') {
+      if (joins) texts[texts.length - 1] += part.text
+      else texts.push(part.text)
+    }
+    joins = part.type === 'text'
+  }
+  return texts
+}
+
 /** Whether an agent's reply in this chat shared exactly this path. */
 export function sharedInChat(messages: readonly Message[], path: string): boolean {
   return messages.some(
     (message) =>
       message.role === 'assistant' &&
-      message.parts.some(
-        (part) =>
-          part.type === 'text' &&
-          splitVisualizations(part.text).some(
-            (piece) =>
-              piece.kind === 'file' &&
-              piece.complete &&
-              parseSharedFiles(piece.source).some((file) => file.path === path),
-          ),
+      drawnTexts(message).some((text) =>
+        splitVisualizations(text).some(
+          (piece) =>
+            piece.kind === 'file' &&
+            piece.complete &&
+            parseSharedFiles(piece.source).some((file) => file.path === path),
+        ),
       ),
   )
 }

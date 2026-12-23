@@ -52,7 +52,7 @@ export function QueueTray({
         </button>
       )}
       {(!folds || open) && (
-        <ul className="max-h-48 overflow-y-auto overscroll-contain">
+        <ul className="-mr-3 max-h-48 overflow-y-auto overscroll-contain">
           {queued.map((message, index) => {
             // Another chat's words are not this user's to hurry or to throw away.
             const own = message.origin === undefined || message.origin.kind === 'human'
@@ -62,7 +62,7 @@ export function QueueTray({
             return (
               <li
                 key={`${index}:${message.text}`}
-                className={`flex min-h-11 items-center gap-2 text-[14px] transition-opacity ${moving === message ? 'opacity-40' : ''}`}
+                className={`flex min-h-11 items-center gap-2 text-[14px] transition-opacity ${own && onRemove !== undefined ? '' : 'pr-3'} ${moving === message ? 'opacity-40' : ''}`}
               >
                 {index === 0 && <span className="shrink-0 font-medium text-fg-subtle">Next</span>}
                 <span className="min-w-0 flex-1 truncate">
@@ -87,7 +87,7 @@ export function QueueTray({
                     type="button"
                     aria-label={`Remove: ${words}`}
                     disabled={moving !== null}
-                    className="-mr-3 flex size-11 shrink-0 items-center justify-center text-fg-subtle"
+                    className="flex size-11 shrink-0 items-center justify-center text-fg-subtle"
                     onClick={() => act(message, onRemove)}
                   >
                     <X size={17} strokeWidth={1.9} />
@@ -97,7 +97,7 @@ export function QueueTray({
             )
           })}
           {sending.map((entry) => (
-            <li key={entry.key} className="flex min-h-11 items-center gap-2 text-[14px]">
+            <li key={entry.key} className="flex min-h-11 items-center gap-2 pr-3 text-[14px]">
               <span className="min-w-0 flex-1 truncate text-fg-muted">
                 {wordsOf(entry.text, entry.attachmentIds.length)}
               </span>

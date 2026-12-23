@@ -3,6 +3,7 @@ import type { Message } from '@ari/contracts/message'
 import type { remoteAttachmentSchema } from '@ari/contracts/remote'
 import { fileKindOf } from '@ari/ui/file-kinds'
 import { parseSharedFiles, splitVisualizations } from '@ari/ui/visualization-markdown'
+import { conversationParts } from './conversation-parts'
 import type { MobileSession } from './session'
 import { baseName, fetchSharedFile, fromBase64, LargerThanAsked } from './shared-file'
 
@@ -30,18 +31,16 @@ export function chatPictures(messages: readonly Message[]): Picture[] {
   const add = (picture: Picture): void => {
     if (!found.has(picture.key)) found.set(picture.key, picture)
   }
-  for (const message of messages) {
-    let text = ''
-    for (const part of message.parts) {
+  for (const message of messages)
+    for (const { part } of conversationParts(message.parts).parts) {
       if (part.type === 'image') add(attachedPicture(part.attachmentId, part.name))
-      if (part.type === 'text' && message.role === 'assistant') text += part.text
+      if (part.type !== 'text' || message.role !== 'assistant' || !part.text.includes('ari-file'))
+        continue
+      for (const piece of splitVisualizations(part.text))
+        if (piece.kind === 'file' && piece.complete)
+          for (const file of parseSharedFiles(piece.source))
+            if (fileKindOf(file.path).kind === 'image') add(sharedPicture(file.path, file.title))
     }
-    if (!text.includes('ari-file')) continue
-    for (const piece of splitVisualizations(text))
-      if (piece.kind === 'file' && piece.complete)
-        for (const file of parseSharedFiles(piece.source))
-          if (fileKindOf(file.path).kind === 'image') add(sharedPicture(file.path, file.title))
-  }
   return [...found.values()]
 }
 

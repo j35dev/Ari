@@ -285,7 +285,8 @@ function applyOne(state: Transcript, raw: unknown): Fold {
       if (event['kind'] !== 'subagent') return { transcript: state, reconcile }
       const id = String(event['taskId'])
       const held = state.workers.find((worker) => worker.id === id)
-      const label = String(event['label'] ?? '') || (held?.label ?? '')
+      const named = event['label']
+      const label = typeof named === 'string' && named !== '' ? named : (held?.label ?? '')
       if (event['status'] !== 'running')
         return {
           transcript: { ...state, workers: state.workers.filter((worker) => worker !== held) },
