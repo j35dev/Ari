@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -17,7 +17,7 @@ import {
   Square,
   X,
 } from 'lucide-react'
-import type { BotCardState, BotLook } from '@ari/contracts/bots'
+import type { BotLook } from '@ari/contracts/bots'
 import { BotAvatar } from '@ari/ui/bot-avatar'
 import {
   asPost,
@@ -33,24 +33,9 @@ import {
   type PostPlatform,
 } from '@ari/contracts/bot-cards'
 import { Markdown } from '../../components/Markdown'
+import type { BotCards } from './bot-cards'
 
-export type CardChange = Partial<Pick<BotCardState, 'status' | 'text' | 'checked' | 'choice'>>
-
-/** A bot's card states and where its plain drafts are meant to go. */
-export interface BotCards {
-  get: (id: string) => BotCardState | undefined
-  set: (id: string, change: CardChange) => void
-  /** A bot that writes for one platform has its plain drafts read as posts there. */
-  platform: PostPlatform | null
-}
-
-const BotCardsContext = createContext<BotCards | null>(null)
-export const BotCardsProvider = BotCardsContext.Provider
-
-/** Inside a bot's chat, the cards it handed over; elsewhere, null. */
-export function useBotCards(): BotCards | null {
-  return useContext(BotCardsContext)
-}
+export { BotCardsProvider, useBotCards, type BotCards, type CardChange } from './bot-cards'
 
 /** A reply's text with its cards picked out, plain drafts read for the bot's platform. */
 export function cardSegments(
@@ -100,7 +85,7 @@ function Mark({ card }: { card: Card }): ReactNode {
 }
 
 const action =
-  'inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-fg-muted active:bg-surface-2'
+  'inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 max-[359px]:px-1.5 text-[13px] font-medium text-fg-muted active:bg-surface-2'
 
 /**
  * One thing a bot handed the user, drawn for what it is. Every card copies,

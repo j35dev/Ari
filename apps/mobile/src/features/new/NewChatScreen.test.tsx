@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LOOSE_PROJECT_ID } from '@ari/contracts/loose'
 import type { RemoteModelCatalog } from '@ari/contracts/remote'
 import { RemoteError } from '../../lib/gateway-client'
+import { resetOutboxes } from '../../lib/outbox'
 import { NewChatScreen } from './NewChatScreen'
 
 const app = vi.hoisted(() => ({
@@ -30,6 +31,7 @@ const created = { ok: true, result: { sessionId: 'new-1' } }
 const handlers = { onBack: vi.fn(), onOpen: vi.fn() }
 beforeEach(() => {
   sessionStorage.clear()
+  resetOutboxes()
   app.sessions = []
   app.session.looseChats = false
   app.projects = [
@@ -64,6 +66,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.clearAllMocks()
 })
 
@@ -137,59 +140,49 @@ describe('starting a new chat', () => {
     expect(sent()[0]).toEqual({ op: 'session.create', projectId: LOOSE_PROJECT_ID })
   })
 
-  it('restores a creation whose answer was lost and checks its receipt without resending', async () => {
-    app.session.send
-      .mockRejectedValueOnce(new RemoteError('unreachable', 'lost acknowledgement'))
-      .mockImplementation(async (command) =>
-        command.op === 'session.create' ? created : { ok: true },
-      )
-    const { unmount } = render(<NewChatScreen {...handlers} />)
+  it('finds a chat whose answer was lost and goes on, without starting it twice', async () => {
+    app.session.send.mockRejectedValueOnce(new RemoteError('unreachable', 'lost'))
+    render(<NewChatScreen {...handlers} />)
     write('Build this task')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('lost acknowledgement')
-    const first = app.session.send.mock.calls[0]
-    unmount()
-    render(<NewChatScreen {...handlers} />)
-    expect(screen.getByRole('alert').textContent).toContain('was not confirmed')
-    expect(app.session.send).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Check request receipt' }))
     await waitFor(() => expect(handlers.onOpen).toHaveBeenCalledWith('new-1'))
     expect(app.session.query).toHaveBeenCalledExactlyOnceWith('command.status', {
-      idempotencyKey: first?.[1],
+      idempotencyKey: app.session.send.mock.calls[0]?.[1],
     })
-    expect(sent()[1]).toEqual({
-      op: 'session.prompt',
-      sessionId: 'new-1',
-      text: 'Build this task',
-    })
+    expect(sent().map((command) => (command as { op: string }).op)).toEqual([
+      'session.create',
+      'session.prompt',
+    ])
   })
 
   it.each([null, { ok: true, result: {} }, new RemoteError('not_found', 'History absent')])(
-    'keeps an unconfirmed creation and never resubmits missing or corrupt history: %j',
+    'never starts a chat again by itself when nobody can say: %j',
     async (outcome) => {
-      app.session.send.mockRejectedValueOnce(new RemoteError('unreachable', 'lost acknowledgement'))
+      vi.useFakeTimers()
+      app.session.send.mockRejectedValueOnce(new RemoteError('unreachable', 'lost'))
       if (outcome instanceof Error) app.session.query.mockRejectedValue(outcome)
       else app.session.query.mockResolvedValue(outcome)
       render(<NewChatScreen {...handlers} />)
       write('Run this once')
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      await screen.findByRole('alert')
-      const stored = sessionStorage.getItem('ari.creation:https://computer.example:phone-1')
-      expect(stored).not.toBeNull()
-      fireEvent.click(screen.getByRole('button', { name: 'Check request receipt' }))
-      await waitFor(() => expect(app.session.query).toHaveBeenCalledOnce())
-      await waitFor(() =>
-        expect(
-          screen.getByRole<HTMLButtonElement>('button', { name: 'Check request receipt' }).disabled,
-        ).toBe(false),
-      )
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      expect(screen.queryByRole('alert')).toBeNull()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(25_000)
+      })
+      expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm')
       expect(app.session.send).toHaveBeenCalledOnce()
-      expect(sessionStorage.getItem('ari.creation:https://computer.example:phone-1')).toBe(stored)
+      expect(sessionStorage.getItem('ari.creation:https://computer.example:phone-1')).not.toBeNull()
       expect(handlers.onOpen).not.toHaveBeenCalled()
+      expect(
+        screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Describe a task' }).value,
+      ).toBe('Run this once')
     },
   )
 
-  it('retains a confirmed creation after leaving without sending a first prompt or navigating', async () => {
+  it('gives a chat its first words even when the user left before it was started', async () => {
     let resolve!: (outcome: unknown) => void
     app.session.send.mockImplementationOnce(
       () =>
@@ -201,10 +194,15 @@ describe('starting a new chat', () => {
     write('Keep on this computer')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     view.unmount()
+    // Coming back looks for the same chat; only one of the two may send the message.
+    render(<NewChatScreen {...handlers} />)
+    await waitFor(() => expect(handlers.onOpen).toHaveBeenCalledWith('new-1'))
     await act(async () => resolve(created))
-    expect(app.session.send).toHaveBeenCalledOnce()
-    expect(handlers.onOpen).not.toHaveBeenCalled()
-    expect(sessionStorage.getItem('ari.creation:https://computer.example:phone-1')).not.toBeNull()
+    expect(sent().map((command) => (command as { op: string }).op)).toEqual([
+      'session.create',
+      'session.prompt',
+    ])
+    expect(sessionStorage.getItem('ari.creation:https://computer.example:phone-1')).toBeNull()
   })
 
   it('restores an unsent new-chat draft only for the same origin and device', () => {

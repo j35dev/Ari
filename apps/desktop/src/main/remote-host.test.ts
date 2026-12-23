@@ -469,6 +469,30 @@ describe('reading sessions', () => {
     })
   })
 
+  it('names the sub-agents still running, and no other background work', async () => {
+    const store = await tempStore()
+    await store.append('sess_a', sessionCreated('sess_a'))
+    const report = (taskId: string, more: Record<string, unknown>) =>
+      store.append('sess_a', {
+        type: 'background.task.updated',
+        taskId,
+        kind: 'subagent',
+        label: taskId,
+        status: 'running',
+        prompt: 'Private words',
+        ...more,
+      } as never)
+    await report('Check links', {})
+    await report('Read docs', {})
+    await report('Read docs', { status: 'completed' })
+    await report('dev server', { kind: 'shell' })
+    const host = hostFor(store, fakeEngine())
+    const read = (await host.query(CALLER, 'session.get', { sessionId: 'sess_a' })) as {
+      workers: unknown
+    }
+    expect(read.workers).toEqual([{ id: 'Check links', label: 'Check links' }])
+  })
+
   it('forks only visible parents and selects providers without carrying another provider model', async () => {
     const store = await tempStore()
     await store.append('sess_a', sessionCreated('sess_a'))

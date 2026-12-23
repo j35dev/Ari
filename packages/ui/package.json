@@ -8,6 +8,7 @@
     "./visualization": "./src/visualization/Visualization.tsx",
     "./visualization-markdown": "./src/visualization/markdown.ts",
     "./file-kinds": "./src/files/file-kinds.ts",
+    "./delimited": "./src/files/delimited.ts",
     "./usage-limits": "./src/usage/limits.ts",
     "./usage-gauge": "./src/usage/UsageGauge.tsx",
     "./visualization.css": "./src/visualization/visualization.css",

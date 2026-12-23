@@ -7,7 +7,7 @@ import { useAudioTrack } from './audio-tracks'
 import { FileKindIcon, fileCaption, fileTint, formatBytes, formatDuration } from './file-visuals'
 import { openImageViewer, openSite } from '../media-viewer/media-viewer-store'
 import { openLocalFile, type OpenedSharedFile } from './shared-file-store'
-import { parseDelimited } from './delimited'
+import { parseDelimited } from '@ari/ui/delimited'
 import { PdfView } from './PdfView'
 
 /** Past this a text file is shown cut, so the panel stays responsive. */

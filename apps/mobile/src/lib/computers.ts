@@ -1,3 +1,5 @@
+import { forgetFinished } from './finished'
+import { PHONE_PAGE } from './phone-page'
 import type { ConnectionState } from './session'
 
 export const COMPUTERS_KEY = 'ari.remote.computers.v1'
@@ -7,6 +9,8 @@ const HANDOFF = 'computers'
 export interface SavedComputer {
   origin: string
   name: string
+  /** What the computer last called itself, so a name given on this phone is told apart. */
+  hostName?: string
   managedComputerId?: string
   lastConnectedAt: number | null
   status: ConnectionState
@@ -18,17 +22,37 @@ export function computerAddress(address: string, tailnetOnly = true): URL {
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   if (url.username || url.password) throw new Error('That link has a name or password in it. Use the one your computer shows.')
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))
-    throw new Error('That is not a phone link. On your computer, open Ari, then Settings, Phone, and use the link there.')
+    throw new Error(`That is not a phone link. On your computer, open Ari, then ${PHONE_PAGE}, and use the link there.`)
   if (tailnetOnly && !loopback && !url.hostname.endsWith('.ts.net'))
-    throw new Error('That link does not belong to a computer running Ari. Use the one in Settings, Phone on your computer.')
-  if (url.pathname !== '/') throw new Error('That link has something extra at the end. Use the one in Settings, Phone on your computer.')
+    throw new Error(`That link cannot be typed here. On that computer, open ${PHONE_PAGE} and scan its code with this phone’s camera.`)
+  if (url.pathname !== '/') throw new Error(`That link has something extra at the end. Use the one in ${PHONE_PAGE} on your computer.`)
   return url
 }
 
+/** What to call a computer that has not said its own name yet. */
 export function computerName(origin: string): string {
-  const url = computerAddress(origin, false)
-  if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return 'This computer'
-  return url.hostname.split('.')[0] || url.hostname
+  const { hostname } = computerAddress(origin, false)
+  if (['localhost', '127.0.0.1', '[::1]'].includes(hostname)) return 'This computer'
+  // Only a Tailscale address starts with the computer's name. Any other is made up.
+  return hostname.endsWith('.ts.net') ? firstWord(hostname) : 'Your computer'
+}
+
+const firstWord = (hostname: string): string => hostname.split('.')[0] || hostname
+
+/** Whether a name was worked out by this app, rather than typed by the user. */
+function worked({ origin, name, hostName }: Pick<SavedComputer, 'origin' | 'name' | 'hostName'>): boolean {
+  return name === hostName || name === computerName(origin) || name === firstWord(new URL(origin).hostname)
+}
+
+/** Takes up the name a computer gives itself, unless the user gave it one on this phone. */
+export function noteHostName(computers: SavedComputer[], origin: string, said: string | undefined): SavedComputer[] {
+  const hostName = said?.trim().slice(0, 80)
+  if (!hostName) return computers
+  return computers.map((computer) =>
+    computer.origin !== origin || (computer.hostName === hostName && computer.name === hostName)
+      ? computer
+      : { ...computer, hostName, ...(worked(computer) ? { name: hostName } : {}) },
+  )
 }
 
 export function saveComputer(
@@ -56,6 +80,9 @@ function parseComputers(value: unknown): SavedComputer[] {
       const managed = 'managedComputerId' in item && typeof item.managedComputerId === 'string' ? item.managedComputerId : undefined
       computers = saveComputer(computers, item.origin, name, managed)
       const added = computers.at(-1)
+      if (added !== undefined && 'hostName' in item && typeof item.hostName === 'string') added.hostName = item.hostName.slice(0, 80)
+      // Saved before addresses stopped passing for names.
+      if (added !== undefined && added.hostName === undefined && worked(added)) added.name = computerName(added.origin)
       if (added !== undefined && 'lastConnectedAt' in item && typeof item.lastConnectedAt === 'number' && Number.isFinite(item.lastConnectedAt))
         added.lastConnectedAt = item.lastConnectedAt
       // Persisted connectivity is history, never proof of a live authorization.
@@ -116,7 +143,7 @@ export function takeComputerDirectory(href: string, computers: SavedComputer[]):
   return computers
 }
 
-/** Forget only this origin's local drafts, receipt identifiers and terminal references. */
+/** Forget only this origin's local drafts, unconfirmed requests and terminal references. */
 export function forgetComputerState(origin: string): void {
   const prefixes = ['draft', 'pending', 'creation', 'fork', 'integration', 'terminal', 'new-draft']
   try {
@@ -129,9 +156,10 @@ export function forgetComputerState(origin: string): void {
         try {
           const scope: unknown = JSON.parse(key.slice('ari.fork:'.length))
           if (Array.isArray(scope) && scope[0] === origin) remove.push(key)
-        } catch { /* Not a scoped fork receipt. */ }
+        } catch { /* Not a scoped fork request. */ }
       }
     }
     remove.forEach((key) => sessionStorage.removeItem(key))
+    forgetFinished(origin)
   } catch (error) { console.warn('Could not clear this computer’s local drafts', error) }
 }

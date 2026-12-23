@@ -47,7 +47,7 @@ export function SessionDetails({
   if (forking && onForked !== undefined)
     return <ForkSheet parent={session} onClose={() => setForking(false)} onForked={onForked} />
   return (
-    <BottomSheet title="Session" onClose={onClose}>
+    <BottomSheet title="Chat" onClose={onClose}>
       <RenameField
         name={session.title}
         disabled={!editable || busy}
@@ -63,7 +63,7 @@ export function SessionDetails({
         {onForked !== undefined && app.session?.supports('session.fork') === true && (
           <SheetRow
             icon={GitFork}
-            label="Fork session"
+            label="Fork chat"
             disabled={busy || app.connection !== 'connected'}
             onPress={() => setForking(true)}
           />

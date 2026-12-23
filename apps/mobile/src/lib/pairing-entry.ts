@@ -1,11 +1,12 @@
 import { normalizePairingCode } from '@ari/contracts/remote'
+import { PHONE_PAGE } from './phone-page'
 
 export type PairingEntry =
   | { kind: 'code'; code: string }
   | { kind: 'invitation'; invitationId: string }
   | { kind: 'error'; message: string }
 
-const CODE_HINT = 'Type the 8-character code from your computer: open Ari, then Settings, Phone.'
+const CODE_HINT = `Type the 8-character code from your computer: open Ari, then ${PHONE_PAGE}.`
 
 /** A typed short code, a pasted pairing link for this computer, or a bare invitation id. */
 export function readPairingEntry(input: string, origin: string): PairingEntry {

@@ -4,6 +4,7 @@ import type { MobileRoute } from '../lib/routes'
 export function isRoot(route: MobileRoute): boolean {
   return (
     route.sessionId === null &&
+    route.file === undefined &&
     (route.destination === 'home' || (route.destination === 'bots' && !route.botId))
   )
 }
@@ -12,7 +13,8 @@ export function sameRoute(a: MobileRoute, b: MobileRoute): boolean {
   return (
     a.destination === b.destination &&
     a.sessionId === b.sessionId &&
-    (a.botId ?? null) === (b.botId ?? null)
+    (a.botId ?? null) === (b.botId ?? null) &&
+    a.file?.path === b.file?.path
   )
 }
 
@@ -21,6 +23,8 @@ export function sameRoute(a: MobileRoute, b: MobileRoute): boolean {
  * on it, or on to a new one.
  */
 export function follow(trail: readonly MobileRoute[], next: MobileRoute): MobileRoute[] {
+  // Something drawn over the last screen was put away, or a reload forgot what was.
+  if (trail.length > 0 && sameRoute(trail.at(-1)!, next)) return [...trail]
   const at = trail.findLastIndex(
     (route, index) => index < trail.length - 1 && sameRoute(route, next),
   )

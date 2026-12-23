@@ -1,9 +1,25 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { AriaScreen } from '../features/aria/AriaScreen'
+import { BotScreen } from '../features/bots/BotScreen'
+import { BotsScreen } from '../features/bots/BotsScreen'
 import { HomeScreen } from '../features/home/HomeScreen'
+import { NewChatScreen } from '../features/new/NewChatScreen'
+import { SearchScreen } from '../features/search/SearchScreen'
+import { SessionScreen } from '../features/session/SessionScreen'
 import { readRoute, routeUrl, type MobileRoute } from '../lib/routes'
 import { UpdateBanner, applyUpdate, registerServiceWorker } from '../lib/service-worker'
 import { useApp } from '../lib/app-state'
 import { ariaStatus } from '../lib/aria'
+import { OpenFileContext, type OpenedFile } from '../features/media/chat-files'
 import { holdKeyboard } from '../lib/keyboard'
 import { syncPush } from '../lib/push'
 import { AttentionProvider, useAttention } from '../lib/use-attention'
@@ -11,33 +27,14 @@ import { Layers, type Layer } from './Layers'
 import { TabBar } from './TabBar'
 import { follow, isRoot, sameRoute } from './trail'
 
-const SessionScreen = lazy(async () => {
-  const module = await import('../features/session/SessionScreen')
-  return { default: module.SessionScreen }
-})
-const NewChatScreen = lazy(async () => {
-  const module = await import('../features/new/NewChatScreen')
-  return { default: module.NewChatScreen }
-})
-const SearchScreen = lazy(async () => {
-  const module = await import('../features/search/SearchScreen')
-  return { default: module.SearchScreen }
-})
-const AriaScreen = lazy(async () => {
-  const module = await import('../features/aria/AriaScreen')
-  return { default: module.AriaScreen }
-})
-const BotsScreen = lazy(async () => {
-  const module = await import('../features/bots/BotsScreen')
-  return { default: module.BotsScreen }
-})
 const SettingsScreen = lazy(async () => {
   const module = await import('../features/settings/SettingsScreen')
   return { default: module.SettingsScreen }
 })
-const BotScreen = lazy(async () => {
-  const module = await import('../features/bots/BotScreen')
-  return { default: module.BotScreen }
+
+const FileScreen = lazy(async () => {
+  const module = await import('../features/media/FileScreen')
+  return { default: module.FileScreen }
 })
 
 const HOME: MobileRoute = { destination: 'home', sessionId: null }
@@ -71,9 +68,20 @@ function Shell(): ReactNode {
   })
   const navigate = (next: MobileRoute): void => {
     if (sameRoute(next, trailNow.current.at(-1) ?? HOME)) return
-    history.pushState({ ariMobile: true, scope }, '', routeUrl(next, location.href))
+    history.pushState(
+      { ariMobile: true, scope, ...(next.file === undefined ? {} : { over: true }) },
+      '',
+      routeUrl(next, location.href),
+    )
     setTrail((held) => [...held, next])
   }
+  const settled = useRef(false)
+  useEffect(() => {
+    // Reloaded with a file or a picture open: the address shows only what was under it.
+    if (!settled.current && (history.state as { over?: boolean } | null)?.over === true)
+      history.back()
+    settled.current = true
+  }, [])
   useEffect(() => {
     const pop = (): void => setTrail((held) => follow(held, readRoute(location.href)))
     window.addEventListener('popstate', pop)
@@ -89,17 +97,15 @@ function Shell(): ReactNode {
       setTrail((held) => [...held, next])
     }
     navigator.serviceWorker?.addEventListener('message', notified)
-    // Fetch the screens a tap will open while the phone is idle, so opening a
-    // session never waits on its code crossing the tailnet (the worker keeps it).
+    // What draws a conversation is fetched as soon as the first screen is up, so
+    // opening a session never waits on it crossing the internet (the worker keeps it).
     const warm = setTimeout(() => {
-      void import('../features/session/SessionScreen')
-      void import('../features/new/NewChatScreen')
-      void import('../features/search/SearchScreen')
-      void import('../features/aria/AriaScreen')
-      void import('../features/bots/BotsScreen')
-      void import('../features/bots/BotScreen')
+      void import('../features/session/Conversation')
       void import('../features/settings/SettingsScreen')
-    }, 1500)
+      void import('../features/bots/BotPanels')
+      void import('../features/usage/UsageSheet')
+      void import('../features/media/FileScreen')
+    }, 250)
     return () => {
       clearTimeout(warm)
       window.removeEventListener('popstate', pop)
@@ -114,7 +120,16 @@ function Shell(): ReactNode {
     void syncPush(origin, session).catch(() => undefined)
   }, [origin, session, connection])
 
-  const onOpen = (sessionId: string): void => navigate({ ...route, sessionId })
+  const onOpen = (sessionId: string): void => {
+    const { file: _file, ...place } = route
+    navigate({ ...place, sessionId })
+  }
+  // One function for good, so moving between screens does not redraw a chat.
+  const fileOpener = useRef<(file: OpenedFile) => void>(() => undefined)
+  useEffect(() => {
+    fileOpener.current = (file) => navigate({ ...route, file })
+  })
+  const onOpenFile = useCallback((file: OpenedFile) => fileOpener.current(file), [])
   /** Back to where this screen was opened from, or to home when it was opened by a link. */
   const back = (): void => {
     const state = history.state as { ariMobile?: boolean; scope?: string } | null
@@ -144,6 +159,16 @@ function Shell(): ReactNode {
   })
 
   function screenFor(step: Step): { id: string; entry: Layer['entry']; node: ReactNode } {
+    if (step.file !== undefined)
+      return {
+        id: `file:${step.file.path}`,
+        entry: 'slide',
+        node: (
+          <Suspense fallback={<div className="mobile-shell" />}>
+            <FileScreen opened={step.file} onBack={back} />
+          </Suspense>
+        ),
+      }
     // A bot's chat opens as the bot, whether a notification or a link named its session.
     const botForSession =
       step.sessionId === null ? undefined : app.bots.find((bot) => bot.sessionId === step.sessionId)
@@ -154,59 +179,41 @@ function Shell(): ReactNode {
       return {
         id: `bot:${botId}`,
         entry: 'slide',
-        node: (
-          <Suspense fallback={<Opening />}>
-            <BotScreen botId={botId} onBack={back} onOpenSession={onOpen} />
-          </Suspense>
-        ),
+        node: <BotScreen botId={botId} onBack={back} onOpenSession={onOpen} />,
       }
     if (step.sessionId !== null)
       return {
         id: `session:${step.sessionId}`,
         entry: 'slide',
-        node: (
-          <Suspense fallback={<Opening />}>
-            <SessionScreen sessionId={step.sessionId} onForked={onOpen} onBack={back} />
-          </Suspense>
-        ),
+        node: <SessionScreen sessionId={step.sessionId} onForked={onOpen} onBack={back} />,
       }
     if (step.destination === 'aria')
       return {
         id: 'aria',
         entry: 'slide',
-        node: (
-          <Suspense fallback={<Opening />}>
-            <AriaScreen onBack={back} onOpenSession={onOpen} />
-          </Suspense>
-        ),
+        node: <AriaScreen onBack={back} onOpenSession={onOpen} />,
       }
     if (step.destination === 'new')
       return {
         id: 'new',
         entry: 'rise',
         node: (
-          <Suspense fallback={<Opening />}>
-            <NewChatScreen
-              onBack={back}
-              onOpen={(sessionId) => {
-                // The session takes this screen's place, so back from it reaches the list.
-                const next: Step = { destination: 'home', sessionId, swap: true }
-                history.replaceState(history.state, '', routeUrl(next, location.href))
-                setTrail((held) => [...held.slice(0, -1), next])
-              }}
-            />
-          </Suspense>
+          <NewChatScreen
+            onBack={back}
+            onOpen={(sessionId) => {
+              // The session takes this screen's place, so back from it reaches the list.
+              const next: Step = { destination: 'home', sessionId, swap: true }
+              history.replaceState(history.state, '', routeUrl(next, location.href))
+              setTrail((held) => [...held.slice(0, -1), next])
+            }}
+          />
         ),
       }
     if (step.destination === 'search')
       return {
         id: 'search',
         entry: 'rise',
-        node: (
-          <Suspense fallback={<Opening />}>
-            <SearchScreen onBack={back} onOpen={onOpen} />
-          </Suspense>
-        ),
+        node: <SearchScreen onBack={back} onOpen={onOpen} />,
       }
     return {
       id: 'settings',
@@ -262,52 +269,41 @@ function Shell(): ReactNode {
     />
   )
   return (
-    <Layers
-      layers={layers}
-      onBack={back}
-      root={
-        <div className="mobile-shell relative">
-          <main className="root-screen" hidden={root !== 'home'}>
-            <HomeScreen
-              active={root === 'home' && layers.length === 0}
-              onOpen={onOpen}
-              onNewSession={() => {
-                holdKeyboard()
-                navigate({ destination: 'new', sessionId: null })
-              }}
-              onSearch={() => {
-                holdKeyboard()
-                navigate({ destination: 'search', sessionId: null })
-              }}
-              onSettings={() => navigate({ destination: 'settings', sessionId: null })}
-            />
-          </main>
-          {botsVisited && (
-            <main className="root-screen" hidden={root !== 'bots'}>
-              <Suspense fallback={null}>
+    <OpenFileContext value={onOpenFile}>
+      <Layers
+        layers={layers}
+        onBack={back}
+        root={
+          <div className="mobile-shell relative">
+            <main className="root-screen" hidden={root !== 'home'}>
+              <HomeScreen
+                active={root === 'home' && layers.length === 0}
+                onOpen={onOpen}
+                onNewSession={() => {
+                  holdKeyboard()
+                  navigate({ destination: 'new', sessionId: null })
+                }}
+                onSearch={() => {
+                  holdKeyboard()
+                  navigate({ destination: 'search', sessionId: null })
+                }}
+                onSettings={() => navigate({ destination: 'settings', sessionId: null })}
+              />
+            </main>
+            {botsVisited && (
+              <main className="root-screen" hidden={root !== 'bots'}>
                 <BotsScreen
                   onOpen={(id) => navigate({ destination: 'bots', sessionId: null, botId: id })}
                 />
-              </Suspense>
-            </main>
-          )}
-          {bar}
-          {updateReady && !updateDismissed && (
-            <UpdateBanner onApply={applyUpdate} onDismiss={() => setUpdateDismissed(true)} />
-          )}
-        </div>
-      }
-    />
-  )
-}
-
-/** Holds a screen's place while its code arrives over a slow link. */
-function Opening(): ReactNode {
-  return (
-    <div className="mobile-shell">
-      <p role="status" className="sr-only">
-        Opening…
-      </p>
-    </div>
+              </main>
+            )}
+            {bar}
+            {updateReady && !updateDismissed && (
+              <UpdateBanner onApply={applyUpdate} onDismiss={() => setUpdateDismissed(true)} />
+            )}
+          </div>
+        }
+      />
+    </OpenFileContext>
   )
 }

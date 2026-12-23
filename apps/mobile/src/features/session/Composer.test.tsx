@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { outboxFor, resetOutboxes } from '../../lib/outbox'
 import { Composer } from './Composer'
 import { WorkingIndicator } from './WorkingIndicator'
 
@@ -11,13 +12,18 @@ const app = vi.hoisted(() => ({
 vi.mock('../../lib/app-state', () => ({ useApp: () => app }))
 beforeEach(() => {
   sessionStorage.clear()
+  resetOutboxes()
+  props.outbox = box()
   app.session.send.mockResolvedValue(undefined)
 })
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
 })
+const box = () => outboxFor(app.origin, 'phone', 'session')
 const props = {
+  outbox: box(),
+  before: () => ({ messages: [], queued: [] }),
   sessionId: 'session',
   controls: null,
   disabled: false,
@@ -37,7 +43,7 @@ it('takes one send at a time, and offers Stop only while a turn is running', asy
     target: { value: 'Build it' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-  fireEvent.click(screen.getByRole('button', { name: /^Send|receipt$/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
   expect(app.session.send).toHaveBeenCalledOnce()
   await act(async () => {
     accepted?.()
@@ -47,7 +53,7 @@ it('takes one send at a time, and offers Stop only while a turn is running', asy
   view.rerender(<Composer {...props} status="idle" />)
   expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
 })
-it('moves a message into the conversation at once and confirms it when accepted', async () => {
+it('hands a message to the chat at once, and lets the next one be typed meanwhile', async () => {
   let accepted: (() => void) | undefined
   app.session.send.mockImplementation(
     () =>
@@ -55,51 +61,72 @@ it('moves a message into the conversation at once and confirms it when accepted'
         accepted = resolve
       }),
   )
-  const onOutbox = vi.fn()
-  render(<Composer {...props} status="idle" onOutbox={onOutbox} />)
+  render(<Composer {...props} status="idle" />)
   const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' })
   fireEvent.change(field, { target: { value: 'Build it' } })
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
   // Before any answer: the words left the field and wait in the conversation.
   expect(field.value).toBe('')
-  expect(onOutbox).toHaveBeenLastCalledWith(
-    expect.objectContaining({ text: 'Build it', mode: 'send', state: 'sending' }),
-  )
-  // The next message can be typed while this one travels.
+  expect(box().entries()).toMatchObject([{ text: 'Build it', mode: 'send', state: 'sending' }])
   expect(field.disabled).toBe(false)
   await act(async () => {
     accepted?.()
   })
-  expect(onOutbox).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'accepted' }))
+  expect(box().entries()).toMatchObject([{ state: 'accepted' }])
   expect(sessionStorage.length).toBe(0)
 })
-it('hands a refused message back to the field, and marks a lost answer as unconfirmed', async () => {
+it('hands a refused message back to the field', async () => {
   const { RemoteError } = await import('../../lib/gateway-client')
-  const onOutbox = vi.fn()
   app.session.send.mockRejectedValueOnce(new RemoteError('access_revoked', 'Refused'))
-  const view = render(<Composer {...props} status="idle" onOutbox={onOutbox} />)
-  const field = (): HTMLTextAreaElement =>
-    screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' })
-  fireEvent.change(field(), { target: { value: 'Try this' } })
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-  })
-  expect(onOutbox).toHaveBeenLastCalledWith(null)
-  expect(field().value).toBe('Try this')
-  view.unmount()
-
-  app.session.send.mockRejectedValueOnce(new RemoteError('unreachable', 'Lost'))
-  render(<Composer {...props} status="idle" onOutbox={onOutbox} />)
-  fireEvent.change(field(), { target: { value: 'Maybe sent' } })
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-  })
-  expect(onOutbox).toHaveBeenLastCalledWith(
-    expect.objectContaining({ text: 'Maybe sent', state: 'uncertain' }),
+  render(<Composer {...props} status="idle" />)
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' })
+  fireEvent.change(field, { target: { value: 'Try this' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+  await waitFor(() => expect(field.value).toBe('Try this'))
+  expect(props.onError).toHaveBeenCalledWith('Refused')
+  expect(box().entries()).toEqual([])
+})
+it('settles a message whose composer has gone before the answer came', async () => {
+  let accepted: (() => void) | undefined
+  app.session.send.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        accepted = resolve
+      }),
   )
-  // Only its receipt can settle it; it is never sent again by itself.
-  expect(screen.getByRole('button', { name: 'Check submission receipt' })).toBeTruthy()
-  expect(app.session.send).toHaveBeenCalledTimes(2)
+  const view = render(<Composer {...props} status="idle" />)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message the agent' }), {
+    target: { value: 'Build it' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+  // An approval takes the composer's place, or the user goes back to Home.
+  view.unmount()
+  await act(async () => {
+    accepted?.()
+  })
+  expect(box().entries()).toMatchObject([{ state: 'accepted' }])
+  expect(sessionStorage.length).toBe(0)
+})
+it('gives refused words back as the draft when the composer has gone', async () => {
+  const { RemoteError } = await import('../../lib/gateway-client')
+  let refuse: ((error: Error) => void) | undefined
+  app.session.send.mockImplementation(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        refuse = reject
+      }),
+  )
+  const view = render(<Composer {...props} status="idle" />)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message the agent' }), {
+    target: { value: 'Try this' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+  view.unmount()
+  await act(async () => refuse?.(new RemoteError('access_revoked', 'Refused')))
+  render(<Composer {...props} status="idle" />)
+  expect(
+    screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' }).value,
+  ).toBe('Try this')
 })
 it('shows how long the agent has been working when it knows when the turn began', () => {
   vi.useFakeTimers()

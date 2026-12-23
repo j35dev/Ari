@@ -24,24 +24,27 @@ import {
 import { isHelmSession } from '@ari/contracts/helm'
 import { AriaMark } from '@ari/ui/aria-mark'
 import { BotAvatar } from '@ari/ui/bot-avatar'
+import { FoldMark } from '@ari/ui/fold-mark'
 import { moodOf } from '@ari/contracts/bot-format'
 import type { PermissionMode } from '@ari/contracts/common'
 import type { ChildTask } from '@ari/contracts/agent-control'
+import type { QueuedMessage } from '@ari/contracts/attachments'
+import type { RemoteWorker } from '@ari/contracts/remote'
 import { useApp } from '../../lib/app-state'
-import { delivered } from '../../lib/transcript'
 import { useTranscript } from '../../lib/use-transcript'
-import type { OutboxEntry } from './Composer'
+import type { OutboxEntry } from '../../lib/outbox'
+import { useSeen } from '../../lib/finished'
+import { useOutbox } from '../../lib/use-outbox'
+import { QueueTray } from './QueueTray'
 import { ConnectionStrip } from '../../components/ConnectionStrip'
-import { agentState, agentsStatus } from '../../lib/delegation'
+import { agentState, agentsStatus, isLive } from '../../lib/delegation'
 import { Agents } from './Agents'
 import { BottomSheet } from '../../components/ui'
-import { Conversation } from './Conversation'
 import { AttentionDock } from './AttentionDock'
 import { Composer } from './Composer'
 import { Files } from './Files'
 import { SessionDetails } from './SessionDetails'
 import { UsageGlance } from '../usage/UsageGlance'
-import { UsageSheet } from '../usage/UsageSheet'
 import { ReviewIntegration } from './ReviewIntegration'
 import { modelChipLabel } from '../../components/ModelPicker'
 import { SessionControls } from '../../components/SessionControls'
@@ -53,15 +56,40 @@ import { placeOf } from '../../lib/places'
 import { Changes } from './Changes'
 import { AriaDesk } from '../aria/AriaDesk'
 import type { BotMode } from '../bots/BotScreen'
-import { BotInbox, BotMemory, BotRoutines } from '../bots/BotPanels'
-import { BotSettingsSheet } from '../bots/BotSettingsSheet'
 import { botStatusText } from '../../lib/bots'
+// Drawing Markdown is most of this screen's code. The header and the composer do
+// not wait for it: only what is said arrives after them.
+const Conversation = lazy(async () => {
+  const module = await import('./Conversation')
+  return { default: module.Conversation }
+})
+const BotInbox = lazy(async () => {
+  const module = await import('../bots/BotPanels')
+  return { default: module.BotInbox }
+})
+const BotRoutines = lazy(async () => {
+  const module = await import('../bots/BotPanels')
+  return { default: module.BotRoutines }
+})
+const BotMemory = lazy(async () => {
+  const module = await import('../bots/BotPanels')
+  return { default: module.BotMemory }
+})
+const BotSettingsSheet = lazy(async () => {
+  const module = await import('../bots/BotSettingsSheet')
+  return { default: module.BotSettingsSheet }
+})
+const UsageSheet = lazy(async () => {
+  const module = await import('../usage/UsageSheet')
+  return { default: module.UsageSheet }
+})
 const Terminal = lazy(async () => {
   const module = await import('./Terminal')
   return { default: module.Terminal }
 })
 
 const NO_TASKS: ChildTask[] = []
+const NO_WORKERS: RemoteWorker[] = []
 type View =
   'conversation' | 'changes' | 'files' | 'terminal' | 'desk' | 'inbox' | 'routines' | 'memory'
 const BOT_VIEWS = [
@@ -148,10 +176,10 @@ function SessionWorkspace({
   const [actionFailure, setFailure] = useState<string | null>(null)
   const failure = actionFailure ?? readFailure
   const [showJump, setShowJump] = useState(false)
-  const [outbox, setOutbox] = useState<OutboxEntry | null>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
+  const byHand = useRef(false)
   /** Distance from the bottom before an older page was added above. */
   const anchor = useRef<number | null>(null)
   const firstMessageId = snapshot?.messages[0]?.id
@@ -171,7 +199,6 @@ function SessionWorkspace({
       placed(element)
     }
   }, [view, placed])
-  useLayoutEffect(stickToBottom, [snapshot, outbox, stickToBottom])
   /** Where the conversation was left, to find it there again after a look at the files. */
   const leftAt = useRef<number | null>(null)
   useLayoutEffect(() => {
@@ -194,30 +221,13 @@ function SessionWorkspace({
     if (inner !== null) observer.observe(inner)
     return () => observer.disconnect()
   }, [stickToBottom, hasTranscript])
-  // An accepted message leaves the outbox once the conversation shows it.
-  const outboxFrom = useRef(0)
-  const messageCount = useRef(0)
-  useLayoutEffect(() => {
-    messageCount.current = snapshot?.messages.length ?? 0
-  })
-  const changeOutbox = useCallback((entry: OutboxEntry | null): void => {
-    if (entry?.state === 'sending') outboxFrom.current = messageCount.current
-    setOutbox(entry)
-  }, [])
-  useEffect(() => {
-    if (
-      outbox?.state === 'accepted' &&
-      snapshot !== null &&
-      delivered(snapshot.messages, outbox.text, outboxFrom.current)
-    )
-      setOutbox(null)
-  }, [outbox, snapshot])
-  useEffect(() => {
-    if (outbox?.state !== 'accepted') return
-    // A steer, or a desktop that records it differently: do not keep it forever.
-    const expire = setTimeout(() => setOutbox(null), 10_000)
-    return () => clearTimeout(expire)
-  }, [outbox])
+  const { outbox, entries } = useOutbox(sessionId, snapshot)
+  useSeen(app.origin, sessionId)
+  /** Messages for the queue wait beside it; one that got stuck needs its buttons in the chat. */
+  const inTray = (entry: OutboxEntry): boolean =>
+    entry.mode === 'queue' && (entry.state === 'sending' || entry.state === 'accepted')
+  const outgoing = entries.filter((entry) => !inTray(entry))
+  useLayoutEffect(stickToBottom, [snapshot, entries, stickToBottom])
   const waiting =
     snapshot !== null && snapshot.pendingApprovals.length + snapshot.pendingInputs.length > 0
   /** The journal says running, yet nothing executes on the desktop. */
@@ -233,9 +243,12 @@ function SessionWorkspace({
     setToolsOpen(false)
   }
   const tasks = snapshot?.tasks ?? NO_TASKS
+  const workers = snapshot?.workers ?? NO_WORKERS
   const parent = snapshot?.parent ?? null
+  const can = (op: string): boolean =>
+    app.session?.supports(op) === true && app.connection === 'connected'
   /** A session that ended its turn to wait is not "ready": its agents are still at it. */
-  const delegated = agentsStatus(tasks)
+  const delegated = agentsStatus(tasks, workers.length)
   const sessions = app.sessions
   // Stable between renders, so streamed updates re-render only the message that changed.
   const titleOf = useCallback(
@@ -244,10 +257,27 @@ function SessionWorkspace({
       (parent?.id === id ? parent.title : sessions.find((entry) => entry.id === id)?.title),
     [tasks, parent, sessions],
   )
-  /** Each running agent is stopped in turn; the desktop carries a stop down to whatever it delegated. */
+  /** While a reply runs its own Stop comes first; the computer ends its sub-agents only after it. */
+  const replying =
+    !stalled &&
+    (snapshot?.session.status === 'running' || snapshot?.session.status === 'waiting-approval')
+  const stopsBelow = !replying && can('session.stopChildren')
+  const agentsLive = workers.length > 0 || tasks.some((task) => isLive(agentState(task)))
+  const canStopAgents =
+    agentsLive && (stopsBelow || (workers.length === 0 && can('session.interrupt')))
+  /** All at once where the computer can; otherwise each running agent in turn. */
   async function stopAgents(): Promise<void> {
     const session = app.session
     if (session === null) return
+    if (stopsBelow) {
+      try {
+        await session.send({ op: 'session.stopChildren', sessionId })
+      } catch (error) {
+        setFailure(messageOf(error))
+      }
+      await load()
+      return
+    }
     const running = tasks.filter((task) => {
       const state = agentState(task)
       return state === 'working' || state === 'needs-you'
@@ -259,8 +289,6 @@ function SessionWorkspace({
       setFailure('Some agents could not be stopped.')
     await load()
   }
-  const can = (op: string): boolean =>
-    app.session?.supports(op) === true && app.connection === 'connected'
   /** Model, effort and mode changes are confirmed by re-reading the session, never assumed. */
   function update(
     change: { modelId: string | null } | { effort: string } | { permissionMode: PermissionMode },
@@ -272,6 +300,43 @@ function SessionWorkspace({
         await app.refresh()
       })
       .catch((error: unknown) => setFailure(messageOf(error)))
+  }
+  /** Sends a waiting message into the turn in progress, or takes it out of the queue. */
+  async function moveQueued(
+    op: 'session.steer.attachments' | 'session.dequeue',
+    { text, attachments }: QueuedMessage,
+  ): Promise<void> {
+    try {
+      await app.session?.send({
+        op,
+        sessionId,
+        text,
+        ...(attachments.length === 0 ? {} : { attachmentIds: attachments.map((item) => item.id) }),
+      })
+    } catch (error) {
+      setFailure(messageOf(error))
+    }
+    // Whatever was answered, the queue itself says what is still in it.
+    await load()
+  }
+  function sendAgain(entry: OutboxEntry): void {
+    const { session } = app
+    if (session === null) return
+    outbox.remove(entry.key)
+    const { text, attachmentIds } = entry
+    const mode = snapshot?.session.status === 'running' && !stalled ? 'queue' : 'send'
+    void outbox
+      .send(
+        session,
+        { text, attachmentIds, mode },
+        { messages: snapshot?.messages ?? [], queued: snapshot?.queued ?? null },
+      )
+      .then((sent) => {
+        if (sent.is === 'accepted') void load()
+        if (sent.is !== 'refused') return
+        setFailure(sent.reason)
+        setPrefill({ text, nonce: Date.now() })
+      })
   }
   async function archive(): Promise<void> {
     try {
@@ -290,7 +355,7 @@ function SessionWorkspace({
   const place = snapshot === null ? null : placeOf(app.projects, snapshot.summary.projectId)
   const offline = app.connection !== 'connected'
   /** A state worth words of its own; the ordinary ones are the dot beside the title. */
-  const trouble = offline
+  const aside = offline
     ? null
     : stalled
       ? 'Not responding'
@@ -299,8 +364,10 @@ function SessionWorkspace({
         : snapshot?.session.status !== 'running' && !waiting && delegated !== null
           ? delegated
           : null
+  /** Only its agents are at work, which is news but asks for nothing. */
+  const agentsBusy = aside === delegated && delegated?.endsWith('working') === true
   const state =
-    (offline ? 'Last known state' : trouble) ??
+    (offline ? 'Last known state' : aside) ??
     (bot !== undefined
       ? botStatusText(bot.bot)
       : snapshot?.session.status === 'running'
@@ -308,6 +375,16 @@ function SessionWorkspace({
         : waiting
           ? 'Waiting for you'
           : 'Ready')
+  /** The sign beside the title: at work, a colour that says why not, or nothing. */
+  const mark = offline
+    ? 'bg-fg-subtle'
+    : stalled || waiting || delegated?.endsWith('you') === true
+      ? 'bg-warning'
+      : snapshot?.session.status === 'running' || agentsBusy
+        ? 'working'
+        : snapshot?.session.status === 'error'
+          ? 'bg-danger'
+          : null
   const views = (bot !== undefined ? BOT_VIEWS : aria ? ARIA_VIEWS : SESSION_VIEWS).filter(
     (entry) => !('op' in entry) || app.session?.supports(entry.op) === true,
   )
@@ -353,10 +430,12 @@ function SessionWorkspace({
           />
         )}
         <h1 className="min-w-0 truncate text-[16px] font-semibold tracking-[-0.02em]">{title}</h1>
-        <span
-          aria-hidden
-          className={`ml-2 size-2 shrink-0 rounded-full ${offline ? 'bg-fg-subtle' : stalled || waiting || delegated?.endsWith('you') === true ? 'bg-warning' : snapshot?.session.status === 'running' ? 'status-pulse bg-accent' : snapshot?.session.status === 'error' ? 'bg-danger' : 'hidden'}`}
-        />
+        {mark === 'working'
+          ? // Aria and the bots show it on their own faces.
+            !aria && bot === undefined && <FoldMark width={16} className="ml-2 shrink-0" />
+          : mark !== null && (
+              <span aria-hidden className={`ml-2 size-2 shrink-0 rounded-full ${mark}`} />
+            )}
         <p role="status" className="sr-only">
           {[place?.label, state].filter((part) => part !== undefined).join(', ')}
         </p>
@@ -425,7 +504,7 @@ function SessionWorkspace({
               <SheetRow
                 icon={PenLine}
                 label="Edit bot"
-                disabled={!can('bots.update')}
+                disabled={!can('bots.update') || bot.details === null}
                 onPress={() => {
                   setToolsOpen(false)
                   setBotSettings(true)
@@ -492,10 +571,10 @@ function SessionWorkspace({
               </button>
             ))}
             <span
-              className={`ml-auto flex min-w-0 text-[13px] ${trouble !== null ? 'text-warning' : 'text-fg-subtle'}`}
+              className={`ml-auto flex min-w-0 text-[13px] ${aside !== null && !agentsBusy ? 'text-warning' : 'text-fg-subtle'}`}
             >
-              {trouble !== null ? (
-                <span className="truncate">{trouble}</span>
+              {aside !== null ? (
+                <span className="truncate">{aside}</span>
               ) : (
                 !aria && bot === undefined && place !== null && <PlaceTag place={place} />
               )}
@@ -504,11 +583,19 @@ function SessionWorkspace({
         </nav>
         <div
           ref={scroll}
+          onTouchMove={() => (byHand.current = true)}
+          onWheel={() => (byHand.current = true)}
+          onKeyDown={() => (byHand.current = true)}
           onScroll={() => {
             const element = scroll.current
             if (element !== null) {
               if (view === 'conversation') onScrolled(element)
-              follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120
+              // Only a hand on the chat stops following: a picture that arrives
+              // moves it too, without anyone having scrolled.
+              if (element.scrollHeight - element.scrollTop - element.clientHeight < 120) {
+                follow.current = true
+                byHand.current = false
+              } else if (byHand.current) follow.current = false
               if (showJump === follow.current) setShowJump(!follow.current)
             }
           }}
@@ -557,7 +644,7 @@ function SessionWorkspace({
                     : `Show ${snapshot.earlier} earlier messages`}
                 </button>
               )}
-              {bot !== undefined && snapshot.messages.length === 0 && outbox === null ? (
+              {bot !== undefined && snapshot.messages.length === 0 && outgoing.length === 0 ? (
                 <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
                   <BotAvatar look={bot.bot.look} size={56} mood="idle" />
                   <h2 className="mt-5 text-[22px] font-semibold tracking-tight">{bot.bot.name}</h2>
@@ -567,7 +654,7 @@ function SessionWorkspace({
                     </p>
                   )}
                 </div>
-              ) : aria && snapshot.messages.length === 0 && outbox === null ? (
+              ) : aria && snapshot.messages.length === 0 && outgoing.length === 0 ? (
                 <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
                   <AriaMark size={48} />
                   <h2 className="mt-5 text-[22px] font-semibold tracking-tight">Ask Aria</h2>
@@ -590,38 +677,55 @@ function SessionWorkspace({
                   </ul>
                 </div>
               ) : (
-                <Conversation
-                  messages={snapshot.messages}
-                  sessionId={sessionId}
-                  running={snapshot.session.status === 'running' && !stalled}
-                  {...(workingSince === undefined ? {} : { workingSince })}
-                  {...(!aria && bot === undefined && can('changes.files')
-                    ? { onOpenChanges: openChanges }
-                    : {})}
-                  titleOf={titleOf}
-                  onOpenSession={onOpenSession}
-                  outbox={outbox}
-                />
+                <Suspense fallback={null}>
+                  <Conversation
+                    messages={snapshot.messages}
+                    sessionId={sessionId}
+                    running={snapshot.session.status === 'running' && !stalled}
+                    {...(workingSince === undefined ? {} : { workingSince })}
+                    {...(!aria && bot === undefined && can('changes.files')
+                      ? { onOpenChanges: openChanges }
+                      : {})}
+                    titleOf={titleOf}
+                    onOpenSession={onOpenSession}
+                    outgoing={outgoing}
+                    {...(can('session.prompt') ? { onSendAgain: sendAgain } : {})}
+                    onRemoveOutgoing={(entry) => outbox.remove(entry.key)}
+                  />
+                </Suspense>
               )}
             </div>
           )}
           {view === 'desk' && <AriaDesk onOpen={onOpenSession} />}
-          {bot !== undefined && view === 'inbox' && (
-            <BotInbox
-              messages={snapshot?.messages ?? []}
-              cards={bot.cards}
-              earlier={snapshot?.earlier ?? 0}
-            />
-          )}
-          {bot !== undefined && view === 'routines' && (
-            <BotRoutines
-              details={bot.details}
-              send={bot.send}
-              disabled={!can('bots.routine.add')}
-            />
-          )}
-          {bot !== undefined && view === 'memory' && (
-            <BotMemory details={bot.details} send={bot.send} disabled={!can('bots.memory.add')} />
+          {bot !== undefined && (
+            <Suspense fallback={null}>
+              {view === 'inbox' && (
+                <BotInbox
+                  messages={snapshot?.messages ?? []}
+                  cards={bot.cards}
+                  earlier={snapshot?.earlier ?? 0}
+                />
+              )}
+              {view === 'routines' && bot.details !== null && (
+                <BotRoutines
+                  details={bot.details}
+                  send={bot.send}
+                  disabled={!can('bots.routine.add')}
+                />
+              )}
+              {view === 'memory' && bot.details !== null && (
+                <BotMemory
+                  details={bot.details}
+                  send={bot.send}
+                  disabled={!can('bots.memory.add')}
+                />
+              )}
+              {(view === 'routines' || view === 'memory') && bot.details === null && (
+                <p role="status" className="text-[15px] text-fg-muted">
+                  {offline ? 'Shows once your computer is back.' : 'Reading from your computer'}
+                </p>
+              )}
+            </Suspense>
           )}
           {view === 'changes' && (
             <>
@@ -664,8 +768,12 @@ function SessionWorkspace({
       {view === 'conversation' && (
         <Agents
           tasks={tasks}
+          workers={workers}
           onOpen={onOpenSession}
-          {...(can('session.interrupt') ? { onStopAll: stopAgents } : {})}
+          {...(canStopAgents ? { onStopAll: stopAgents } : {})}
+          {...(replying && workers.length > 0 && can('session.stopChildren')
+            ? { note: 'You can stop these once the reply is done or stopped.' }
+            : {})}
         />
       )}
       {view === 'conversation' && waiting && snapshot !== null && (
@@ -723,14 +831,33 @@ function SessionWorkspace({
           }
           onSent={load}
           onError={setFailure}
-          onOutbox={changeOutbox}
+          outbox={outbox}
+          before={() => ({
+            messages: snapshot?.messages ?? [],
+            queued: snapshot?.queued ?? null,
+          })}
+          above={
+            <QueueTray
+              queued={snapshot?.queued ?? []}
+              sending={entries.filter(inTray)}
+              titleOf={titleOf}
+              {...(can('session.steer.attachments') && snapshot?.session.status === 'running'
+                ? { onSendNow: (message) => moveQueued('session.steer.attachments', message) }
+                : {})}
+              {...(can('session.dequeue')
+                ? { onRemove: (message) => moveQueued('session.dequeue', message) }
+                : {})}
+            />
+          }
         />
       )}
       {usage && (
-        <UsageSheet
-          {...(snapshot === null ? {} : { current: snapshot.session.driverKind })}
-          onClose={() => setUsage(false)}
-        />
+        <Suspense fallback={null}>
+          <UsageSheet
+            {...(snapshot === null ? {} : { current: snapshot.session.driverKind })}
+            onClose={() => setUsage(false)}
+          />
+        </Suspense>
       )}
       {details && snapshot !== null && (
         <SessionDetails
@@ -795,8 +922,10 @@ function SessionWorkspace({
           </div>
         </BottomSheet>
       )}
-      {botSettings && bot !== undefined && (
-        <BotSettingsSheet bot={bot} onClose={() => setBotSettings(false)} />
+      {botSettings && bot !== undefined && bot.details !== null && (
+        <Suspense fallback={null}>
+          <BotSettingsSheet bot={bot} details={bot.details} onClose={() => setBotSettings(false)} />
+        </Suspense>
       )}
       {archiveConfirm && (
         <BottomSheet title="Archive session?" onClose={() => setArchiveConfirm(false)}>

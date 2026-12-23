@@ -19,6 +19,7 @@ import type {
   RemoteModelCatalog,
   RemoteOperation,
   RemoteProject,
+  RemoteWorker,
   RemotePushSubscription,
   RemoteRedeem,
   RemoteSessionSummary,
@@ -27,6 +28,7 @@ import type { Session } from '@ari/contracts/session'
 import { HELM_PROJECT_ID, isHiddenProjectId } from '@ari/contracts/helm'
 import { isBotProjectId } from '@ari/contracts/bots'
 import { isChatProjectId, LOOSE_PROJECT_ID } from '@ari/contracts/loose'
+import { runningBackgroundTasks } from '@ari/contracts/background-task'
 import { withChatFolder, type ChatFolders } from './chat-folders'
 import { REMOTE_BOT_OPERATIONS } from '@ari/contracts/remote'
 import {
@@ -771,12 +773,20 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         pendingInputs: RemoteInput[]
         queuedMessages: QueuedMessage[]
         tasks: ChildTask[]
+        workers: RemoteWorker[]
         parent: { id: string; title: string } | null
       }
     | undefined
   > {
-    const { session, messages, lastSeq, pendingApprovals, pendingInputs, queuedMessages } =
-      await store.load(sessionId)
+    const {
+      session,
+      messages,
+      lastSeq,
+      pendingApprovals,
+      pendingInputs,
+      queuedMessages,
+      backgroundTasks,
+    } = await store.load(sessionId)
     if (session === null || !reaches(caller, session.projectId)) return undefined
     const sessions = await listSessions(caller)
     const summary = sessions.find((entry) => entry.id === sessionId)
@@ -802,6 +812,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       pendingInputs,
       queuedMessages,
       tasks,
+      // They outlive the reply that started them, so a phone that opens the
+      // chat later has to be told, not left waiting for their next event.
+      workers: runningBackgroundTasks(backgroundTasks ?? [])
+        .filter((task) => task.kind === 'subagent')
+        .map(({ id, label }) => ({ id, label })),
       parent,
     }
   }

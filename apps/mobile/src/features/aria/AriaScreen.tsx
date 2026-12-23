@@ -1,12 +1,8 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { AriaMark } from '@ari/ui/aria-mark'
 import { useApp } from '../../lib/app-state'
-
-const SessionScreen = lazy(async () => {
-  const module = await import('../session/SessionScreen')
-  return { default: module.SessionScreen }
-})
+import { SessionScreen } from '../session/SessionScreen'
 
 /**
  * Aria's chat on this computer. The list already names it when she has one;
@@ -67,15 +63,13 @@ export function AriaScreen({
       </div>
     )
   return (
-    <Suspense fallback={null}>
-      <SessionScreen
-        aria
-        sessionId={sessionId}
-        onBack={onBack}
-        onForked={onOpenSession}
-        onOpenSession={onOpenSession}
-        onAriaReplaced={setOpened}
-      />
-    </Suspense>
+    <SessionScreen
+      aria
+      sessionId={sessionId}
+      onBack={onBack}
+      onForked={onOpenSession}
+      onOpenSession={onOpenSession}
+      onAriaReplaced={setOpened}
+    />
   )
 }

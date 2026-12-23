@@ -53,9 +53,7 @@ export function NeedsYouDeck({
   )
   const front = cards[at]
   const next = cards.length > 1 ? cards[(at + 1) % cards.length] : undefined
-  useEffect(() => {
-    if (front !== undefined && front.id !== frontId) setFrontId(front.id)
-  }, [front, frontId])
+  if (front !== undefined && front.id !== frontId) setFrontId(front.id)
 
   const root = useRef<HTMLDivElement>(null)
   const height = useRef<number | null>(null)

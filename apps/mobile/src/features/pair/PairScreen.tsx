@@ -5,6 +5,7 @@ import { Unreachable } from '../../components/Unreachable'
 import { useApp } from '../../lib/app-state'
 import { IS_CONNECT_BUILD } from '../../lib/connect'
 import { RemoteError } from '../../lib/gateway-client'
+import { PHONE_PAGE } from '../../lib/phone-page'
 import { readPairingEntry } from '../../lib/pairing-entry'
 import { ComputerButton } from '../computers/ComputerSwitcher'
 
@@ -240,8 +241,8 @@ function TypeCode({ onInvitation }: { onInvitation: (invitationId: string) => vo
           </p>
         )}
         <p className="mt-3 text-[16px] leading-relaxed text-fg-muted">
-          On your computer, open Ari, then{' '}
-          <span className="font-medium text-fg">Settings, Phone</span>.{' '}
+          On your computer, open Ari, then <span className="font-medium text-fg">{PHONE_PAGE}</span>
+          .{' '}
           {installed
             ? 'Type the code shown there.'
             : 'Scan the code with this phone’s camera, or type it here.'}

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DriverKind } from '@ari/contracts/common'
+import type { MessagePart } from '@ari/contracts/message'
 import {
   MAX_REMOTE_SHARED_FILE_BYTES,
   REMOTE_SHARED_FILE_PIECE_BYTES,
@@ -99,6 +100,39 @@ describe('opening a shared file on a phone', () => {
       error: null,
     })
     expect(Buffer.from(result!.file!.dataBase64, 'base64').toString()).toBe('# Plan')
+  })
+
+  it('sends a file whose share block was streamed in pieces', async () => {
+    await writeFile(join(workspace, 'notes.md'), '# Plan')
+    const stream = async (...parts: MessagePart[]): Promise<void> => {
+      for (const part of parts)
+        await store.append('sess_a', {
+          type: 'assistant.parts.appended',
+          messageId: 'm_live',
+          parts: [part],
+        })
+    }
+    const text = (value: string): MessagePart => ({ type: 'text', text: value })
+    await stream(text('Here:\n\n``'), text('`ari-file\nno'), text('tes.md\n'))
+    // Still being written: the block has not closed, so nothing is shared yet.
+    expect(await read('notes.md')).toMatchObject({ file: null })
+    await stream(text('```\n\nDone.'))
+    expect(await read('notes.md')).toMatchObject({ file: { name: 'notes.md' }, error: null })
+    expect(await read('no')).toMatchObject({ file: null })
+  })
+
+  it('never joins text across what stands between', async () => {
+    await writeFile(join(workspace, 'secret.txt'), 'private')
+    await store.append('sess_a', {
+      type: 'assistant.parts.appended',
+      messageId: 'm_apart',
+      parts: [
+        { type: 'text', text: '```ari-file\n' },
+        { type: 'thinking', text: 'Hm.' },
+        { type: 'text', text: 'secret.txt\n```' },
+      ],
+    })
+    expect(await read('secret.txt')).toMatchObject({ file: null })
   })
 
   it('sends a file outside the workspace when the reply gave its full path', async () => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RemoteError } from '../../lib/gateway-client'
 import { readTerminalState, writeTerminalState } from '../../lib/terminal-state'
@@ -59,8 +59,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('terminal receipt recovery', () => {
-  it('never repeats shell creation while polling missing receipts', async () => {
+describe('opening a terminal whose answer is lost', () => {
+  it('looks for it, never opens a second one by itself, then says so', async () => {
     await act(async () => {
       render(<Terminal sessionId="same" active />)
     })
@@ -69,18 +69,26 @@ describe('terminal receipt recovery', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000)
     })
-    expect(app.session.send).toHaveBeenCalledOnce()
-    expect(app.session.query).toHaveBeenCalledTimes(3)
     expect(app.session.query).toHaveBeenLastCalledWith('command.status', { idempotencyKey: key })
     expect(readTerminalState(app.origin, 'phone', 'same').creationKey).toBe(key)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(app.session.send).toHaveBeenCalledOnce()
+    expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Open a new terminal' }))
+    })
+    expect(app.session.send).toHaveBeenCalledTimes(2)
+    expect(app.session.send.mock.calls[1]?.[1]).not.toBe(key)
   })
 
   it.each([null, { ok: true, result: {} }, new RemoteError('not_found', 'History absent')])(
-    'restores a pending shell without creating another for missing/corrupt history: %j',
+    'looks for one a reload left behind without opening another: %j',
     async (outcome) => {
       writeTerminalState(app.origin, 'phone', 'same', {
         terminalId: null,
-        creationKey: 'original-receipt',
+        creationKey: 'original-key',
         closed: false,
       })
       if (outcome instanceof Error) app.session.query.mockRejectedValue(outcome)
@@ -93,9 +101,9 @@ describe('terminal receipt recovery', () => {
       })
       expect(app.session.send).not.toHaveBeenCalled()
       expect(app.session.query).toHaveBeenLastCalledWith('command.status', {
-        idempotencyKey: 'original-receipt',
+        idempotencyKey: 'original-key',
       })
-      expect(readTerminalState(app.origin, 'phone', 'same').creationKey).toBe('original-receipt')
+      expect(readTerminalState(app.origin, 'phone', 'same').creationKey).toBe('original-key')
     },
   )
 

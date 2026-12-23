@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import type { RemoteBot } from '@ari/contracts/remote'
+import { forgetFinished, noteList } from '../../lib/finished'
 import { HomeScreen } from './HomeScreen'
 
 function summary(id: string, fields: Partial<SessionSummary> = {}): SessionSummary {
@@ -21,6 +22,7 @@ const app = vi.hoisted(() => ({
   error: null as string | null,
   refreshing: false,
   refresh: vi.fn(async () => {}),
+  showingHome: vi.fn(),
   reconnect: vi.fn(async () => {}),
   session: {
     usable: true,
@@ -110,6 +112,35 @@ describe('home', () => {
     expect(handlers.onOpen).toHaveBeenCalledWith('Fix pairing')
   })
 
+  it('puts the newest activity first, and marks a chat that finished since it was opened', () => {
+    const now = Date.now()
+    app.sessions = [
+      summary('Older', { updatedAt: now - 2 }),
+      summary('Newer', { updatedAt: now - 1 }),
+    ]
+    const names = (): (string | null)[] =>
+      within(shelf('Today'))
+        .getAllByRole('button')
+        .map((row) => row.getAttribute('aria-label'))
+    const home = render(<HomeScreen {...handlers} />)
+    expect(names()).toEqual(['Open Newer', 'Open Older'])
+    act(() => {
+      noteList(app.origin, [{ id: 'Older', status: 'running' }])
+      noteList(app.origin, [{ id: 'Older', status: 'idle' }])
+    })
+    app.sessions = [summary('Newer', { updatedAt: now - 1 }), summary('Older', { updatedAt: now })]
+    home.rerender(<HomeScreen {...handlers} />)
+    expect(names()).toEqual(['Open Older, finished', 'Open Newer'])
+    forgetFinished(app.origin)
+  })
+
+  it('says when it is on screen, so the list is kept fresh only then', () => {
+    const home = render(<HomeScreen {...handlers} active />)
+    expect(app.showingHome).toHaveBeenLastCalledWith(true)
+    home.rerender(<HomeScreen {...handlers} active={false} />)
+    expect(app.showingHome).toHaveBeenLastCalledWith(false)
+  })
+
   it('names the computer and its connection, and leads to settings', () => {
     render(<HomeScreen {...handlers} />)
     expect(screen.getByRole('status', { name: 'studio, Connected' })).toBeTruthy()
@@ -178,18 +209,17 @@ describe('home', () => {
         sessionId: 'Landing page',
       }),
     )
-    // Once on arrival, then once after each action.
-    expect(app.refresh).toHaveBeenCalledTimes(4)
+    // Once after each action.
+    expect(app.refresh).toHaveBeenCalledTimes(3)
   })
 
   it('refreshes when the list is pulled down from its top', () => {
     render(<HomeScreen {...handlers} />)
-    expect(app.refresh).toHaveBeenCalledOnce()
     const list = screen.getByTestId('home-scroll')
     fireEvent.touchStart(list, { touches: [{ clientY: 10 }] })
     fireEvent.touchMove(list, { touches: [{ clientY: 210 }] })
     fireEvent.touchEnd(list)
-    expect(app.refresh).toHaveBeenCalledTimes(2)
+    expect(app.refresh).toHaveBeenCalledOnce()
   })
 
   it('shows a dead turn as not responding and says what a running agent is doing', () => {

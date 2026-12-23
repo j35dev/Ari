@@ -73,7 +73,7 @@ export function writeCreation(
       )
     return true
   } catch (error) {
-    console.warn('Could not save the session creation receipt', error)
+    console.warn('Could not save the new chat request', error)
     return false
   }
 }

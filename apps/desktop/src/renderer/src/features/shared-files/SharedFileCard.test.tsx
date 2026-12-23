@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SharedFiles } from './SharedFileCard'
 import { closeSharedFile, SharedFileOpener, useOpenedSharedFile } from './shared-file-store'
-import { parseDelimited } from './delimited'
+import { parseDelimited } from '@ari/ui/delimited'
 import {
   closeImageViewer,
   closeSite,

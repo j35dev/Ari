@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react'
 import type { BotCardState, BotLook, GlobalInboxItem } from '@ari/contracts/bots'
 import type { RemoteBot } from '@ari/contracts/remote'
@@ -14,7 +14,12 @@ import { shortAge } from '../../lib/days'
 import type { DeckCard } from '../../lib/requests'
 import { useAttention } from '../../lib/use-attention'
 import { RequestCard } from '../home/NeedsYouDeck'
-import { BotCard, type BotCards, type CardChange } from './BotCard'
+import type { BotCards, CardChange } from './bot-cards'
+
+const BotCard = lazy(async () => {
+  const module = await import('./BotCard')
+  return { default: module.BotCard }
+})
 
 const BLANK: Partial<BotFields> = {}
 
@@ -132,18 +137,20 @@ export function BotsScreen({ onOpen }: { onOpen: (botId: string) => void }): Rea
             </div>
           ) : (
             <div className="px-4 pb-6">
-              {inbox.map((item) => (
-                <BotCard
-                  key={`${item.botId}:${item.card.id}`}
-                  card={item.card}
-                  cards={cardsFor(item.botId)}
-                  botBadge={{
-                    name: item.botName,
-                    look: item.botLook,
-                    onOpen: () => onOpen(item.botId),
-                  }}
-                />
-              ))}
+              <Suspense fallback={null}>
+                {inbox.map((item) => (
+                  <BotCard
+                    key={`${item.botId}:${item.card.id}`}
+                    card={item.card}
+                    cards={cardsFor(item.botId)}
+                    botBadge={{
+                      name: item.botName,
+                      look: item.botLook,
+                      onOpen: () => onOpen(item.botId),
+                    }}
+                  />
+                ))}
+              </Suspense>
             </div>
           )
         ) : bots.length > 0 ? (

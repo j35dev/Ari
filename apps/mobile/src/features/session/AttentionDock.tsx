@@ -133,17 +133,21 @@ function Approval({
           </button>
         )}
       </div>
-      {rest.map((option) => (
-        <button
-          key={option.optionId}
-          type="button"
-          disabled={busy}
-          onClick={() => onPick(option.optionId)}
-          className="mt-1.5 min-h-11 w-full rounded-[14px] px-3 text-[15px] text-fg-muted disabled:opacity-40"
-        >
-          {option.name}
-        </button>
-      ))}
+      {rest.length > 0 && (
+        <div className="-mb-2 mt-4 border-t border-border pt-1">
+          {rest.map((option) => (
+            <button
+              key={option.optionId}
+              type="button"
+              disabled={busy}
+              onClick={() => onPick(option.optionId)}
+              className="flex min-h-12 w-full items-center py-2 text-left text-[14.5px] leading-snug tracking-[-0.01em] text-fg-muted disabled:opacity-40"
+            >
+              {option.name}
+            </button>
+          ))}
+        </div>
+      )}
     </>
   )
 }

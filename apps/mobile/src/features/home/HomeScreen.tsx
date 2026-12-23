@@ -6,12 +6,15 @@ import { ConnectionStrip } from '../../components/ConnectionStrip'
 import { Unreachable } from '../../components/Unreachable'
 import { useApp } from '../../lib/app-state'
 import { useAttentionSignals } from '../../lib/attention-signals'
+import { computerName } from '../../lib/computers'
 import { groupByDay } from '../../lib/days'
+import { useFinished } from '../../lib/finished'
 import { connectionLabel } from '../../lib/format'
 import { placeOf } from '../../lib/places'
 import { usePullToRefresh } from '../../lib/pull-to-refresh'
 import { shelve, type Shelf, type ShelfRow } from '../../lib/shelves'
 import { useAttention } from '../../lib/use-attention'
+import { useReorder } from '../../lib/use-reorder'
 import { useSteps } from '../../lib/use-steps'
 import { ComputerButton } from '../computers/ComputerSwitcher'
 import { headline } from './headline'
@@ -47,12 +50,14 @@ export function HomeScreen({
   const title = useRef<HTMLHeadingElement>(null)
   const rest = useRef<HTMLDivElement>(null)
   const { pull, ready, handlers } = usePullToRefresh(() => void app.refresh())
-  // Coming back from a session shows what changed while it was open, not the
-  // list as it was up to fifteen seconds ago.
-  const { refresh, projects } = app
+  // Coming back from a chat shows what changed while it was open, and the list
+  // is kept fresher for as long as it is looked at.
+  const { showingHome, projects } = app
   useEffect(() => {
-    if (active) void refresh()
-  }, [active, refresh])
+    showingHome(active)
+    return () => showingHome(false)
+  }, [active, showingHome])
+  const finished = useFinished(app.origin)
   // The state line leaves with the list; the header then says it instead.
   useEffect(() => {
     if (title.current === null || typeof IntersectionObserver === 'undefined') return
@@ -94,6 +99,12 @@ export function HomeScreen({
     () => groupByDay(recent.slice(0, shown), (row) => row.session.updatedAt),
     [recent, shown],
   )
+  useReorder(
+    rest,
+    [unread, working, pinned, recent.slice(0, shown)]
+      .map((rows) => rows.map((row) => row.session.id).join())
+      .join('|'),
+  )
   const connected = app.connection === 'connected'
   const host = computerLabel(app.activeComputer?.name ?? null, app.origin)
   const needsYou = attention.cards.length + unread.length
@@ -112,6 +123,7 @@ export function HomeScreen({
       key={row.session.id}
       row={row}
       place={place(row)}
+      fresh={finished.includes(row.session.id)}
       onOpen={onOpen}
       onHold={setActing}
     />
@@ -276,12 +288,10 @@ export function HomeScreen({
   )
 }
 
-/** The name the user gave this computer, or the readable part of its address. */
+/** The computer's name, in the middle of a sentence when it has none of its own yet. */
 export function computerLabel(name: string | null, origin: string | null): string {
-  if (name !== null) return name
-  if (origin === null) return 'your computer'
-  const hostname = new URL(origin).hostname
-  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
-    ? 'this computer'
-    : (hostname.split('.')[0] ?? hostname)
+  if (origin === null) return name ?? 'your computer'
+  const plain = computerName(origin)
+  if (name !== null && name !== plain) return name
+  return plain === 'This computer' || plain === 'Your computer' ? plain.toLowerCase() : plain
 }

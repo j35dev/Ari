@@ -1,5 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, Check, ChevronDown, ChevronLeft, LoaderCircle, Mic } from 'lucide-react'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  LoaderCircle,
+  MessageCircle,
+  Mic,
+} from 'lucide-react'
 import type { PermissionMode } from '@ari/contracts/common'
 import { DEFAULT_PERMISSION_MODE } from '@ari/contracts/common'
 import { LOOSE_PROJECT_ID } from '@ari/contracts/loose'
@@ -10,21 +18,17 @@ import { SessionControls } from '../../components/SessionControls'
 import { BottomSheet } from '../../components/ui'
 import { useApp } from '../../lib/app-state'
 import { sessionIdOf } from '../../lib/command-result'
-import { readDraft, writeDraft, writePending, type PendingSubmission } from '../../lib/draft'
-import { RemoteError } from '../../lib/gateway-client'
-import { checkCommandReceipt } from '../../lib/command-receipt'
+import { readDraft, writeDraft } from '../../lib/draft'
+import { leftOpen, outcomeOf } from '../../lib/command-outcome'
+import { outboxFor, returnToDraft } from '../../lib/outbox'
+import type { MobileSession } from '../../lib/session'
 import { tapFeedback } from '../../lib/attention-signals'
 import { useDictation } from '../../lib/use-dictation'
 import { readCreation, writeCreation, type NewSessionRequest } from '../../lib/new-session'
 
-/** Failures after which the desktop may still have acted, so the same receipt is kept. */
-const uncertain = (error: unknown): boolean =>
-  !(error instanceof RemoteError) ||
-  ['unreachable', 'internal_error', 'conflict'].includes(error.code)
-
 /**
  * A conversation that does not exist yet. Sending creates the session once,
- * keeping its receipt through a lost answer, then sends the first message.
+ * looking for it when the answer is lost, then sends the first message.
  */
 export function NewChatScreen({
   projectId,
@@ -52,13 +56,9 @@ export function NewChatScreen({
   const [mode, setMode] = useState<PermissionMode | null>(restored?.permissionMode ?? null)
   const [text, setText] = useState(restored?.draft ?? readDraft(app.origin, '$new', deviceId))
   const [busy, setBusy] = useState(false)
-  const [checking, setChecking] = useState(false)
-  const [failure, setFailure] = useState<string | null>(
-    restored === null
-      ? null
-      : 'The last new chat was not confirmed by your computer. Check its receipt to find the original session.',
-  )
-  const [pending, setPending] = useState<NewSessionRequest | null>(restored)
+  const [failure, setFailure] = useState<string | null>(null)
+  /** A chat whose start nobody has confirmed yet. */
+  const pending = useRef<NewSessionRequest | null>(restored)
   const [picking, setPicking] = useState(false)
   const dictation = useDictation({ text, onText: setText, onError: setFailure })
   const area = useRef<HTMLTextAreaElement>(null)
@@ -80,9 +80,9 @@ export function NewChatScreen({
   }, [text])
 
   async function start(): Promise<void> {
-    const session = app.session
-    if (busy || session === null || !project || (pending === null && !text.trim())) return
-    const command = pending ?? {
+    const { session } = app
+    if (busy || session === null || !project || !text.trim()) return
+    const command = {
       key: crypto.randomUUID(),
       projectId: project,
       driverKind: provider,
@@ -93,84 +93,114 @@ export function NewChatScreen({
     }
     if (!writeCreation(app.origin, deviceId, command)) {
       setFailure(
-        'This browser cannot keep the receipt for a new chat. Free some browser storage, then send again.',
+        'This phone is out of space, so the chat was not started. Free some, then send again.',
       )
       return
     }
     dictation.finish()
-    setPending(command)
     setBusy(true)
-    setChecking(pending !== null)
     setFailure(null)
-    let id: string | null
+    pending.current = command
     try {
-      id = sessionIdOf(
-        pending !== null
-          ? await checkCommandReceipt(session, command.key)
-          : await session.send(
-              {
-                op: 'session.create',
-                projectId: command.projectId,
-                ...(command.driverKind === '' ? {} : { driverKind: command.driverKind }),
-                ...(command.modelId === '' ? {} : { modelId: command.modelId }),
-                ...(command.permissionMode === null
-                  ? {}
-                  : { permissionMode: command.permissionMode }),
-                ...(command.effort === null ? {} : { effort: command.effort }),
-              },
-              command.key,
-            ),
+      const result = await session.send(
+        {
+          op: 'session.create',
+          projectId: command.projectId,
+          ...(command.driverKind === '' ? {} : { driverKind: command.driverKind }),
+          ...(command.modelId === '' ? {} : { modelId: command.modelId }),
+          ...(command.permissionMode === null ? {} : { permissionMode: command.permissionMode }),
+          ...(command.effort === null ? {} : { effort: command.effort }),
+        },
+        command.key,
       )
-      if (!alive.current) return
-      if (id === null)
-        throw new Error('Your computer did not return a session. Check its original receipt.')
+      const id = sessionIdOf(result)
+      if (id === null) await find(session, command, null)
+      else await opened(session, id, command)
     } catch (error) {
-      if (!alive.current) return
-      setFailure(error instanceof Error ? error.message : 'Could not start this chat.')
-      if (!uncertain(error)) {
-        setPending(null)
-        writeCreation(app.origin, deviceId, null)
-      }
-      setBusy(false)
-      setChecking(false)
+      if (leftOpen(error)) await find(session, command, error)
+      else turnedAway(error)
+    }
+  }
+
+  /** The answer was lost: looks for the chat, and starts nothing twice. */
+  async function find(
+    session: MobileSession,
+    command: NewSessionRequest,
+    error: unknown,
+  ): Promise<void> {
+    if (alive.current) setBusy(true)
+    const outcome = await outcomeOf(session, command.key, {
+      valid: (result) => sessionIdOf(result) !== null,
+    })
+    const id = outcome.is === 'done' ? sessionIdOf(outcome.result) : null
+    if (id !== null) {
+      await opened(session, id, command)
+      return
+    }
+    if (outcome.is === 'refused') {
+      turnedAway(error)
+      return
+    }
+    if (!alive.current) return
+    setBusy(false)
+    setFailure('Couldn’t confirm this chat was started. Look on Home before you send it again.')
+  }
+
+  function turnedAway(error: unknown): void {
+    pending.current = null
+    writeCreation(app.origin, deviceId, null)
+    if (!alive.current) return
+    setBusy(false)
+    setFailure(error instanceof Error ? error.message : 'Your computer did not start this chat.')
+  }
+
+  /** Finishes what was started even if this screen has been left: a chat needs its first words. */
+  async function opened(
+    session: MobileSession,
+    id: string,
+    command: NewSessionRequest,
+  ): Promise<void> {
+    pending.current = null
+    // Left and come back to, two screens may find the same chat; the first one sends.
+    const first = readCreation(app.origin, deviceId)?.key === command.key
+    if (!first) {
+      if (alive.current) onOpen(id)
       return
     }
     writeCreation(app.origin, deviceId, null)
-    writeDraft(app.origin, '$new', '', deviceId)
-    await sendFirst(id, command.draft)
-    if (!alive.current) return
+    if (readDraft(app.origin, '$new', deviceId).trim() === command.draft)
+      writeDraft(app.origin, '$new', '', deviceId)
+    if (command.draft !== '') {
+      const outbox = outboxFor(app.origin, deviceId, id)
+      // Whatever happens to the first message, the chat exists, so it opens holding it.
+      const sent = await outbox.send(
+        session,
+        { text: command.draft, mode: 'send', attachmentIds: [] },
+        { messages: [], queued: [] },
+      )
+      if (sent.is === 'refused' || sent.is === 'unkept')
+        returnToDraft(app.origin, deviceId, id, command.draft)
+    }
     await app
       .refresh()
       .catch((error: unknown) => console.warn('Started a chat; refreshing the list failed', error))
     if (alive.current) onOpen(id)
   }
 
-  /** Whatever happens to the first message, the session exists, so it opens holding the message. */
-  async function sendFirst(sessionId: string, message: string): Promise<void> {
-    if (message === '' || app.session === null) return
-    const receipt: PendingSubmission = {
-      key: crypto.randomUUID(),
-      text: message,
-      mode: 'send',
-      attachmentIds: [],
-    }
-    if (!writePending(app.origin, deviceId, sessionId, receipt)) {
-      writeDraft(app.origin, sessionId, message, deviceId)
-      return
-    }
-    try {
-      await app.session.send({ op: 'session.prompt', sessionId, text: message }, receipt.key)
-      if (!alive.current) return
-      writePending(app.origin, deviceId, sessionId, null)
-    } catch (error) {
-      if (!alive.current) return
-      if (uncertain(error)) return
-      writePending(app.origin, deviceId, sessionId, null)
-      writeDraft(app.origin, sessionId, message, deviceId)
-    }
-  }
+  // One left behind by a reload is looked for by itself, and again once the
+  // computer is back, for as long as its words have not been changed.
+  const resume = useEffectEvent((): void => {
+    const { session } = app
+    const command = pending.current
+    if (busy || session === null || command === null || text.trim() !== command.draft) return
+    setFailure(null)
+    void find(session, command, null)
+  })
+  useEffect(() => {
+    if (app.connection === 'connected') resume()
+  }, [app.connection, app.session, app.wake])
 
-  const locked = busy || pending !== null
+  const locked = busy
   const open = app.projects.find((entry) => entry.id === project)
   const place = open === undefined ? null : projectLabel(open.name)
   const choices = app.projects.length + (loose ? 1 : 0)
@@ -196,7 +226,7 @@ export function NewChatScreen({
         <span className="new-mark mb-5">
           <FoldMark width={44} pace="once" />
         </span>
-        <h1 className="text-[28px] font-semibold leading-[1.15] tracking-[-0.045em] [word-spacing:0.07em]">
+        <h1 className="text-balance text-[28px] font-semibold leading-[1.15] tracking-[-0.045em] [word-spacing:0.07em]">
           {place === null ? 'What’s on your mind?' : 'What should we build in'}
         </h1>
         {/* With no project to choose there is nothing to say about one. */}
@@ -300,26 +330,12 @@ export function NewChatScreen({
             )}
             <button
               type="submit"
-              className={
-                pending !== null && !busy
-                  ? 'inline-flex h-10 shrink-0 items-center justify-center rounded-full bg-accent px-3.5 text-[13px] font-medium text-fg-on-accent disabled:opacity-50'
-                  : 'composer-button composer-send'
-              }
-              aria-label={
-                checking && busy
-                  ? 'Checking receipt'
-                  : pending !== null
-                    ? 'Check request receipt'
-                    : 'Send'
-              }
-              disabled={
-                busy || app.connection !== 'connected' || (pending === null && !text.trim())
-              }
+              className="composer-button composer-send"
+              aria-label={busy ? 'Starting this chat' : 'Send'}
+              disabled={busy || app.connection !== 'connected' || !text.trim()}
             >
               {busy ? (
                 <LoaderCircle size={18} className="animate-spin" />
-              ) : pending !== null ? (
-                'Check receipt'
               ) : (
                 <ArrowUp size={20} strokeWidth={2.3} />
               )}
@@ -347,7 +363,7 @@ export function NewChatScreen({
             })}
             {loose && (
               <ProjectChoice
-                emoji={null}
+                emoji={<MessageCircle size={18} strokeWidth={1.8} />}
                 label="No project"
                 detail="Just a chat, in a folder of its own"
                 chosen={project === LOOSE_PROJECT_ID}
@@ -381,7 +397,7 @@ function ProjectChoice({
   chosen,
   onPress,
 }: {
-  emoji: string | null
+  emoji: ReactNode
   label: string
   detail?: string
   chosen: boolean

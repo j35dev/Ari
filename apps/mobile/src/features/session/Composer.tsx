@@ -1,35 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { ArrowUp, Camera, Images, LoaderCircle, Mic, Plus, Square, X } from 'lucide-react'
 import type { AttachmentRef } from '@ari/contracts/attachments'
 import { useApp } from '../../lib/app-state'
-import {
-  readDraft,
-  writeDraft,
-  readPending,
-  writePending,
-  type PendingSubmission,
-} from '../../lib/draft'
-import { RemoteError } from '../../lib/gateway-client'
-import { checkCommandReceipt } from '../../lib/command-receipt'
+import { keepPicked } from '../../lib/chat-pictures'
+import { readDraft, writeDraft } from '../../lib/draft'
+import { returnToDraft, type Before, type Outbox } from '../../lib/outbox'
 import { BottomSheet } from '../../components/ui'
 import { fitImage, toBase64 } from '../../lib/image-fit'
 import { useDictation } from '../../lib/use-dictation'
 import { tapFeedback } from '../../lib/attention-signals'
 
-/**
- * A message on its way to the computer, shown in the conversation at once so
- * a slow link never leaves the user wondering whether the tap registered.
- * `uncertain` means the answer was lost: it may or may not have arrived, and
- * only its receipt can say.
- */
-export interface OutboxEntry {
-  key: string
-  text: string
-  mode: PendingSubmission['mode']
-  state: 'sending' | 'accepted' | 'uncertain'
-}
-
-/** One draft and one receipt key per submission, retained through an uncertain response. */
+/** One draft, and what goes with it. Where a message is once it has left is the outbox's business. */
 export function Composer({
   sessionId,
   status,
@@ -39,7 +20,9 @@ export function Composer({
   prefill,
   onSent,
   onError,
-  onOutbox,
+  outbox,
+  before,
+  above,
 }: {
   sessionId: string
   status: string
@@ -51,32 +34,19 @@ export function Composer({
   prefill?: { text: string; nonce: number }
   onSent: () => Promise<void>
   onError: (error: string) => void
-  /** Where the optimistic copy of a submission is shown; absent, it stays in the field. */
-  onOutbox?: (entry: OutboxEntry | null) => void
+  outbox: Outbox
+  /** What the chat holds as a message leaves. */
+  before: () => Before
+  /** Drawn on the card, over the field. */
+  above?: ReactNode
 }): ReactNode {
   const app = useApp()
   const deviceId = app.session?.deviceId ?? null
-  const [restored] = useState(() => readPending(app.origin, deviceId, sessionId))
-  const optimistic = onOutbox !== undefined
-  const [text, setText] = useState(() =>
-    restored !== null && !optimistic ? restored.text : readDraft(app.origin, sessionId, deviceId),
-  )
-  const outbox = useRef(onOutbox)
-  useEffect(() => {
-    outbox.current = onOutbox
-  })
-  useEffect(() => {
-    // An unconfirmed submission from before a reload is shown where it was sent.
-    if (restored !== null) outbox.current?.({ ...restored, state: 'uncertain' })
-  }, [restored])
+  const [text, setText] = useState(() => readDraft(app.origin, sessionId, deviceId))
+  const travelling = useSyncExternalStore(outbox.watch, outbox.travelling)
   const [attachments, setAttachments] = useState<AttachmentRef[]>([])
   const [busy, setBusy] = useState(false)
-  const [checking, setChecking] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [receipt, setReceipt] = useState<string | null>(
-    restored === null ? null : 'Unconfirmed submission restored. Check its receipt.',
-  )
-  const [pending, setPending] = useState<PendingSubmission | null>(restored)
   const [attaching, setAttaching] = useState(false)
   const dictation = useDictation({ text, onText: setText, onError })
   const { listening } = dictation
@@ -106,123 +76,35 @@ export function Composer({
     }
   }, [text])
   async function submit(mode: 'send' | 'queue' | 'steer'): Promise<void> {
-    const session = app.session
-    if (
-      session === null ||
-      busy ||
-      uploading ||
-      disabled ||
-      (pending === null && !text.trim() && attachments.length === 0)
-    )
-      return
-    const command = pending ?? {
-      key: crypto.randomUUID(),
-      text: text.trim(),
-      mode,
-      attachmentIds: attachments.map((item) => item.id),
-    }
-    if (!writePending(app.origin, deviceId, sessionId, command)) {
-      onError(
-        'This browser cannot preserve a submission receipt. Free browser storage before sending. Your draft has not been sent.',
-      )
-      return
-    }
-    const fresh = pending === null
-    const sentAttachments = attachments
+    const { session } = app
+    if (session === null || !canSend) return
+    const letter = { text: text.trim(), mode, attachmentIds: attachments.map((item) => item.id) }
+    const kept = { text, attachments }
     dictation.finish()
-    setBusy(true)
-    setChecking(!fresh)
-    setPending(command)
-    setReceipt(null)
-    if (optimistic) {
-      // The words move into the conversation now, not after the round trip.
-      if (fresh) {
-        setText('')
-        setAttachments([])
-      }
-      outbox.current?.({ ...command, state: 'sending' })
-    }
-    try {
-      if (pending !== null)
-        await checkCommandReceipt(
-          session,
-          command.key,
-          (result) =>
-            typeof result === 'object' &&
-            result !== null &&
-            'accepted' in result &&
-            result.accepted === true,
+    // The words move into the conversation now, not after the round trip.
+    setText('')
+    setAttachments([])
+    const sent = await outbox.send(session, letter, before())
+    if (sent.is === 'open') return
+    if (sent.is === 'accepted') {
+      if (alive.current)
+        await onSent().catch((error: unknown) =>
+          console.warn('Sent, but the conversation could not refresh', error),
         )
-      else
-        await session.send(
-          {
-            op:
-              command.mode === 'queue'
-                ? 'session.queue'
-                : command.mode === 'steer'
-                  ? 'session.steer'
-                  : 'session.prompt',
-            sessionId,
-            text: command.text,
-            ...(command.attachmentIds.length === 0 ? {} : { attachmentIds: command.attachmentIds }),
-          },
-          command.key,
-        )
-      if (!alive.current) return
-      if (!optimistic) {
-        setText('')
-        setAttachments([])
-      }
-      setPending(null)
-      writePending(app.origin, deviceId, sessionId, null)
-      // A queued message waits behind the running turn rather than joining the chat.
-      outbox.current?.(command.mode === 'queue' ? null : { ...command, state: 'accepted' })
-      setReceipt(
-        command.mode === 'queue'
-          ? 'Queued on your computer'
-          : optimistic
-            ? null
-            : 'Accepted by your computer',
-      )
-      await onSent().catch((error: unknown) =>
-        onError(
-          error instanceof Error
-            ? `Accepted, but the conversation could not refresh: ${error.message}`
-            : 'Accepted. Refresh the conversation to see the update.',
-        ),
-      )
-    } catch (error) {
-      if (!alive.current) return
-      onError(
-        error instanceof Error
-          ? error.message
-          : 'The response was lost. Check the original submission receipt.',
-      )
-      if (
-        error instanceof RemoteError &&
-        !['unreachable', 'internal_error', 'conflict'].includes(error.code)
-      ) {
-        setPending(null)
-        writePending(app.origin, deviceId, sessionId, null)
-        if (optimistic) {
-          // Refused outright: the words go back where the user can edit and resend them.
-          outbox.current?.(null)
-          if (fresh) {
-            setText((typed) => (typed.trim() ? `${command.text}\n${typed}` : command.text))
-            setAttachments(sentAttachments)
-          }
-        }
-        setReceipt('Not accepted. Your draft is still here.')
-      } else {
-        outbox.current?.({ ...command, state: 'uncertain' })
-        setReceipt('Response uncertain. Check the original submission receipt.')
-      }
-    } finally {
-      if (alive.current) {
-        setBusy(false)
-        setChecking(false)
-      }
+      return
     }
+    // Turned away: the words go back where they can be changed and sent again.
+    if (!alive.current) {
+      returnToDraft(app.origin, deviceId, sessionId, kept.text)
+      return
+    }
+    setText((typed) => (typed.trim() ? `${kept.text}\n${typed}` : kept.text))
+    setAttachments((added) => [...kept.attachments, ...added].slice(0, 4))
+    onError(
+      sent.is === 'unkept'
+        ? 'This phone is out of space, so your message was not sent. Free some, then send it again.'
+        : sent.reason,
+    )
   }
   async function upload(file: File): Promise<void> {
     const session = app.session
@@ -244,6 +126,8 @@ export function Composer({
       }
       const staged = envelope.result?.attachments ?? envelope.attachments
       if (staged === undefined) throw new Error('The computer did not confirm this attachment.')
+      const picture = new File([new Uint8Array(image.bytes)], image.name, { type: image.mimeType })
+      for (const item of staged) keepPicked(item.id, picture)
       setAttachments((current) => [...current, ...staged].slice(0, 4))
     } catch (error) {
       if (alive.current)
@@ -258,10 +142,10 @@ export function Composer({
     !disabled &&
     !busy &&
     !uploading &&
-    (pending !== null || text.trim().length > 0 || attachments.length > 0)
+    !travelling &&
+    (text.trim().length > 0 || attachments.length > 0)
   const stopInstead =
     running &&
-    pending === null &&
     !text.trim() &&
     attachments.length === 0 &&
     app.session?.supports('session.interrupt') === true
@@ -277,11 +161,6 @@ export function Composer({
   }
   return (
     <div className="mobile-composer relative z-10 shrink-0 px-3 pt-1">
-      {!disabled && checking && (
-        <p role="status" className="mb-2 text-center text-xs text-fg-muted">
-          Checking receipt…
-        </p>
-      )}
       <form
         className="dock-card shadow-[var(--ari-shadow-2)]"
         onSubmit={(event) => {
@@ -290,6 +169,7 @@ export function Composer({
           void submit(running ? 'queue' : 'send')
         }}
       >
+        {above}
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-2.5 pt-2.5">
             {attachments.map((item) => (
@@ -302,7 +182,6 @@ export function Composer({
                   type="button"
                   className="flex size-9 items-center justify-center"
                   aria-label={`Remove ${item.name}`}
-                  disabled={busy || pending !== null}
                   onClick={() =>
                     setAttachments((current) => current.filter((entry) => entry.id !== item.id))
                   }
@@ -318,9 +197,6 @@ export function Composer({
           value={text}
           onChange={(event) => setText(event.target.value)}
           rows={1}
-          // While an optimistic send is in flight the next message can be typed;
-          // an unconfirmed one locks the field until its receipt is checked.
-          disabled={optimistic ? pending !== null && !busy : busy || pending !== null}
           placeholder={listening ? 'Listening…' : placeholder}
           aria-label="Message the agent"
           className="block max-h-[168px] w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[16px] leading-6 outline-none placeholder:text-fg-subtle"
@@ -356,9 +232,7 @@ export function Composer({
                 className="composer-button text-fg-muted"
                 aria-label="Attach"
                 aria-haspopup="dialog"
-                disabled={
-                  disabled || uploading || busy || pending !== null || attachments.length >= 4
-                }
+                disabled={disabled || uploading || busy || attachments.length >= 4}
                 onClick={() => setAttaching(true)}
               >
                 {uploading ? (
@@ -373,8 +247,8 @@ export function Composer({
           {running && text.trim() !== '' && app.session?.supports('session.steer') && (
             <button
               type="button"
-              className="relative h-9 shrink-0 px-2 text-[14px] font-medium text-fg-muted after:absolute after:-inset-y-1 after:inset-x-0 disabled:opacity-40"
-              disabled={!canSend || attachments.length > 0 || pending !== null}
+              className="relative h-9 shrink-0 px-2 max-[359px]:px-1 text-[14px] font-medium text-fg-muted after:absolute after:-inset-y-1 after:inset-x-0 disabled:opacity-40"
+              disabled={!canSend || attachments.length > 0}
               onClick={() => void submit('steer')}
             >
               Steer
@@ -387,7 +261,7 @@ export function Composer({
               className={`composer-button ${listening ? 'text-accent' : 'text-fg-muted'}`}
               aria-label={listening ? 'Stop dictating' : 'Dictate'}
               aria-pressed={listening}
-              disabled={disabled || (busy && !optimistic) || pending !== null}
+              disabled={disabled}
               onClick={dictation.toggle}
             >
               <Mic size={19} strokeWidth={1.9} className={listening ? 'status-pulse' : ''} />
@@ -395,33 +269,20 @@ export function Composer({
           )}
           <button
             type={stopInstead ? 'button' : 'submit'}
-            className={
-              pending !== null && !stopInstead
-                ? 'ml-1 inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-accent px-3.5 text-[13px] font-medium text-fg-on-accent disabled:opacity-50'
-                : `composer-button composer-send ${stopInstead ? 'composer-stop' : ''}`
-            }
+            className={`composer-button composer-send ${stopInstead ? 'composer-stop' : ''}`}
             disabled={stopInstead ? disabled || busy || uploading : !canSend}
             onClick={stopInstead ? stop : undefined}
             aria-label={
-              stopInstead
-                ? 'Stop'
-                : pending !== null
-                  ? 'Check submission receipt'
-                  : running
-                    ? 'Queue message'
-                    : 'Send message'
+              stopInstead ? 'Stop' : running ? 'Queue message' : 'Send message'
             }
           >
             {busy ? (
               <LoaderCircle size={18} className="animate-spin" />
             ) : stopInstead ? (
               <Square size={13} fill="currentColor" />
-            ) : pending === null ? (
+            ) : (
               <ArrowUp size={20} strokeWidth={2.3} />
-            ) : null}
-            {pending !== null &&
-              !stopInstead &&
-              (busy ? (checking ? 'Checking…' : 'Submitting…') : 'Check receipt')}
+            )}
           </button>
         </div>
       </form>
@@ -459,16 +320,6 @@ export function Composer({
             Large photos are resized on this phone before they are sent to your computer.
           </p>
         </BottomSheet>
-      )}
-      {receipt !== null && (
-        <p role="status" className="mt-2 text-center text-[11px] text-fg-muted">
-          {receipt}
-        </p>
-      )}
-      {pending !== null && pending.attachmentIds.length > 0 && (
-        <p className="mt-1 text-center text-[11px] text-fg-subtle">
-          This receipt includes {pending.attachmentIds.length} staged images from this submission.
-        </p>
       )}
     </div>
   )

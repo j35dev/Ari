@@ -175,8 +175,8 @@ export function Files({ sessionId }: { sessionId: string }): ReactNode {
       )}
       {file !== null && file.error === null && file.kind !== 'text' && (
         <EmptyState
-          title={file.kind === 'too-large' ? 'This file is too large to preview' : 'Binary file'}
-          detail="Text previews are limited to 256 KB. Open this file on your computer."
+          title={file.kind === 'too-large' ? 'Too large to show here' : 'Only text files show here'}
+          detail="Open it on your computer, or ask in the chat for the agent to share it with you."
         />
       )}
       {!loading && listing?.entries.length === 0 && (

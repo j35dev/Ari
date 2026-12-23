@@ -77,28 +77,29 @@ export function byUrgency(tasks: readonly ChildTask[]): ChildTask[] {
 
 /**
  * What a session that has ended its own turn is waiting on, for the line
- * under its title. Null when its agents are all finished.
+ * under its title. Null when its agents are all finished. `workers` counts
+ * its agent's own sub-agents, which are all at work.
  */
-export function agentsStatus(tasks: readonly ChildTask[]): string | null {
+export function agentsStatus(tasks: readonly ChildTask[], workers = 0): string | null {
   const states = tasks.map(agentState)
   const asking = states.filter((state) => state === 'needs-you').length
   if (asking > 0) return `${asking} agent${asking === 1 ? ' needs' : 's need'} you`
   const lead = states.filter((state) => state === 'needs-lead').length
   if (lead > 0) return `${lead} agent${lead === 1 ? ' needs' : 's need'} lead`
-  const running = states.filter(isLive).length
-  return running > 0 ? `waiting on ${running} agent${running === 1 ? '' : 's'}` : null
+  const running = states.filter(isLive).length + workers
+  return running > 0 ? `${running} agent${running === 1 ? '' : 's'} working` : null
 }
 
 /** `3 agents · 1 needs you · 2 working`, most urgent first. */
-export function agentsSummary(tasks: readonly ChildTask[]): string {
-  const states = tasks.map(agentState)
+export function agentsSummary(tasks: readonly ChildTask[], workers = 0): string {
+  const states = [...tasks.map(agentState), ...Array<AgentState>(workers).fill('working')]
   const counts = ORDER.flatMap((state) => {
     const count = states.filter((entry) => entry === state).length
     return count > 0
       ? [`${count} ${state === 'done' && count === 1 ? 'result ready' : PHRASE[state]}`]
       : []
   })
-  return [`${tasks.length} agent${tasks.length === 1 ? '' : 's'}`, ...counts].join(' · ')
+  return [`${states.length} agent${states.length === 1 ? '' : 's'}`, ...counts].join(' · ')
 }
 
 /** The bracketed line Ari opens a delegation update with. */

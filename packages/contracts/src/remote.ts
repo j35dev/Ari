@@ -1014,6 +1014,14 @@ export const remoteSnapshotSchema = z.object({
 })
 export type RemoteSnapshot = z.infer<typeof remoteSnapshotSchema>
 
+/**
+ * A sub-agent the session's own agent still runs in the background. Only what
+ * a person needs to recognise it: its prompt and provider ids stay on the
+ * computer.
+ */
+export const remoteWorkerSchema = z.object({ id: z.string().min(1), label: z.string() })
+export type RemoteWorker = z.infer<typeof remoteWorkerSchema>
+
 /** The full RemoteHost.getSession result, including history and delegated work. */
 export const remoteChildTaskSchema = z.object({
   sessionId: z.string(),
@@ -1064,6 +1072,8 @@ export const remoteSessionResultSchema = z.object({
   pendingApprovals: z.array(remoteApprovalSchema),
   pendingInputs: z.array(remoteInputSchema),
   tasks: z.array(remoteChildTaskSchema).optional(),
+  /** Sub-agents still running, which `session.stopChildren` ends. Absent from older desktops. */
+  workers: z.array(remoteWorkerSchema).optional(),
   parent: z.object({ id: z.string(), title: z.string() }).nullable().optional(),
   /** How many messages precede `messages` when the request asked for a page. */
   earlier: z.number().int().nonnegative().optional(),
@@ -1080,7 +1090,7 @@ export type RemoteSessionSummary = z.infer<typeof sessionSummarySchema> & { live
 
 /** Normal metadata without replaying transcript or exposing native provider identifiers. */
 export const remoteDesktopSessionResultSchema = remoteSessionResultSchema
-  .omit({ messages: true })
+  .omit({ messages: true, workers: true })
   .extend({
     seq: z.number().int().min(-1),
     context: z

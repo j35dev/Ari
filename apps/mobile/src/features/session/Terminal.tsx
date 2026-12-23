@@ -7,7 +7,8 @@ import { useApp } from '../../lib/app-state'
 import { TerminalWriter } from '../../lib/terminal-writer'
 import { closeRemoteTerminal } from '../../lib/terminal-close'
 import { readTerminalState, writeTerminalState } from '../../lib/terminal-state'
-import { checkCommandReceipt } from '../../lib/command-receipt'
+import { leftOpen, outcomeOf, type Outcome } from '../../lib/command-outcome'
+import { RemoteError } from '../../lib/gateway-client'
 
 interface TerminalPage {
   terminalId: string
@@ -31,7 +32,7 @@ function tokenColor(token: string): string {
   return `rgb(${pixel[0]},${pixel[1]},${pixel[2]})`
 }
 
-/** A device-owned PTY, available only after an explicit desktop shell permission grant. */
+/** This phone's own terminal, there only once the computer has allowed it. */
 export function Terminal({ sessionId, active }: { sessionId: string; active: boolean }): ReactNode {
   const app = useApp()
   const deviceId = app.session?.deviceId ?? null
@@ -47,6 +48,8 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
   const [busy, setBusy] = useState(false)
   const [exited, setExited] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  /** Why the last input did not go through; reading the terminal says nothing about that. */
+  const [refusal, setRefusal] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [command, setCommand] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -56,17 +59,34 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
   const sendInput = useEffectEvent(async (data: string, key: string): Promise<void> => {
     const session = app.session
     if (session === null || id.current === null || !session.usable || !session.allowTerminal)
-      throw new Error('Reconnect before sending terminal input.')
+      // Said before anything leaves, so there is nothing to look for.
+      throw new RemoteError('not_found', 'Your computer can’t be reached, so that was not sent.')
     await session.send({ op: 'terminal.write', sessionId, terminalId: id.current, data }, key)
   })
-  const checkInput = useEffectEvent(async (key: string): Promise<void> => {
-    if (app.session === null || !app.session.usable || !app.session.allowTerminal)
-      throw new Error('Reconnect before checking terminal input.')
-    await checkCommandReceipt(app.session, key)
+  const findInput = useEffectEvent((key: string, signal: AbortSignal): Promise<Outcome> => {
+    if (app.session === null) return Promise.resolve({ is: 'unknown' })
+    return outcomeOf(app.session, key, { signal })
+  })
+  /** Nobody can say whether the last input ran, so what follows it waits for the user. */
+  const block = useEffectEvent((): void => {
+    setInputBlocked(true)
+    if (terminal.current !== null) terminal.current.options.disableStdin = true
+  })
+  /** Ends an opening that did not work out, so that nothing opens a second one by itself. */
+  const giveUp = useEffectEvent((reason: string): void => {
+    creating.current = null
+    setDesired(false)
+    setFailure(reason)
+    writeTerminalState(app.origin, deviceId, sessionId, {
+      terminalId: null,
+      creationKey: null,
+      closed: true,
+    })
   })
   const write = useEffectEvent(async (data: string): Promise<void> => {
-    if (writer.current === null) throw new Error('The terminal input connection is not ready.')
+    if (writer.current === null) throw new Error('The terminal is not ready yet.')
     await writer.current.write(data)
+    setRefusal(null)
   })
   useEffect(() => {
     const element = host.current
@@ -92,19 +112,9 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
     xterm.open(element)
     terminal.current = xterm
     fit.current = addon
-    writer.current = new TerminalWriter(
-      sendInput,
-      (error) => {
-        setInputBlocked(true)
-        xterm.options.disableStdin = true
-        setFailure(error instanceof Error ? error.message : 'Terminal input was not acknowledged.')
-      },
-      checkInput,
-    )
+    writer.current = new TerminalWriter(sendInput, block, findInput)
     const input = xterm.onData((data) => {
-      void write(data).catch((error: unknown) =>
-        setFailure(error instanceof Error ? error.message : 'Could not write to the terminal.'),
-      )
+      void write(data).catch((error: unknown) => setRefusal(reasonOf(error)))
     })
     const theme = new MutationObserver(() => {
       xterm.options.theme = {
@@ -131,23 +141,26 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
   useEffect(() => {
     const session = app.session
     if (session === null || !session.usable || !session.allowTerminal || !active || !desired) return
+    const leaving = new AbortController()
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
     const read = async (): Promise<void> => {
       if (cancelled) return
       try {
         if (id.current === null) {
-          const checking = creating.current !== null
+          const looking = creating.current !== null
           creating.current ??= crypto.randomUUID()
           writeTerminalState(app.origin, deviceId, sessionId, {
             terminalId: null,
             creationKey: creating.current,
             closed: false,
           })
-          const result = (
-            checking
-              ? await checkCommandReceipt(session, creating.current)
-              : await session.send(
+          let nextId: string | null = null
+          let refused: unknown = null
+          if (!looking)
+            try {
+              nextId = terminalIdOf(
+                await session.send(
                   {
                     op: 'terminal.create',
                     sessionId,
@@ -155,12 +168,35 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
                     rows: Math.min(100, Math.max(5, terminal.current?.rows ?? 24)),
                   },
                   creating.current,
-                )
-          ) as { result?: { terminalId?: string }; terminalId?: string }
+                ),
+              )
+            } catch (error) {
+              if (cancelled) return
+              if (!leftOpen(error)) {
+                cancelled = true
+                giveUp(reasonOf(error))
+                return
+              }
+              refused = error
+            }
           if (cancelled) return
-          const nextId = result.result?.terminalId ?? result.terminalId
-          if (nextId === undefined)
-            throw new Error('The computer did not return a terminal. Check its original receipt.')
+          if (nextId === null) {
+            // The answer was lost. It may have opened, so it is looked for, not opened again.
+            const outcome = await outcomeOf(session, creating.current, {
+              valid: (result) => terminalIdOf(result) !== null,
+              signal: leaving.signal,
+            })
+            if (outcome.is === 'done') nextId = terminalIdOf(outcome.result)
+            if (nextId === null) {
+              cancelled = true
+              giveUp(
+                outcome.is === 'refused' && refused !== null
+                  ? reasonOf(refused)
+                  : 'Couldn’t confirm the terminal opened. Open a new one.',
+              )
+              return
+            }
+          }
           id.current = nextId
           creating.current = null
           writeTerminalState(app.origin, deviceId, sessionId, {
@@ -168,7 +204,7 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
             creationKey: null,
             closed: false,
           })
-          if (!cancelled) setStarted(true)
+          setStarted(true)
         }
         if (document.visibilityState === 'visible' && current().active) {
           for (let page = 0; page < 8; page++) {
@@ -180,14 +216,13 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
             if (cancelled) return
             if (result === null || result.error !== null)
               throw new Error(
-                result?.error ??
-                  'This terminal is no longer available. Close it and start another.',
+                result?.error ?? 'This terminal is gone. Close it and open a new one.',
               )
             if (result.reset) terminal.current?.reset()
             terminal.current?.write(result.data)
             cursor.current = result.seq
             setExited(result.exited)
-            if (!inputBlocked) setFailure(null)
+            setFailure(null)
             if (!result.hasMore || result.exited) break
           }
         }
@@ -204,19 +239,10 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
     void read()
     return () => {
       cancelled = true
+      leaving.abort()
       if (timer !== null) clearTimeout(timer)
     }
-  }, [
-    app.session,
-    app.connection,
-    app.origin,
-    deviceId,
-    sessionId,
-    active,
-    revision,
-    desired,
-    inputBlocked,
-  ])
+  }, [app.session, app.connection, app.origin, deviceId, sessionId, active, revision, desired])
   useEffect(() => {
     const element = host.current
     if (element === null || !active) return
@@ -251,17 +277,7 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
     try {
       await closeRemoteTerminal(() => session.send({ op: 'terminal.kill', sessionId, terminalId }))
       writer.current?.dispose()
-      writer.current = new TerminalWriter(
-        sendInput,
-        (error) => {
-          setInputBlocked(true)
-          if (terminal.current !== null) terminal.current.options.disableStdin = true
-          setFailure(
-            error instanceof Error ? error.message : 'Terminal input was not acknowledged.',
-          )
-        },
-        checkInput,
-      )
+      writer.current = new TerminalWriter(sendInput, block, findInput)
       id.current = null
       cursor.current = 0
       setExited(false)
@@ -269,6 +285,8 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
       setConfirming(false)
       setDesired(false)
       setInputBlocked(false)
+      setRefusal(null)
+      setFailure(null)
       terminal.current?.reset()
       writeTerminalState(app.origin, deviceId, sessionId, {
         terminalId: null,
@@ -284,25 +302,21 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
   }
   return (
     <div className={`flex h-full min-h-0 flex-col ${active ? '' : 'hidden'}`}>
-      <div className="mb-2 flex shrink-0 items-center justify-between gap-2 text-xs text-fg-muted">
+      <div className="mb-2 flex min-h-11 shrink-0 items-center justify-between gap-2 text-xs text-fg-muted">
         <span className="flex items-center gap-2">
           <TerminalSquare size={15} />
-          {!desired
-            ? 'Shell closed'
-            : exited
-              ? 'Shell exited'
-              : started
-                ? 'Workspace terminal'
-                : 'Opening shell…'}
+          {!desired ? 'Closed' : exited ? 'Ended' : started ? 'Terminal' : 'Opening…'}
         </span>
-        <button
-          type="button"
-          className="min-h-11 text-danger"
-          disabled={!started || busy}
-          onClick={() => setConfirming(true)}
-        >
-          Close shell
-        </button>
+        {started && (
+          <button
+            type="button"
+            className="min-h-11 text-danger"
+            disabled={busy}
+            onClick={() => setConfirming(true)}
+          >
+            Close terminal
+          </button>
+        )}
       </div>
       <div ref={host} className="min-h-0 flex-1 overflow-hidden" />
       {!started && desired && (
@@ -315,37 +329,49 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
         <button
           type="button"
           className="primary-button my-3 shrink-0"
-          onClick={() => setDesired(true)}
+          onClick={() => {
+            setFailure(null)
+            setDesired(true)
+          }}
         >
-          Open a new shell
+          Open a new terminal
         </button>
       )}
-      {failure !== null && (
+      {inputBlocked ? (
         <div role="alert" className="error-banner shrink-0">
-          <p>{failure}</p>
+          <p>Couldn’t confirm your last input ran. Look at the terminal before you go on.</p>
           <button
             type="button"
             className="min-h-11 font-medium"
             onClick={() => {
-              if (inputBlocked) {
-                void writer.current
-                  ?.retry()
-                  .then(() => {
-                    setInputBlocked(false)
-                    setFailure(null)
-                    if (terminal.current !== null) terminal.current.options.disableStdin = false
-                  })
-                  .catch((error: unknown) =>
-                    setFailure(
-                      error instanceof Error ? error.message : 'Terminal input retry failed.',
-                    ),
-                  )
-              } else setRevision((value) => value + 1)
+              writer.current?.goOn()
+              setInputBlocked(false)
+              setRefusal(null)
+              if (terminal.current !== null) terminal.current.options.disableStdin = false
             }}
           >
-            {inputBlocked ? 'Check input receipt' : 'Check status'}
+            Go on
           </button>
         </div>
+      ) : failure !== null ? (
+        <div role="alert" className="error-banner shrink-0">
+          <p>{failure}</p>
+          {desired && (
+            <button
+              type="button"
+              className="min-h-11 font-medium"
+              onClick={() => setRevision((value) => value + 1)}
+            >
+              Try again
+            </button>
+          )}
+        </div>
+      ) : (
+        refusal !== null && (
+          <p role="alert" className="error-banner shrink-0">
+            {refusal}
+          </p>
+        )
       )}
       <div className="mt-2 flex shrink-0 gap-1 border-t border-border pt-1">
         {[
@@ -361,9 +387,7 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
             key={key.label}
             disabled={!started || exited || busy || inputBlocked || app.connection !== 'connected'}
             onClick={() => {
-              void write(key.value).catch((error: unknown) =>
-                setFailure(error instanceof Error ? error.message : 'Could not send this key.'),
-              )
+              void write(key.value).catch((error: unknown) => setRefusal(reasonOf(error)))
             }}
           >
             {key.label === 'Ctrl C' ? (
@@ -385,9 +409,7 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
           setBusy(true)
           void write(`${command}\r`)
             .then(() => setCommand(''))
-            .catch((error: unknown) =>
-              setFailure(error instanceof Error ? error.message : 'Could not run this command.'),
-            )
+            .catch((error: unknown) => setRefusal(reasonOf(error)))
             .finally(() => setBusy(false))
         }}
       >
@@ -395,7 +417,7 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
           value={command}
           onChange={(event) => setCommand(event.target.value)}
           aria-label="Terminal command"
-          placeholder="Type a shell command"
+          placeholder="Type a command"
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
@@ -414,7 +436,7 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
       </form>
       {confirming && (
         <div className="mt-2 shrink-0 rounded-xl border border-border bg-surface-1 p-3 text-xs">
-          <p>Close this shell and its running processes?</p>
+          <p>Close this terminal and stop what is running in it?</p>
           <div className="mt-2 flex gap-2">
             <button
               type="button"
@@ -429,11 +451,20 @@ export function Terminal({ sessionId, active }: { sessionId: string; active: boo
               disabled={busy}
               onClick={() => void close()}
             >
-              Close shell
+              Close terminal
             </button>
           </div>
         </div>
       )}
     </div>
   )
+}
+function terminalIdOf(outcome: unknown): string | null {
+  if (typeof outcome !== 'object' || outcome === null) return null
+  const { terminalId, result } = outcome as { terminalId?: unknown; result?: unknown }
+  if (typeof terminalId === 'string' && terminalId !== '') return terminalId
+  return result === undefined ? null : terminalIdOf(result)
+}
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : 'The terminal did not answer.'
 }
