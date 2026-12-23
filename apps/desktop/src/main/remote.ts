@@ -63,6 +63,13 @@ const persistedPairingSchema = z
   })
   .strict()
 
+/** Two copies of Ari, or another program on the port, is the failure people meet. */
+function startFailure(error: unknown): string {
+  if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE')
+    return 'Another program, or another copy of Ari, is using the port phones connect to. Close it, then try again.'
+  return error instanceof Error ? error.message : String(error)
+}
+
 /**
  * Remote access, on the desktop side (ADR §5, §9).
  *
@@ -375,12 +382,7 @@ export class RemoteService {
     } catch (error) {
       await this.#terminals?.close()
       this.#terminals = undefined
-      this.#error =
-        generation === this.#generation
-          ? error instanceof Error
-            ? error.message
-            : String(error)
-          : null
+      this.#error = generation === this.#generation ? startFailure(error) : null
       log.error('remote access failed to start', { error: this.#error })
       this.#gateway = null
     }

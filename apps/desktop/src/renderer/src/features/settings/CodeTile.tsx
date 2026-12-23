@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react'
 import QRCode from 'qrcode'
 import { createLogger } from '@ari/shared/logger'
+import { cx } from '../../lib/recipes'
 
 const log = createLogger('settings:remote')
 
@@ -68,7 +69,11 @@ export function CodeTile({ url, children }: { url: string | null; children?: Rea
     )
   return (
     <div
-      className="ari-code-tile size-56 shrink-0 rounded-xl border border-border"
+      className={cx(
+        'ari-code-tile size-56 shrink-0 rounded-xl border border-border',
+        // Holding the place is only worth the room beside the words, not under them.
+        code === null && children === undefined && 'hidden @[512px]:block',
+      )}
       data-ready={code === null ? undefined : ''}
     >
       {children === undefined ? (

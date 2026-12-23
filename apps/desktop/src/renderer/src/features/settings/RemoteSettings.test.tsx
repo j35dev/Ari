@@ -269,6 +269,15 @@ describe('connecting a phone', () => {
     expect(screen.queryByRole('img', { name: /camera/ })).not.toBeInTheDocument()
   })
 
+  it('stops waiting when the link is turned off elsewhere', async () => {
+    render(<RemoteSettings />)
+    await press('Connect a phone')
+    await press(/^Quick link/)
+    await screen.findByText('Making your link')
+    publish({ link: link() })
+    expect(await screen.findByRole('button', { name: 'Connect a phone' })).toBeInTheDocument()
+  })
+
   it('replaces a code that is on screen when the quick address changes under it', async () => {
     remote = {
       ...remote,

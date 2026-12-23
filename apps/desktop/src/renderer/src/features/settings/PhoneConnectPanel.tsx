@@ -45,11 +45,11 @@ export function PhoneConnectPanel({ flow, busy, phones, current }: Props) {
     <section
       ref={panel}
       aria-labelledby="phone-connect-heading"
-      className="flex flex-wrap items-stretch gap-x-8 gap-y-5 rounded-xl border border-border bg-surface-1 p-5"
+      className="@container flex flex-wrap items-stretch gap-x-8 gap-y-5 rounded-xl border border-border bg-surface-1 p-5"
     >
       <div
         key={`${phase}:${asking ?? ''}`}
-        className="ari-enter-fade flex min-h-56 min-w-64 flex-1 flex-col"
+        className="ari-enter-fade flex min-w-64 @[512px]:min-h-56 flex-1 flex-col"
       >
         <h2
           ref={heading}

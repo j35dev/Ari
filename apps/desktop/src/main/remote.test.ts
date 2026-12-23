@@ -592,7 +592,7 @@ describe('remote service lifecycle', () => {
     const second = makeService({}, port)
     const state = await second.service.start()
     expect(state.enabled).toBe(false)
-    expect(state.error).toBeTruthy()
+    expect(state.error).toMatch(/another copy of Ari, is using the port/)
   })
 
   it('closes the listener when remote access is turned off', async () => {

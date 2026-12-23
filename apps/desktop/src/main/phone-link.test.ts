@@ -225,7 +225,8 @@ describe('phone link', () => {
     const s = setup()
     await s.link.use('quick')
     for (let i = 0; i < 3; i++) s.tunnels[0]!.say({ status: 'failed', error: 'refused' })
-    expect(s.link.state().current).toMatchObject({ status: 'failed', error: 'refused' })
+    expect(s.link.state().current).toMatchObject({ status: 'failed', address: null })
+    expect(s.link.state().current?.error).toMatch(/^Cloudflare could not make a quick link/)
     expect(s.tunnels[0]!.stopped).toBe(1)
   })
 

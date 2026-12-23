@@ -43,6 +43,8 @@ const QUICK_TRIES = 2
 const QUICK_REFUSALS = 3
 /** Tailscale may still be starting when Ari opens with the computer. */
 const RESUME_AGAIN_MS = 15_000
+const NO_QUICK_LINK =
+  'Cloudflare could not make a quick link right now. Try again in a few minutes, or keep the same link instead.'
 
 const savedSchema = z.object({
   version: z.literal(1),
@@ -418,6 +420,9 @@ export class PhoneLink {
         // The tunnel is already asking again; that is a wait, not a failure.
         return this.#set(route, { status: 'starting', address: null, error: null })
       route.tunnel?.stop()
+      // The tunnel says it is trying again; it no longer is.
+      if (!downloading)
+        return this.#set(route, { status: 'failed', address: null, error: NO_QUICK_LINK })
     }
     this.#set(route, {
       status: state.status === 'online' ? 'starting' : state.status,
@@ -472,7 +477,7 @@ export class PhoneLink {
     this.#set(route, {
       status: 'failed',
       address: null,
-      error: 'Cloudflare could not make a quick link right now. Try again in a few minutes.',
+      error: NO_QUICK_LINK,
     })
   }
 

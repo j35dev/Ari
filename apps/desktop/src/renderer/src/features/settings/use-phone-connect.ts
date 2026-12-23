@@ -144,6 +144,12 @@ export function usePhoneConnect({
     if (remote.enabled && unfinished !== null) setMaking(unfinished.kind)
   }, [remote, next, current])
 
+  // Nothing is being made any more, so there is nothing to wait for.
+  const gone = making !== null && route === null && remote !== null
+  useEffect(() => {
+    if (gone && !busy) setMaking(null)
+  }, [gone, busy])
+
   // The link answers from outside: now there is something to scan.
   const ready = making !== null && next === null && current?.kind === making && urls.link !== null
   useEffect(() => {
