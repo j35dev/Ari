@@ -1,0 +1,121 @@
+/* How hard the model thinks (EffortSlider.tsx), on the phone's sheet and in the
+   desktop's model menu. `--effort-pad` is set by the component, which draws the
+   grain to the same measure. */
+.effort-track {
+  position: relative;
+  height: 3.5rem;
+  margin-block: 0.625rem 0.5rem;
+  overflow: hidden;
+  border-radius: 1.125rem;
+  background: var(--ari-surface-2);
+  color: var(--ari-accent);
+  cursor: pointer;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: box-shadow 420ms var(--ari-ease-soft);
+}
+/* The last stop lights the whole track. */
+.effort-track[data-top] {
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--ari-accent) 55%, transparent),
+    0 0 28px color-mix(in oklab, var(--ari-accent) 32%, transparent);
+}
+.effort-stop {
+  position: absolute;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px;
+  border-radius: 50%;
+  background: var(--ari-fg-subtle);
+  transition: opacity 160ms;
+}
+.effort-stop[data-passed] {
+  opacity: 0;
+}
+.effort-thumb {
+  position: absolute;
+  top: 0.375rem;
+  bottom: 0.375rem;
+  left: calc(var(--effort-pad) + var(--at, 0) * (100% - 2 * var(--effort-pad)));
+  width: 2.5rem;
+  margin-left: -1.25rem;
+  border-radius: 0.8rem;
+  background: light-dark(#fff, var(--ari-fg));
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.18),
+    0 4px 14px rgb(0 0 0 / 0.28);
+  transition: scale 200ms var(--ari-ease-out-expo);
+}
+.effort-track[data-held] .effort-thumb {
+  scale: 1.06;
+}
+.effort-name {
+  letter-spacing: -0.025em;
+  animation: effort-name 220ms var(--ari-ease-out-expo);
+}
+@keyframes effort-name {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+
+/* The desktop's model menu: the same track at a mouse's scale. */
+.effort-track[data-size='compact'] {
+  height: 2rem;
+  margin-block: 0.375rem 0.3125rem;
+  border-radius: 0.5rem;
+  touch-action: none;
+}
+.effort-track[data-size='compact'][data-top] {
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--ari-accent) 55%, transparent),
+    0 0 14px color-mix(in oklab, var(--ari-accent) 24%, transparent);
+}
+.effort-track[data-size='compact']:focus-visible {
+  outline: 2px solid var(--ari-accent-ring);
+  outline-offset: 2px;
+}
+[data-size='compact'] > .effort-stop {
+  width: 4px;
+  height: 4px;
+  margin: -2px;
+}
+[data-size='compact'] > .effort-thumb {
+  top: 0.25rem;
+  bottom: 0.25rem;
+  width: 1.375rem;
+  margin-left: -0.6875rem;
+  border-radius: 0.3125rem;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.16),
+    0 2px 6px rgb(0 0 0 / 0.2);
+}
+/* Nothing chosen: the thumb rests where the agent would put it, in grey. */
+.effort-track[data-unset] {
+  color: var(--ari-fg-subtle);
+  box-shadow: none;
+}
+.effort-track[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .effort-name {
+    animation: none;
+  }
+  .effort-track,
+  .effort-stop,
+  .effort-thumb {
+    transition: none;
+  }
+}
+[data-ari-reduced-motion] .effort-name {
+  animation: none;
+}
+[data-ari-reduced-motion] :is(.effort-track, .effort-stop, .effort-thumb) {
+  transition: none;
+}

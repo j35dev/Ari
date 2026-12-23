@@ -220,6 +220,7 @@ export class RemoteSession {
           ...(info.machinesExtensions?.operations ?? []),
           ...(info.botsExtension?.operations ?? []),
           ...(info.sharedFilesExtension?.operations ?? []),
+          ...(info.archiveExtension?.operations ?? []),
         ]
         this.#looseChats = info.looseChats === true
         await this.#authorize(deviceId, signal)
@@ -328,6 +329,7 @@ export class RemoteSession {
       ...(info.machinesExtensions?.operations ?? []),
       ...(info.botsExtension?.operations ?? []),
       ...(info.sharedFilesExtension?.operations ?? []),
+      ...(info.archiveExtension?.operations ?? []),
     ]
     this.#looseChats = info.looseChats === true
     for (const operation of requiredCapabilities) {

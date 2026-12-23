@@ -55,7 +55,10 @@
     "./select": "./src/components/Select.tsx",
     "./toast": "./src/components/Toast.tsx",
     "./brand/ari-mark": "./src/brand/ari-mark.ts",
-    "./fold-mark": "./src/brand/FoldMark.tsx"
+    "./fold-mark": "./src/brand/FoldMark.tsx",
+    "./provider-logo": "./src/brand/ProviderLogo.tsx",
+    "./effort-slider": "./src/effort/EffortSlider.tsx",
+    "./fresh-ink": "./src/motion/fresh-ink.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

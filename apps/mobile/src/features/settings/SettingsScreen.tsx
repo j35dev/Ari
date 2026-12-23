@@ -7,6 +7,7 @@ import { ThemePicker } from '../../components/ThemePicker'
 import { useApp } from '../../lib/app-state'
 import { connectionLabel, relativeTime } from '../../lib/format'
 import { connectRequest, IS_CONNECT_BUILD, type ConnectAccount } from '../../lib/connect'
+import { archivedChats } from '../../lib/archive'
 import { OwnerAccess } from '../connect/OwnerAccess'
 import { ComputerSwitcher } from '../computers/ComputerSwitcher'
 import { NotificationsRow } from './Notifications'
@@ -17,8 +18,15 @@ const UsageSheet = lazy(async () => {
 })
 
 /** What people change comes first; how the connection works waits below, folded. */
-export function SettingsScreen({ onBack }: { onBack: () => void }): ReactNode {
+export function SettingsScreen({
+  onBack,
+  onArchived,
+}: {
+  onBack: () => void
+  onArchived: () => void
+}): ReactNode {
   const app = useApp()
+  const archived = archivedChats(app.sessions).length
   const { mode } = useTheme()
   const [open, setOpen] = useState<'theme' | 'usage' | 'computers' | 'rename' | null>(null)
   const [confirming, setConfirming] = useState(false)
@@ -103,6 +111,13 @@ export function SettingsScreen({ onBack }: { onBack: () => void }): ReactNode {
             </button>
           </li>
         )}
+        <li>
+          <button type="button" className="settings-row" onClick={onArchived}>
+            <span className="flex-1">Archived chats</span>
+            <span className="tabular-nums text-fg-subtle">{archived > 0 ? archived : 'None'}</span>
+            <ChevronRight size={16} aria-hidden className="-ml-1 text-fg-subtle" />
+          </button>
+        </li>
       </ul>
 
       <h2 className="section-label mt-7 px-4">Computer</h2>

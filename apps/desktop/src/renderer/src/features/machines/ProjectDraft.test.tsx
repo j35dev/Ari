@@ -186,6 +186,13 @@ describe('project draft with normal Composer', () => {
     expect(await screen.findByRole('textbox', { name: 'Message' })).toBeInTheDocument()
   })
   it('keeps an abandoned draft choice out of the project preference', async () => {
+    const [codex] = catalogFixture.providers
+    client.catalog = vi.fn(async () => remoteModelCatalogSchema.parse({
+      ...catalogFixture,
+      providers: [{ ...codex, models: codex!.models.map((model) => ({
+        ...model, efforts: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }],
+      })) }],
+    }))
     const user = userEvent.setup()
     const view = render(<ProjectDraft {...props} />)
     await screen.findByRole('button', { name: 'Project workspace' })
@@ -241,7 +248,7 @@ describe('project draft with normal Composer', () => {
     expect(readProjectModels(group.id)?.driverKind).toBe('codex')
     await user.keyboard('{Enter}')
     expect(await screen.findByRole('button', { name: /Model: Claude.*Opus/ })).toBeVisible()
-    await user.click(screen.getByRole('button', { name: /Model: Claude/ }))
+    // The menu is still open on the pick.
     await user.click(await screen.findByRole('option', { name: 'Sonnet' }))
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Use Sonnet')
     await user.click(screen.getByRole('button', { name: 'Send' }))

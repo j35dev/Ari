@@ -2,12 +2,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { outboxFor, resetOutboxes } from '../../lib/outbox'
+import { heldPictures, holdPictures } from '../../lib/new-pictures'
 import { Composer } from './Composer'
 import { WorkingIndicator } from './WorkingIndicator'
 
 const app = vi.hoisted(() => ({
   origin: 'https://phone.test',
-  session: { deviceId: 'phone', send: vi.fn<() => Promise<void>>(), supports: () => true },
+  session: { deviceId: 'phone', send: vi.fn<() => Promise<unknown>>(), supports: () => true },
 }))
 vi.mock('../../lib/app-state', () => ({ useApp: () => app }))
 beforeEach(() => {
@@ -141,4 +142,11 @@ it('shows how long the agent has been working when it knows when the turn began'
   } finally {
     vi.useRealTimers()
   }
+})
+it('takes over the pictures a new chat could not send with its first words', async () => {
+  app.session.send.mockResolvedValue({ attachments: [{ id: 'pic', name: 'one.png' }] })
+  holdPictures(app.origin, 'phone', 'session', [new File(['x'], 'one.png', { type: 'image/png' })])
+  render(<Composer {...props} status="idle" />)
+  expect(await screen.findByRole('button', { name: 'Remove one.png' })).toBeTruthy()
+  expect(heldPictures(app.origin, 'phone', 'session')).toEqual([])
 })

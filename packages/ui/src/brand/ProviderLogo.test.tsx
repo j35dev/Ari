@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { DriverKind } from '@ari/contracts/common'
-import { hasProviderLogo, ProviderLogo } from './provider-logo'
+import { hasProviderLogo, ProviderLogo } from './ProviderLogo'
 
 const LOGO_KINDS: DriverKind[] = [
   'claude',

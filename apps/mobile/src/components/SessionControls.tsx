@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronDown, PencilLine, ShieldCheck, Zap } from 'lucide-react'
 import type { PermissionMode } from '@ari/contracts/common'
 import type { RemoteEffortOption } from '@ari/contracts/remote'
+import { ProviderLogo } from '@ari/ui/provider-logo'
 import { useApp } from '../lib/app-state'
 import { effortChoices, effortLabel, modeChoices, modeLabel } from '../lib/session-controls'
 import { ModelPicker } from './ModelPicker'
@@ -41,38 +42,49 @@ export function SessionControls({
   running?: boolean
   disabled?: boolean
   fixedProvider?: boolean
-  onModel: (driverKind: string, modelId: string) => void
-  onEffort: (effort: string) => void
+  /** A promise, when given, lasts until the session itself shows the change. */
+  onModel: (driverKind: string, modelId: string) => void | Promise<void>
+  onEffort: (effort: string) => void | Promise<void>
   onMode: (mode: PermissionMode) => void
 }): ReactNode {
   const app = useApp()
   const [open, setOpen] = useState<'model' | 'mode' | null>(null)
-  const [specific, setSpecific] = useState<RemoteEffortOption[] | null>(null)
-  const reported = effortChoices(app.catalog, driverKind)
+  /** A choice on its way to the computer, shown as made until the session itself says so. */
+  const [asked, setAsked] = useState<{ effort?: string; modelId?: string } | null>(null)
+  const inModel = asked?.modelId ?? modelId
+  const inEffort = asked?.effort ?? effort
+  const show = (choice: NonNullable<typeof asked>, done: void | Promise<void>): void => {
+    if (done === undefined) return
+    setAsked(choice)
+    void done.finally(() => setAsked((held) => (held === choice ? null : held)))
+  }
+  // With nothing picked, the computer's default model decides which levels there are.
+  const inUse = inModel || (picked === '' ? (app.catalog?.defaults?.modelId ?? '') : '')
+  const [answers, setAnswers] = useState<ReadonlyMap<string, RemoteEffortOption[]>>(new Map())
+  const about = JSON.stringify([driverKind, inUse])
+  const reported = effortChoices(app.catalog, driverKind, inUse)
   const modes = modeChoices(app.catalog, driverKind)
-  const efforts = reported === null ? [] : (specific ?? reported)
+  const efforts = reported === null ? [] : (answers.get(about) ?? reported)
   const session = app.session
-  useEffect(() => {
-    setSpecific(null)
-  }, [driverKind, modelId])
   useEffect(() => {
     if (open !== 'model' || session === null || !session.supports('models.efforts')) return
     let cancelled = false
     void session
       .query<{ efforts: RemoteEffortOption[] }>('models.efforts', {
         driverKind,
-        ...(modelId ? { modelId } : {}),
+        ...(inUse ? { modelId: inUse } : {}),
       })
       .then((result) => {
-        if (!cancelled && result.efforts.length > 0) setSpecific(result.efforts)
+        if (!cancelled && result.efforts.length > 0)
+          setAnswers((held) => new Map(held).set(about, result.efforts))
       })
       // The provider's own list is already showing; a failed lookup changes nothing.
       .catch((error: unknown) => console.warn('Could not read this model’s effort levels', error))
     return () => {
       cancelled = true
     }
-  }, [open, session, driverKind, modelId])
-  const level = efforts.length > 0 ? effortLabel(efforts, effort) : null
+  }, [open, session, driverKind, inUse, about])
+  const level = efforts.length > 0 ? effortLabel(efforts, inEffort) : null
   const ModeIcon = modeIcons[permissionMode]
   const name = modelLabel ?? 'Connecting…'
   return (
@@ -85,9 +97,14 @@ export function SessionControls({
           disabled={disabled}
           onClick={() => setOpen('model')}
         >
+          {driverKind !== '' && <ProviderLogo kind={driverKind} size={14} />}
           <span className="truncate text-fg">{name}</span>
           {level !== null && <span className="shrink-0 max-[374px]:hidden">{level}</span>}
-          <ChevronDown size={13} aria-hidden className="shrink-0 text-fg-subtle max-[374px]:hidden" />
+          <ChevronDown
+            size={13}
+            aria-hidden
+            className="shrink-0 text-fg-subtle max-[374px]:hidden"
+          />
         </button>
         {modes !== null && (
           <>
@@ -108,18 +125,18 @@ export function SessionControls({
         <ModelPicker
           fixedProvider={fixedProvider}
           driverKind={picked ?? driverKind}
-          modelId={modelId}
+          modelId={inModel}
           efforts={{
             options: efforts,
             selected:
-              effort ??
+              efforts.find((option) => option.id === inEffort)?.id ??
               (efforts.find((option) => option.current === true) ?? efforts[0])?.id ??
               null,
-            onSelect: onEffort,
+            onSelect: (next) => show({ effort: next }, onEffort(next)),
           }}
           {...(running ? { locked: 'The model can change once this turn is done.' } : {})}
           onClose={() => setOpen(null)}
-          onSelect={onModel}
+          onSelect={(driver, model) => show({ modelId: model }, onModel(driver, model))}
         />
       )}
       {open === 'mode' && modes !== null && (

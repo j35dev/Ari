@@ -51,7 +51,8 @@ export function Layers({
   const [moving, setMoving] = useState(false)
   /** The finger already carried the screen away; the pop that follows has nothing to show. */
   const [swiped, setSwiped] = useState(false)
-  const swipedParts = useRef<SlideParts | null>(null)
+  /** Screens whose top one has moved away; put back in order once it is gone. */
+  const goneParts = useRef<SlideParts | null>(null)
 
   // One screen more or fewer than last time is a push or a pop. Decided while
   // rendering, so a screen on its way out is never dropped and mounted again.
@@ -97,23 +98,28 @@ export function Layers({
   }, [entering])
   const slideOut = useEffectEvent((layer: Layer): void => {
     const parts = partsFor(layer.key, beneath)
+    // The keyboard goes with the screen it was for.
+    ;(document.activeElement as HTMLElement | null)?.blur()
     const done = (): void => {
-      if (parts !== null) clearSlide(parts)
+      // Cleared now, the screen that just left would cover everything for one more frame.
+      if (parts?.top.isConnected === true) goneParts.current = parts
+      else if (parts !== null) clearSlide(parts)
       setLeaving((held) => (held === layer ? null : held))
     }
     if (parts === null) done()
-    else if (layer.entry === 'slide') void runSlide(parts, 0, 1, 300).then(done)
+    // A chat that took the new-chat screen's place leaves like any other chat.
+    else if (layer.entry !== 'rise') void runSlide(parts, 0, 1, 300).then(done)
     else setTimeout(done, RISE_OUT_MS)
   })
   useLayoutEffect(() => {
     if (leaving !== null) slideOut(leaving)
   }, [leaving])
-  // After a swipe the screen beneath is made plain only once the top one is gone.
+  // The screen beneath is made plain only once the top one is gone.
   useLayoutEffect(() => {
-    if (swiped || swipedParts.current === null) return
-    clearSlide(swipedParts.current)
-    swipedParts.current = null
-  }, [swiped, seen])
+    if (swiped || leaving !== null || goneParts.current === null) return
+    clearSlide(goneParts.current)
+    goneParts.current = null
+  }, [swiped, leaving, seen])
 
   const drag = useRef<{
     x: number
@@ -176,7 +182,7 @@ export function Layers({
     void runSlide(held.parts, held.gone, leave ? 1 : 0, 140 + rest * 200).then(() => {
       setMoving(false)
       if (leave) {
-        swipedParts.current = held.parts
+        goneParts.current = held.parts
         setSwiped(true)
         navigator.vibrate?.(6)
         onBack()

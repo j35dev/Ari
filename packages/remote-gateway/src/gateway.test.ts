@@ -190,6 +190,18 @@ describe('remote gateway discovery', () => {
     })
   })
 
+  it('announces archive management apart from the list older phones check', async () => {
+    const gateway = await start(
+      fakeHost({ capabilities: () => ['session.list', 'session.destroy'] as RemoteOperation[] }),
+    )
+    const { body } = await call(gateway, '/info', { op: 'gateway.info' })
+    const result = body['result'] as { capabilities: string[] }
+    expect(result.capabilities).not.toContain('session.destroy')
+    expect(result).toMatchObject({
+      archiveExtension: { version: 1, operations: ['session.destroy'] },
+    })
+  })
+
   it('keeps discovery content-free', async () => {
     const gateway = await start(
       fakeHost({ capabilities: () => ['gateway.info', 'session.list'] as RemoteOperation[] }),
@@ -1878,5 +1890,27 @@ describe('a phone on a slow link', () => {
     expect(reply.status).toBe(200)
     expect(sessionVisible).toHaveBeenCalledTimes(1)
     expect(getSession).not.toHaveBeenCalled()
+  })
+
+  it('answers a delete with its outcome, though the session is gone by then', async () => {
+    const gateway = await start(
+      fakeHost({
+        capabilities: () => [...OPERATIONS, 'session.destroy'],
+        sessionVisible: async () => false,
+      }),
+    )
+    const token = await paired(gateway, deviceKey())
+    const reply = await call(
+      gateway,
+      '/command',
+      {
+        op: 'session.destroy',
+        sessionId: 'sess_1',
+        clientCommandId: 'c-1',
+        idempotencyKey: 'key-delete-01',
+      },
+      { token },
+    )
+    expect(reply).toMatchObject({ status: 200, body: { ok: true } })
   })
 })

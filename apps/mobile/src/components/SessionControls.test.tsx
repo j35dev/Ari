@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useState, type ReactNode } from 'react'
 import type { RemoteModelCatalog } from '@ari/contracts/remote'
 import { SessionControls } from './SessionControls'
 
@@ -56,7 +57,72 @@ function controls(overrides: Partial<Parameters<typeof SessionControls>[0]> = {}
   return handlers
 }
 
+const slider = (): HTMLElement => screen.getByRole('slider', { name: 'Effort' })
+
 describe('session controls', () => {
+  it('shows the levels of the agent switched to at once, before any model is chosen', () => {
+    app.catalog!.providers[1] = {
+      driverKind: 'claude',
+      models: [{ id: 'opus', label: 'Opus' }],
+      efforts: [
+        { id: 'medium', label: 'Medium', current: true },
+        { id: 'ultra', label: 'Ultra' },
+      ],
+      modes: [],
+    }
+    function Draft(): ReactNode {
+      const [kind, setKind] = useState('codex')
+      return (
+        <SessionControls
+          driverKind={kind}
+          modelId=""
+          modelLabel={kind}
+          effort={null}
+          permissionMode="ask"
+          onModel={setKind}
+          onEffort={vi.fn()}
+          onMode={vi.fn()}
+        />
+      )
+    }
+    render(<Draft />)
+    fireEvent.click(screen.getByRole('button', { name: 'Model: codex, effort: High' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Claude Code' }))
+    expect(slider().getAttribute('aria-valuetext')).toBe('Medium')
+    expect(slider().getAttribute('aria-valuemax')).toBe('1')
+    expect(screen.getByRole('button', { name: 'Model: claude, effort: Medium' })).toBeTruthy()
+  })
+
+  it('uses the levels the catalog lists for the model itself', () => {
+    app.catalog!.providers[0]!.models = [
+      { id: 'gpt', label: 'GPT', efforts: [{ id: 'light', label: 'Light', current: true }] },
+    ]
+    controls()
+    expect(screen.getByRole('button', { name: 'Model: GPT, effort: Light' })).toBeTruthy()
+  })
+
+  it('chooses the level under the finger as it lets go', () => {
+    const { onEffort } = controls()
+    fireEvent.click(screen.getByRole('button', { name: /^Model/ }))
+    vi.spyOn(slider(), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 256, 56))
+    fireEvent.pointerDown(slider(), { clientX: 200 })
+    fireEvent.pointerMove(slider(), { clientX: 40 })
+    expect(slider().getAttribute('aria-valuetext')).toBe('Low')
+    expect(onEffort).not.toHaveBeenCalled()
+    fireEvent.pointerUp(slider(), { clientX: 40 })
+    expect(onEffort).toHaveBeenCalledExactlyOnceWith('low')
+  })
+
+  it('shows a level as chosen while the computer is still being told, and takes it back if refused', async () => {
+    let settle!: () => void
+    controls({ onEffort: () => new Promise<void>((done) => (settle = done)) })
+    fireEvent.click(screen.getByRole('button', { name: /^Model/ }))
+    fireEvent.keyDown(slider(), { key: 'Home' })
+    expect(slider().getAttribute('aria-valuetext')).toBe('Low')
+    await act(async () => settle())
+    expect(slider().getAttribute('aria-valuetext')).toBe('High')
+  })
+
   it('shows the model with the effort in use as one button, beside the permission mode', () => {
     controls()
     expect(screen.getAllByRole('button')).toHaveLength(2)
@@ -69,7 +135,7 @@ describe('session controls', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Model: GPT/ }))
     fireEvent.click(screen.getByRole('button', { name: 'GPT' }))
     expect(onModel).toHaveBeenCalledWith('codex', 'gpt')
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('slider', { name: 'Effort' })).toBeTruthy()
   })
 
   it('changes effort in the same menu, explaining the level in use', () => {
@@ -78,8 +144,9 @@ describe('session controls', () => {
     expect(screen.getByRole('dialog', { name: 'Agent and model' }).textContent).toContain(
       'Thinks longer',
     )
-    expect(screen.getByRole('button', { name: 'High' }).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: 'Low' }))
+    const slider = screen.getByRole('slider', { name: 'Effort' })
+    expect(slider.getAttribute('aria-valuetext')).toBe('High')
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' })
     expect(onEffort).toHaveBeenCalledWith('low')
   })
 
@@ -108,10 +175,17 @@ describe('session controls', () => {
 
   it('asks the desktop for the selected model’s own levels when it can', async () => {
     app.session.supports.mockImplementation((op) => op === 'models.efforts')
-    app.session.query.mockResolvedValue({ efforts: [{ id: 'max', label: 'Max' }] })
+    app.session.query.mockResolvedValue({
+      efforts: [
+        { id: 'max', label: 'Max' },
+        { id: 'low', label: 'Low', current: true },
+      ],
+    })
     const { onEffort } = controls()
     fireEvent.click(screen.getByRole('button', { name: /effort: High$/ }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Max' }))
+    await waitFor(() => expect(slider().getAttribute('aria-valuetext')).toBe('Low'))
+    // Sent highest first, still drawn lowest first.
+    fireEvent.keyDown(slider(), { key: 'End' })
     expect(app.session.query).toHaveBeenCalledWith('models.efforts', {
       driverKind: 'codex',
       modelId: 'gpt',
@@ -124,7 +198,7 @@ describe('session controls', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Model/ }))
     expect(screen.getByRole('status').textContent).toContain('once this turn is done')
     expect(screen.queryByRole('button', { name: 'GPT' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Low' }))
+    fireEvent.keyDown(slider(), { key: 'Home' })
     expect(onEffort).toHaveBeenCalledWith('low')
   })
 

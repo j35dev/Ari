@@ -2794,6 +2794,18 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
               claudeSessionPool.stopSubagents(sessionId) +
               qoderSessionPool.stopSubagents(sessionId),
           }),
+          archive: {
+            destroy: async (sessionId) => {
+              await destroySession(sessionId)
+              sessionsDeletedElsewhere(sessionId)
+            },
+            empty: async (sessionIds) => {
+              const result = await emptyArchivedSessions(sessionIds)
+              const [first] = result.deletedIds
+              if (first !== undefined) sessionsDeletedElsewhere(first)
+              return result
+            },
+          },
           resume: {
             get: async (sessionId) => {
               await resumeReady
@@ -3503,7 +3515,19 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return { destroyed: true }
   }
   r.register('session.destroy', ({ sessionId }) => destroySession(sessionId))
-  r.register('session.emptyArchive', async ({ sessionIds }) => {
+  /**
+   * A phone deleted something. The window lists sessions again on an update to
+   * any of them, and a deleted one has no journal left to send it from.
+   */
+  function sessionsDeletedElsewhere(sessionId: string): void {
+    rpcRegistry.publish(
+      'session.events',
+      { sessionId, event: { type: 'session.updated', archived: true } },
+      (params) => typeof params['sessionId'] !== 'string',
+    )
+  }
+
+  async function emptyArchivedSessions(sessionIds: readonly string[]) {
     const rows = await getSessionStore().listSessions()
     const deletedIds = await emptyArchive(rows, sessionIds, deleteArchivedSession)
     const deleted = new Set(deletedIds)
@@ -3517,7 +3541,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       )
     }
     return { deletedIds }
-  })
+  }
+  r.register('session.emptyArchive', ({ sessionIds }) => emptyArchivedSessions(sessionIds))
 
   // Sessions the user already has in pi, replayed into Ari's own journal. Read
   // only: pi's file stays where it is and stays resumable in pi afterwards.

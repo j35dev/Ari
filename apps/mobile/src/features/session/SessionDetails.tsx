@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Archive, Gauge, GitFork, Pin, PinOff } from 'lucide-react'
+import { Archive, ArchiveRestore, Gauge, GitFork, Pin, PinOff, Trash2 } from 'lucide-react'
 import type { Session } from '@ari/contracts/session'
 import { providerName } from '../../components/ModelPicker'
 import { RenameField, SheetRow } from '../../components/SheetRow'
@@ -14,6 +14,8 @@ export function SessionDetails({
   onClose,
   onChanged,
   onArchive,
+  onRestore,
+  onDelete,
   onForked,
   onUsage,
 }: {
@@ -21,6 +23,8 @@ export function SessionDetails({
   onClose: () => void
   onChanged: () => Promise<void>
   onArchive?: () => void
+  onRestore?: () => void
+  onDelete?: () => void
   onForked?: (id: string) => void
   onUsage?: () => void
 }): ReactNode {
@@ -54,12 +58,14 @@ export function SessionDetails({
         onRename={(title) => void update({ title })}
       />
       <ul className="py-1">
-        <SheetRow
-          icon={pinned ? PinOff : Pin}
-          label={pinned ? 'Unpin' : 'Pin'}
-          disabled={!editable || busy}
-          onPress={() => void update({ pinned: !pinned })}
-        />
+        {session.archived !== true && (
+          <SheetRow
+            icon={pinned ? PinOff : Pin}
+            label={pinned ? 'Unpin' : 'Pin'}
+            disabled={!editable || busy}
+            onPress={() => void update({ pinned: !pinned })}
+          />
+        )}
         {onForked !== undefined && app.session?.supports('session.fork') === true && (
           <SheetRow
             icon={GitFork}
@@ -78,6 +84,12 @@ export function SessionDetails({
         )}
         {onArchive !== undefined && (
           <SheetRow icon={Archive} label="Archive" danger disabled={busy} onPress={onArchive} />
+        )}
+        {onRestore !== undefined && (
+          <SheetRow icon={ArchiveRestore} label="Restore" disabled={busy} onPress={onRestore} />
+        )}
+        {onDelete !== undefined && (
+          <SheetRow icon={Trash2} label="Delete" danger disabled={busy} onPress={onDelete} />
         )}
       </ul>
       {failure !== null && (

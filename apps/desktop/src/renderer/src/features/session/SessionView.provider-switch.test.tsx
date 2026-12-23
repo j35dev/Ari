@@ -285,7 +285,6 @@ describe('Aria model picker', () => {
     await user.click(
       within(screen.getByRole('listbox', { name: 'Models' })).getByText('Other model'),
     )
-    await user.click(screen.getByRole('button', { name: /Model: OpenCode/ }))
     await user.click(
       within(screen.getByRole('listbox', { name: 'Models' })).getByText('Current model'),
     )
@@ -311,7 +310,6 @@ describe('Aria model picker', () => {
     await user.click(
       within(screen.getByRole('listbox', { name: 'Models' })).getByText('Other model'),
     )
-    await user.click(screen.getByRole('button', { name: /Model: OpenCode/ }))
     await user.click(
       within(screen.getByRole('presentation', { name: 'Providers' })).getByText('Claude'),
     )
@@ -360,12 +358,15 @@ describe('Aria model picker', () => {
           pick === 'model' ? 'Other model' : 'Opus',
         ),
       )
-      if (!screen.queryByRole('radiogroup', { name: 'Effort' }))
-        await user.click(screen.getByRole('button', { name: /^Model:/ }))
-      const level = { name: effort === 'high' ? 'High' : 'Medium' }
-      await user.click(await screen.findByRole('radio', level))
+      // The menu stays open on the pick, so its effort is one key away.
+      const slider = await screen.findByRole('slider', { name: 'Effort' })
+      act(() => slider.focus())
+      await user.keyboard(effort === 'high' ? '{Home}{End}' : '{End}{Home}')
       await act(async () => finish({ accepted, reason: 'Pick rejected' }))
-      expect(screen.getByRole('radio', { ...level, checked: true })).toBeVisible()
+      expect(screen.getByRole('slider', { name: 'Effort' })).toHaveAttribute(
+        'aria-valuetext',
+        effort === 'high' ? 'High' : 'Medium',
+      )
       if (accepted) {
         expect(screen.getByRole('button', { name: /Model: Claude · Opus/ })).toBeVisible()
       } else {

@@ -5,7 +5,7 @@ import { Spinner } from '@ari/ui/spinner'
 import { createLogger } from '@ari/shared/logger'
 import { cx } from '../../lib/recipes'
 import { rpc } from '../../lib/rpc'
-import { ProviderLogo } from '../composer/provider-logo'
+import { ProviderLogo } from '@ari/ui/provider-logo'
 import {
   SETTINGS_COLUMN_CLASS,
   SETTINGS_LEAD_CLASS,

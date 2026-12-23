@@ -81,7 +81,7 @@ describe('session controls in the composer', () => {
   it('sets the effort the user picks on this session', async () => {
     render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Model: GPT, effort: High' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Low' }))
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Effort' }), { key: 'Home' })
     await waitFor(() =>
       expect(app.session.send).toHaveBeenCalledWith({
         op: 'session.update',
@@ -117,7 +117,7 @@ describe('session controls in the composer', () => {
     app.session.send.mockRejectedValue(new Error('this provider does not offer that effort level'))
     render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Model: GPT, effort: High' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Low' }))
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Effort' }), { key: 'Home' })
     expect((await screen.findByRole('alert')).textContent).toContain('does not offer that effort')
   })
 })

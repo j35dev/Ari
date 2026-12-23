@@ -31,7 +31,7 @@ export function SearchField({
   label: string
 }): ReactNode {
   return (
-    <div className="flex items-center gap-2 rounded-xl border border-border bg-surface-1 px-3">
+    <div className="flex items-center gap-2 rounded-[14px] bg-surface-2 px-3.5">
       <svg
         width="18"
         height="18"
@@ -51,6 +51,10 @@ export function SearchField({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         type="search"
+        enterKeyHint="search"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
         aria-label={label}
         className="h-11 min-w-0 flex-1 bg-transparent text-fg placeholder:text-fg-subtle"
       />
@@ -103,10 +107,13 @@ function playOut(sheet: HTMLElement): void {
 export function BottomSheet({
   title,
   onClose,
+  footer,
   children,
 }: {
   title: string
   onClose: () => void
+  /** Stays at the thumb while the content scrolls above it. */
+  footer?: ReactNode
   children: ReactNode
 }): ReactNode {
   const sheet = useRef<HTMLDivElement>(null)
@@ -176,7 +183,8 @@ export function BottomSheet({
           'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href]',
         ) ?? [],
       )
-    getControls()[0]?.focus()
+    // The sheet itself, not its first button: a focused button would wear a ring nobody asked for.
+    panel.current?.focus({ preventScroll: true })
     const key = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -186,7 +194,10 @@ export function BottomSheet({
       const controls = getControls()
       const first = controls[0]
       const last = controls.at(-1)
-      if (event.shiftKey && document.activeElement === first) {
+      if (
+        event.shiftKey &&
+        (document.activeElement === first || document.activeElement === panel.current)
+      ) {
         event.preventDefault()
         last?.focus()
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -197,14 +208,14 @@ export function BottomSheet({
     document.addEventListener('keydown', key)
     return () => {
       document.removeEventListener('keydown', key)
-      if (previous instanceof HTMLElement) previous.focus()
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true })
     }
   }, [])
   // Out of the screen that opened it, whose own layer would keep it under the bar.
   return createPortal(
     <div
       ref={sheet}
-      className="fixed inset-0 z-50 flex flex-col justify-end"
+      className="sheet z-50 flex flex-col justify-end"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -213,11 +224,12 @@ export function BottomSheet({
         type="button"
         aria-label="Close"
         onClick={onClose}
-        className="sheet-ground absolute inset-0 cursor-default"
+        className="sheet-ground cursor-default"
       />
       <div
         ref={panel}
-        className="sheet-rise relative flex max-h-[88%] min-h-0 flex-col overflow-hidden rounded-t-[26px] border-t border-border bg-bg pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))]"
+        tabIndex={-1}
+        className="sheet-rise relative outline-none flex max-h-[88%] min-h-0 flex-col overflow-hidden rounded-t-[26px] border-t border-border bg-bg pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))]"
         {...grips}
       >
         <div data-testid="sheet-grip" className="-mx-5 shrink-0 touch-none px-5 pt-2">
@@ -243,6 +255,7 @@ export function BottomSheet({
         >
           {children}
         </div>
+        {footer !== undefined && <div className="sheet-foot">{footer}</div>}
       </div>
     </div>,
     document.body,

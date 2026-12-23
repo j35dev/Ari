@@ -1,17 +1,31 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ArrowUp, Camera, Images, LoaderCircle, Mic, Plus, Square, X } from 'lucide-react'
+import {
+  memo,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
+import { ArrowUp, LoaderCircle, Mic, Square } from 'lucide-react'
 import type { AttachmentRef } from '@ari/contracts/attachments'
 import { useApp } from '../../lib/app-state'
-import { keepPicked } from '../../lib/chat-pictures'
+import { pickedPicture } from '../../lib/chat-pictures'
 import { readDraft, writeDraft } from '../../lib/draft'
 import { returnToDraft, type Before, type Outbox } from '../../lib/outbox'
-import { BottomSheet } from '../../components/ui'
-import { fitImage, toBase64 } from '../../lib/image-fit'
+import { AttachButton, AttachedPictures } from '../../components/Attach'
+import { GrowingField } from '../../components/GrowingField'
+import { heldPictures, holdPictures } from '../../lib/new-pictures'
+import { fitPicture, MOST_PICTURES, stagePicture } from '../../lib/stage-picture'
 import { useDictation } from '../../lib/use-dictation'
 import { tapFeedback } from '../../lib/attention-signals'
 
-/** One draft, and what goes with it. Where a message is once it has left is the outbox's business. */
-export function Composer({
+/**
+ * One draft, and what goes with it. Where a message is once it has left is the
+ * outbox's business. Drawn again only when its own props change: a reply being
+ * written behind it must not compete with typing.
+ */
+export const Composer = memo(function Composer({
   sessionId,
   status,
   controls,
@@ -47,12 +61,9 @@ export function Composer({
   const [attachments, setAttachments] = useState<AttachmentRef[]>([])
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [attaching, setAttaching] = useState(false)
   const dictation = useDictation({ text, onText: setText, onError })
   const { listening } = dictation
   const area = useRef<HTMLTextAreaElement>(null)
-  const input = useRef<HTMLInputElement>(null)
-  const camera = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (prefill === undefined) return
     setText(prefill.text)
@@ -69,12 +80,6 @@ export function Composer({
   useEffect(() => {
     writeDraft(app.origin, sessionId, text, deviceId)
   }, [app.origin, deviceId, sessionId, text])
-  useEffect(() => {
-    if (area.current !== null) {
-      area.current.style.height = 'auto'
-      area.current.style.height = `${Math.min(168, area.current.scrollHeight)}px`
-    }
-  }, [text])
   async function submit(mode: 'send' | 'queue' | 'steer'): Promise<void> {
     const { session } = app
     if (session === null || !canSend) return
@@ -99,45 +104,40 @@ export function Composer({
       return
     }
     setText((typed) => (typed.trim() ? `${kept.text}\n${typed}` : kept.text))
-    setAttachments((added) => [...kept.attachments, ...added].slice(0, 4))
+    setAttachments((added) => [...kept.attachments, ...added].slice(0, MOST_PICTURES))
     onError(
       sent.is === 'unkept'
         ? 'This phone is out of space, so your message was not sent. Free some, then send it again.'
         : sent.reason,
     )
   }
-  async function upload(file: File): Promise<void> {
+  async function upload(files: readonly File[]): Promise<void> {
     const session = app.session
     if (session === null || disabled) return
     setUploading(true)
     try {
-      // A phone photo is several megabytes; it is redrawn to fit what the desktop takes.
-      const image = await fitImage(file)
-      if (!alive.current) return
-      const outcome = await session.send({
-        op: 'attachments.stage',
-        sessionId,
-        files: [{ name: image.name, mimeType: image.mimeType, dataBase64: toBase64(image.bytes) }],
-      })
-      if (!alive.current) return
-      const envelope = outcome as {
-        result?: { attachments?: AttachmentRef[] }
-        attachments?: AttachmentRef[]
+      for (const file of files) {
+        const staged = await stagePicture(session, sessionId, await fitPicture(file))
+        if (!alive.current) return
+        setAttachments((current) => [...current, ...staged].slice(0, MOST_PICTURES))
       }
-      const staged = envelope.result?.attachments ?? envelope.attachments
-      if (staged === undefined) throw new Error('The computer did not confirm this attachment.')
-      const picture = new File([new Uint8Array(image.bytes)], image.name, { type: image.mimeType })
-      for (const item of staged) keepPicked(item.id, picture)
-      setAttachments((current) => [...current, ...staged].slice(0, 4))
     } catch (error) {
       if (alive.current)
         onError(error instanceof Error ? error.message : 'Could not upload this image.')
     } finally {
       if (alive.current) setUploading(false)
-      if (input.current !== null) input.current.value = ''
-      if (camera.current !== null) camera.current.value = ''
     }
   }
+  // Pictures that could not go with a new chat's first words wait here with them.
+  const takeHeld = useEffectEvent((): void => {
+    const files = heldPictures(app.origin, deviceId, sessionId)
+    if (files.length === 0) return
+    holdPictures(app.origin, deviceId, sessionId, [])
+    void upload(files)
+  })
+  useEffect(() => {
+    if (!disabled) takeHeld()
+  }, [disabled])
   const canSend =
     !disabled &&
     !busy &&
@@ -170,78 +170,25 @@ export function Composer({
         }}
       >
         {above}
-        {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 px-2.5 pt-2.5">
-            {attachments.map((item) => (
-              <span
-                key={item.id}
-                className="flex min-h-9 max-w-full items-center gap-1 rounded-[12px] bg-surface-2 pl-3 text-[13px]"
-              >
-                <span className="truncate">{item.name}</span>
-                <button
-                  type="button"
-                  className="flex size-9 items-center justify-center"
-                  aria-label={`Remove ${item.name}`}
-                  onClick={() =>
-                    setAttachments((current) => current.filter((entry) => entry.id !== item.id))
-                  }
-                >
-                  <X size={14} />
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
-        <textarea
+        <AttachedPictures
+          items={attachments.map(({ id, name }) => ({ key: id, name, file: pickedPicture(id) }))}
+          onRemove={(id) => setAttachments((current) => current.filter((item) => item.id !== id))}
+        />
+        <GrowingField
           ref={area}
           value={text}
           onChange={(event) => setText(event.target.value)}
-          rows={1}
           placeholder={listening ? 'Listening…' : placeholder}
           aria-label="Message the agent"
-          className="block max-h-[168px] w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[16px] leading-6 outline-none placeholder:text-fg-subtle"
+          className="max-h-[168px]"
         />
         <div className="flex items-center gap-1 px-2 pb-2">
           {app.session?.supports('attachments.stage') && (
-            <>
-              <input
-                ref={input}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                aria-label="Attach image"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (file !== undefined) void upload(file)
-                }}
-              />
-              <input
-                ref={camera}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="hidden"
-                aria-label="Take a photo"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (file !== undefined) void upload(file)
-                }}
-              />
-              <button
-                type="button"
-                className="composer-button text-fg-muted"
-                aria-label="Attach"
-                aria-haspopup="dialog"
-                disabled={disabled || uploading || busy || attachments.length >= 4}
-                onClick={() => setAttaching(true)}
-              >
-                {uploading ? (
-                  <LoaderCircle size={18} className="animate-spin" />
-                ) : (
-                  <Plus size={21} strokeWidth={1.9} />
-                )}
-              </button>
-            </>
+            <AttachButton
+              busy={uploading}
+              disabled={disabled || busy || attachments.length >= MOST_PICTURES}
+              onFiles={(files) => void upload(files.slice(0, MOST_PICTURES - attachments.length))}
+            />
           )}
           <div className="flex min-w-0 flex-1">{controls}</div>
           {running && text.trim() !== '' && app.session?.supports('session.steer') && (
@@ -272,9 +219,7 @@ export function Composer({
             className={`composer-button composer-send ${stopInstead ? 'composer-stop' : ''}`}
             disabled={stopInstead ? disabled || busy || uploading : !canSend}
             onClick={stopInstead ? stop : undefined}
-            aria-label={
-              stopInstead ? 'Stop' : running ? 'Queue message' : 'Send message'
-            }
+            aria-label={stopInstead ? 'Stop' : running ? 'Queue message' : 'Send message'}
           >
             {busy ? (
               <LoaderCircle size={18} className="animate-spin" />
@@ -286,41 +231,6 @@ export function Composer({
           </button>
         </div>
       </form>
-      {attaching && (
-        <BottomSheet title="Attach" onClose={() => setAttaching(false)}>
-          <ul className="pb-2">
-            <li>
-              <button
-                type="button"
-                className="flex min-h-14 w-full items-center gap-3 text-left text-[15px]"
-                onClick={() => {
-                  setAttaching(false)
-                  camera.current?.click()
-                }}
-              >
-                <Camera size={18} className="text-fg-muted" />
-                Take a photo
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                className="flex min-h-14 w-full items-center gap-3 text-left text-[15px]"
-                onClick={() => {
-                  setAttaching(false)
-                  input.current?.click()
-                }}
-              >
-                <Images size={18} className="text-fg-muted" />
-                Photo library
-              </button>
-            </li>
-          </ul>
-          <p className="pb-2 text-xs leading-relaxed text-fg-subtle">
-            Large photos are resized on this phone before they are sent to your computer.
-          </p>
-        </BottomSheet>
-      )}
     </div>
   )
-}
+})

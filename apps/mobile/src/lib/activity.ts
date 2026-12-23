@@ -104,8 +104,34 @@ function describe(
   }
 }
 
-/** "6 steps", and how many failed when any did. */
+const count = (many: number, one: string): string => (many === 1 ? `a ${one}` : `${many} ${one}s`)
+
+/**
+ * What a run of steps came to, in as many words as a phone's line holds:
+ * "Edited 2 files, ran 3 commands". What changed something is said first.
+ */
 export function activitySummary(steps: readonly ActivityStep[]): string {
+  const of = (kind: ActivityStep['kind']): ActivityStep[] =>
+    steps.filter((step) => step.kind === kind)
+  // The same file read five times is one file.
+  const files = (kind: 'read' | 'edit'): number => new Set(of(kind).map((step) => step.target)).size
+  const said = [
+    [files('edit'), (many: number) => `edited ${count(many, 'file')}`],
+    [of('run').length, (many: number) => `ran ${count(many, 'command')}`],
+    [files('read'), (many: number) => `read ${count(many, 'file')}`],
+    [of('search').length, (many: number) => (many === 1 ? 'searched' : `searched ${many} times`)],
+    [of('todo').length, () => 'updated the plan'],
+  ] as const
+  const words = said
+    .filter(([many]) => many > 0)
+    .slice(0, 2)
+    .map(([many, say]) => say(many))
+  const line = words.length === 0 ? 'thought it through' : words.join(', ')
+  return line.charAt(0).toUpperCase() + line.slice(1)
+}
+
+/** "2 failed", or null when none did. */
+export function failedSteps(steps: readonly ActivityStep[]): string | null {
   const failed = steps.filter((step) => step.failed).length
-  return `${steps.length} step${steps.length === 1 ? '' : 's'}${failed > 0 ? `, ${failed} failed` : ''}`
+  return failed === 0 ? null : `${failed} failed`
 }

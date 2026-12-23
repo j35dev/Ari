@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   ChevronRight,
   CircleAlert,
@@ -10,7 +10,10 @@ import {
   Terminal,
   type LucideIcon,
 } from 'lucide-react'
-import { activitySteps, activitySummary, type ActivityStep } from '../../lib/activity'
+import { FoldMark } from '@ari/ui/fold-mark'
+import { Elapsed } from '../../components/Elapsed'
+import { activitySteps, activitySummary, failedSteps, type ActivityStep } from '../../lib/activity'
+import { useCalm } from '../../lib/steady'
 import type { ConversationPart } from '../../lib/conversation-parts'
 
 const icons: Record<ActivityStep['kind'], LucideIcon> = {
@@ -21,44 +24,125 @@ const icons: Record<ActivityStep['kind'], LucideIcon> = {
   todo: ListChecks,
   thought: Lightbulb,
 }
-/** A finished run longer than this folds into a count. */
-const FOLD_AFTER = 3
+/** A step stays named at least this long, however fast the next one comes. */
+const READABLE_MS = 700
 
-/** A run of reasoning and tool calls, one line each; a long finished run folds into a count. */
+/**
+ * A run of reasoning and tool calls as one line. While the agent is on it, the
+ * line says what it is doing now and changes in place; afterwards it says what
+ * the run came to. Every step is behind it, one tap away.
+ */
 export function ActivityRun({
   parts,
   live,
+  since,
 }: {
   parts: readonly ConversationPart[]
   live: boolean
+  /** When the turn began; shown while the run is live. */
+  since?: number
 }): ReactNode {
-  const steps = activitySteps(parts, live)
-  const foldable = !live && steps.length > FOLD_AFTER
-  const [unfolded, setUnfolded] = useState(false)
-  const shown = !foldable || unfolded ? steps : steps.filter((step) => step.failed)
+  const [open, setOpen] = useState(false)
+  const steps = useMemo(() => activitySteps(parts, live), [parts, live])
+  const [only] = steps
+  if (only === undefined) return null
+  if (!live && steps.length === 1)
+    return (
+      <ul className="my-1 first:-mt-2.5">
+        <Step step={only} live={false} />
+      </ul>
+    )
+  const toggle = (): void => setOpen((shown) => !shown)
   return (
     <div className="my-1 first:-mt-2.5">
-      {foldable && (
-        <button
-          type="button"
-          aria-expanded={unfolded}
-          aria-label={activitySummary(steps)}
-          className="flex min-h-10 items-center gap-2 text-[14px] text-fg-muted"
-          onClick={() => setUnfolded((open) => !open)}
-        >
-          <ChevronRight
-            size={14}
-            className={`shrink-0 transition-transform ${unfolded ? 'rotate-90' : ''}`}
-          />
-          {activitySummary(steps)}
-        </button>
+      {live ? (
+        <LiveLine steps={steps} open={open} since={since} onPress={toggle} />
+      ) : (
+        <FoldLine steps={steps} open={open} onPress={toggle} />
       )}
-      <ul>
-        {shown.map((step) => (
-          <Step key={step.key} step={step} live={live} />
-        ))}
-      </ul>
+      {open && (
+        <ul className="step-in pl-1">
+          {steps.map((step) => (
+            <Step key={step.key} step={step} live={live} />
+          ))}
+        </ul>
+      )}
     </div>
+  )
+}
+
+/** What finished work came to, and the way into it. */
+export function FoldLine({
+  steps,
+  open,
+  onPress,
+}: {
+  steps: readonly ActivityStep[]
+  open: boolean
+  onPress: () => void
+}): ReactNode {
+  const failed = failedSteps(steps)
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={[activitySummary(steps), failed].filter((part) => part !== null).join(', ')}
+      className="flex min-h-10 w-full items-center gap-1.5 text-left text-[14px] text-fg-subtle"
+      onClick={onPress}
+    >
+      <span className="min-w-0 truncate">{activitySummary(steps)}</span>
+      {failed !== null && <span className="shrink-0">· {failed}</span>}
+      <ChevronRight
+        size={14}
+        aria-hidden
+        className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+      />
+    </button>
+  )
+}
+
+function LiveLine({
+  steps,
+  open,
+  since,
+  onPress,
+}: {
+  steps: readonly ActivityStep[]
+  open: boolean
+  since: number | undefined
+  onPress: () => void
+}): ReactNode {
+  const newest = steps.at(-1)!
+  const now = steps.findLast((step) => step.pending) ?? newest
+  const step = useCalm(now, now.key, READABLE_MS)
+  const label = step.kind === 'thought' ? 'Thinking' : step.label
+  return (
+    <>
+      <span role="status" aria-label="Working" className="sr-only" />
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`${label} ${step.target}`.trim()}
+        className="flex min-h-10 w-full items-center gap-2.5 text-left text-[14px]"
+        onClick={onPress}
+      >
+        <FoldMark width={20} className="shrink-0" />
+        <span key={step.key} className="step-swap flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span className="shimmer shrink-0">{label}</span>
+          <span
+            className={`min-w-0 truncate text-fg-subtle ${step.kind === 'thought' ? '' : 'font-mono text-xs'}`}
+          >
+            {step.target}
+          </span>
+        </span>
+        {since !== undefined && <Elapsed since={since} className="shrink-0 text-fg-subtle" />}
+        <ChevronRight
+          size={14}
+          aria-hidden
+          className={`-ml-1 shrink-0 text-fg-subtle transition-transform ${open ? 'rotate-90' : ''}`}
+        />
+      </button>
+    </>
   )
 }
 

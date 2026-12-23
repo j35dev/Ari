@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { LoaderCircle, Search, Settings } from 'lucide-react'
+import { Archive, ChevronRight, LoaderCircle, Search, Settings } from 'lucide-react'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import { FoldMark } from '@ari/ui/fold-mark'
 import { ConnectionStrip } from '../../components/ConnectionStrip'
@@ -17,6 +17,8 @@ import { useAttention } from '../../lib/use-attention'
 import { useReorder } from '../../lib/use-reorder'
 import { useSteps } from '../../lib/use-steps'
 import { ComputerButton } from '../computers/ComputerSwitcher'
+import { archivedChats } from '../../lib/archive'
+import { UsagePill } from '../usage/UsagePill'
 import { headline } from './headline'
 import { NeedsYouDeck } from './NeedsYouDeck'
 import { QuietRow, WorkingRow } from './SessionRow'
@@ -33,6 +35,7 @@ export function HomeScreen({
   onNewSession,
   onSearch,
   onSettings,
+  onArchived,
 }: {
   /** False while another screen covers this one, which stays mounted beneath it. */
   active?: boolean
@@ -40,6 +43,7 @@ export function HomeScreen({
   onNewSession: () => void
   onSearch: () => void
   onSettings: () => void
+  onArchived: () => void
 }): ReactNode {
   const app = useApp()
   const attention = useAttention()
@@ -83,14 +87,16 @@ export function HomeScreen({
   const working = rowsOf('working')
   const pinned = rowsOf('pinned')
   const recent = rowsOf('recent')
+  // A chat with a card keeps its row too, so the list is whole while something waits.
+  // Aria and the bots have a card but no row here.
+  const asking = useMemo(() => {
+    const listed = new Set(app.sessions.map((session) => session.id))
+    return (shelves.find((shelf) => shelf.id === 'needs-you')?.rows ?? NO_ROWS).filter(
+      (row) => row.pending === undefined || listed.has(row.session.id),
+    )
+  }, [shelves, app.sessions])
   // An older desktop says which sessions wait but not what for: those are read in the chat.
-  const unread = useMemo(
-    () =>
-      (shelves.find((shelf) => shelf.id === 'needs-you')?.rows ?? NO_ROWS).filter(
-        (row) => row.pending === undefined,
-      ),
-    [shelves],
-  )
+  const unread = asking.filter((row) => row.pending === undefined)
   const steps = useSteps(
     working.map((row) => row.session.id),
     active,
@@ -101,10 +107,11 @@ export function HomeScreen({
   )
   useReorder(
     rest,
-    [unread, working, pinned, recent.slice(0, shown)]
+    [asking, working, pinned, recent.slice(0, shown)]
       .map((rows) => rows.map((row) => row.session.id).join())
       .join('|'),
   )
+  const archived = useMemo(() => archivedChats(app.sessions).length, [app.sessions])
   const connected = app.connection === 'connected'
   const host = computerLabel(app.activeComputer?.name ?? null, app.origin)
   const needsYou = attention.cards.length + unread.length
@@ -150,6 +157,7 @@ export function HomeScreen({
             {line.quiet !== null && <span className="text-fg-subtle">, {line.quiet}</span>}
           </button>
         </div>
+        <UsagePill active={active} />
         <button
           type="button"
           className="icon-button text-fg-muted"
@@ -214,9 +222,9 @@ export function HomeScreen({
           onOpen={onOpen}
         />
         <div ref={rest}>
-          {unread.length > 0 && (
+          {asking.length > 0 && (
             <section aria-label="Waiting">
-              <ul className="pt-3">{unread.map(quiet)}</ul>
+              <ul className="pt-3">{asking.map(quiet)}</ul>
             </section>
           )}
           {working.length > 0 && (
@@ -256,6 +264,24 @@ export function HomeScreen({
               onClick={() => setShown((count) => count + 60)}
             >
               Show older
+            </button>
+          )}
+          {archived > 0 && recent.length <= shown && (
+            <button
+              type="button"
+              aria-label={`Archived chats, ${archived}`}
+              className="row mt-3 min-h-[52px] text-[15px] text-fg-muted"
+              onClick={onArchived}
+            >
+              <Archive
+                size={18}
+                strokeWidth={1.8}
+                aria-hidden
+                className="shrink-0 text-fg-subtle"
+              />
+              <span className="flex-1">Archived</span>
+              <span className="text-[14px] tabular-nums text-fg-subtle">{archived}</span>
+              <ChevronRight size={16} aria-hidden className="-ml-1 shrink-0 text-fg-subtle" />
             </button>
           )}
         </div>

@@ -3,7 +3,7 @@ import type { DriverKind, PermissionMode } from '@ari/contracts/common'
 import type { RpcResults } from '@ari/contracts/rpc'
 import { rpc } from '../../lib/rpc'
 import { driverLabel } from '../composer/agent-mark'
-import { hasProviderLogo, ProviderLogo } from '../composer/provider-logo'
+import { hasProviderLogo, ProviderLogo } from '@ari/ui/provider-logo'
 import { SessionModelPicker } from '../session/SessionView'
 import { TextPicker } from '../session/TextPicker'
 

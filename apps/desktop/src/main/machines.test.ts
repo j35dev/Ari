@@ -467,6 +467,7 @@ describe('Machines with two real gateways and engines', () => {
       response.json(),
     )
     expect(Object.keys(identity.result).sort()).toEqual([
+      'archiveExtension',
       'ariVersion',
       'capabilities',
       'machineId',

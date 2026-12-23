@@ -40,6 +40,7 @@ interface Row {
   live?: boolean
   pinned?: boolean
   archived?: boolean
+  parentSessionId?: string
   lastMessagePreview?: string
   createdBy?: { kind: string; sessionId: string }
 }
@@ -157,6 +158,30 @@ const summaries: Row[] = [
     status: 'idle',
     archived: true,
     updatedAt: now - 900 * hour,
+  },
+  ...(
+    [
+      ['shop', 'Try the new checkout provider', 30],
+      ['chat_poem', 'A poem for the launch party', 60],
+      ['ari', 'Compare three ways to store sessions, and pick the one that survives a crash', 300],
+      ['notes', 'Clean up the map tiles', 700],
+    ] as const
+  ).map(([projectId, title, hours], index) => ({
+    id: `put-away-${index}`,
+    projectId,
+    title,
+    status: 'idle',
+    archived: true,
+    updatedAt: now - hours * hour,
+  })),
+  {
+    id: 'put-away-agent',
+    projectId: 'shop',
+    parentSessionId: 'put-away-0',
+    title: 'Read the provider’s docs',
+    status: 'idle',
+    archived: true,
+    updatedAt: now - 31 * hour,
   },
   // A long history, to feel and measure the list with.
   ...(view === 'home-many'
@@ -342,6 +367,9 @@ const waiting = [
   { text: 'And run the mobile tests before you stop', attachments: [] },
 ].slice(0, view === 'queued-two' ? 2 : 3)
 const capabilities = [
+  'session.restore',
+  'session.destroy',
+  'session.emptyArchive',
   'project.list',
   'session.list',
   'session.get',
@@ -363,6 +391,7 @@ const capabilities = [
   'files.read',
   'attachments.stage',
   'attachments.read',
+  ...(view === 'stream' ? ['events.subscribe'] : []),
   ...(view === 'media-old' ? [] : ['sharedFile.read']),
   'push.key',
   'push.subscribe',
@@ -446,10 +475,43 @@ let app = {
       {
         driverKind: 'claude',
         available: true,
+        defaultModelId: 'opus',
         models: [
+          { id: 'fable', label: 'Fable 5.2' },
           { id: 'opus', label: 'Opus 5.6' },
           { id: 'sonnet', label: 'Sonnet 5.6' },
+          {
+            id: 'haiku',
+            label: 'Haiku 5.5',
+            efforts: [
+              { id: 'low', label: 'Low', current: true },
+              { id: 'high', label: 'High' },
+            ],
+          },
         ],
+        // Highest first, as one agent sends them.
+        efforts: [
+          { id: 'max', label: 'Max' },
+          { id: 'xhigh', label: 'Extra high' },
+          { id: 'high', label: 'High', current: true },
+          { id: 'medium', label: 'Medium' },
+          { id: 'low', label: 'Low' },
+        ],
+        modes: [],
+      },
+      {
+        driverKind: 'grok',
+        available: false,
+        reason: 'Sign in to Grok on your computer.',
+        models: [{ id: 'grok', label: 'Grok' }],
+      },
+      {
+        driverKind: 'opencode',
+        available: true,
+        models: Array.from({ length: 14 }, (_, index) => ({
+          id: `local/model-${index + 1}`,
+          label: `Local model ${index + 1}`,
+        })),
         efforts: [],
         modes: [],
       },
@@ -508,6 +570,8 @@ let app = {
     allowTerminal: view === 'terminal-uncertain',
     supports: (op: string) => capabilities.includes(op),
     watch: () => () => {},
+    subscribe: (_id: string, { onFrame }: { onFrame: (frame: unknown) => void }) =>
+      streamTurn(onFrame),
     query: async (op: string, args: { sessionId?: string; driverKind?: string } = {}) => {
       if (op === 'command.status') {
         review.outcomeQueries++
@@ -618,8 +682,15 @@ let app = {
           { type: 'text', text: 'The images are the slow part, so I am sizing them first.' },
           call('Edit', { file_path: 'src/components/ProductGrid.tsx' }),
         ])
+      if (op === 'session.get' && (view === 'stream' || view === 'busy' || view === 'busy-done'))
+        return busyConversation()
       if (op === 'session.get' && (args.sessionId === 'review-files' || view === 'long'))
         return finishedConversation()
+      const away = app.sessions.find((row) => row.id === args.sessionId && row.archived === true)
+      if (op === 'session.get' && away !== undefined) {
+        const base = conversation('review-session', away.updatedAt, [])
+        return { ...base, session: { ...base.session, ...away }, summary: away }
+      }
       if (op === 'session.get') {
         const summary = summaries.find((s) => s.id === args.sessionId) ?? summaries[1]
         return {
@@ -694,7 +765,7 @@ let app = {
             attention.find((item) => item.sessionId === args.sessionId)?.pendingApprovals ?? [],
           pendingInputs:
             attention.find((item) => item.sessionId === args.sessionId)?.pendingInputs ?? [],
-          tasks: [],
+          tasks: view === 'stream' || view === 'agents' ? childTasks : [],
         }
       }
       return []
@@ -702,6 +773,7 @@ let app = {
     send: async (command: {
       op: string
       sessionId?: string
+      sessionIds?: string[]
       approvalId?: string
       inputId?: string
       index?: number
@@ -711,6 +783,29 @@ let app = {
         await new Promise((resolve) => setTimeout(resolve, 180))
         waiting.splice(command.index ?? 0, 1)
         return { ok: true }
+      }
+      // A new chat can be started, to see it take the new-chat screen's place and leave again.
+      if (view === 'new' && command.op === 'session.create')
+        return { result: { sessionId: 'review-files' } }
+      if (view === 'new' && command.op === 'attachments.stage')
+        return { attachments: [{ id: `staged-${review.commandCalls}`, name: 'Picture' }] }
+      if (view === 'new' && command.op === 'session.prompt') return { accepted: true }
+      if (/^session\.(restore|destroy|emptyArchive)$/.test(command.op)) {
+        const gone = command.sessionIds ?? [command.sessionId]
+        const { sessions } = app
+        app = {
+          ...app,
+          sessions:
+            command.op === 'session.restore'
+              ? sessions.map((row) =>
+                  row.id === command.sessionId ? { ...row, archived: false } : row,
+                )
+              : sessions.filter(
+                  (row) => !gone.includes(row.id) && !gone.includes(row.parentSessionId ?? ''),
+                ),
+        }
+        for (const listener of listeners) listener()
+        return { deletedIds: gone }
       }
       if (command.op !== 'approval.respond' && command.op !== 'input.respond')
         throw new Error('This is a preview, so nothing was sent.')
@@ -825,3 +920,123 @@ function finishedConversation() {
     ],
   }
 }
+
+const STREAMED =
+  'Every reconnect **started the session over**. The screen threw away what it had and read the whole conversation again, so your place went with it.\n\n### What I changed\n\n- The screen remembers the last thing it received.\n- After a drop it asks only for what came later.\n- If too much was missed, it reads the newest page.\n\n```ts\nif (connection !== "connected") return\nvoid stream.resume(lastSeq.current)\n```\n\nI tried it by cutting the connection twenty times while reading. The text did not move.'
+/** The work of a long turn: many small steps with a few words between them. */
+function busySteps() {
+  let id = 0
+  const step = (name: string, args: object, isError = false) => {
+    const callId = `busy-${++id}`
+    return [
+      { type: 'tool-call', callId, name, argsJson: JSON.stringify(args) },
+      { type: 'tool-result', callId, resultJson: JSON.stringify('ok'), isError },
+    ]
+  }
+  const say = (text: string) => [{ type: 'text', text }]
+  return [
+    ...say('I’ll look at how the session reconnects first.'),
+    ...['use-transcript.ts', 'session.ts', 'app-state.tsx', 'transcript.ts'].flatMap((name) =>
+      step('Read', { file_path: `src/lib/${name}` }),
+    ),
+    ...step('Grep', { pattern: 'reload\\(', path: 'src' }),
+    ...say('The reload runs on every reconnect. Checking who calls it.'),
+    ...step('Bash', { command: 'git log --oneline -5' }),
+    ...step('Bash', { command: 'pnpm --filter @ari/mobile test' }, true),
+    ...say('One test already covers this, and it fails for the right reason.'),
+    ...step('Edit', { file_path: 'src/lib/use-transcript.ts' }),
+    ...step('Edit', { file_path: 'src/features/session/SessionScreen.tsx' }),
+    ...step('Bash', { command: 'pnpm --filter @ari/mobile test' }),
+  ]
+}
+let settled = false
+function busyConversation() {
+  const base = conversation('review-session', now - 125_000, [])
+  const parts: object[] = busySteps()
+  if (view === 'busy') parts.push(call('Read', { file_path: 'src/lib/resume.ts' }))
+  if (settled)
+    for (let step = 0; step < 6; step++)
+      parts.push(call('Read', { file_path: `src/lib/file-${step}.ts` }))
+  if (view === 'busy-done' || settled) parts.push({ type: 'text', text: STREAMED })
+  return {
+    ...base,
+    ...(settled ? { seq: 1000 } : {}),
+    session: { ...base.session, status: view === 'busy-done' || settled ? 'idle' : 'running' },
+    messages: [
+      {
+        id: 'busy-u',
+        role: 'user',
+        createdAt: now - 125_000,
+        parts: [{ type: 'text', text: 'The app loses my place when the connection drops. Why?' }],
+      },
+      { id: 'busy-a', role: 'assistant', createdAt: now - 120_000, parts },
+    ],
+  }
+}
+/** Quick steps, then the answer in uneven bursts, as a real agent sends them. */
+function streamTurn(onFrame: (frame: unknown) => void) {
+  let seq = 2
+  const timers: ReturnType<typeof setTimeout>[] = []
+  const send = (at: number, part: object) =>
+    timers.push(
+      setTimeout(
+        () =>
+          onFrame({
+            type: 'events.frame',
+            events: [
+              {
+                seq: ++seq,
+                event: {
+                  type: 'assistant.parts.appended',
+                  messageId: 'busy-a',
+                  parts: [part],
+                  at: now,
+                },
+              },
+            ],
+          }),
+        at,
+      ),
+    )
+  for (let step = 0; step < 6; step++) {
+    const callId = `live-${step}`
+    const argsJson = JSON.stringify({ file_path: `src/lib/file-${step}.ts` })
+    send(300 + step * 150, { type: 'tool-call', callId, name: 'Read', argsJson })
+    send(380 + step * 150, { type: 'tool-result', callId, resultJson: '"ok"', isError: false })
+  }
+  for (let from = 0; from < STREAMED.length; from += 60)
+    send(1500 + (from / 60) * 220, { type: 'text', text: STREAMED.slice(from, from + 60) })
+  timers.push(
+    setTimeout(() => {
+      settled = true
+      onFrame({ type: 'events.frame', events: [{ seq: ++seq, event: { type: 'turn.settled' } }] })
+    }, 4600),
+  )
+  return () => timers.forEach(clearTimeout)
+}
+
+function child(title: string, workState: string, report: string | null = null): object {
+  return {
+    sessionId: `child-${title}`,
+    parentSessionId: 'review-session',
+    title,
+    role: 'general',
+    driverKind: 'claude',
+    modelId: null,
+    workState,
+    blockedOn: null,
+    queuedMessages: 0,
+    latestTurn: null,
+    report,
+    reportTruncated: false,
+    delivered: true,
+    usage: { inputTokens: 0, outputTokens: 0, costUsd: null },
+    workspaceKind: 'managed-worktree',
+    branch: null,
+  }
+}
+const childTasks = [
+  child('Desktop effort slider', 'working'),
+  child('Check the archived list', 'working'),
+  child('Provider icons', 'result_available', 'The icons are shared by both apps now.'),
+]

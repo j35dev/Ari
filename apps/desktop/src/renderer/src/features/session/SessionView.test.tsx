@@ -17,7 +17,7 @@ import {
   type SessionDefaults,
   useEffortControl,
 } from './SessionView'
-import { EffortSteps } from '../composer/EffortSteps'
+import { EffortFooter } from '../composer/EffortFooter'
 import {
   appendReviewNote,
   dropReviewDraftMemory,
@@ -3071,7 +3071,13 @@ describe('SessionView mode change preserves the picked model', () => {
 /** The levels as the model panel shows them. */
 function Effort(props: Parameters<typeof useEffortControl>[0]) {
   const effort = useEffortControl(props)
-  return effort === null ? null : <EffortSteps effort={effort} />
+  return effort === null ? null : <EffortFooter effort={effort} />
+}
+
+const slider = () => screen.findByRole('slider', { name: 'Effort' })
+async function shows(level: string): Promise<void> {
+  const track = await slider()
+  await waitFor(() => expect(track).toHaveAttribute('aria-valuetext', level))
 }
 
 describe('effort levels', () => {
@@ -3084,7 +3090,7 @@ describe('effort levels', () => {
     invokeMock.mockResolvedValue([{ kind: 'grok', source: 'live', models: [], efforts: [] }])
     render(<Effort driverKind="grok" effort={null} onChange={() => undefined} />)
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('providers.models', undefined))
-    expect(screen.queryByRole('radiogroup', { name: 'Effort' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('slider', { name: 'Effort' })).not.toBeInTheDocument()
   })
 
   it('shows Grok levels from the models catalog', async () => {
@@ -3101,7 +3107,7 @@ describe('effort levels', () => {
       },
     ])
     render(<Effort driverKind="grok" effort={null} onChange={() => undefined} />)
-    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
+    await shows('High')
   })
 
   it('shows Ari Core levels from the models catalog', async () => {
@@ -3118,7 +3124,7 @@ describe('effort levels', () => {
       },
     ])
     render(<Effort driverKind="ari-core" effort={null} onChange={() => undefined} />)
-    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
+    await shows('High')
   })
 
   it('renders advertised levels and reports the pick', async () => {
@@ -3136,7 +3142,9 @@ describe('effort levels', () => {
     ])
     const user = userEvent.setup()
     render(<Effort driverKind="grok" effort="low" onChange={onChange} />)
-    await user.click(await screen.findByRole('radio', { name: 'High' }))
+    const track = await slider()
+    act(() => track.focus())
+    await user.keyboard('{ArrowRight}')
     expect(onChange).toHaveBeenCalledWith('high')
   })
 
@@ -3163,7 +3171,7 @@ describe('effort levels', () => {
       <Effort driverKind="codex" modelId="gpt-6-astra" effort={null} onChange={() => undefined} />,
     )
 
-    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
+    await shows('High')
     expect(invokeMock).not.toHaveBeenCalledWith('providers.efforts', expect.anything())
   })
 
@@ -3190,7 +3198,7 @@ describe('effort levels', () => {
         onChange={() => undefined}
       />,
     )
-    expect(await screen.findByRole('radio', { name: 'Low', checked: true })).toBeInTheDocument()
+    await shows('Low')
     expect(invokeMock).toHaveBeenCalledWith('providers.efforts', {
       kind: 'opencode',
       modelId: 'opencode/muse-spark-1.3-contributor-free',
@@ -3245,7 +3253,7 @@ describe('effort levels', () => {
       await efforts
     })
 
-    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
+    await shows('High')
     expect(onChange).not.toHaveBeenCalled()
   })
 
@@ -3322,7 +3330,7 @@ describe('effort levels', () => {
         onChange={onChange}
       />,
     )
-    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
+    await shows('High')
 
     rerender(
       <Effort
@@ -3345,7 +3353,7 @@ describe('effort levels', () => {
       await nextEfforts
     })
 
-    expect(await screen.findByRole('radio', { name: 'High', checked: true })).toBeInTheDocument()
+    await shows('High')
     expect(onChange).not.toHaveBeenCalled()
   })
 })

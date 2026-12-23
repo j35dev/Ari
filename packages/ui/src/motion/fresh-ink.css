@@ -1,0 +1,15 @@
+/* Words just written, still settling on the page (fresh-ink.ts). Only the
+ * colour differs, so nothing is laid out again as they come up. `currentColor`
+ * is not the text's own colour in a highlight, so the theme's is named. */
+::highlight(ari-ink-1) {
+  color: color-mix(in srgb, var(--ari-fg) 34%, transparent);
+}
+::highlight(ari-ink-2) {
+  color: color-mix(in srgb, var(--ari-fg) 54%, transparent);
+}
+::highlight(ari-ink-3) {
+  color: color-mix(in srgb, var(--ari-fg) 72%, transparent);
+}
+::highlight(ari-ink-4) {
+  color: color-mix(in srgb, var(--ari-fg) 88%, transparent);
+}

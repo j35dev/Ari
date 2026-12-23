@@ -1,5 +1,15 @@
 import type { DriverKind } from '@ari/contracts/common'
-import { agentMark } from './agent-mark'
+
+/**
+ * Single-letter identity for an agent. Letters stay readable at chip size
+ * without vendor logos; unknown kinds use the first character.
+ */
+export function agentMark(kind: string): string {
+  if (kind === 'ari-core' || kind === 'Ari Core') return 'A'
+  if (kind === 'codex' || kind === 'Codex') return 'X'
+  const ch = kind.trim().charAt(0)
+  return ch === '' ? '?' : ch.toUpperCase()
+}
 
 /**
  * Vendor logo paths, vendored from simple-icons (CC0) so no icon dependency
