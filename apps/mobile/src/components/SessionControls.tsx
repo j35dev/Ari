@@ -86,8 +86,8 @@ export function SessionControls({
           onClick={() => setOpen('model')}
         >
           <span className="truncate text-fg">{name}</span>
-          {level !== null && <span className="shrink-0 max-[359px]:hidden">{level}</span>}
-          <ChevronDown size={13} aria-hidden className="shrink-0 text-fg-subtle max-[359px]:hidden" />
+          {level !== null && <span className="shrink-0 max-[374px]:hidden">{level}</span>}
+          <ChevronDown size={13} aria-hidden className="shrink-0 text-fg-subtle max-[374px]:hidden" />
         </button>
         {modes !== null && (
           <>

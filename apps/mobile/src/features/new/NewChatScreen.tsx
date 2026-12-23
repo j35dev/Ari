@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, Check, ChevronDown, ChevronLeft, LoaderCircle, Mic } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, ChevronLeft, LoaderCircle, MessageCircle, Mic } from 'lucide-react'
 import type { PermissionMode } from '@ari/contracts/common'
 import { DEFAULT_PERMISSION_MODE } from '@ari/contracts/common'
 import { LOOSE_PROJECT_ID } from '@ari/contracts/loose'
@@ -355,7 +355,7 @@ export function NewChatScreen({
             })}
             {loose && (
               <ProjectChoice
-                emoji={null}
+                emoji={<MessageCircle size={18} strokeWidth={1.8} />}
                 label="No project"
                 detail="Just a chat, in a folder of its own"
                 chosen={project === LOOSE_PROJECT_ID}
@@ -389,7 +389,7 @@ function ProjectChoice({
   chosen,
   onPress,
 }: {
-  emoji: string | null
+  emoji: ReactNode
   label: string
   detail?: string
   chosen: boolean
