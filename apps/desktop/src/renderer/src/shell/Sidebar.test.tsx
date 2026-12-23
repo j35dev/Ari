@@ -55,6 +55,7 @@ type Handlers = Partial<{
   onImportSessions: (id: string) => void
   onRevealProject: (id: string) => void
   onCloseProject: (id: string) => void
+  onRenameProject: (id: string) => void
   onRemoveProject: (id: string) => void
   onLocateProject: (id: string) => void
   onMoveProject: (id: string, delta: -1 | 1) => void
@@ -141,6 +142,41 @@ describe('SessionsUnderProjects', () => {
     // Unfiled renders last, after every project group.
     const groups = screen.getAllByRole('region')
     expect(groups.at(-1)).toBe(unfiled)
+  })
+
+  it('lists chats without a project in their own group, between the projects and Unfiled', async () => {
+    const onNewSessionInProject = vi.fn()
+    renderSidebar(
+      [session('filed', 1, 'proj-1'), session('chat', 2, 'loose'), session('stray', 3, 'adhoc')],
+      null,
+      { onNewSessionInProject },
+    )
+    const chats = screen.getByRole('region', { name: 'Chats' })
+    expect(within(chats).getByText('Session chat')).toBeInTheDocument()
+    expect(chats.querySelector('[data-context-mark="chats"]')).not.toBeNull()
+    const unfiled = screen.getByRole('region', { name: 'Unfiled' })
+    expect(within(unfiled).queryByText('Session chat')).toBeNull()
+    expect(chats.compareDocumentPosition(unfiled) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await userEvent.setup().click(within(chats).getByRole('button', { name: 'New chat' }))
+    expect(onNewSessionInProject).toHaveBeenCalledWith('loose')
+  })
+
+  it('names no project for a chat in the Sessions view', async () => {
+    renderSidebar([session('chat', 2, 'loose')])
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Sessions', pressed: false }))
+    expect(screen.getByText('Session chat')).toBeInTheDocument()
+    expect(screen.queryByText('Unfiled')).toBeNull()
+  })
+
+  it('shows a project’s emoji in place of its folder, and offers to rename it', async () => {
+    const onRenameProject = vi.fn()
+    renderSidebar([], null, { onRenameProject }, [{ ...projects[0]!, name: '🚀 Space game' }])
+    const group = screen.getByRole('region', { name: 'Space game' })
+    expect(group.querySelector('[data-context-mark] [data-project-emoji]')).toHaveTextContent('🚀')
+    const user = userEvent.setup()
+    await user.click(within(group).getByRole('button', { name: 'Project actions for Space game' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Rename…' }))
+    expect(onRenameProject).toHaveBeenCalledWith(projects[0]!.id)
   })
 
   it('omits the Unfiled group when nothing is unfiled', () => {
@@ -381,11 +417,11 @@ describe('SessionsUnderProjects', () => {
     expect(screen.getByText('Session b')).toBeInTheDocument()
   })
 
-  it('keeps Add project as an icon action beside the view switch', async () => {
+  it('keeps New project as an icon action beside the view switch', async () => {
     const onOpenProject = vi.fn()
     renderSidebar([], null, { onOpenProject })
     const user = userEvent.setup()
-    const add = screen.getByRole('button', { name: 'Add project' })
+    const add = screen.getByRole('button', { name: 'New project' })
     expect(add.querySelector('svg.lucide-plus')).not.toBeNull()
     expect(add.parentElement).toContainElement(screen.getByRole('group', { name: 'Sidebar view' }))
     await user.click(add)
@@ -437,7 +473,7 @@ describe('SessionsUnderProjects', () => {
     expect(screen.getByRole('navigation', { name: 'Bots' })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: /Scout/ })).toHaveTextContent('Nothing new')
     expect(screen.queryByText('Session alpha')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Add project' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'New project' })).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Sidebar view' })).not.toBeInTheDocument()
 
     // Home & Inbox returns to Bots home from a chat or a form.
@@ -449,7 +485,7 @@ describe('SessionsUnderProjects', () => {
     await user.click(screen.getByRole('button', { name: 'Back to workspace' }))
     expect(screen.getByRole('button', { name: 'Bots', pressed: false })).toBeInTheDocument()
     expect(screen.getByText('Session alpha')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Add project' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New project' })).toBeInTheDocument()
     resetBotsStore()
   })
 
@@ -470,13 +506,13 @@ describe('SessionsUnderProjects', () => {
     resetBotsStore()
   })
 
-  it('keeps Add project reachable while a search hides the view switch', async () => {
+  it('keeps New project reachable while a search hides the view switch', async () => {
     const onOpenProject = vi.fn()
     renderSidebar([session('alpha', 1, 'proj-1')], null, { onOpenProject })
     const user = userEvent.setup()
     await user.type(screen.getByPlaceholderText('Search…'), 'alpha')
     expect(screen.queryByRole('group', { name: 'Sidebar view' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Add project' }))
+    await user.click(screen.getByRole('button', { name: 'New project' }))
     expect(onOpenProject).toHaveBeenCalledOnce()
   })
 

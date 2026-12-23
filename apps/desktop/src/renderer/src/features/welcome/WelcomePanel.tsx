@@ -91,19 +91,13 @@ function createId(): string {
  * First-run surface: shows which agent CLIs are installed, and — when neither
  * a CLI nor a model endpoint is available — offers an inline connect form so
  * Ari Core chat works immediately after setup.
- *
- * Starting a session needs a project, so the session entry point hands its
- * anchor to App, which opens the project picker under the button that was
- * pressed. With no projects yet the button instead says what to do about it.
  */
 export function WelcomePanel({
-  hasProjects,
   onCreateSession,
   onConnect,
   startPending = false,
   onStartIntent,
 }: {
-  hasProjects: boolean
   onCreateSession: (anchor: MenuAnchor) => void
   onConnect: (endpointId: string, anchor: MenuAnchor, intent?: SessionStartIntent) => void
   startPending?: boolean
@@ -256,7 +250,7 @@ export function WelcomePanel({
               onClick={(e) => onCreateSession(anchorBelow(e.currentTarget))}
               className={primaryButton}
             >
-              {hasProjects ? 'Start a new session' : 'Add a project to start'}
+              Start a new session
             </button>
 
             {checking ? (
@@ -393,8 +387,8 @@ export function WelcomePanel({
                 {startPending
                   ? 'Starting session…'
                   : alreadySaved
-                    ? 'Choose project'
-                    : 'Save and choose project'}
+                    ? 'Start a session'
+                    : 'Save and start a session'}
               </button>
             </form>
           ) : null}

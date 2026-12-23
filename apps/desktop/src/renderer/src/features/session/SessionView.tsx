@@ -91,6 +91,7 @@ import { WorkingGlyph } from '../moment'
 import { useEngineSettings } from '../settings/useEngineSettings'
 import { PlanPanel } from './PlanPanel'
 import { ParentSessionLink, paneOriginLink } from './ParentSessionLink'
+import { isLooseGroup } from '../machines/loose-group'
 import { ComposerDock } from './ComposerDock'
 import {
   SESSION_CONTEXT_METER,
@@ -2604,6 +2605,7 @@ function SessionViewContent({
           canvasRef={canvasRef}
           reducedMotion={engineSettings?.appearance.reducedMotion ?? false}
           onStart={startFromStarter}
+          blank={isLooseGroup(projectId)}
           aria={helm}
           ariaState={ariaStatus?.state}
           desk={helm ? ariaDesk?.list : undefined}

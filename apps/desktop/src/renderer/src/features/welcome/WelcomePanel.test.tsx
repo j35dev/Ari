@@ -11,16 +11,12 @@ vi.mock('../../lib/rpc', () => ({ rpc: rpcMocks }))
 // The scene art reads the theme and paints a canvas; neither is under test here.
 
 /** The panel toasts on connect and animates in, so it needs both providers. */
-function renderPanel(hasProjects: boolean, strict = false) {
+function renderPanel(strict = false) {
   const onCreateSession = vi.fn()
   const panel = (
     <ToastProvider>
       <MotionProvider>
-        <WelcomePanel
-          hasProjects={hasProjects}
-          onCreateSession={onCreateSession}
-          onConnect={() => {}}
-        />
+        <WelcomePanel onCreateSession={onCreateSession} onConnect={() => {}} />
       </MotionProvider>
     </ToastProvider>
   )
@@ -57,17 +53,15 @@ describe('WelcomePanel', () => {
     })
   })
 
-  it('says what to do first when no project is registered', async () => {
-    renderPanel(false)
+  it('can start a session before there is any project', async () => {
+    renderPanel()
 
-    expect(
-      await screen.findByRole('button', { name: 'Add a project to start' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Start a new session' })).toBeInTheDocument()
     expect(await screen.findByText('Connect a model to begin')).toBeInTheDocument()
   })
 
   it('names the platform’s modifier key in the keyboard hints, never "Mod"', async () => {
-    renderPanel(true)
+    renderPanel()
     await screen.findByRole('button', { name: 'Start a new session' })
     const mod = /mac|iphone|ipad|ipod/i.test(navigator.platform) ? 'Cmd' : 'Ctrl'
     expect(screen.getByText(`${mod}+N`)).toBeInTheDocument()
@@ -76,7 +70,7 @@ describe('WelcomePanel', () => {
   })
 
   it('offers to start a session once a project exists', async () => {
-    const { onCreateSession } = renderPanel(true)
+    const { onCreateSession } = renderPanel()
 
     const start = await screen.findByRole('button', { name: 'Start a new session' })
     fireEvent.click(start)
@@ -93,7 +87,7 @@ describe('WelcomePanel', () => {
     rpcMocks.invoke.mockImplementation((method: string) =>
       method === 'providers.detect' ? providers.promise : endpoints.promise,
     )
-    renderPanel(false)
+    renderPanel()
 
     expect(screen.getByRole('status')).toHaveTextContent('Checking local agents')
     expect(screen.queryByText('Connect a model to begin')).not.toBeInTheDocument()
@@ -117,7 +111,7 @@ describe('WelcomePanel', () => {
       if (method === failedMethod) throw new Error('Unavailable')
       return []
     })
-    renderPanel(true)
+    renderPanel()
 
     expect(await screen.findByRole('alert')).toHaveTextContent(`Could not check ${label}`)
     expect(screen.queryByText('Connect a model to begin')).not.toBeInTheDocument()
@@ -132,7 +126,7 @@ describe('WelcomePanel', () => {
         if (method === failedMethod) throw new Error('Unavailable')
         return []
       })
-      renderPanel(true)
+      renderPanel()
       await screen.findByRole('alert')
       rpcMocks.invoke.mockImplementation(async () => [])
 
@@ -150,7 +144,7 @@ describe('WelcomePanel', () => {
 
   it('retains successful agents across repeated endpoint failures and retries', async () => {
     rpcMocks.invoke.mockRejectedValue(new Error('Unavailable'))
-    renderPanel(true)
+    renderPanel()
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'local agents and saved model endpoints',
     )
@@ -186,7 +180,7 @@ describe('WelcomePanel', () => {
         if (method === 'endpoints.list' && available === 'endpoint') return [{ id: 'saved' }]
         return []
       })
-      renderPanel(true)
+      renderPanel()
       await act(async () => {})
       expect(screen.queryByRole('status')).not.toBeInTheDocument()
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -200,7 +194,7 @@ describe('WelcomePanel', () => {
     rpcMocks.invoke.mockImplementation(async (method: string) =>
       method === 'endpoints.list' ? stalled.promise : [],
     )
-    renderPanel(true)
+    renderPanel()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000)
     })
@@ -227,7 +221,7 @@ describe('WelcomePanel', () => {
       if (method === 'providers.detect' && ++providerCalls === 1) return stale.promise
       return []
     })
-    renderPanel(true, true)
+    renderPanel(true)
     expect(await screen.findByText('Connect a model to begin')).toBeInTheDocument()
 
     await act(async () => {
