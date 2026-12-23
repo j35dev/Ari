@@ -142,16 +142,18 @@ describe('a public listener', () => {
     try {
       const socket = connect(gateway.port, '127.0.0.1')
       socket.on('error', () => undefined)
-      // Off Windows a socket nobody reads from never notices that the other end closed.
-      socket.resume()
-      const closed = once(socket, 'close')
+      let closed = false
+      socket.on('close', () => (closed = true))
       await once(socket, 'connect')
       socket.write(
         `POST /device/challenge HTTP/1.1\r\nHost: x\r\nOrigin: ${LINK}\r\nContent-Length: 50\r\n\r\n{`,
       )
-      await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0))
-      await vi.advanceTimersByTimeAsync(10_000)
-      await closed
+      // Earlier requests leave timers of their own, so a running timer does not mean the body's has
+      // started. Let time pass until the stranger is gone.
+      await vi.waitFor(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(closed).toBe(true)
+      })
     } finally {
       vi.useRealTimers()
     }
