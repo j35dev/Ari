@@ -1,19 +1,15 @@
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { Switch } from '@ari/ui/switch'
 import { coworkInviteLink, type CoworkHostView } from '@ari/contracts/cowork'
 import { rpc } from '../../lib/rpc'
-import { cx, outlineButton, primaryButton, quietButton } from '../../lib/recipes'
+import { cx, outlineButton, quietButton } from '../../lib/recipes'
 import { coworkOp, errorText, useCowork } from '../cowork/cowork-store'
 import { useCoworkHost } from '../cowork/use-cowork-host'
 import { SettingsPage } from './SettingsPage'
 import { SettingsRow } from './SettingsRow'
-import {
-  SETTINGS_FIELD_CLASS,
-  SETTINGS_HINT_CLASS,
-  SETTINGS_LABEL_CLASS,
-  SettingsSection,
-} from './SettingsSection'
+import { NamedTunnelForm } from './NamedTunnelForm'
+import { SettingsSection } from './SettingsSection'
 
 function hostHint(host: CoworkHostView | null): string {
   if (!host?.enabled)
@@ -57,66 +53,6 @@ function CopyText({ label, value }: { label: string; value: string }) {
         {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
       </button>
     </div>
-  )
-}
-
-/** A named Cloudflare tunnel: a token and the address it serves. */
-function NamedTunnelForm({
-  host,
-  onDone,
-  run,
-}: {
-  host: CoworkHostView
-  onDone: () => void
-  run: (work: () => Promise<unknown>) => Promise<boolean>
-}) {
-  const [token, setToken] = useState('')
-  const [address, setAddress] = useState(host.internet.namedAddress ?? '')
-  async function submit(event: FormEvent): Promise<void> {
-    event.preventDefault()
-    const saved = await run(() =>
-      rpc.invoke('cowork.host.set', {
-        internet: 'named',
-        named: { address: address.trim(), ...(token.trim() ? { token: token.trim() } : {}) },
-      }),
-    )
-    if (saved) onDone()
-  }
-  return (
-    <form className="flex flex-col gap-3 px-4 py-3.5" noValidate onSubmit={(e) => void submit(e)}>
-      <p className={SETTINGS_HINT_CLASS}>
-        In Cloudflare Zero Trust, create a tunnel and give it a public hostname that points at{' '}
-        <code className="font-mono text-[12px]">http://localhost:{String(host.port ?? 7420)}</code>.
-        Then paste its token and that hostname here.
-      </p>
-      <label className="flex flex-col gap-1.5">
-        <span className={SETTINGS_LABEL_CLASS}>Tunnel token</span>
-        <input
-          type="password"
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-          placeholder={host.internet.hasToken ? 'Saved. Paste a new one to replace it.' : 'eyJ…'}
-          className={cx(SETTINGS_FIELD_CLASS, 'w-full font-mono')}
-        />
-      </label>
-      <label className="flex flex-col gap-1.5">
-        <span className={SETTINGS_LABEL_CLASS}>Public address</span>
-        <input
-          value={address}
-          onChange={(e) => setAddress(e.target.value)}
-          placeholder="https://team.example.com"
-          className={cx(SETTINGS_FIELD_CLASS, 'w-full font-mono')}
-        />
-      </label>
-      <div className="flex items-center gap-2">
-        <button type="submit" className={primaryButton}>
-          Use this tunnel
-        </button>
-        <button type="button" onClick={onDone} className={quietButton}>
-          Cancel
-        </button>
-      </div>
-    </form>
   )
 }
 
@@ -251,7 +187,19 @@ export function TeamSettings() {
             </SettingsRow>
           ) : null}
           {namedForm ? (
-            <NamedTunnelForm host={host} run={run} onDone={() => setNamedForm(false)} />
+            <NamedTunnelForm
+              port={host.port ?? 7420}
+              address={internet.namedAddress ?? null}
+              hasToken={internet.hasToken}
+              placeholder="https://team.example.com"
+              save={async (named) => {
+                const saved = await run(() =>
+                  rpc.invoke('cowork.host.set', { internet: 'named', named }),
+                )
+                if (saved) setNamedForm(false)
+              }}
+              onCancel={() => setNamedForm(false)}
+            />
           ) : (
             <SettingsRow
               label="Your own Cloudflare tunnel"

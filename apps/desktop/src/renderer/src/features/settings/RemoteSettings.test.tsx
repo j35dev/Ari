@@ -1,41 +1,95 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import QRCode from 'qrcode'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
-import type { Project } from '@ari/contracts/project'
-import type { RemoteConnectState, RemoteState, TailscaleState } from '@ari/contracts/rpc'
+import type {
+  PhoneLinkRoute,
+  PhoneLinkState,
+  RemoteConnectState,
+  RemoteDeviceView,
+  RemoteState,
+  TailscaleState,
+} from '@ari/contracts/rpc'
 import { RemoteSettings } from './RemoteSettings'
 
-const rpcMocks = vi.hoisted(() => ({
-  invoke: vi.fn(),
-  subscribe: vi.fn(),
-}))
-
+const rpcMocks = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn() }))
 vi.mock('../../lib/rpc', () => ({ rpc: rpcMocks }))
 
-const invokeMock = rpcMocks.invoke as unknown as Mock<
+const invoke = rpcMocks.invoke as unknown as Mock<
   (method: string, params?: unknown) => Promise<unknown>
 >
-const subscribeMock = rpcMocks.subscribe as unknown as Mock<
+const subscribe = rpcMocks.subscribe as unknown as Mock<
   (name: string, params: Record<string, unknown>, onEvent: (payload: unknown) => void) => () => void
 >
 
-const PROJECT: Project = {
-  id: 'proj_ari',
-  name: 'Ari',
-  path: 'D:\\Projects\\Ari',
-  colorIndex: 0,
-  createdAt: 1,
-  lastOpenedAt: 1,
-  open: true,
-  status: 'ok',
+const QUICK = 'https://one.trycloudflare.com'
+const STABLE = 'https://studio.tail1234.ts.net'
+const MANAGED = 'https://connect.example.com/?computer=computer_1'
+
+const route = (over: Partial<PhoneLinkRoute> = {}): PhoneLinkRoute => ({
+  kind: 'quick',
+  status: 'online',
+  step: null,
+  address: QUICK,
+  error: null,
+  ...over,
+})
+const stable = (over: Partial<PhoneLinkRoute> = {}): PhoneLinkRoute =>
+  route({ kind: 'stable', address: STABLE, ...over })
+const link = (over: Partial<PhoneLinkState> = {}): PhoneLinkState => ({
+  current: null,
+  next: null,
+  port: 8790,
+  custom: { address: null, hasToken: false },
+  ...over,
+})
+const device = (over: Partial<RemoteDeviceView> = {}): RemoteDeviceView => ({
+  deviceId: 'dev_1',
+  displayName: 'My iPhone',
+  projectIds: [],
+  allProjects: true,
+  pairedAt: 1,
+  lastSeenAt: null,
+  allowTerminal: false,
+  ...over,
+})
+const invitation = (
+  origin = QUICK,
+  over: Partial<NonNullable<RemoteState['invitation']>> = {},
+) => ({
+  invitationId: 'inv_1',
+  url: origin.includes('?') ? `${origin}#pair=inv_1` : `${origin}/#pair=inv_1`,
+  expiresAt: Date.now() + 300_000,
+  code: '7F3K2Q9D',
+  ...over,
+})
+const asking = () => ({
+  invitationId: 'inv_1',
+  displayName: 'My iPhone',
+  confirmationCode: 'AB12-CD34',
+  expiresAt: Date.now() + 300_000,
+})
+
+let remote: RemoteState
+let tailscale: TailscaleState
+let connect: RemoteConnectState
+let saved: { remote: Record<string, unknown> }
+/** What the main process does for a method, beyond answering with its state. */
+let on: Record<string, (params: never) => unknown>
+
+/** Changes the main process's state and sends it the way the stream does. */
+function publish(over: Partial<RemoteState>): void {
+  remote = { ...remote, ...over }
+  const onEvent = subscribe.mock.calls[0]?.[2]
+  if (onEvent === undefined) throw new Error('the page never subscribed')
+  act(() => onEvent(remote))
 }
+const called = (method: string) => invoke.mock.calls.filter(([name]) => name === method)
+const press = async (name: string | RegExp) =>
+  userEvent.click(await screen.findByRole('button', { name }))
 
-const TAILNET = 'https://ari.tailnet.ts.net'
-
-function remote(overrides: Partial<RemoteState> = {}): RemoteState {
-  return {
+beforeEach(() => {
+  remote = {
     enabled: false,
     origin: null,
     clientUrl: null,
@@ -44,23 +98,16 @@ function remote(overrides: Partial<RemoteState> = {}): RemoteState {
     invitation: null,
     pending: null,
     error: null,
-    ...overrides,
+    link: link(),
   }
-}
-
-function tailscale(overrides: Partial<TailscaleState> = {}): TailscaleState {
-  return {
+  tailscale = {
     installed: true,
-    dnsName: 'ari.tailnet.ts.net',
-    origin: TAILNET,
+    dnsName: 'studio.tail1234.ts.net',
+    origin: STABLE,
     serving: false,
     error: null,
-    ...overrides,
   }
-}
-
-function connect(overrides: Partial<RemoteConnectState> = {}): RemoteConnectState {
-  return {
+  connect = {
     phase: 'unconfigured',
     origin: null,
     computerName: null,
@@ -70,853 +117,436 @@ function connect(overrides: Partial<RemoteConnectState> = {}): RemoteConnectStat
     browserUrl: null,
     expiresAt: null,
     cloudflaredAvailable: false,
-    ...overrides,
   }
-}
-
-const PENDING = {
-  invitationId: 'inv_1',
-  displayName: 'Pixel 9',
-  confirmationCode: '7F3K-2Q9D',
-  expiresAt: 1_900_000_000_000,
-}
-
-let remoteState: RemoteState
-let tailscaleState: TailscaleState
-let connectState: RemoteConnectState
-
+  saved = { remote: { enabled: false, port: 0 } }
+  on = {
+    'remote.link.use': ({ kind }: { kind: PhoneLinkRoute['kind'] }) => {
+      const made = route({ kind, status: 'starting', address: null })
+      remote = {
+        ...remote,
+        enabled: true,
+        link:
+          remote.link?.current?.status === 'online' && remote.link.current.kind !== kind
+            ? { ...remote.link, next: made }
+            : remote.link?.current?.kind === kind && remote.link.current.status === 'online'
+              ? remote.link
+              : link({ current: made }),
+      }
+    },
+    'remote.invite': ({ method }: { method: string }) => {
+      const origin = method === 'connect' ? MANAGED : (remote.link?.current?.address ?? STABLE)
+      remote = { ...remote, invitation: invitation(method === 'tailscale' ? STABLE : origin) }
+    },
+    'remote.cancelInvite': () => (remote = { ...remote, invitation: null }),
+    'remote.approve': () => (remote = { ...remote, invitation: null, pending: null }),
+    'remote.deny': () => (remote = { ...remote, invitation: null, pending: null }),
+    'remote.enable': () => (remote = { ...remote, enabled: true }),
+    'remote.disable': () => (remote = { ...remote, enabled: false, invitation: null }),
+  }
+  invoke.mockReset()
+  subscribe.mockReset()
+  subscribe.mockImplementation(() => () => undefined)
+  invoke.mockImplementation(async (method, params) => {
+    const answer = await on[method]?.(params as never)
+    if (method === 'remote.tailscale.status') return tailscale
+    if (method === 'remote.connect.status') return connect
+    if (method === 'settings.get') return saved
+    if (method === 'settings.update') {
+      saved = { remote: { ...saved.remote, ...(params as typeof saved).remote } }
+      return saved
+    }
+    if (method.startsWith('remote.connect.')) return connect
+    if (method === 'remote.tailscale.enable') return { remote, tailscale }
+    if (method === 'remote.tailscale.disable') return tailscale
+    if (method === 'shell.openUrl') return answer ?? { opened: true }
+    if (method.startsWith('remote.')) return remote
+    throw new Error(`unexpected method: ${method}`)
+  })
+})
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
-/** Delivers a `remote.updates` frame the way the main process does. */
-function publish(frame: RemoteState): void {
-  const onEvent = subscribeMock.mock.calls[0]?.[2]
-  if (onEvent === undefined) throw new Error('the panel never subscribed to remote.updates')
-  act(() => onEvent(frame))
-}
+describe('connecting a phone', () => {
+  it('offers the fixed link first and says what a quick one costs before it is picked', async () => {
+    render(<RemoteSettings />)
+    await press('Connect a phone')
+    const names = screen
+      .getAllByRole('button')
+      .map((button) => button.textContent)
+      .filter((name) => /link/i.test(name ?? ''))
+    expect(names[0]).toMatch(/^Keep the same link.*Recommended/)
+    expect(names[1]).toMatch(/^Quick link.*changes when Ari or this computer restarts/)
+    expect(called('remote.link.use')).toHaveLength(0)
+    await press('Not now')
+    expect(screen.getByRole('button', { name: 'Connect a phone' })).toBeInTheDocument()
+  })
 
-beforeEach(() => {
-  remoteState = remote()
-  tailscaleState = tailscale()
-  connectState = connect()
-  rpcMocks.invoke.mockReset()
-  rpcMocks.subscribe.mockReset()
-  rpcMocks.subscribe.mockImplementation(() => () => undefined)
-  invokeMock.mockImplementation(async (method) => {
-    if (method === 'remote.status') return remoteState
-    if (method === 'remote.tailscale.status') return tailscaleState
-    if (method === 'remote.connect.status') return connectState
-    if (method === 'remote.connect.configure') return connectState
-    if (method === 'remote.connect.signIn') return connectState
-    if (method === 'remote.connect.signOut') return connectState
-    if (method === 'project.list') return [PROJECT]
-    if (method === 'remote.enable' || method === 'remote.disable') return remoteState
-    if (method === 'remote.invite' || method === 'remote.cancelInvite') return remoteState
-    if (method === 'remote.approve' || method === 'remote.deny') return remoteState
-    if (method === 'remote.revokeDevice') return remoteState
-    // The fake main process reacts to the mutating calls the way the real one
-    // does, so the panel can be driven through the whole flow.
-    if (method === 'remote.tailscale.enable') {
-      tailscaleState = tailscale({ serving: true })
-      return { remote: remoteState, tailscale: tailscaleState }
+  it('makes a quick link, and shows a code only once it answers', async () => {
+    render(<RemoteSettings />)
+    await press('Connect a phone')
+    await press(/^Quick link/)
+    expect(await screen.findByText('Asking for an address')).toBeInTheDocument()
+    publish({ link: link({ current: route({ status: 'checking' }) }) })
+    expect(screen.getByText('Checking that it works from outside')).toBeInTheDocument()
+    expect(called('remote.invite')).toHaveLength(0)
+    publish({ link: link({ current: route() }) })
+    expect(await screen.findByRole('img', { name: /camera/ })).toBeInTheDocument()
+    expect(screen.getByLabelText('Code to type')).toHaveTextContent('7F3K-2Q9D')
+    expect(called('remote.invite')).toEqual([['remote.invite', { method: 'link' }]])
+  })
+
+  it('goes straight to a code when a link was used before', async () => {
+    saved = { remote: { link: 'stable' } }
+    render(<RemoteSettings />)
+    await waitFor(() => expect(called('settings.get')).toHaveLength(1))
+    await press('Connect a phone')
+    expect(called('remote.link.use')).toEqual([['remote.link.use', { kind: 'stable' }]])
+  })
+
+  it('walks through what the fixed link needs, and looks for itself', async () => {
+    remote = {
+      ...remote,
+      enabled: true,
+      link: link({ current: stable({ status: 'waiting', step: 'install', address: null }) }),
     }
-    if (method === 'remote.tailscale.disable') {
-      tailscaleState = tailscale({ serving: false })
-      return tailscaleState
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    render(<RemoteSettings />)
+    // Settings was closed half way: it opens at the step it was on.
+    fireEvent.click(await screen.findByRole('button', { name: 'Get Tailscale' }))
+    await waitFor(() => expect(called('remote.link.continue')).toHaveLength(1))
+    on['remote.link.check'] = () => {
+      remote = {
+        ...remote,
+        link: link({ current: stable({ status: 'waiting', step: 'sign-in', address: null }) }),
+      }
     }
-    throw new Error(`unexpected method: ${method}`)
+    await act(() => vi.advanceTimersByTimeAsync(2_100))
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(screen.getByText('Tailscale is on this computer')).toBeInTheDocument()
+  })
+
+  it('says why a link failed and offers the other kind', async () => {
+    render(<RemoteSettings />)
+    await press('Connect a phone')
+    await press(/^Quick link/)
+    publish({
+      link: link({ current: route({ status: 'failed', address: null, error: 'No quick links.' }) }),
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('No quick links.')
+    await press('Use another link')
+    expect(screen.getByRole('button', { name: /^Keep the same link/ })).toBeInTheDocument()
+  })
+
+  it('never shows a code for the old link while its replacement is being made', async () => {
+    remote = {
+      ...remote,
+      enabled: true,
+      devices: [device()],
+      link: link({ current: route() }),
+    }
+    render(<RemoteSettings />)
+    await press('Keep the same link')
+    expect(await screen.findByText(/keep working until the new link is ready/)).toBeInTheDocument()
+    publish({ link: link({ current: route(), next: stable({ status: 'checking' }) }) })
+    expect(called('remote.invite')).toHaveLength(0)
+    publish({ link: link({ current: stable() }) })
+    await screen.findByRole('img', { name: /camera/ })
+    expect(remote.invitation?.url).toContain(STABLE)
+  })
+
+  it('gives up on a link and withdraws a code when cancelled', async () => {
+    render(<RemoteSettings />)
+    await press('Connect a phone')
+    await press(/^Quick link/)
+    await press('Cancel')
+    await waitFor(() => expect(called('remote.link.cancel')).toHaveLength(1))
+
+    publish({ enabled: true, link: link({ current: route() }), invitation: invitation() })
+    await press('Cancel')
+    await waitFor(() => expect(called('remote.cancelInvite')).toHaveLength(1))
+    expect(screen.queryByRole('img', { name: /camera/ })).not.toBeInTheDocument()
+  })
+
+  it('replaces a code that is on screen when the quick address changes under it', async () => {
+    remote = {
+      ...remote,
+      enabled: true,
+      link: link({ current: route() }),
+      invitation: invitation(),
+    }
+    render(<RemoteSettings />)
+    await screen.findByRole('img', { name: /camera/ })
+    publish({ link: link({ current: route({ status: 'starting', address: null }) }) })
+    expect(await screen.findByText('Making your link')).toBeInTheDocument()
+    publish({ link: link({ current: route({ address: 'https://two.trycloudflare.com' }) }) })
+    await waitFor(() => expect(called('remote.invite')).toHaveLength(1))
+    expect(await screen.findByRole('img', { name: /camera/ })).toBeInTheDocument()
+  })
+
+  it('removes a code that has run out and offers another', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    remote = {
+      ...remote,
+      enabled: true,
+      link: link({ current: route() }),
+      invitation: invitation(),
+    }
+    render(<RemoteSettings />)
+    await screen.findByRole('img', { name: /camera/ })
+    await act(() => vi.advanceTimersByTimeAsync(300_100))
+    expect(screen.queryByRole('img', { name: /camera/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show a new code' }))
+    await waitFor(() => expect(called('remote.invite')).toHaveLength(1))
+  })
+
+  it('says when wrong guesses have turned typing off', async () => {
+    remote = {
+      ...remote,
+      enabled: true,
+      link: link({ current: route() }),
+      invitation: { ...invitation(), code: null },
+    }
+    render(<RemoteSettings />)
+    expect(await screen.findByText(/typing is off. Scanning still works/)).toBeInTheDocument()
   })
 })
 
-describe('RemoteSettings', () => {
-  it.each([true, false])(
-    'shows the persisted terminal grant %s on a paired device',
-    async (allowTerminal) => {
-      remoteState = remote({
-        devices: [
-          {
-            deviceId: 'dev_1',
-            displayName: 'Phone',
-            projectIds: [PROJECT.id],
-            pairedAt: 1,
-            lastSeenAt: null,
-            allowTerminal,
-          },
-        ],
-      })
-      render(<RemoteSettings />)
-      expect(
-        await screen.findByText(`Terminal: ${allowTerminal ? 'enabled' : 'not granted'}`),
-      ).toBeInTheDocument()
-    },
-  )
-
-  it('edits terminal access while all projects remain included', async () => {
-    const device = {
-      deviceId: 'dev_1',
-      displayName: 'Pixel 9',
-      projectIds: [],
-      allProjects: true,
-      pairedAt: 1,
-      lastSeenAt: null,
-      allowTerminal: true,
+describe('allowing a phone', () => {
+  beforeEach(() => {
+    remote = {
+      ...remote,
+      enabled: true,
+      link: link({ current: route() }),
+      invitation: invitation(),
+      pending: asking(),
     }
-    remoteState = remote({ devices: [device] })
-    const normal = invokeMock.getMockImplementation()
-    invokeMock.mockImplementation(async (method, params) => {
-      if (method === 'remote.updateDeviceGrants') {
-        remoteState = remote({ devices: [{ ...device, allowTerminal: false }] })
-        return remoteState
-      }
-      return normal!(method, params)
-    })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-    await user.click(await screen.findByRole('button', { name: 'Edit access for Pixel 9' }))
-    expect(screen.queryByRole('checkbox', { name: 'Ari' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('checkbox', { name: 'Allow terminal access' }))
-    await user.click(screen.getByRole('button', { name: 'Save access for Pixel 9' }))
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith('remote.updateDeviceGrants', {
-        deviceId: 'dev_1',
-        allowTerminal: false,
-      }),
-    )
-    expect(screen.getByText('All projects, including future projects')).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Save access for Pixel 9' }),
-    ).not.toBeInTheDocument()
   })
 
-  it("leaves a paired device's grants untouched when editing is cancelled", async () => {
-    remoteState = remote({
-      devices: [
-        {
-          deviceId: 'dev_1',
-          displayName: 'Pixel 9',
-          projectIds: [PROJECT.id],
-          pairedAt: 1,
-          lastSeenAt: null,
-        },
-      ],
-    })
-    const user = userEvent.setup()
+  it('asks with the code both screens show, and waits a moment before it can be allowed', async () => {
     render(<RemoteSettings />)
-
-    await user.click(await screen.findByRole('button', { name: 'Edit access for Pixel 9' }))
-    await user.click(screen.getByRole('button', { name: 'Cancel access for Pixel 9' }))
-
-    expect(
-      screen.queryByRole('button', { name: 'Save access for Pixel 9' }),
-    ).not.toBeInTheDocument()
-    expect(invokeMock).not.toHaveBeenCalledWith('remote.updateDeviceGrants', expect.anything())
-    expect(screen.getByText('All projects, including future projects')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Is this your phone?' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Code on your phone')).toHaveTextContent('AB12-CD34')
+    const allow = screen.getByRole('button', { name: 'Allow' })
+    expect(allow).toBeDisabled()
+    await waitFor(() => expect(allow).toBeEnabled(), { timeout: 2_000 })
+    await userEvent.click(allow)
+    expect(called('remote.approve')).toEqual([
+      [
+        'remote.approve',
+        { invitationId: 'inv_1', confirmationCode: 'AB12-CD34', allowTerminal: false },
+      ],
+    ])
+    publish({ devices: [device({ pairedAt: 9 })] })
+    expect(await screen.findByRole('heading', { name: 'My iPhone is connected' })).toBeVisible()
+    expect(screen.getByText(/Add to Home Screen/)).toBeInTheDocument()
+    // The app on an iPhone's home screen is connected on its own.
+    await press('Show a new code')
+    await waitFor(() => expect(called('remote.invite')).toHaveLength(1))
   })
 
-  it('keeps the editor open when saving device access fails', async () => {
-    remoteState = remote({
-      devices: [
-        {
-          deviceId: 'dev_1',
-          displayName: 'Pixel 9',
-          projectIds: [PROJECT.id],
-          pairedAt: 1,
-          lastSeenAt: null,
-        },
-      ],
-    })
-    const normal = invokeMock.getMockImplementation()
-    invokeMock.mockImplementation((method, params) =>
-      method === 'remote.updateDeviceGrants'
-        ? Promise.reject(new Error('Could not save grants'))
-        : normal!(method, params),
-    )
-    const user = userEvent.setup()
+  it('starts the question over, without the terminal, when another phone asks instead', async () => {
     render(<RemoteSettings />)
+    const terminal = { name: /run commands in a terminal/ }
+    await userEvent.click(await screen.findByRole('checkbox', terminal))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Allow' })).toBeEnabled(), {
+      timeout: 2_000,
+    })
+    publish({ pending: { ...asking(), displayName: 'Other', confirmationCode: 'ZZ99-ZZ99' } })
+    expect(screen.getByRole('checkbox', terminal)).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled()
+  })
 
-    await user.click(await screen.findByRole('button', { name: 'Edit access for Pixel 9' }))
-    await user.click(screen.getByRole('button', { name: 'Save access for Pixel 9' }))
+  it('lets a phone be turned away', async () => {
+    render(<RemoteSettings />)
+    await press('Don’t allow')
+    expect(called('remote.deny')).toEqual([['remote.deny', { invitationId: 'inv_1' }]])
+    expect(await screen.findByRole('button', { name: 'Connect a phone' })).toBeInTheDocument()
+  })
 
+  it('cannot allow a request that has run out', async () => {
+    remote = { ...remote, pending: { ...asking(), expiresAt: Date.now() - 1 } }
+    render(<RemoteSettings />)
+    expect(await screen.findByText(/ran out before it was answered/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Allow' })).not.toBeInTheDocument()
+  })
+})
+
+describe('connected devices', () => {
+  beforeEach(() => {
+    remote = { ...remote, enabled: true, devices: [device()], link: link({ current: route() }) }
+  })
+
+  it('says plainly when the link changed since a phone was last here', async () => {
+    remote = { ...remote, devices: [device({ oldLink: true })] }
+    render(<RemoteSettings />)
+    expect(await screen.findByText('This computer’s link changed')).toBeInTheDocument()
+    expect(screen.getByText('My iPhone has to scan a new code to come back.')).toBeInTheDocument()
+    await press('Show a new code')
+    expect(await screen.findByRole('img', { name: /camera/ })).toBeInTheDocument()
+  })
+
+  it('changes terminal access, and keeps the editor open when saving fails', async () => {
+    on['remote.updateDeviceGrants'] = () => Promise.reject(new Error('The disk is full.'))
+    render(<RemoteSettings />)
+    await press('Access for My iPhone')
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Allow terminal access' }))
+    await press('Save access for My iPhone')
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Save device access failed. Error: Could not save grants',
+      'That access could not be saved. The disk is full.',
     )
-    expect(screen.getByRole('button', { name: 'Save access for Pixel 9' })).toBeEnabled()
-  })
-
-  it('grants terminal only when the user explicitly enables it while approving this device', async () => {
-    remoteState = remote({ enabled: true, clientUrl: TAILNET, pending: PENDING })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-    expect(await screen.findByRole('checkbox', { name: 'Allow terminal access' })).not.toBeChecked()
-    expect(screen.getByText(/a project folder is not a sandbox/)).toBeInTheDocument()
-    await user.click(await screen.findByRole('checkbox', { name: 'The codes match' }))
-    await user.click(screen.getByRole('checkbox', { name: 'Allow terminal access' }))
-    await user.click(screen.getByRole('button', { name: 'Approve' }))
-    expect(invokeMock).toHaveBeenCalledWith('remote.approve', {
-      invitationId: 'inv_1',
-      confirmationCode: '7F3K-2Q9D',
+    on['remote.updateDeviceGrants'] = () =>
+      (remote = { ...remote, devices: [device({ allowTerminal: true })] })
+    await press('Save access for My iPhone')
+    expect(await screen.findByText(/can use the terminal/)).toBeInTheDocument()
+    expect(called('remote.updateDeviceGrants').at(-1)?.[1]).toEqual({
+      deviceId: 'dev_1',
       allowTerminal: true,
     })
-    publish(
-      remote({ enabled: true, clientUrl: TAILNET, pending: { ...PENDING, invitationId: 'inv_2' } }),
-    )
-    expect(screen.getByRole('checkbox', { name: 'Allow terminal access' })).not.toBeChecked()
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
-  })
-
-  it('refreshes both connection states after master access is turned off', async () => {
-    connectState = connect({
-      phase: 'ready',
-      origin: 'https://connect.example.com',
-      clientUrl: 'https://connect.example.com/?computer=computer_1',
-    })
-    remoteState = remote({ enabled: true, clientUrl: TAILNET })
-    tailscaleState = tailscale({ serving: true })
-    const normal = invokeMock.getMockImplementation()
-    invokeMock.mockImplementation(async (method, params) => {
-      if (method === 'remote.disable') {
-        remoteState = remote()
-        tailscaleState = tailscale()
-        connectState = connect({ phase: 'signed-out', origin: 'https://connect.example.com' })
-        return remoteState
-      }
-      return normal!(method, params)
-    })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-    await screen.findByRole('heading', { name: 'Connected through Ari Connect' })
-    await user.click(screen.getByRole('switch', { name: 'Remote access' }))
-    expect(await screen.findByText('Mobile access is off')).toBeInTheDocument()
     expect(
-      await screen.findByRole('heading', { name: 'Sign in to connect this computer' }),
-    ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /Your Tailscale/ }))
-    expect(screen.queryByRole('button', { name: 'Stop serving Ari' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Serve Ari over Tailscale' })).toBeDisabled()
-  })
-
-  it.each(['provisioning', 'connecting'] as const)(
-    'does not expose a %s managed route as a Tailscale invitation',
-    async (phase) => {
-      connectState = connect({ phase, origin: 'https://connect.example.com' })
-      remoteState = remote({
-        enabled: true,
-        clientUrl: 'https://connect.example.com/?computer=computer_1',
-      })
-      const user = userEvent.setup()
-      render(<RemoteSettings />)
-      await waitFor(() =>
-        expect(screen.getByRole('button', { name: /^Ari Connect/ })).toHaveAttribute(
-          'aria-pressed',
-          'true',
-        ),
-      )
-      await user.click(screen.getByRole('button', { name: /Your Tailscale/ }))
-      expect(screen.getByText(/No address a device can reach exists yet/)).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'Show pairing code' })).not.toBeInTheDocument()
-    },
-  )
-
-  it('creates an invitation for the selected route and hides the previous route QR', async () => {
-    connectState = connect({
-      phase: 'ready',
-      origin: 'https://connect.example.com',
-      clientUrl: 'https://connect.example.com/?computer=computer_1',
-    })
-    tailscaleState = tailscale({ serving: true })
-    remoteState = remote({
-      enabled: true,
-      clientUrl: TAILNET,
-      invitation: {
-        invitationId: 'inv_1',
-        url: `${TAILNET}/#pair=inv_1`,
-        expiresAt: 1_900_000_000_000,
-      },
-    })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-    await screen.findByRole('heading', { name: 'Connected through Ari Connect' })
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Show pairing code' }))
-    expect(invokeMock).toHaveBeenCalledWith('remote.invite', { method: 'connect' })
-    await user.click(screen.getByRole('button', { name: /Your Tailscale/ }))
-    expect(await screen.findByRole('img', { name: 'Pairing QR code' })).toBeInTheDocument()
-  })
-
-  it('does not show a managed invitation belonging to a different computer', async () => {
-    connectState = connect({
-      phase: 'ready',
-      origin: 'https://connect.example.com',
-      clientUrl: 'https://connect.example.com/?computer=computer_1',
-    })
-    remoteState = remote({
-      enabled: true,
-      clientUrl: connectState.clientUrl,
-      invitation: {
-        invitationId: 'inv_other',
-        url: 'https://connect.example.com/?computer=computer_other#pair=inv_other',
-        expiresAt: 1_900_000_000_000,
-      },
-    })
-    render(<RemoteSettings />)
-    await screen.findByRole('heading', { name: 'Connected through Ari Connect' })
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Show pairing code' })).toBeEnabled()
-  })
-
-  it('never substitutes a managed fallback address for an unavailable Tailscale route', async () => {
-    connectState = connect({
-      phase: 'ready',
-      origin: 'https://connect.example.com',
-      clientUrl: 'https://connect.example.com/?computer=computer_1',
-    })
-    remoteState = remote({ enabled: true, clientUrl: connectState.clientUrl })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-    await screen.findByRole('heading', { name: 'Connected through Ari Connect' })
-    await user.click(screen.getByRole('button', { name: /Your Tailscale/ }))
-    expect(screen.getByText(/No address a device can reach exists yet/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Show pairing code' })).not.toBeInTheDocument()
-  })
-
-  it('configures Connect through the host and signs in without creating a premature invitation', async () => {
-    const normal = invokeMock.getMockImplementation()
-    invokeMock.mockImplementation(async (method, params) => {
-      if (method === 'remote.connect.configure') {
-        connectState = connect({ phase: 'signed-out', origin: 'https://connect.example.com' })
-        return connectState
-      }
-      if (method === 'remote.connect.signIn') {
-        connectState = connect({
-          phase: 'awaiting-approval',
-          origin: 'https://connect.example.com',
-          computerName: 'Work desktop',
-          browserUrl: 'https://connect.example.com/approve',
-          expiresAt: Date.now() + 600000,
-        })
-        return connectState
-      }
-      return normal!(method, params)
-    })
-    remoteState = remote({ enabled: true })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-    await waitFor(() => expect(screen.getByRole('button', { name: /Ari Connect/ })).toBeEnabled())
-    await user.click(screen.getByRole('button', { name: /Ari Connect/ }))
-    await user.type(
-      screen.getByRole('textbox', { name: 'Ari Connect service address' }),
-      'https://connect.example.com',
-    )
-    await user.click(screen.getByRole('button', { name: 'Save service address' }))
-    await user.type(await screen.findByRole('textbox', { name: 'Computer name' }), 'Work desktop')
-    await user.click(screen.getByRole('button', { name: 'Sign in with Ari Connect' }))
-    expect(
-      await screen.findByRole('heading', { name: 'Finish approval in your browser' }),
-    ).toBeInTheDocument()
-    expect(invokeMock).toHaveBeenCalledWith('remote.connect.configure', {
-      origin: 'https://connect.example.com',
-    })
-    expect(invokeMock).toHaveBeenCalledWith('remote.connect.signIn', {
-      computerName: 'Work desktop',
-    })
-    expect(invokeMock).not.toHaveBeenCalledWith('remote.invite', expect.anything())
-  })
-
-  it('polls Connect approval into a ready route before presenting pairing', async () => {
-    connectState = connect({
-      phase: 'awaiting-approval',
-      origin: 'https://connect.example.com',
-      browserUrl: 'https://connect.example.com/approve',
-    })
-    remoteState = remote({ enabled: true })
-    vi.useFakeTimers()
-    await act(async () => {
-      render(<RemoteSettings />)
-    })
-    expect(
-      screen.getByRole('heading', { name: 'Finish approval in your browser' }),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Show pairing code' })).not.toBeInTheDocument()
-    connectState = connect({
-      phase: 'ready',
-      origin: 'https://connect.example.com',
-      clientUrl: 'https://connect.example.com/?computer=computer_1',
-    })
-    remoteState = remote({ enabled: true, clientUrl: connectState.clientUrl })
-    await act(() => vi.advanceTimersByTimeAsync(5000))
-    expect(
-      screen.getByRole('heading', { name: 'Connected through Ari Connect' }),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Show pairing code' })).toBeEnabled()
-  })
-
-  it('disconnects only Connect and keeps the Tailscale controls available', async () => {
-    connectState = connect({
-      phase: 'ready',
-      origin: 'https://connect.example.com',
-      clientUrl: 'https://connect.example.com/?computer=computer_1',
-    })
-    remoteState = remote({ enabled: true, clientUrl: TAILNET })
-    const normal = invokeMock.getMockImplementation()
-    invokeMock.mockImplementation(async (method, params) => {
-      if (method === 'remote.connect.signOut') {
-        connectState = connect({ phase: 'signed-out', origin: 'https://connect.example.com' })
-        return connectState
-      }
-      return normal!(method, params)
-    })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-    await user.click(await screen.findByRole('button', { name: 'Disconnect Ari Connect' }))
-    expect(invokeMock).not.toHaveBeenCalledWith('remote.connect.signOut')
-    await user.click(screen.getByRole('button', { name: 'Confirm disconnect' }))
-    expect(
-      await screen.findByRole('heading', { name: 'Sign in to connect this computer' }),
-    ).toBeInTheDocument()
-    expect(invokeMock).toHaveBeenCalledWith('remote.connect.signOut')
-    expect(invokeMock).not.toHaveBeenCalledWith('remote.disable')
-    expect(invokeMock).not.toHaveBeenCalledWith('remote.tailscale.disable')
-    await user.click(screen.getByRole('button', { name: /Your Tailscale/ }))
-    expect(screen.getByRole('button', { name: 'Serve Ari over Tailscale' })).toBeEnabled()
-  })
-
-  it('expires a request and its later invitation independently while the page stays open', async () => {
-    render(<RemoteSettings />)
-    await waitFor(() => expect(screen.getByRole('switch', { name: 'Remote access' })).toBeEnabled())
-    vi.useFakeTimers()
-    const at = Date.now()
-    publish(
-      remote({
-        enabled: true,
-        clientUrl: TAILNET,
-        pending: { ...PENDING, expiresAt: at + 1000 },
-        invitation: { invitationId: 'inv_1', url: `${TAILNET}/#pair=inv_1`, expiresAt: at + 2000 },
-      }),
-    )
-    await act(() => vi.advanceTimersByTimeAsync(1001))
-    expect(screen.getByRole('alert')).toHaveTextContent('This request expired')
-    expect(screen.queryByText(/The invitation expired/)).not.toBeInTheDocument()
-    await act(() => vi.advanceTimersByTimeAsync(1001))
-    expect(screen.getByText(/The invitation expired/)).toBeInTheDocument()
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
-  })
-
-  it('allows verified pairing before any projects exist', async () => {
-    remoteState = remote({ enabled: true, clientUrl: TAILNET, pending: PENDING })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-    await user.click(await screen.findByRole('checkbox', { name: 'The codes match' }))
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
-    expect(screen.getByText('All projects on this computer')).toBeInTheDocument()
-    expect(invokeMock.mock.calls.some(([method]) => method === 'project.list')).toBe(false)
-  })
-
-  it('explains a disconnected tailnet and prevents Serve without a network origin', async () => {
-    tailscaleState = tailscale({ origin: null, dnsName: null })
-    remoteState = remote({ enabled: true })
-    render(<RemoteSettings />)
-    expect(
-      await screen.findByText(/Open Tailscale on this computer and sign in/),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Serve Ari over Tailscale' })).toBeDisabled()
-  })
-
-  it('explains unconfigured invite-only Connect without enabling access', async () => {
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-    await waitFor(() => expect(screen.getByRole('button', { name: /Ari Connect/ })).toBeEnabled())
-    await user.click(screen.getByRole('button', { name: /Ari Connect/ }))
-    expect(screen.getByRole('heading', { name: 'Ari Connect is invite-only' })).toBeInTheDocument()
-    expect(screen.getByText(/has not been configured on this computer/)).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Sign in with Ari Connect' }),
+      screen.queryByRole('button', { name: 'Save access for My iPhone' }),
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'Remote access' })).not.toBeChecked()
-    expect(invokeMock).not.toHaveBeenCalledWith('remote.enable', expect.anything())
-    await user.click(screen.getByRole('button', { name: /Your Tailscale/ }))
-    expect(screen.getByRole('switch', { name: 'Remote access' })).toBeInTheDocument()
   })
 
-  it('surfaces failed initial checks and retries without granting access', async () => {
-    invokeMock.mockRejectedValueOnce(new Error('Gateway unavailable'))
-    const user = userEvent.setup()
+  it('removes a device only once that is confirmed', async () => {
+    on['remote.revokeDevice'] = () => (remote = { ...remote, devices: [] })
     render(<RemoteSettings />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('Gateway unavailable')
-    expect(screen.getByRole('switch', { name: 'Remote access' })).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: 'Retry checks' }))
-    await waitFor(() => expect(screen.getByRole('switch', { name: 'Remote access' })).toBeEnabled())
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(invokeMock).not.toHaveBeenCalledWith('remote.enable', expect.anything())
+    await press('Remove My iPhone')
+    expect(called('remote.revokeDevice')).toHaveLength(0)
+    await press('Keep My iPhone')
+    await press('Remove My iPhone')
+    await press('Remove My iPhone now')
+    expect(called('remote.revokeDevice')).toEqual([['remote.revokeDevice', { deviceId: 'dev_1' }]])
+    await waitFor(() => expect(screen.queryByText('Connected devices')).not.toBeInTheDocument())
+  })
+})
+
+describe('this computer', () => {
+  beforeEach(() => {
+    remote = { ...remote, enabled: true, devices: [device()], link: link({ current: route() }) }
   })
 
-  it('blocks repeated mutations while a request is pending and recovers after failure', async () => {
-    const normal = invokeMock.getMockImplementation()
-    let rejectEnable: ((reason: Error) => void) | undefined
-    invokeMock.mockImplementation((method, params) =>
-      method === 'remote.enable'
-        ? new Promise((_resolve, reject) => {
-            rejectEnable = reject
-          })
-        : normal!(method, params),
-    )
-    const user = userEvent.setup()
+  it('turns phone access off and on', async () => {
     render(<RemoteSettings />)
-    await waitFor(() => expect(screen.getByRole('switch', { name: 'Remote access' })).toBeEnabled())
-    const toggle = screen.getByRole('switch', { name: 'Remote access' })
-    await user.click(toggle)
-    expect(toggle).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Check connection' })).toBeDisabled()
-    await user.click(toggle)
-    expect(invokeMock.mock.calls.filter(([method]) => method === 'remote.enable')).toHaveLength(1)
-    act(() => rejectEnable!(new Error('Port in use')))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Port in use')
+    await userEvent.click(await screen.findByRole('switch', { name: 'Phone access' }))
+    expect(await screen.findByText(/^Off\. Your phones cannot reach/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Phone access' })).toBeEnabled())
+    await userEvent.click(screen.getByRole('switch', { name: 'Phone access' }))
+    await waitFor(() => expect(called('remote.enable')).toHaveLength(1))
+  })
+
+  it('can keep the computer awake for its phones', async () => {
+    render(<RemoteSettings />)
+    const toggle = await screen.findByRole('switch', { name: 'Keep this computer awake' })
     await waitFor(() => expect(toggle).toBeEnabled())
-    expect(toggle).not.toBeChecked()
+    await userEvent.click(toggle)
+    expect(called('settings.update')).toEqual([
+      ['settings.update', { remote: { stayAwake: true } }],
+    ])
+    await waitFor(() => expect(toggle).toBeChecked())
   })
 
-  it('resets verification and terminal access when another device request replaces the first', async () => {
-    remoteState = remote({ enabled: true, clientUrl: TAILNET, pending: PENDING })
-    const user = userEvent.setup()
+  it('opening the page changes nothing about the link', async () => {
     render(<RemoteSettings />)
-    await user.click(await screen.findByRole('checkbox', { name: 'The codes match' }))
-    await user.click(screen.getByRole('checkbox', { name: 'Allow terminal access' }))
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
-    publish(
-      remote({
+    await screen.findByText('Quick link')
+    expect(invoke.mock.calls.map(([method]) => method).sort()).toEqual([
+      'remote.connect.status',
+      'remote.status',
+      'remote.tailscale.status',
+      'settings.get',
+    ])
+  })
+
+  it('says why phone access could not start, and checks again', async () => {
+    remote = { ...remote, error: 'Port 8787 is in use.' }
+    render(<RemoteSettings />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Port 8787 is in use.')
+    remote = { ...remote, error: null }
+    await press('Check again')
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  })
+})
+
+describe('advanced', () => {
+  it('uses the person’s own Cloudflare address and goes on to a code', async () => {
+    on['remote.link.custom'] = () =>
+      (remote = {
+        ...remote,
         enabled: true,
-        clientUrl: TAILNET,
-        pending: { ...PENDING, confirmationCode: 'NEW-CODE', displayName: 'Another phone' },
-      }),
-    )
-    expect(screen.getByRole('checkbox', { name: 'The codes match' })).not.toBeChecked()
-    expect(screen.getByRole('checkbox', { name: 'Allow terminal access' })).not.toBeChecked()
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
-
-    // An approval names the code on screen when it is given, never the one
-    // the prompt first opened with.
-    await user.click(screen.getByRole('checkbox', { name: 'The codes match' }))
-    await user.click(screen.getByRole('button', { name: 'Approve' }))
-    expect(invokeMock).toHaveBeenCalledWith('remote.approve', {
-      invitationId: 'inv_1',
-      confirmationCode: 'NEW-CODE',
-      allowTerminal: false,
+        link: link({
+          current: route({ kind: 'custom', address: 'https://ari.example.com' }),
+          custom: { address: 'https://ari.example.com', hasToken: true },
+        }),
+      })
+    render(<RemoteSettings />)
+    await userEvent.click(await screen.findByText('Advanced'))
+    await press('Set up')
+    expect(screen.getByText('http://localhost:8790')).toBeInTheDocument()
+    await press('Open Cloudflare’s guide')
+    expect(called('shell.openUrl')[0]?.[1]).toEqual({
+      url: expect.stringMatching(/^https:\/\/developers\.cloudflare\.com\//) as string,
     })
-  })
-
-  it('removes an expired pairing code and offers a new invitation', async () => {
-    remoteState = remote({
-      enabled: true,
-      clientUrl: TAILNET,
-      invitation: {
-        invitationId: 'inv_expired',
-        url: `${TAILNET}/#pair=expired`,
-        expiresAt: Date.now() - 1000,
-      },
+    await userEvent.type(screen.getByLabelText('Tunnel token'), 'secret')
+    await userEvent.type(screen.getByLabelText('Public address'), 'https://ari.example.com')
+    await press('Use this tunnel')
+    expect(called('remote.link.custom')[0]?.[1]).toEqual({
+      address: 'https://ari.example.com',
+      token: 'secret',
     })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-    expect(await screen.findByText(/The invitation expired/)).toBeInTheDocument()
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Show pairing code' }))
-    expect(invokeMock).toHaveBeenCalledWith('remote.invite', { method: 'tailscale' })
+    expect(await screen.findByRole('img', { name: /camera/ })).toBeInTheDocument()
   })
 
-  it('does not approve an expired device request', async () => {
-    remoteState = remote({
-      enabled: true,
-      clientUrl: TAILNET,
-      pending: { ...PENDING, expiresAt: Date.now() - 1000 },
-    })
+  it('makes a private code for a Tailscale address that is already served', async () => {
+    tailscale = { ...tailscale, serving: true }
+    remote = { ...remote, enabled: true, clientUrl: STABLE }
     render(<RemoteSettings />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('This request expired')
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
-    expect(screen.getByRole('checkbox', { name: 'The codes match' })).toBeDisabled()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled())
+    await userEvent.click(await screen.findByText('Advanced'))
+    await press('Show a private code')
+    expect(called('remote.invite')).toEqual([['remote.invite', { method: 'tailscale' }]])
+    expect(await screen.findByRole('img', { name: /camera/ })).toBeInTheDocument()
   })
 
-  it('shows the typed code for an installed app beside the QR', async () => {
-    remoteState = remote({
-      enabled: true,
-      clientUrl: TAILNET,
-      invitation: {
-        invitationId: 'inv_1',
-        url: `${TAILNET}/#pair=inv_1`,
-        code: 'K7QF2M9X',
-        expiresAt: 1_900_000_000_000,
-      },
-    })
+  it('serves over Tailscale and reports a refusal', async () => {
+    remote = { ...remote, enabled: true }
+    on['remote.tailscale.enable'] = () => Promise.reject(new Error('Serve is not allowed.'))
     render(<RemoteSettings />)
-    expect(await screen.findByText('K7QF-2M9X')).toBeInTheDocument()
-    expect(screen.getByText(/installed app/i)).toBeInTheDocument()
-  })
-
-  it('says when wrong guesses have disabled the typed code', async () => {
-    remoteState = remote({
-      enabled: true,
-      clientUrl: TAILNET,
-      invitation: {
-        invitationId: 'inv_1',
-        url: `${TAILNET}/#pair=inv_1`,
-        code: null,
-        expiresAt: 1_900_000_000_000,
-      },
-    })
-    render(<RemoteSettings />)
-    expect(await screen.findByText(/too many wrong codes/i)).toBeInTheDocument()
-  })
-
-  it('provides an invitation-address fallback when QR generation fails', async () => {
-    const qrSpy = vi.spyOn(QRCode, 'toString').mockRejectedValueOnce(new Error('QR unavailable'))
-    remoteState = remote({
-      enabled: true,
-      clientUrl: TAILNET,
-      invitation: {
-        invitationId: 'inv_1',
-        url: `${TAILNET}/#pair=inv_1`,
-        expiresAt: 1_900_000_000_000,
-      },
-    })
-    render(<RemoteSettings />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('Open the invitation address')
-    expect(screen.getByText(`${TAILNET}/#pair=inv_1`)).toBeInTheDocument()
-    qrSpy.mockRestore()
-  })
-
-  it('lets a user cancel a revocation and preserves confirmation after a failed revoke', async () => {
-    remoteState = remote({
-      devices: [
-        { deviceId: 'dev_1', displayName: 'Phone', projectIds: [], pairedAt: 1, lastSeenAt: null },
-      ],
-    })
-    const normal = invokeMock.getMockImplementation()
-    invokeMock.mockImplementation((method, params) =>
-      method === 'remote.revokeDevice'
-        ? Promise.reject(new Error('Could not save'))
-        : normal!(method, params),
-    )
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-    await user.click(await screen.findByRole('button', { name: 'Revoke Phone' }))
-    await user.click(screen.getByRole('button', { name: 'Keep Phone' }))
-    expect(invokeMock).not.toHaveBeenCalledWith('remote.revokeDevice', expect.anything())
-    await user.click(screen.getByRole('button', { name: 'Revoke Phone' }))
-    await user.click(screen.getByRole('button', { name: 'Confirm revoke Phone' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save')
-    expect(screen.getByRole('button', { name: 'Confirm revoke Phone' })).toBeEnabled()
-    expect(screen.getByText('All projects, including future projects')).toBeInTheDocument()
-  })
-
-  it('starts off, and offers the Tailscale step that would make it reachable', async () => {
-    render(<RemoteSettings />)
-
-    const toggle = await screen.findByRole('switch', { name: 'Remote access' })
-    expect(toggle).not.toBeChecked()
-    expect(screen.getByText('Turn remote access on to pair a device.')).toBeInTheDocument()
-    expect(
-      screen.getByText('Tailscale is connected. Choose an address for Ari.'),
-    ).toBeInTheDocument()
-    // Serve needs a listener to point at, so the button cannot lie about being
-    // usable while remote access is off.
-    expect(screen.getByRole('button', { name: 'Serve Ari over Tailscale' })).toBeDisabled()
-  })
-
-  it('turns remote access on through the engine', async () => {
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-
-    await user.click(await screen.findByRole('switch', { name: 'Remote access' }))
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('remote.enable', {}))
-  })
-
-  it('turns remote access off through the engine', async () => {
-    remoteState = remote({ enabled: true, clientUrl: TAILNET })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-
-    await user.click(await screen.findByRole('switch', { name: 'Remote access' }))
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('remote.disable'))
-  })
-
-  it('shows why remote access could not start', async () => {
-    remoteState = remote({ error: 'listen EADDRINUSE: address already in use 127.0.0.1:8787' })
-    render(<RemoteSettings />)
-
-    // An error the user cannot read is an error they cannot act on.
-    expect(await screen.findByRole('alert')).toHaveTextContent('address already in use')
-  })
-
-  it('shows the waiting device and the code both screens display', async () => {
-    remoteState = remote({ enabled: true, clientUrl: TAILNET, pending: PENDING })
-    render(<RemoteSettings />)
-
-    expect(await screen.findByText(/Pixel 9 asked to pair/)).toBeInTheDocument()
-    expect(screen.getByLabelText('Confirmation code')).toHaveTextContent('7F3K-2Q9D')
-    // The sentence that makes the code a deliberate act rather than a ritual.
-    expect(screen.getByText(/must match the one on the device's screen/)).toBeInTheDocument()
-  })
-
-  it('requires matching codes before approving all-project access', async () => {
-    remoteState = remote({ enabled: true, clientUrl: TAILNET, pending: PENDING })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-
-    const approve = await screen.findByRole('button', { name: 'Approve' })
-    expect(approve).toBeDisabled()
-    expect(approve).toBeDisabled()
-    await user.click(screen.getByRole('checkbox', { name: 'The codes match' }))
-    expect(approve).toBeEnabled()
-    await user.click(approve)
-
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith('remote.approve', {
-        invitationId: 'inv_1',
-        confirmationCode: '7F3K-2Q9D',
-        allowTerminal: false,
-      }),
+    await userEvent.click(await screen.findByText('Advanced'))
+    await userEvent.click(screen.getByText('Private Tailscale'))
+    await press('Serve Ari over Tailscale')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Tailscale could not be set up. Serve is not allowed.',
     )
   })
 
-  it('denies a device without granting anything', async () => {
-    remoteState = remote({ enabled: true, clientUrl: TAILNET, pending: PENDING })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-
-    await user.click(await screen.findByRole('button', { name: 'Deny' }))
-
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith('remote.deny', { invitationId: 'inv_1' }),
-    )
-  })
-
-  it('revokes a device only after the confirmation step', async () => {
-    remoteState = remote({
+  it('shows a managed code for this computer only', async () => {
+    connect = {
+      ...connect,
+      phase: 'ready',
+      origin: 'https://connect.example.com',
+      clientUrl: MANAGED,
+    }
+    remote = {
+      ...remote,
       enabled: true,
-      devices: [
-        {
-          deviceId: 'dev_1',
-          displayName: 'Pixel 9',
-          projectIds: [],
-          pairedAt: 1_700_000_000_000,
-          lastSeenAt: 1_700_000_600_000,
-        },
-      ],
-    })
-    const user = userEvent.setup()
+      invitation: invitation('https://connect.example.com/?computer=another'),
+    }
     render(<RemoteSettings />)
-
-    expect(await screen.findByText('Pixel 9')).toBeInTheDocument()
-    expect(screen.getByText('All projects, including future projects')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Revoke Pixel 9' }))
-    expect(invokeMock).not.toHaveBeenCalledWith('remote.revokeDevice', expect.anything())
-
-    await user.click(screen.getByRole('button', { name: 'Confirm revoke Pixel 9' }))
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith('remote.revokeDevice', { deviceId: 'dev_1' }),
-    )
+    await userEvent.click(await screen.findByText('Advanced'))
+    expect(screen.queryByRole('img', { name: /camera/ })).not.toBeInTheDocument()
+    await press('Show an Ari Connect code')
+    expect(called('remote.invite')).toEqual([['remote.invite', { method: 'connect' }]])
+    expect(await screen.findByRole('img', { name: /camera/ })).toBeInTheDocument()
   })
 
-  it('follows the remote.updates stream', async () => {
+  it('polls Ari Connect while its approval is open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    connect = { ...connect, phase: 'awaiting-approval', origin: 'https://connect.example.com' }
+    remote = { ...remote, enabled: true }
     render(<RemoteSettings />)
-    await screen.findByRole('switch', { name: 'Remote access' })
-
-    publish(remote({ enabled: true, clientUrl: TAILNET }))
-
-    expect(screen.getByText('Ready to pair')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Show pairing code' })).toBeEnabled()
-  })
-
-  it('never shows a pairing code for an address a phone cannot reach', async () => {
-    remoteState = remote({
-      enabled: true,
-      origin: 'http://127.0.0.1:8787',
-      clientUrl: null,
-      invitation: {
-        invitationId: 'inv_1',
-        url: 'http://127.0.0.1:8787/#pair=inv_1',
-        expiresAt: 1_900_000_000_000,
-      },
-    })
-    render(<RemoteSettings />)
-
-    // The invitation exists, but loopback on a phone is the phone itself.
-    expect(await screen.findByText(/No address a device can reach exists yet/)).toBeInTheDocument()
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
-  })
-
-  it('shows the QR code and its expiry for a reachable invitation', async () => {
-    remoteState = remote({
-      enabled: true,
-      clientUrl: TAILNET,
-      invitation: {
-        invitationId: 'inv_1',
-        url: `${TAILNET}/#pair=inv_1`,
-        expiresAt: 1_900_000_000_000,
-      },
-    })
-    render(<RemoteSettings />)
-
-    const image = await screen.findByRole('img', { name: 'Pairing QR code' })
-    expect(image.getAttribute('src')).toMatch(/^data:image\/svg\+xml/)
-    expect(screen.getByText(/^Expires /)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
-  })
-
-  it('serves and stops serving over Tailscale', async () => {
-    remoteState = remote({ enabled: true, clientUrl: TAILNET })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-
-    await user.click(await screen.findByRole('button', { name: 'Serve Ari over Tailscale' }))
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith('remote.tailscale.enable', undefined),
-    )
-
-    const stop = await screen.findByRole('button', { name: 'Stop serving Ari' })
-    expect(screen.getByText(`Ari is available at ${TAILNET}.`)).toBeInTheDocument()
-    await user.click(stop)
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('remote.tailscale.disable'))
-  })
-
-  it('shows a Serve refusal instead of silently staying unserved', async () => {
-    remoteState = remote({ enabled: true, clientUrl: TAILNET })
-    invokeMock.mockImplementation(async (method) => {
-      if (method === 'remote.tailscale.enable') {
-        // The refusal lives in the enable answer: a re-read afterwards would
-        // report a healthy tailnet with nothing served, which reads as "the
-        // button did nothing".
-        const refused = tailscale({ error: 'Tailscale refused to change the Serve configuration.' })
-        return { remote: remoteState, tailscale: refused }
-      }
-      if (method === 'remote.tailscale.status') return tailscale()
-      if (method === 'remote.connect.status') return connectState
-      if (method === 'remote.status') return remoteState
-      if (method === 'project.list') return [PROJECT]
-      throw new Error(`unexpected method: ${method}`)
-    })
-    const user = userEvent.setup()
-    render(<RemoteSettings />)
-
-    await user.click(await screen.findByRole('button', { name: 'Serve Ari over Tailscale' }))
-    expect(
-      await screen.findByText('Tailscale refused to change the Serve configuration.'),
-    ).toBeInTheDocument()
-  })
-
-  it('reports Tailscale as absent without offering Serve', async () => {
-    tailscaleState = tailscale({
-      installed: false,
-      dnsName: null,
-      origin: null,
-      error: 'Tailscale is not installed on this computer.',
-    })
-    render(<RemoteSettings />)
-
-    expect(
-      await screen.findByText('Tailscale is not installed on this computer.'),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Serve Ari over Tailscale' })).toBeDisabled()
+    await screen.findByText('Finish approval in your browser')
+    connect = { ...connect, phase: 'ready', clientUrl: MANAGED }
+    await act(() => vi.advanceTimersByTimeAsync(5_100))
+    expect(await screen.findByText('Connected through Ari Connect')).toBeInTheDocument()
   })
 })

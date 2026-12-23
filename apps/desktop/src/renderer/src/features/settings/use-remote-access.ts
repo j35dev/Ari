@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RemoteConnectState, RemoteState, TailscaleState } from '@ari/contracts/rpc'
 import { createLogger } from '@ari/shared/logger'
-import { formatUnknownError } from '@ari/shared/result'
 import { rpc } from '../../lib/rpc'
 
 const log = createLogger('settings:remote')
+
+function messageOf(cause: unknown): string {
+  return cause instanceof Error && cause.message !== '' ? cause.message : 'Try again.'
+}
 
 /** Loads remote setup facts and serializes mutations with visible failure states. */
 export function useRemoteAccess() {
@@ -24,7 +27,7 @@ export function useRemoteAccess() {
     void operation()
       .catch((cause: unknown) => {
         log.warn('remote access operation failed', { label, error: cause })
-        if (live.current) setError(`${label} failed. ${formatUnknownError(cause)}`)
+        if (live.current) setError(`${label}. ${messageOf(cause)}`)
       })
       .finally(() => {
         locked.current = false
@@ -33,7 +36,7 @@ export function useRemoteAccess() {
   }, [])
 
   const refresh = useCallback(() => {
-    run('Connection checks', async () => {
+    run('The connection could not be checked', async () => {
       const results = await Promise.allSettled([
         rpc.invoke('remote.status').then((state) => {
           if (live.current) setRemote(state)
@@ -71,7 +74,7 @@ export function useRemoteAccess() {
       return
     const timer = setInterval(
       () =>
-        run('Connect status', async () => {
+        run('Ari Connect could not be checked', async () => {
           const state = await rpc.invoke('remote.connect.status')
           if (live.current) setConnect(state)
           const remoteState = await rpc.invoke('remote.status')
