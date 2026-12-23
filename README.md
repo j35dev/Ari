@@ -81,7 +81,10 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
   opens its folder in VS Code, Cursor, Zed and other installed editors, and holds a setup command
   (such as `pnpm install`) that runs when a session you start gets its own worktree.
 - **A calm start.** A new session opens on one question and a composer. Change the project from the
-  question itself, or pick up one of your last three sessions.
+  question itself, or pick up one of your last three sessions. New here? Ari asks what you already
+  use, sets it up and signs you in.
+- **Chats without a project.** Ask something without choosing a folder first. A new project takes a
+  name and an emoji, or a folder that is already on your computer.
 - **Find and diagrams.** <kbd>Ctrl/Cmd</kbd> <kbd>F</kbd> searches the conversation or the
   terminal, and Mermaid diagrams in a reply are drawn in your theme's colors.
 - **Awake while it works.** The computer does not go to sleep while an agent is running; turn this
@@ -89,7 +92,9 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
 - **Files shared in chat.** Ask an agent to share a file it made. Open its card to preview it beside
   the chat, or play audio from the card.
 - **A composer that keeps up.** `@file` mentions, each provider's own `/` commands, a prompt
-  stash, dictation that writes while you speak, and steering a turn while it runs.
+  stash, and steering a turn while it runs.
+- **Speech to text.** Dictation writes while you speak and keeps listening when you click elsewhere.
+  Choose from nine models that run on your computer; downloads can be paused and resumed.
 - **Sub-agents you can follow.** Native sub-agents and delegated child sessions get their own
   transcripts instead of a wall of nested output.
 - **Machines.** Pair another computer over Tailscale and run projects, agents and terminals there.
@@ -105,7 +110,7 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
   sidebar or title bar with `/ari widget`. The command palette (<kbd>Ctrl/Cmd</kbd> <kbd>K</kbd>)
   reaches everything.
 - **Experiments.** Aria, a shared coordinator chat, is off by default; turn it on in
-  **Settings → Experimental → Aria**.
+  **Settings → Experimental → Aria**. She can answer aloud in a voice that runs on your computer.
 
 ## Supported agents
 
