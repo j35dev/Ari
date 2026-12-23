@@ -215,7 +215,7 @@ export function filterSettingsIndex(query: string): readonly SettingsIndexEntry[
 }
 
 const GROUP_LABELS: Record<string, string> = {
-  remote: 'Mobile access',
+  remote: 'Phone',
   'source-control': 'Source control',
 }
 

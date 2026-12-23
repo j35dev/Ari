@@ -143,7 +143,7 @@ or fails; a turn under about twenty seconds finishes quietly. Tapping one opens
 that session. A notification carries the session's title and one plain line
 ("Wants to run a command", the question, "Finished") and never code, diffs,
 paths or tool arguments. It is sent only to a phone that can open that session,
-and only while Mobile access is on; removing a phone removes its subscription.
+and only while phone access is on; removing a phone removes its subscription.
 
 Notifications are available on direct connections such as Tailscale. The desktop
 sends to the browser's push service (Apple, Google, or Mozilla). Web Push
@@ -153,12 +153,13 @@ to receive notifications.
 
 ## Desktop setup and boundaries
 
-On the computer, open Settings → Mobile access. Choose your own Tailscale
-connection or configure the Ari Connect broker and sign in. Review the
-device's confirmation code and optionally grant terminal access. Every approved
+On the computer, open Settings → Phone and press Connect a phone. Keep the same
+link (Tailscale Funnel) or take a quick link (Cloudflare); a private Tailscale
+address, your own Cloudflare address and Ari Connect are under Advanced. Review
+the device's confirmation code and optionally grant terminal access. Every approved
 phone or computer can reach all existing and future projects on this host. Older
 paired devices migrate to that scope while keeping their separate terminal grant. A terminal runs as the desktop user and is not a project sandbox.
-Removing the device or disabling Mobile access closes its remote access.
+Removing the device or turning phone access off closes its remote access.
 
 Provider installation, provider credentials, permission ceilings and new
 filesystem roots stay in desktop settings. Files are previews rather than a

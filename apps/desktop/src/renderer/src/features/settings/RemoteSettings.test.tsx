@@ -367,6 +367,18 @@ describe('allowing a phone', () => {
     expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled()
   })
 
+  it('does not call another computer a phone', async () => {
+    remote = { ...remote, pending: { ...asking(), displayName: 'Work laptop' } }
+    render(<RemoteSettings />)
+    expect(await screen.findByRole('heading', { name: 'Is this yours?' })).toBeInTheDocument()
+    const allow = screen.getByRole('button', { name: 'Allow' })
+    await waitFor(() => expect(allow).toBeEnabled(), { timeout: 2_000 })
+    await userEvent.click(allow)
+    publish({ devices: [device({ displayName: 'Work laptop', pairedAt: 9 })], pending: null })
+    expect(await screen.findByRole('heading', { name: 'Work laptop is connected' })).toBeVisible()
+    expect(screen.queryByText(/home screen/i)).not.toBeInTheDocument()
+  })
+
   it('lets a phone be turned away', async () => {
     render(<RemoteSettings />)
     await press('Don’t allow')
@@ -394,6 +406,17 @@ describe('connected devices', () => {
     expect(screen.getByText('My iPhone has to scan a new code to come back.')).toBeInTheDocument()
     await press('Show a new code')
     expect(await screen.findByRole('img', { name: /camera/ })).toBeInTheDocument()
+  })
+
+  it('offers the link that stays, once, where it says a quick one changed', async () => {
+    remote = {
+      ...remote,
+      devices: [device({ oldLink: true })],
+      link: link({ current: route({ kind: 'quick' }) }),
+    }
+    render(<RemoteSettings />)
+    await press('Keep the same link')
+    expect(called('remote.link.use')).toEqual([['remote.link.use', { kind: 'stable' }]])
   })
 
   it('changes terminal access, and keeps the editor open when saving fails', async () => {

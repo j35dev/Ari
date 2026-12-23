@@ -90,7 +90,7 @@ export function RemoteSettings() {
       title="Use Ari on your phone"
       description="Your phone reaches this computer whenever it is awake and Ari is open."
       actions={
-        devices.length > 0 && !active ? (
+        devices.length > 0 && outdated.length === 0 && !active ? (
           <Button variant="primary" disabled={busy || remote === null} onClick={flow.begin}>
             Connect a phone
           </Button>
@@ -131,9 +131,17 @@ export function RemoteSettings() {
               </p>
             </div>
           </div>
-          <Button disabled={busy} onClick={flow.begin}>
-            Show a new code
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {/* They have to scan once more either way, so this is the moment to end it. */}
+            {current?.kind === 'quick' ? (
+              <Button disabled={busy} onClick={() => flow.start('stable')}>
+                Keep the same link
+              </Button>
+            ) : null}
+            <Button variant="primary" disabled={busy} onClick={flow.begin}>
+              Show a new code
+            </Button>
+          </div>
         </div>
       ) : null}
 
@@ -181,6 +189,7 @@ export function RemoteSettings() {
             <LinkRow
               route={current}
               replacing={link?.next != null}
+              offered={outdated.length > 0}
               busy={busy}
               keep={() => flow.start('stable')}
               change={flow.choose}
@@ -419,6 +428,7 @@ export function RemoteSettings() {
 function LinkRow({
   route,
   replacing,
+  offered,
   busy,
   keep,
   change,
@@ -426,6 +436,8 @@ function LinkRow({
 }: {
   route: PhoneLinkRoute
   replacing: boolean
+  /** The notice above already offers the link that stays. */
+  offered: boolean
   busy: boolean
   keep: () => void
   change: () => void
@@ -453,7 +465,7 @@ function LinkRow({
           {route.status === 'failed' ? 'Try again' : 'Finish setup'}
         </Button>
       ) : null}
-      {route.kind === 'quick' ? (
+      {route.kind === 'quick' && !offered ? (
         <Button size="sm" disabled={busy || replacing} onClick={keep}>
           Keep the same link
         </Button>

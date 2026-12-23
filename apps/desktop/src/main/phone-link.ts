@@ -44,7 +44,7 @@ const QUICK_REFUSALS = 3
 /** Tailscale may still be starting when Ari opens with the computer. */
 const RESUME_AGAIN_MS = 15_000
 const NO_QUICK_LINK =
-  'Cloudflare could not make a quick link right now. Try again in a few minutes, or keep the same link instead.'
+  'Cloudflare could not make a quick link right now. Try again in a few minutes, or use a link that stays the same.'
 
 const savedSchema = z.object({
   version: z.literal(1),

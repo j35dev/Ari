@@ -67,7 +67,10 @@ export function PhoneConnectPanel({ flow, busy, phones, current }: Props) {
   )
 }
 
-function headingFor({ phase, connected }: PhoneConnect): string {
+/** Another computer asks here too, under a name its user typed. */
+const isPhone = (name: string): boolean => /phone|ipad|android|browser/i.test(name)
+
+function headingFor({ phase, connected, pending }: PhoneConnect): string {
   switch (phase) {
     case 'idle':
       return 'Take Ari with you'
@@ -84,7 +87,7 @@ function headingFor({ phase, connected }: PhoneConnect): string {
     case 'expired':
       return 'That code has run out'
     case 'ask':
-      return 'Is this your phone?'
+      return isPhone(pending?.displayName ?? '') ? 'Is this your phone?' : 'Is this yours?'
     case 'finishing':
       return 'Finishing on your phone'
     case 'connected':
@@ -542,10 +545,14 @@ function Connected({ flow, busy }: { flow: PhoneConnect; busy: boolean }) {
   const installed = /\bapp\b/i.test(name)
   const apple = /iphone|ipad/i.test(name)
   const android = /android/i.test(name)
-  if (installed)
+  if (installed || !isPhone(name))
     return (
       <>
-        <Lead>Open Ari from your home screen whenever you like.</Lead>
+        <Lead>
+          {installed
+            ? 'Open Ari from your home screen whenever you like.'
+            : 'It stays connected until you remove it here.'}
+        </Lead>
         <Actions>
           <Button variant="primary" onClick={flow.done}>
             Done
