@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://first.example/"}
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppProvider, useApp } from '../../lib/app-state'
 import { MemoryDeviceStore } from '../../lib/device-key'
 import { readDraft, readPending, writePending } from '../../lib/draft'
@@ -171,6 +171,10 @@ async function advance(ms: number): Promise<void> {
     await vi.advanceTimersByTimeAsync(ms)
   })
 }
+// What draws the conversation loads apart from the screen; these tests time the stream, not that.
+beforeAll(async () => {
+  await import('./Conversation')
+})
 beforeEach(() => {
   Element.prototype.scrollTo = vi.fn()
   control.sessions = []

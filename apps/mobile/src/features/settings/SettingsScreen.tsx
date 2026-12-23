@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, LogOut } from 'lucide-react'
 import { useTheme } from '@ari/ui/theme-provider'
 import { themeList } from '@ari/ui/themes'
@@ -10,8 +10,12 @@ import { connectRequest, IS_CONNECT_BUILD, type ConnectAccount } from '../../lib
 import { OwnerAccess } from '../connect/OwnerAccess'
 import { ComputerSwitcher } from '../computers/ComputerSwitcher'
 import { computerLabel } from '../home/HomeScreen'
-import { UsageSheet } from '../usage/UsageSheet'
 import { NotificationsRow } from './Notifications'
+
+const UsageSheet = lazy(async () => {
+  const module = await import('../usage/UsageSheet')
+  return { default: module.UsageSheet }
+})
 
 /** What people change comes first; how the connection works waits below, folded. */
 export function SettingsScreen({ onBack }: { onBack: () => void }): ReactNode {
@@ -235,7 +239,11 @@ export function SettingsScreen({ onBack }: { onBack: () => void }): ReactNode {
           </div>
         </BottomSheet>
       )}
-      {open === 'usage' && <UsageSheet onClose={() => setOpen(null)} />}
+      {open === 'usage' && (
+        <Suspense fallback={null}>
+          <UsageSheet onClose={() => setOpen(null)} />
+        </Suspense>
+      )}
       {open === 'computers' && <ComputerSwitcher onClose={() => setOpen(null)} />}
       {open === 'rename' && (
         <BottomSheet title="Rename this computer" onClose={() => setOpen(null)}>

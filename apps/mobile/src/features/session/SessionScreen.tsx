@@ -35,12 +35,10 @@ import { ConnectionStrip } from '../../components/ConnectionStrip'
 import { agentState, agentsStatus } from '../../lib/delegation'
 import { Agents } from './Agents'
 import { BottomSheet } from '../../components/ui'
-import { Conversation } from './Conversation'
 import { AttentionDock } from './AttentionDock'
 import { Composer } from './Composer'
 import { Files } from './Files'
 import { SessionDetails } from './SessionDetails'
-import { UsageSheet } from '../usage/UsageSheet'
 import { ReviewIntegration } from './ReviewIntegration'
 import { modelChipLabel } from '../../components/ModelPicker'
 import { SessionControls } from '../../components/SessionControls'
@@ -52,9 +50,33 @@ import { placeOf } from '../../lib/places'
 import { Changes } from './Changes'
 import { AriaDesk } from '../aria/AriaDesk'
 import type { BotMode } from '../bots/BotScreen'
-import { BotInbox, BotMemory, BotRoutines } from '../bots/BotPanels'
-import { BotSettingsSheet } from '../bots/BotSettingsSheet'
 import { botStatusText } from '../../lib/bots'
+// Drawing Markdown is most of this screen's code. The header and the composer do
+// not wait for it: only what is said arrives after them.
+const Conversation = lazy(async () => {
+  const module = await import('./Conversation')
+  return { default: module.Conversation }
+})
+const BotInbox = lazy(async () => {
+  const module = await import('../bots/BotPanels')
+  return { default: module.BotInbox }
+})
+const BotRoutines = lazy(async () => {
+  const module = await import('../bots/BotPanels')
+  return { default: module.BotRoutines }
+})
+const BotMemory = lazy(async () => {
+  const module = await import('../bots/BotPanels')
+  return { default: module.BotMemory }
+})
+const BotSettingsSheet = lazy(async () => {
+  const module = await import('../bots/BotSettingsSheet')
+  return { default: module.BotSettingsSheet }
+})
+const UsageSheet = lazy(async () => {
+  const module = await import('../usage/UsageSheet')
+  return { default: module.UsageSheet }
+})
 const Terminal = lazy(async () => {
   const module = await import('./Terminal')
   return { default: module.Terminal }
@@ -424,7 +446,7 @@ function SessionWorkspace({
               <SheetRow
                 icon={PenLine}
                 label="Edit bot"
-                disabled={!can('bots.update')}
+                disabled={!can('bots.update') || bot.details === null}
                 onPress={() => {
                   setToolsOpen(false)
                   setBotSettings(true)
@@ -586,38 +608,53 @@ function SessionWorkspace({
                   </ul>
                 </div>
               ) : (
-                <Conversation
-                  messages={snapshot.messages}
-                  sessionId={sessionId}
-                  running={snapshot.session.status === 'running' && !stalled}
-                  {...(workingSince === undefined ? {} : { workingSince })}
-                  {...(!aria && bot === undefined && can('changes.files')
-                    ? { onOpenChanges: openChanges }
-                    : {})}
-                  titleOf={titleOf}
-                  onOpenSession={onOpenSession}
-                  outbox={outbox}
-                />
+                <Suspense fallback={null}>
+                  <Conversation
+                    messages={snapshot.messages}
+                    sessionId={sessionId}
+                    running={snapshot.session.status === 'running' && !stalled}
+                    {...(workingSince === undefined ? {} : { workingSince })}
+                    {...(!aria && bot === undefined && can('changes.files')
+                      ? { onOpenChanges: openChanges }
+                      : {})}
+                    titleOf={titleOf}
+                    onOpenSession={onOpenSession}
+                    outbox={outbox}
+                  />
+                </Suspense>
               )}
             </div>
           )}
           {view === 'desk' && <AriaDesk onOpen={onOpenSession} />}
-          {bot !== undefined && view === 'inbox' && (
-            <BotInbox
-              messages={snapshot?.messages ?? []}
-              cards={bot.cards}
-              earlier={snapshot?.earlier ?? 0}
-            />
-          )}
-          {bot !== undefined && view === 'routines' && (
-            <BotRoutines
-              details={bot.details}
-              send={bot.send}
-              disabled={!can('bots.routine.add')}
-            />
-          )}
-          {bot !== undefined && view === 'memory' && (
-            <BotMemory details={bot.details} send={bot.send} disabled={!can('bots.memory.add')} />
+          {bot !== undefined && (
+            <Suspense fallback={null}>
+              {view === 'inbox' && (
+                <BotInbox
+                  messages={snapshot?.messages ?? []}
+                  cards={bot.cards}
+                  earlier={snapshot?.earlier ?? 0}
+                />
+              )}
+              {view === 'routines' && bot.details !== null && (
+                <BotRoutines
+                  details={bot.details}
+                  send={bot.send}
+                  disabled={!can('bots.routine.add')}
+                />
+              )}
+              {view === 'memory' && bot.details !== null && (
+                <BotMemory
+                  details={bot.details}
+                  send={bot.send}
+                  disabled={!can('bots.memory.add')}
+                />
+              )}
+              {(view === 'routines' || view === 'memory') && bot.details === null && (
+                <p role="status" className="text-[15px] text-fg-muted">
+                  {offline ? 'Shows once your computer is back.' : 'Reading from your computer'}
+                </p>
+              )}
+            </Suspense>
           )}
           {view === 'changes' && (
             <>
@@ -723,10 +760,12 @@ function SessionWorkspace({
         />
       )}
       {usage && (
-        <UsageSheet
-          {...(snapshot === null ? {} : { current: snapshot.session.driverKind })}
-          onClose={() => setUsage(false)}
-        />
+        <Suspense fallback={null}>
+          <UsageSheet
+            {...(snapshot === null ? {} : { current: snapshot.session.driverKind })}
+            onClose={() => setUsage(false)}
+          />
+        </Suspense>
       )}
       {details && snapshot !== null && (
         <SessionDetails
@@ -791,8 +830,10 @@ function SessionWorkspace({
           </div>
         </BottomSheet>
       )}
-      {botSettings && bot !== undefined && (
-        <BotSettingsSheet bot={bot} onClose={() => setBotSettings(false)} />
+      {botSettings && bot !== undefined && bot.details !== null && (
+        <Suspense fallback={null}>
+          <BotSettingsSheet bot={bot} details={bot.details} onClose={() => setBotSettings(false)} />
+        </Suspense>
       )}
       {archiveConfirm && (
         <BottomSheet title="Archive session?" onClose={() => setArchiveConfirm(false)}>
