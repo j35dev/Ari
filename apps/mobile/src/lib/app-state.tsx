@@ -434,9 +434,11 @@ export function AppProvider({
       if (linked === null) throw new Error('Choose a computer first.')
       const owner = connectionOwner.current
       if (owner === null || owner.session !== linked)
-        throw new Error('Choose this computer again before pairing.')
+        throw new Error('Choose this computer again, then try once more.')
       if (owner.pairing !== null)
-        throw new Error('A pairing attempt is already waiting for this computer.')
+        throw new Error(
+          'Your computer is still answering the last code. Wait a moment, then try again.',
+        )
       const pending = linked.pair(invitationId, displayName, owner.controller.signal)
       owner.pairing = pending
       try {

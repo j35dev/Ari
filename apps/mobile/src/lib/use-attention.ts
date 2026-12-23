@@ -1,18 +1,58 @@
-import { useEffect, useMemo, useState } from 'react'
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { RemoteAttention } from '@ari/contracts/remote'
 import { useApp } from './app-state'
+import { deckCards, type DeckCard } from './requests'
 
-export interface Attention {
+interface Reading {
   /** Sessions waiting on the user; `null` when the desktop cannot list them. */
   items: RemoteAttention['items'] | null
   loading: boolean
   failure: string | null
 }
 
-/** Fetch every authorized page; a partial list must never claim nothing is blocked. */
+export interface Attention extends Reading {
+  /** Every pending request as a card, without the ones just answered here. */
+  cards: readonly DeckCard[]
+  /**
+   * Sends the answer to one request: a permission's option id, or a
+   * question's reply. The card stays listed until `settle`, so the screen
+   * decides when it leaves.
+   */
+  answer: (card: DeckCard, value: string) => Promise<void>
+  settle: (cardId: string) => void
+}
+
+const Shared = createContext<Attention | null>(null)
+
+/** One reading for every screen, so the list and the bots never ask twice. */
+export function AttentionProvider({ children }: { children: ReactNode }): ReactNode {
+  return createElement(Shared.Provider, { value: useReading(true) }, children)
+}
+
+/** What is waiting on the user, and the way to answer it. */
 export function useAttention(): Attention {
+  const shared = useContext(Shared)
+  const own = useReading(shared === null)
+  return shared ?? own
+}
+
+/** Fetch every authorized page; a partial list must never claim nothing is blocked. */
+function useReading(enabled: boolean): Attention {
   const app = useApp()
-  const [state, setState] = useState<Attention>({ items: [], loading: true, failure: null })
+  const [state, setState] = useState<Reading>({ items: [], loading: true, failure: null })
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set())
+  // An answer can leave the session waiting on its next request, which no
+  // status change would announce.
+  const [asked, setAsked] = useState(0)
   // Asking the desktop costs it a read of every session, so ask again only
   // when a status changed, not whenever a running session's timestamp moved.
   const statuses = useMemo(
@@ -21,7 +61,7 @@ export function useAttention(): Attention {
   )
   useEffect(() => {
     const session = app.session
-    if (session === null || !session.usable) return
+    if (!enabled || session === null || !session.usable) return
     if (!session.supports('attention.list')) {
       setState({ items: null, loading: false, failure: null })
       return
@@ -41,7 +81,7 @@ export function useAttention(): Attention {
           collected.push(...page.items)
           cursor = page.nextCursor
           if (cursor !== null && seen.has(cursor))
-            throw new Error('The desktop returned an incomplete list of what needs you.')
+            throw new Error('Your computer sent only part of the list of what needs you.')
           if (cursor !== null) seen.add(cursor)
         } while (cursor !== null)
         setState({
@@ -61,6 +101,29 @@ export function useAttention(): Attention {
     return () => {
       cancelled = true
     }
-  }, [app.session, statuses, app.connection, app.wake])
-  return state
+  }, [enabled, app.session, statuses, app.connection, app.wake, asked])
+  const { session, refresh } = app
+  const answer = useCallback(
+    async (card: DeckCard, value: string): Promise<void> => {
+      if (session === null) throw new Error('Reconnect to your computer first.')
+      await session.send(
+        card.request.kind === 'approval'
+          ? {
+              op: 'approval.respond',
+              sessionId: card.sessionId,
+              approvalId: card.id,
+              optionId: value,
+            }
+          : { op: 'input.respond', sessionId: card.sessionId, inputId: card.id, value },
+      )
+      void refresh().catch(() => undefined)
+    },
+    [session, refresh],
+  )
+  const settle = useCallback((cardId: string): void => {
+    setAnswered((held) => new Set(held).add(cardId))
+    setAsked((count) => count + 1)
+  }, [])
+  const cards = useMemo(() => deckCards(state.items ?? [], answered), [state.items, answered])
+  return useMemo(() => ({ ...state, cards, answer, settle }), [state, cards, answer, settle])
 }
