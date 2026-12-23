@@ -173,7 +173,7 @@ import {
 } from './shell/session-patches'
 import { useSessionCollapse } from './shell/use-session-collapse'
 import { useFullLists } from './shell/use-list-fold'
-import { leaveBotsView, setSidebarView, useSidebarView } from './shell/use-sidebar-view'
+import { leaveBotsView, openPlace, setSidebarView, useSidebarView } from './shell/use-sidebar-view'
 import { BotsSpace, botsCrumbs } from './features/bots/BotsSpace'
 import { CoworkSpace, coworkCrumbs } from './features/cowork/CoworkSpace'
 import { CoworkTabs } from './features/cowork/CoworkTabs'
@@ -1019,6 +1019,7 @@ function Shell({
       const generation = ++navigationGeneration.current
       const origin = spaceStoreSnapshot().activeSpaceId
       const originLayout = splitLayoutSnapshot()
+      const originPlace = openPlace()
       const request = newChat ? rpc.invoke('aria.newChat') : rpc.invoke('aria.open', defaults)
       void request
         .then(async ({ sessionId }) => {
@@ -1031,7 +1032,9 @@ function Shell({
           if (
             generation !== navigationGeneration.current ||
             origin !== spaceStoreSnapshot().activeSpaceId ||
-            originLayout !== layout
+            originLayout !== layout ||
+            // Going to Bots or Team while she loads is a choice too.
+            (openPlace() !== null && openPlace() !== originPlace)
           )
             return
           selectSessionRef.current(sessionId)
@@ -1067,6 +1070,8 @@ function Shell({
     if (activeSessionId !== null && !sessions.some((session) => session.id === activeSessionId))
       return
     landed.current = true
+    // Ari reopened on Bots or Team: that is where the user left off.
+    if (openPlace() !== null) return
     if (activeSessionId === null && leaves(layout.root).every(isBlankLeaf)) openAriaRef.current()
   }, [
     sessions,
