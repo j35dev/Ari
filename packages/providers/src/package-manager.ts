@@ -30,11 +30,25 @@ function paths(path: string) {
 }
 
 /** Providers whose vendor ships its own installer, preferred for a first install. */
-const VENDOR_INSTALLERS: ReadonlySet<DriverKind> = new Set(['claude', 'grok'])
+const VENDOR_INSTALLERS: ReadonlySet<DriverKind> = new Set(['claude', 'codex', 'grok'])
+
+/**
+ * True when a first install goes through the vendor's own installer, which
+ * needs nothing else on the computer. OpenCode publishes one for macOS and
+ * Linux only; on Windows its channel is npm.
+ */
+function vendorInstalls(kind: DriverKind, platform: NodeJS.Platform): boolean {
+  if (kind === 'opencode') return platform !== 'win32'
+  return VENDOR_INSTALLERS.has(kind) || !NPM_PACKAGES[kind]
+}
 
 /** Evidence from the selected install wins over the provider's usual distribution. */
-export function inferManager(binaryPath: string | null, kind: DriverKind): PackageManager {
-  if (!binaryPath) return VENDOR_INSTALLERS.has(kind) || !NPM_PACKAGES[kind] ? 'native' : 'npm'
+export function inferManager(
+  binaryPath: string | null,
+  kind: DriverKind,
+  platform: NodeJS.Platform = process.platform,
+): PackageManager {
+  if (!binaryPath) return vendorInstalls(kind, platform) ? 'native' : 'npm'
   const segments = binaryPath.split(/[\\/]/).map((s) => s.toLowerCase())
   // Pi's managed installer owns a versioned release tree, not npm's global prefix.
   if (kind === 'pi' && /[\\/]\.pi[\\/]agent[\\/](?:bin|install)[\\/]/i.test(binaryPath))
@@ -67,6 +81,14 @@ function npmPrefix(binaryPath: string): string | null {
   return /\.(?:cmd|ps1)$/i.test(binaryPath) ? p.dirname(binaryPath) : null
 }
 
+/**
+ * Where Codex's own installer keeps its releases, and the folder it puts on
+ * PATH. Any other native Codex (one bundled in an app or an editor extension)
+ * is not Ari's to replace.
+ */
+const CODEX_STANDALONE =
+  /[\\/]packages[\\/]standalone[\\/]|[\\/]Programs[\\/]OpenAI[\\/]Codex[\\/]bin[\\/]/i
+
 function vendorInstaller(url: string, platform: NodeJS.Platform): string[] {
   return platform === 'win32'
     ? [
@@ -92,9 +114,29 @@ function nativeCommands(kind: DriverKind, binaryPath: string | null, platform: N
         install: installer('https://claude.ai/install.sh', 'https://claude.ai/install.ps1'),
         upgrade: [binary, 'update'],
       }
+    case 'codex': {
+      if (binaryPath !== null && !CODEX_STANDALONE.test(binaryPath)) return null
+      // The installer asks questions unless told not to; running it again is how it updates.
+      const install =
+        platform === 'win32'
+          ? vendorInstaller('https://chatgpt.com/codex/install.ps1', platform).map((part) =>
+              part.startsWith('$ErrorActionPreference')
+                ? `$env:CODEX_NON_INTERACTIVE = '1'; ${part}`
+                : part,
+            )
+          : [
+              'bash',
+              '-c',
+              'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh',
+            ]
+      return { install, upgrade: install }
+    }
     case 'opencode':
       return {
-        install: ['npm', 'install', '-g', '--ignore-scripts=false', 'opencode-ai'],
+        install:
+          platform === 'win32'
+            ? ['npm', 'install', '-g', '--ignore-scripts=false', 'opencode-ai']
+            : vendorInstaller('https://opencode.ai/install', platform),
         upgrade: [binary, 'upgrade'],
       }
     case 'grok':
@@ -145,7 +187,7 @@ export function planFor(
 ): InstallPlan | null {
   if (kind === 'ari-core') return null
   const resolved = installPath(binaryPath)
-  let manager = inferManager(resolved, kind)
+  let manager = inferManager(resolved, kind, platform)
   const pkg = NPM_PACKAGES[kind]
   // A custom npm prefix has no recognizable directory name; its shim and package do.
   if (manager === 'native' && resolved && pkg && /\.(?:cmd|ps1)$/i.test(resolved)) {
@@ -210,7 +252,7 @@ export function planFor(
       break
     }
     case 'native':
-      commands = nativeCommands(kind, binaryPath, platform)
+      commands = nativeCommands(kind, kind === 'codex' ? resolved : binaryPath, platform)
       break
   }
   if (!commands) return null

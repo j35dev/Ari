@@ -240,7 +240,7 @@ import { resolveAcpLaunch, probeLaunch, probeSessionMeta } from '@ari/providers/
 import { openProviderSetupTerminal } from './provider-setup'
 import { ProviderAccounts } from './provider-accounts'
 import { detectConnection, driverLabelOf, unavailableReason } from './provider-connections'
-import { forgetVersions } from '@ari/providers/detector'
+import { detectDriver, forgetVersions } from '@ari/providers/detector'
 import { providerEnvironment, setProviderEnvironment } from './provider-env'
 import type { AcpLaunch, AcpMcpServer } from '@ari/providers/acp/connection'
 import { currentModelId } from '@ari/providers/acp/protocol'
@@ -936,6 +936,23 @@ function refreshDetections(): Promise<RpcResults['providers.detect']> {
   }).then((round) => round.enriched)
 }
 
+/** One provider by its files alone. No program is started, so nothing waits on a slow one. */
+async function detectBriefly(kind: DriverKind): Promise<Detection> {
+  const env = await resolveDetectionEnvironment()
+  await settingsReady()
+  const account = providerEnvironment(kind)
+  return detectConnection(
+    kind,
+    {
+      ...env,
+      vars: { ...env.vars, ...account },
+      separateAccount: Object.keys(account).length > 0,
+    },
+    getSettingsStore().current,
+    (of, from, options) => detectDriver(of, from, { ...options, readVersion: false }),
+  )
+}
+
 async function detectionsForClient(): Promise<RpcResults['providers.detect']> {
   const detections = await probeAllDetections()
   if (updateCache !== null && Date.now() - updateCache.at < UPDATE_CACHE_TTL_MS) {
@@ -969,8 +986,7 @@ function providerAccounts(userData: string): ProviderAccounts {
     settings: () => getSettingsStore().current,
     update: (patch) => getSettingsStore().update(patch),
     detectEnvironment: () => resolveDetectionEnvironment(),
-    binaryPath: async (kind) =>
-      (await rawDetections()).find((row) => row.kind === kind)?.binaryPath ?? null,
+    binaryPath: async (kind) => (await detectBriefly(kind)).binaryPath,
     busy: async (kind) => {
       const engine = engineRef
       if (engine === null) return false
@@ -3593,7 +3609,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     attachment: await attachmentStore.read(params.id),
   }))
 
-  r.register('providers.detect', () => detectionsForClient())
+  r.register('providers.detect', (params) =>
+    params?.brief === true
+      ? Promise.all(ALL_PROVIDER_KINDS.map(detectBriefly))
+      : detectionsForClient(),
+  )
   r.register('providers.rescan', () => redetect())
 
   r.register('providers.accounts', ({ kind, fresh, brief }) =>

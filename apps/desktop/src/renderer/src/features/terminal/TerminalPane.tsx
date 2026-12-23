@@ -53,6 +53,7 @@ export function TerminalPane({
   active,
   onError,
   onRestart,
+  onExit,
   restartDisabled = false,
 }: {
   terminalId: string
@@ -66,6 +67,8 @@ export function TerminalPane({
   /** Receives the `terminal.create` rejection message so the dock can offer a retry. */
   onError?: (message: string) => void
   onRestart?: () => void
+  /** The program in the terminal ended. */
+  onExit?: () => void
   restartDisabled?: boolean
 }) {
   const owner = findTerminalTab(terminalId)?.owner
@@ -90,6 +93,8 @@ export function TerminalPane({
   const [found, setFound] = useState({ index: -1, count: 0 })
   const [issue, setIssue] = useState<string | null>(null)
   // Kept out of the spawn effect's deps: reporting a failure must not respawn the pty.
+  const onExitRef = useRef(onExit)
+  onExitRef.current = onExit
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
 
@@ -249,6 +254,7 @@ export function TerminalPane({
           term.writeln(`\r\n[${message}]`)
           if (frame.error) reportIssue(message)
           else setIssue(message)
+          if (exited) onExitRef.current?.()
         }
       })
     let dataSub = remote || attachOnly ? attachOutput() : undefined

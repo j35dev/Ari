@@ -40,11 +40,15 @@ export function parseClaudeIdentity(stdout: string): AccountIdentity | null {
   }
 }
 
-/** Reads the answer to the Codex app-server's `account/read`. */
+/**
+ * Reads the answer to the Codex app-server's `account/read`. With no account,
+ * a model provider of the user's own that needs none is "unknown", not signed out.
+ */
 export function parseCodexIdentity(result: unknown): AccountIdentity | null {
   if (typeof result !== 'object' || result === null || !('account' in result)) return null
   const account: unknown = result.account
-  if (account === null) return SIGNED_OUT
+  if (account === null)
+    return 'requiresOpenaiAuth' in result && result.requiresOpenaiAuth === false ? null : SIGNED_OUT
   if (typeof account !== 'object') return null
   const fields = account as Record<string, unknown>
   return {

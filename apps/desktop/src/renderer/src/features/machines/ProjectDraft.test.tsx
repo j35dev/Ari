@@ -8,6 +8,7 @@ import type { SelectionHost } from './machine-policy'
 import { catalogFixture } from './fixtures.test-support'
 import { remoteModelCatalogSchema } from '@ari/contracts/remote'
 import { dropDraftIntentMemory } from '../composer/draft-recovery-store'
+import { setOnboardingShown } from '../onboarding/onboarding-presence'
 import { dropDraftTextMemory } from '../composer/use-drafts'
 import { readProjectModels, rememberProjectModel } from '../composer/project-models'
 
@@ -51,6 +52,67 @@ const start = async () => {
   return user
 }
 
+describe('the agent an open draft goes to', () => {
+  const chip = () => screen.findByRole('button', { name: /^Model: / })
+  const claudeToo = () => remoteModelCatalogSchema.parse({ ...catalogFixture, providers: [
+    ...catalogFixture.providers.filter((row) => row.driverKind !== 'claude'),
+    { driverKind: 'claude', available: true, installed: true, authStatus: 'authenticated', defaultModelId: 'opus',
+      models: [{ id: 'opus', label: 'Opus' }], modes: [{ id: 'ask', label: 'Ask', ariMode: 'ask' }] },
+  ] })
+  const claude = { driverKind: 'claude' as const, modelId: 'opus', permissionMode: 'ask' as const, effort: null }
+  beforeEach(() => { vi.mocked(client.catalog).mockImplementation(async () => claudeToo()) })
+
+  it('stays when the project’s usual agent changes under it, typed in or not', async () => {
+    const user = userEvent.setup()
+    const view = render(<ProjectDraft {...props} initialHostId="host-a" />)
+    await waitFor(async () => expect(await chip()).toHaveAccessibleName(/^Model: Codex/))
+    view.rerender(<ProjectDraft {...props} initialHostId="host-a" defaultFor={() => claude} />)
+    expect(await chip()).toHaveAccessibleName(/^Model: Codex/)
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'For Codex only')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(client.create).toHaveBeenCalledOnce())
+    expect(vi.mocked(client.create).mock.calls[0]![0].pick).toMatchObject({ driverKind: 'codex', modelId: 'gpt-6.1-sol' })
+  })
+  it('is still there when the user comes back to what they wrote, and only then', async () => {
+    const user = userEvent.setup()
+    const first = render(<ProjectDraft {...props} initialHostId="host-a" />)
+    await waitFor(async () => expect(await chip()).toHaveAccessibleName(/^Model: Codex/))
+    first.unmount()
+    // Nothing was written, so the draft is as good as new.
+    const blank = render(<ProjectDraft {...props} initialHostId="host-a" defaultFor={() => claude} />)
+    await waitFor(async () => expect(await chip()).toHaveAccessibleName(/^Model: Claude/))
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'For Claude')
+    blank.unmount()
+    render(<ProjectDraft {...props} initialHostId="host-a" />)
+    await screen.findByRole('button', { name: 'Project workspace' })
+    expect(await chip()).toHaveAccessibleName(/^Model: Claude/)
+  })
+  it('is the one just set up, once setup finishes over the draft', async () => {
+    const view = render(<ProjectDraft {...props} initialHostId="host-a" setup={null} />)
+    await waitFor(async () => expect(await chip()).toHaveAccessibleName(/^Model: Codex/))
+    view.rerender(<ProjectDraft {...props} initialHostId="host-a" setup={{ driverKind: null }} />)
+    expect(await chip()).toHaveAccessibleName(/^Model: Codex/)
+    view.rerender(<ProjectDraft {...props} initialHostId="host-a" setup={{ driverKind: 'claude' }} />)
+    await waitFor(async () => expect(await chip()).toHaveAccessibleName(/^Model: Claude/))
+  })
+  it('names none, and sends nothing, until the agents have been found', async () => {
+    let found!: () => void
+    vi.mocked(client.catalog).mockImplementation(() => new Promise((resolve) => { found = () => resolve(claudeToo()) }))
+    const user = userEvent.setup()
+    render(<ProjectDraft {...props} initialHostId="host-a" />)
+    expect(await screen.findByText('Finding your agents…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Model: / })).toBeNull()
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Early{Enter}')
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    expect(client.create).not.toHaveBeenCalled()
+    await act(async () => found())
+    expect(await chip()).toHaveAccessibleName(/^Model: Codex/)
+    expect(screen.queryByText('Finding your agents…')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Early')
+  })
+})
+
 describe('project draft with normal Composer', () => {
   it.each(['create', 'stage', 'prompt'] as const)('shows startup progress while %s is pending, then hands off without a recovery warning', async (phase) => {
     let resume!: () => void
@@ -79,7 +141,7 @@ describe('project draft with normal Composer', () => {
 
     await act(async () => { resume(); await pending })
     await waitFor(() => expect(props.onCreated).toHaveBeenCalledOnce())
-    expect(props.onCreated).toHaveBeenCalledWith(scope)
+    expect(props.onCreated).toHaveBeenCalledWith(scope, undefined, pick)
     expect(screen.getByText('Opening session…')).toBeInTheDocument()
     expect(screen.queryByText('Check the original submission before continuing.')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Check original submission' })).toBeNull()
@@ -97,6 +159,31 @@ describe('project draft with normal Composer', () => {
     expect(client.create).not.toHaveBeenCalled()
     expect(rpc.invoke).not.toHaveBeenCalledWith('providers.detect')
     expect(rpc.invoke.mock.calls.some(([method]) => String(method).startsWith('endpoints.'))).toBe(false)
+  })
+  it('puts a first idea in the composer to read, without sending it', async () => {
+    const user = userEvent.setup()
+    render(<ProjectDraft {...props} initialHostId="host-a" />)
+    await screen.findByRole('button', { name: 'Project workspace' })
+    await user.click(screen.getByRole('button', { name: 'Find something to fix' }))
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
+    expect(input.value).toMatch(/^Find one real bug/)
+    expect(input).toHaveFocus()
+    expect(client.create).not.toHaveBeenCalled()
+  })
+  it('offers setup instead of a composer when this PC has nothing to answer, until setup changes that', async () => {
+    const ready = remoteModelCatalogSchema.parse(catalogFixture)
+    client.catalog = vi.fn(async () => ({
+      ...ready,
+      providers: ready.providers.map((row) => ({ ...row, installed: false, available: false })),
+    }))
+    render(<ProjectDraft {...props} hosts={[host('local')]} />)
+    expect(await screen.findByRole('button', { name: 'Set up' })).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Find something to fix' })).toBeNull()
+    client.catalog = vi.fn(async () => ready)
+    rpc.invoke.mockResolvedValue({ accounts: [] })
+    act(() => { setOnboardingShown(true); setOnboardingShown(false) })
+    expect(await screen.findByRole('textbox', { name: 'Message' })).toBeInTheDocument()
   })
   it('keeps an abandoned draft choice out of the project preference', async () => {
     const user = userEvent.setup()
@@ -348,7 +435,7 @@ describe('project draft with normal Composer', () => {
     expect(client.checkCreate).not.toHaveBeenCalled(); expect(props.onCreated).not.toHaveBeenCalled()
     vi.mocked(client.checkPrompt).mockResolvedValue(true)
     await user.click(screen.getByRole('button', { name: 'Check original submission' }))
-    await waitFor(() => expect(props.onCreated).toHaveBeenCalledWith({ kind: 'remote', machineId: 'host-a', sessionId: 'sess_created' }))
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalledWith({ kind: 'remote', machineId: 'host-a', sessionId: 'sess_created' }, undefined, pick))
   })
   it('moves original text and image intent to the created session after a staging failure', async () => {
     vi.mocked(client.stage).mockRejectedValue(new Error('Stage acknowledgement lost'))
@@ -364,7 +451,8 @@ describe('project draft with normal Composer', () => {
     expect(client.create).toHaveBeenCalledOnce(); expect(client.stage).toHaveBeenCalledOnce()
     expect(client.prompt).not.toHaveBeenCalled()
     expect(props.onCreated).toHaveBeenCalledWith({ kind: 'remote', machineId: 'host-a', sessionId: 'sess_created' },
-      expect.objectContaining({ text: 'Original with images', images: [expect.objectContaining({ metadata: expect.objectContaining({ name: 'shot.png' }) })] }))
+      expect.objectContaining({ text: 'Original with images', images: [expect.objectContaining({ metadata: expect.objectContaining({ name: 'shot.png' }) })] }),
+      pick)
   })
   it('offers Full access at the start for providers whose native ACP modes omit a full-access mode (e.g. Antigravity)', async () => {
     const catalog = remoteModelCatalogSchema.parse({

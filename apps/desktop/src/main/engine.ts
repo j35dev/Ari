@@ -36,7 +36,12 @@ import {
   providerTurnContext,
   type ProviderTurnContext,
 } from '@ari/engine/provider-context'
-import { deterministicTitleStrategy, firstReply, isAutoTitle, isThinPrompt } from '@ari/engine/title'
+import {
+  deterministicTitleStrategy,
+  firstReply,
+  isAutoTitle,
+  isThinPrompt,
+} from '@ari/engine/title'
 import type { TitleStrategy } from '@ari/engine/title'
 import { newTypedId } from '@ari/shared/ids'
 import { createLogger } from '@ari/shared/logger'
@@ -267,7 +272,7 @@ interface ActiveTurn {
   capabilities: { approval: boolean; question: boolean; steer: boolean }
   sessionId: string
   turnId: string
-  interrupt: () => void
+  interrupt: (stop?: { keepWorkers?: boolean }) => void
   dispose: () => Promise<void>
   /** Forwards approval decisions into the live adapter (M16.8). */
   respondApproval: (approvalId: string, decision: AdapterApprovalDecision) => void
@@ -922,7 +927,9 @@ export class Engine {
     if (command.type === 'turn.interrupt') {
       const startup = this.#startups.get(command.sessionId)
       if (startup && startup.turnId === model.activeTurnId) startup.controller.abort()
-      this.#activeTurns.get(command.sessionId)?.interrupt()
+      this.#activeTurns
+        .get(command.sessionId)
+        ?.interrupt(command.keepWorkers === true ? { keepWorkers: true } : undefined)
       this.#onFirstSettle(command.sessionId, null)
     }
 
@@ -1484,10 +1491,10 @@ export class Engine {
       },
       sessionId: session.id,
       turnId,
-      interrupt: () => {
+      interrupt: (stop) => {
         if (interrupted) return
         interrupted = true
-        adapter.interrupt()
+        adapter.interrupt(stop)
       },
       dispose,
       respondApproval: (approvalId, decision) => {
@@ -1553,6 +1560,11 @@ export class Engine {
     // late adapter events must never overwrite that state.
     const append = async (event: UnstampedEvent): Promise<void> => {
       if (interrupted) return
+      await this.#append(session.id, event)
+    }
+    // Background work is not part of the reply: how it goes is still recorded
+    // while a stopped turn winds down.
+    const appendBackground = async (event: UnstampedEvent): Promise<void> => {
       await this.#append(session.id, event)
     }
 
@@ -1752,7 +1764,7 @@ export class Engine {
               adapter.respondApproval(event.approvalId, { optionId: grant })
               break
             }
-            await append({
+            await (event.taskId === undefined ? append : appendBackground)({
               type: 'approval.requested',
               approvalId: event.approvalId,
               toolName: event.toolName,
@@ -1790,11 +1802,11 @@ export class Engine {
             await append({ type: 'session.updated', permissionMode: event.mode })
             break
           case 'background-task':
-            await append(backgroundTaskUpdated(event))
+            await appendBackground(backgroundTaskUpdated(event))
             break
           case 'subagent-activity':
             // The sub-agent's transcript, beside the parent's and never in it.
-            await append(subagentPartsAppended(event))
+            await appendBackground(subagentPartsAppended(event))
             break
           case 'notice':
             // Shown, but deliberately not recorded as `firstErrorMessage`:
@@ -1866,11 +1878,11 @@ export class Engine {
       }
     }
     // Background work outlives the turn only in a process kept for the next
-    // one. A stop ends the turn's sub-agents with it; its shells run on.
+    // one. A full stop ends the turn's sub-agents with it; its shells run on.
     try {
       if (adapter.keepsBackgroundWork?.() !== true)
         await this.#endBackgroundTasks(session.id, () => true, 'stopped', 'Ended with the turn')
-      else if (interrupted)
+      else if (interrupted && adapter.keptWorkersOnStop?.() !== true)
         await this.#endBackgroundTasks(
           session.id,
           (task) => task.kind === 'subagent',

@@ -30,6 +30,7 @@ class FakeQuery implements ClaudeQuery {
     async () => undefined,
   )
   readonly stopTask = vi.fn(async (_taskId: string) => undefined)
+  readonly cancelAsyncMessage = vi.fn(async (_uuid: string) => true)
   readonly close = vi.fn(() => this.stream.end())
   constructor(
     readonly options: Options,
@@ -362,6 +363,122 @@ describe('Claude SDK driver', () => {
     expect((await reading).at(-1)).toEqual({ type: 'done', stopReason: 'interrupted' })
     expect(queries[0]!.close).toHaveBeenCalledTimes(1)
     await adapter.dispose()
+  })
+  it('keeps background agents when a stopped reply is slow to end, and drops its late output', async () => {
+    const { driver, queries, pool } = harness()
+    const adapter = await driver.create(SESSION)
+    const reading = collect(adapter)
+    background(queries[0]!)
+    await vi.waitFor(() => expect(pool.hasBackgroundWork('ari')).toBe(false))
+    vi.useFakeTimers()
+    adapter.interrupt({ keepWorkers: true })
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect((await reading).at(-1)).toEqual({ type: 'done', stopReason: 'interrupted' })
+    vi.useRealTimers()
+    expect(adapter.keptWorkersOnStop?.()).toBe(true)
+    await adapter.dispose()
+    expect(adapter.keepsBackgroundWork?.()).toBe(true)
+    expect(queries[0]!.stopTask).not.toHaveBeenCalled()
+    expect(queries[0]!.close).not.toHaveBeenCalled()
+
+    const between: AgentEvent[] = []
+    pool.onBackground = (_id, events) => between.push(...events)
+    queries[0]!.emit({
+      type: 'assistant',
+      message: { content: [{ type: 'text', text: 'late words' }] },
+    })
+    queries[0]!.finish({ is_error: true })
+    queries[0]!.emit({
+      type: 'system',
+      subtype: 'task_notification',
+      task_id: 'agent',
+      status: 'completed',
+      summary: 'Found it',
+    })
+    await vi.waitFor(() =>
+      expect(between).toEqual([
+        expect.objectContaining({ type: 'background-task', status: 'completed' }),
+      ]),
+    )
+  })
+  it('gives the next message its own answer while a stopped reply is still ending', async () => {
+    const { driver, queries } = harness()
+    const adapter = await driver.create(SESSION)
+    const reading = collect(adapter)
+    background(queries[0]!)
+    await vi.waitFor(() => expect(queries[0]!.sent).toHaveLength(1))
+    vi.useFakeTimers()
+    adapter.interrupt({ keepWorkers: true })
+    await vi.advanceTimersByTimeAsync(2_000)
+    await reading
+    vi.useRealTimers()
+    await adapter.dispose()
+    const next = await driver.create({ ...SESSION, resumeOf: 'native', prompt: 'eta?' })
+    const answer = collect(next)
+    await vi.waitFor(() => expect(queries[0]!.sent).toHaveLength(2))
+    queries[0]!.finish({ is_error: true })
+    queries[0]!.finish({ user_message_uuids: [queries[0]!.sent[1]!.uuid] })
+    const events = await answer
+    expect(events.at(-1)).toEqual({ type: 'done' })
+    expect(events.some((event) => event.type === 'error')).toBe(false)
+    expect(queries).toHaveLength(1)
+    await next.dispose()
+  })
+  it('withdraws a message that never started instead of closing the query on its workers', async () => {
+    const { driver, queries } = harness()
+    const adapter = await driver.create(SESSION)
+    const reading = collect(adapter)
+    background(queries[0]!)
+    await vi.waitFor(() => expect(queries[0]!.sent).toHaveLength(1))
+    const uuid = queries[0]!.sent[0]!.uuid!
+    queries[0]!.interrupt.mockResolvedValue({ still_queued: [uuid] })
+    adapter.interrupt({ keepWorkers: true })
+    expect((await reading).at(-1)).toEqual({ type: 'done', stopReason: 'interrupted' })
+    expect(queries[0]!.cancelAsyncMessage).toHaveBeenCalledWith(uuid)
+    await adapter.dispose()
+    expect(queries[0]!.close).not.toHaveBeenCalled()
+  })
+  it('closes a query that ignores a second Stop', async () => {
+    const { driver, queries } = harness()
+    const adapter = await driver.create(SESSION)
+    const reading = collect(adapter)
+    background(queries[0]!)
+    await vi.waitFor(() => expect(queries[0]!.sent).toHaveLength(1))
+    vi.useFakeTimers()
+    adapter.interrupt({ keepWorkers: true })
+    await vi.advanceTimersByTimeAsync(2_000)
+    await reading
+    await adapter.dispose()
+    const next = await driver.create({ ...SESSION, resumeOf: 'native' })
+    const second = collect(next)
+    next.interrupt({ keepWorkers: true })
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect((await second).at(-1)).toEqual({ type: 'done', stopReason: 'interrupted' })
+    expect(queries[0]!.close).toHaveBeenCalledOnce()
+    await next.dispose()
+  })
+  it('says so when a message waits behind work Claude started on its own', async () => {
+    const { driver, queries, pool } = harness()
+    const adapter = await driver.create(SESSION)
+    const reading = collect(adapter)
+    background(queries[0]!)
+    queries[0]!.finish()
+    await reading
+    await adapter.dispose()
+    const between: AgentEvent[] = []
+    pool.onBackground = (_id, events) => between.push(...events)
+    queries[0]!.emit({
+      type: 'assistant',
+      message: { content: [{ type: 'text', text: 'Checking.' }] },
+    })
+    await vi.waitFor(() => expect(between.length).toBeGreaterThan(0))
+    vi.useFakeTimers()
+    const next = await driver.create({ ...SESSION, resumeOf: 'native', prompt: 'eta?' })
+    const answer = collect(next)
+    await vi.advanceTimersByTimeAsync(8_000)
+    queries[0]!.finish({ user_message_uuids: [queries[0]!.sent[1]!.uuid] })
+    expect((await answer).filter((event) => event.type === 'notice')).toHaveLength(1)
+    await next.dispose()
   })
   it('maps recorded SDK-compatible messages and settles at result while the query stays open', async () => {
     const { driver, queries } = harness()
