@@ -49,6 +49,8 @@ interface Invitation {
   code?: string
   failedResolves: number
   requests: number
+  /** Which key each confirmation code of this invitation belongs to. */
+  codes: Map<string, string>
   gatewayOrigin: string
   expiresAt: number
   createdAt: number
@@ -103,6 +105,8 @@ const MAX_CHALLENGES = 256
 const MAX_FAILED_RESOLVES = 8
 /** Registrations one invitation takes; a phone that retries needs a few, never this many. */
 const MAX_REQUESTS = 20
+/** A P-256 coordinate: 32 bytes of unpadded base64url. */
+const COORDINATE = /^[A-Za-z0-9_-]{43}$/
 /** How long a finished invitation is still named, so a slow phone hears how it ended. */
 const FORGET_AFTER_MS = 10 * 60 * 1000
 
@@ -218,6 +222,7 @@ export class PairingService {
       code,
       failedResolves: 0,
       requests: 0,
+      codes: new Map(),
       gatewayOrigin,
       createdAt,
       expiresAt,
@@ -301,7 +306,10 @@ export class PairingService {
     const status = this.status(invitationId)
     if (status === 'expired') return { ok: false, code: 'invitation_expired' }
     if (status !== 'pending') return { ok: false, code: 'conflict' }
-    if (!isUsableP256Key(request.publicKey)) {
+    // Exactly one spelling per key: text Node ignores while decoding would let
+    // one key be respelled until it shows a chosen confirmation code.
+    const { x, y } = request.publicKey
+    if (!COORDINATE.test(x) || !COORDINATE.test(y) || !isUsableP256Key(request.publicKey)) {
       return { ok: false, code: 'unsupported_capability' }
     }
     if (invitation.requests >= MAX_REQUESTS) return { ok: false, code: 'rate_limited' }
@@ -312,14 +320,12 @@ export class PairingService {
       confirmationCode: pairingConfirmationCode(`${request.publicKey.x}.${request.publicKey.y}`),
     }
     // The code is short enough to search for, so a second key that shows the
-    // same one is never let in behind the first: the approval names the code.
-    const waiting = invitation.pending
-    if (
-      waiting !== undefined &&
-      waiting.confirmationCode === pending.confirmationCode &&
-      (waiting.publicKey.x !== request.publicKey.x || waiting.publicKey.y !== request.publicKey.y)
-    )
+    // same one is never let in behind the first, whatever asked in between:
+    // the approval names the code.
+    const key = `${x}.${y}`
+    if ((invitation.codes.get(pending.confirmationCode) ?? key) !== key)
       return { ok: false, code: 'conflict' }
+    invitation.codes.set(pending.confirmationCode, key)
     invitation.pending = pending
     // The desktop's prompt appears because a device asked, not because a
     // timer fired and looked.

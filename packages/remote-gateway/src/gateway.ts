@@ -70,6 +70,8 @@ const PUBLIC_SERVER_OPTIONS = {
   keepAliveTimeout: 120_000,
 }
 const PUBLIC_MAX_CONNECTIONS = 256
+/** A stranger's body is a few hundred bytes, and holds one of few places while it arrives. */
+const PUBLIC_ANONYMOUS_BODY_MS = 10_000
 const MAX_IMAGE_BODY_BYTES = Math.ceil(MAX_REMOTE_IMAGE_BYTES / 3) * 4 + 4096
 
 export interface RemoteGatewayOptions {
@@ -631,9 +633,11 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     const release = stranger ? limits.receive() : undefined
     if (release === null) return reply(429, fail('rate_limited', 'too many requests; try again'))
     let body: unknown
+    const late = stranger ? setTimeout(() => req.destroy(), PUBLIC_ANONYMOUS_BODY_MS) : undefined
     try {
       body = await readBody(req, reply, stranger ? PUBLIC_ANONYMOUS_BODY_BYTES : undefined)
     } finally {
+      clearTimeout(late)
       release?.()
     }
     if (body === undefined) return

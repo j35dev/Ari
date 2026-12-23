@@ -136,6 +136,26 @@ describe('a public listener', () => {
     )
   })
 
+  it('drops a stranger who never finishes a body, so sign-in stays open', async () => {
+    const gateway = await start()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const socket = connect(gateway.port, '127.0.0.1')
+      socket.on('error', () => undefined)
+      const closed = once(socket, 'close')
+      await once(socket, 'connect')
+      socket.write(
+        `POST /device/challenge HTTP/1.1\r\nHost: x\r\nOrigin: ${LINK}\r\nContent-Length: 50\r\n\r\n{`,
+      )
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0))
+      await vi.advanceTimersByTimeAsync(10_000)
+      await closed
+    } finally {
+      vi.useRealTimers()
+    }
+    expect((await fetch(`${gateway.origin}/api/identity`)).status).toBe(200)
+  })
+
   it('runs strangers out of guesses while a paired phone still gets in', async () => {
     const gateway = await start()
     const { key, deviceId } = await pair(gateway)

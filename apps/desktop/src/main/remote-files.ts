@@ -19,7 +19,10 @@ function excluded(name: string): boolean {
       '.npmrc',
       'auth.json',
       'credentials.json',
+      '.credentials.json',
+      '.git-credentials',
       'id_rsa',
+      'id_ecdsa',
       'id_ed25519',
     ].includes(value) ||
     /^\.env(?:\.|$)/.test(value) ||
