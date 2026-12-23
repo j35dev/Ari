@@ -2149,7 +2149,8 @@ function Shell({
         projects={projects}
         defaults={defaults}
         createLocal={sessionStart.createDraft}
-        onCreated={(scope, seed) => {
+        onCreated={(scope, seed, pick) => {
+          if (pick) writeDefaults(sessionViewKey(scope), pick)
           if (seed) setDraftHandoff({ entry, scope, seed })
           else finishProjectDraft(entry, scope)
         }}
