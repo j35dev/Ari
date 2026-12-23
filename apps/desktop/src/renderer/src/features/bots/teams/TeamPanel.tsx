@@ -3,6 +3,7 @@ import type { BotMood, BotView, Team } from '@ari/contracts/bots'
 import { cx, sectionLabel, tab, tabSelected } from '../../../lib/recipes'
 import { BotAvatar } from '@ari/ui/bot-avatar'
 import { botLine, moodOf, statusDot } from '@ari/contracts/bot-format'
+import { BotSidePanel } from '../BotSidePanel'
 
 type PanelTab = 'team' | 'work'
 
@@ -38,11 +39,7 @@ export function TeamPanel({
   const now = Date.now()
 
   return (
-    <aside
-      data-ari-part="panel"
-      aria-label={`${team.name} details`}
-      className="ari-stage flex w-[380px] min-w-[300px] max-w-[34vw] shrink-0 flex-col"
-    >
+    <BotSidePanel label={`${team.name} details`}>
       <div
         role="tablist"
         aria-label="Team panel"
@@ -151,6 +148,6 @@ export function TeamPanel({
           )}
         </div>
       )}
-    </aside>
+    </BotSidePanel>
   )
 }

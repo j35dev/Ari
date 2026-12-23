@@ -19,6 +19,7 @@ import {
   remoteModelCatalogSchema,
   remoteOperationSchema,
   machinesExtensionOperationSchema,
+  remoteSharedFileOperationSchema,
   type RemoteCommand,
 } from '@ari/contracts/remote'
 import type { Session } from '@ari/contracts/session'
@@ -449,11 +450,24 @@ describe('remote host capabilities', () => {
 function commandOrReadExists(op: string): boolean {
   return (
     remoteOperationSchema.safeParse(op).success ||
-    machinesExtensionOperationSchema.safeParse(op).success
+    machinesExtensionOperationSchema.safeParse(op).success ||
+    remoteSharedFileOperationSchema.safeParse(op).success
   )
 }
 
 describe('reading sessions', () => {
+  it('sends the messages still waiting in the queue', async () => {
+    const store = await tempStore()
+    await store.append('sess_a', sessionCreated('sess_a'))
+    await store.append('sess_a', { type: 'message.enqueued', text: 'first', attachments: [] })
+    await store.append('sess_a', { type: 'message.enqueued', text: 'second', attachments: [] })
+    await store.append('sess_a', { type: 'message.dequeued', text: 'first', attachments: [] })
+    const host = hostFor(store, fakeEngine())
+    expect(await host.query(CALLER, 'session.get', { sessionId: 'sess_a' })).toMatchObject({
+      queuedMessages: [{ text: 'second', attachments: [] }],
+    })
+  })
+
   it('forks only visible parents and selects providers without carrying another provider model', async () => {
     const store = await tempStore()
     await store.append('sess_a', sessionCreated('sess_a'))
@@ -1245,7 +1259,7 @@ describe('provider allowance', () => {
         availableCount: 2,
         nextExpiresAt: 50_000,
         nextCreditId: 'grant_secret',
-        credits: [{ expiresAt: 50_000 }, { expiresAt: null }],
+        credits: [{ expiresAt: 50_000, kind: 'weekly', next: true }, { expiresAt: null }],
       },
       updatedAt: 1_000,
       checkedAt: 1_000,
@@ -1267,6 +1281,7 @@ describe('provider allowance', () => {
         { label: 'Weekly', usedPercent: 100, resetsAt: null, resetText: 'Friday' },
       ],
       bankedResets: 2,
+      resets: [{ expiresAt: 50_000, kind: 'weekly', next: true }, { expiresAt: null }],
       updatedAt: 1_000,
     })
     expect(JSON.stringify(result)).not.toContain('grant_secret')

@@ -45,8 +45,9 @@ import type { Engine } from './engine'
 import type { SessionStore } from '@ari/engine/session-store'
 import { queryRemoteFiles } from './remote-files'
 import { RemoteAttachments } from './remote-attachments'
+import { readSharedFile } from './remote-shared-files'
 import type { AttachmentStore } from './attachments'
-import type { AttachmentRef } from '@ari/contracts/attachments'
+import type { AttachmentRef, QueuedMessage } from '@ari/contracts/attachments'
 import type { RemoteTerminals } from './remote-terminals'
 import type { RemoteIntegration } from './remote-integration'
 import { ControlFailure, type ChildTask } from '@ari/contracts/agent-control'
@@ -182,6 +183,18 @@ function remoteAllowance(kind: DriverKind, allowance: ProviderAllowance): Remote
       ...(window.resetText === undefined ? {} : { resetText: window.resetText }),
     })),
     bankedResets: Math.max(0, allowance.resetCredits?.availableCount ?? 0),
+    ...(allowance.resetCredits?.credits?.length
+      ? {
+          resets: allowance.resetCredits.credits
+            .slice(0, 50)
+            .map(({ expiresAt, kind: refills, title, next }) => ({
+              expiresAt,
+              ...(refills ? { kind: refills } : {}),
+              ...(title ? { title } : {}),
+              ...(next ? { next } : {}),
+            })),
+        }
+      : {}),
     updatedAt: allowance.updatedAt,
   }
 }
@@ -748,12 +761,13 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         messages: Message[]
         pendingApprovals: RemoteApproval[]
         pendingInputs: RemoteInput[]
+        queuedMessages: QueuedMessage[]
         tasks: ChildTask[]
         parent: { id: string; title: string } | null
       }
     | undefined
   > {
-    const { session, messages, lastSeq, pendingApprovals, pendingInputs } =
+    const { session, messages, lastSeq, pendingApprovals, pendingInputs, queuedMessages } =
       await store.load(sessionId)
     if (session === null || !reaches(caller, session.projectId)) return undefined
     const sessions = await listSessions(caller)
@@ -778,6 +792,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       messages,
       pendingApprovals,
       pendingInputs,
+      queuedMessages,
       tasks,
       parent,
     }
@@ -879,6 +894,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       'changes.turn',
       'changes.turnFile',
       'files.index',
+      'sharedFile.read',
       'pastes.stage',
       'events.desktop.subscribe',
       ...(deps.desktop
@@ -989,6 +1005,14 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
                 ? 'This image is unavailable or exceeds the mobile size limit.'
                 : null,
           }
+        }
+        case 'sharedFile.read': {
+          const { session, messages } = await store.load(String(params['sessionId']))
+          if (session === null || !reaches(caller, session.projectId)) return null
+          return readSharedFile(messages, () => engine.workspace(session), {
+            path: String(params['path']),
+            offset: Number(params['offset'] ?? 0),
+          })
         }
         case 'terminal.read': {
           const sessionId = String(params['sessionId'])

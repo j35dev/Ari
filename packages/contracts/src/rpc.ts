@@ -10,6 +10,7 @@ import { orchestrationParams, type OrchestrationResults } from './orchestration'
 import { commandSchema } from './commands'
 import { MAX_ATTACHMENT_BASE64_CHARS, MAX_ATTACHMENTS } from './attachments'
 import type { AttachmentRef } from './attachments'
+import type { BankedReset } from './usage-reset'
 import { driverKindSchema, permissionModeSchema } from './common'
 import type { DriverKind } from './common'
 import type { SlashCommand } from './slash-commands'
@@ -88,19 +89,13 @@ export interface SessionCommands {
   note: string | null
 }
 
-/** One redeemable reset. Several can be banked with different expiries. */
-export interface ProviderResetCredit {
-  /** Epoch ms, or null when this reset has no reported expiry. */
-  expiresAt: number | null
-}
-
 /** Banked rate-limit resets the signed-in account can redeem. */
 export interface ProviderResetCredits {
   availableCount: number
   /** Epoch ms of the soonest expiry, when the provider reports one. */
   nextExpiresAt: number | null
   /** One entry per reset, soonest first. Omitted when the provider sent only a count. */
-  credits?: ProviderResetCredit[]
+  credits?: BankedReset[]
   /** Claude grant id. Codex redeems by idempotency key and omits this. */
   nextCreditId?: string
 }
@@ -150,6 +145,8 @@ export const codexResetCreditsSchema = z.object({
       z.object({
         status: z.string(),
         expiresAt: z.number().finite().nullable().optional(),
+        resetType: z.string().optional().catch(undefined),
+        title: z.string().nullable().optional().catch(undefined),
       }),
     )
     .nullable()

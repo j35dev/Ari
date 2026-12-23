@@ -18,6 +18,7 @@ import {
   versionFixture,
 } from './features/machines/fixtures.test-support'
 import { spaceActions, spaceStoreSnapshot } from './features/spaces'
+import { setSidebarView, sidebarView } from './shell/use-sidebar-view'
 import { keepAliveActions } from './features/session/session-keep-alive'
 import { dropDraftIntentMemory } from './features/composer/draft-recovery-store'
 import { dropDraftTextMemory } from './features/composer/use-drafts'
@@ -329,6 +330,55 @@ describe('App onboarding integration', () => {
       'aria-current',
       'page',
     )
+  })
+
+  it('stays on Bots when Aria finishes loading after the user went there', async () => {
+    settings = settingsSchema.parse({
+      experimental: { ariaEnabled: true },
+      version: 1,
+      onboarding: { completedAt: 1 },
+    })
+    projects = [project]
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const original = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (method, params) => {
+      if (method === 'aria.open') await pending
+      return original(method, params)
+    })
+    render(<App />)
+    await waitFor(() =>
+      expect(invoke.mock.calls.some(([method]) => method === 'aria.open')).toBe(true),
+    )
+    act(() => setSidebarView('bots'))
+    const listed = invoke.mock.calls.filter(([method]) => method === 'session.list').length
+    finish()
+    await waitFor(() =>
+      expect(
+        invoke.mock.calls.filter(([method]) => method === 'session.list').length,
+      ).toBeGreaterThan(listed),
+    )
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(sidebarView()).toBe('bots')
+  })
+
+  it('reopens on Bots without opening Aria over it', async () => {
+    settings = settingsSchema.parse({
+      experimental: { ariaEnabled: true },
+      version: 1,
+      onboarding: { completedAt: 1 },
+    })
+    projects = [project]
+    setSidebarView('bots')
+    render(<App />)
+    await waitFor(() =>
+      expect(invoke.mock.calls.some(([method]) => method === 'project.list')).toBe(true),
+    )
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    expect(sidebarView()).toBe('bots')
+    expect(invoke.mock.calls.some(([method]) => method === 'aria.open')).toBe(false)
   })
 
   it('opens a fresh Aria chat only after its sidebar confirmation', async () => {

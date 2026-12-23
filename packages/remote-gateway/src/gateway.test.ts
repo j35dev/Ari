@@ -178,6 +178,18 @@ describe('remote gateway discovery', () => {
     })
   })
 
+  it('announces shared files apart from the list older phones check', async () => {
+    const gateway = await start(
+      fakeHost({ capabilities: () => ['session.list', 'sharedFile.read'] as RemoteOperation[] }),
+    )
+    const { body } = await call(gateway, '/info', { op: 'gateway.info' })
+    const result = body['result'] as { capabilities: string[] }
+    expect(result.capabilities).not.toContain('sharedFile.read')
+    expect(result).toMatchObject({
+      sharedFilesExtension: { version: 1, operations: ['sharedFile.read'] },
+    })
+  })
+
   it('keeps discovery content-free', async () => {
     const gateway = await start(
       fakeHost({ capabilities: () => ['gateway.info', 'session.list'] as RemoteOperation[] }),

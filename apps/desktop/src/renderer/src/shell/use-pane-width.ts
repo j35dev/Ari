@@ -11,6 +11,8 @@ export interface PaneWidthConfig {
    * handle is dragged left, so the pointer delta is inverted.
    */
   edge: 'left' | 'right'
+  /** The largest share of the window the pane is drawn at, however wide it was dragged. */
+  maxShare?: number
 }
 
 export interface PaneWidth {
@@ -22,6 +24,9 @@ export interface PaneWidth {
     onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => void
   }
 }
+
+/** Matches the `max-width: 60vw` both trailing panes are drawn with. */
+const PANEL_MAX_SHARE = 0.6
 
 const SIDEBAR: PaneWidthConfig = {
   storageKey: 'ari.sidebar.width',
@@ -38,6 +43,17 @@ const DOCK: PaneWidthConfig = {
   max: 900,
   default: 520,
   edge: 'right',
+  maxShare: PANEL_MAX_SHARE,
+}
+
+/** The panel beside a bot or team chat: mostly lists, so it starts narrower than the dock. */
+const BOT_PANEL: PaneWidthConfig = {
+  storageKey: 'ari.bot-panel.width',
+  min: 300,
+  max: 900,
+  default: 380,
+  edge: 'right',
+  maxShare: PANEL_MAX_SHARE,
 }
 
 /**
@@ -46,10 +62,15 @@ const DOCK: PaneWidthConfig = {
  * the transcript; double-click on the handle restores the default.
  */
 export function usePaneWidth(config: PaneWidthConfig): PaneWidth {
-  const { storageKey, min, max, default: fallback, edge } = config
+  const { storageKey, min, max, default: fallback, edge, maxShare } = config
   const clamp = useCallback(
-    (value: number): number => Math.min(max, Math.max(min, Math.round(value))),
-    [max, min],
+    (value: number): number => {
+      // Past the drawn limit the handle would have to be dragged back over
+      // nothing before the pane moved again.
+      const limit = maxShare ? Math.min(max, window.innerWidth * maxShare) : max
+      return Math.round(Math.max(min, Math.min(limit, value)))
+    },
+    [max, maxShare, min],
   )
 
   const [width, setWidth] = useState(() => {
@@ -80,7 +101,7 @@ export function usePaneWidth(config: PaneWidthConfig): PaneWidth {
       e.currentTarget.setPointerCapture(e.pointerId)
       setDragging(true)
       const startX = e.clientX
-      const startWidth = width
+      const startWidth = clamp(width)
 
       const onMove = (move: PointerEvent): void => {
         // One update per frame: pointermove fires far faster than we can paint.
@@ -106,7 +127,7 @@ export function usePaneWidth(config: PaneWidthConfig): PaneWidth {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       e.preventDefault()
       const delta = (e.key === 'ArrowRight' ? 16 : -16) * sign
-      setWidth((w) => clamp(w + delta))
+      setWidth((w) => clamp(clamp(w) + delta))
     },
     [clamp, sign],
   )
@@ -128,5 +149,15 @@ export function useDockWidth(): PaneWidth {
   return usePaneWidth(DOCK)
 }
 
+/** The panel beside a bot or team chat. */
+export function useBotPanelWidth(): PaneWidth {
+  return usePaneWidth(BOT_PANEL)
+}
+
 export const SIDEBAR_WIDTH_BOUNDS = { min: SIDEBAR.min, max: SIDEBAR.max, default: SIDEBAR.default }
 export const DOCK_WIDTH_BOUNDS = { min: DOCK.min, max: DOCK.max, default: DOCK.default }
+export const BOT_PANEL_WIDTH_BOUNDS = {
+  min: BOT_PANEL.min,
+  max: BOT_PANEL.max,
+  default: BOT_PANEL.default,
+}

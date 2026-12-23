@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BotDetails } from '../bot-details'
@@ -37,6 +37,30 @@ beforeEach(() => {
 })
 
 describe('BotPanel', () => {
+  it('resizes from its handle and keeps the width for the next bot', () => {
+    localStorage.clear()
+    const props = {
+      view: viewFixture(),
+      details,
+      needsYou: [],
+      projectNameOf: () => null,
+      onOpenSession: () => undefined,
+      onOpenProfile: () => undefined,
+    }
+    const first = render(<BotPanel {...props} />)
+    const panel = () => screen.getByRole('complementary')
+    expect(panel()).toHaveStyle({ width: '380px' })
+    // Docked right: moving the handle left makes the panel wider.
+    fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize panel' }), { key: 'ArrowLeft' })
+    expect(panel()).toHaveStyle({ width: '396px' })
+    first.unmount()
+
+    render(<BotPanel {...props} />)
+    expect(panel()).toHaveStyle({ width: '396px' })
+    fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize panel' }))
+    expect(panel()).toHaveStyle({ width: '380px' })
+  })
+
   it('shows a file opened from the chat in its own Preview tab', async () => {
     const props = {
       view: viewFixture(),

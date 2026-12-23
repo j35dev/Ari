@@ -8,6 +8,7 @@
     "./visualization": "./src/visualization/Visualization.tsx",
     "./visualization-markdown": "./src/visualization/markdown.ts",
     "./file-kinds": "./src/files/file-kinds.ts",
+    "./usage-limits": "./src/usage/limits.ts",
     "./visualization.css": "./src/visualization/visualization.css",
     "./tokens.css": "./src/tokens.css",
     "./surface-effects.css": "./src/surface-effects.css",
