@@ -338,6 +338,13 @@ describe('ReviewWorkspace', () => {
     expect(await screen.findByText('f.ts:patch')).toBeInTheDocument()
   })
 
+  it('says calmly that a folder without history has nothing to compare', async () => {
+    review = async () => ({ ok: false, error: { code: 'not-repository', message: 'No history.' } })
+    render(<ReviewWorkspace scope={{ sessionId: 'chat' }} />)
+    expect(await screen.findByText(/does not keep a history of changes/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('shows the comparison error as one retryable row', async () => {
     review = async () => ({ ok: false, error: { code: 'failed', message: 'Git is busy.' } })
     const user = userEvent.setup()

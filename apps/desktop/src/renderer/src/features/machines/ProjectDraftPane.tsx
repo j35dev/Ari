@@ -11,6 +11,7 @@ import type { ProjectDraftEntry } from './project-draft-registry'
 import type { ComposerSeed } from '../composer/Composer'
 import type { SessionScope } from '../session/session-client'
 import type { SelectionHost } from './machine-policy'
+import { isLooseGroup } from './loose-group'
 
 const usable = (catalog: RemoteModelCatalog | null) => catalog?.providers.some((provider) =>
   provider.available !== false && provider.installed !== false && provider.authStatus !== 'unauthenticated' && provider.models.length > 0,
@@ -22,9 +23,11 @@ const resource = (sample: RemoteHostResources | null): SelectionHost['resources'
 
 function selectionHosts(entry: ProjectDraftEntry, projects: Project[], metadata: ReturnType<typeof useMachines>,
   samples = metadata.resources): SelectionHost[] {
+  // A chat's folder is made when it starts, so there is no project to find.
+  const loose = isLooseGroup(entry.groupId)
   return [
     { id: 'local', name: 'This PC', connected: true, compatible: true,
-      hasProject: entry.group.checkouts.some((checkout) => checkout.local && projects.some((project) => project.id === checkout.projectId && project.status !== 'missing')),
+      hasProject: loose || entry.group.checkouts.some((checkout) => checkout.local && projects.some((project) => project.id === checkout.projectId && project.status !== 'missing')),
       usableCatalog: usable(metadata.localModels), preference: metadata.preferences.hostTiers.local ?? 'normal',
       resources: resource(samples.get('local') ?? null) },
     ...metadata.machines.map((machine) => {
@@ -32,7 +35,7 @@ function selectionHosts(entry: ProjectDraftEntry, projects: Project[], metadata:
       return { id: machine.id, name: machine.name, connected: machine.status === 'connected',
         compatible: machine.versionReady !== false && machine.identity?.machinesExtensions?.operations.includes('session.desktop.create') === true,
         hasProject: entry.group.checkouts.some((checkout) => checkout.hostId === machine.id &&
-          inventory?.projects.some((project) => project.id === checkout.projectId && project.status !== 'missing')),
+          (loose || inventory?.projects.some((project) => project.id === checkout.projectId && project.status !== 'missing'))),
         usableCatalog: inventory?.permissions !== null && inventory?.permissions !== undefined && usable(inventory?.catalog ?? null),
         preference: metadata.preferences.hostTiers[machine.id] ?? 'normal', resources: resource(samples.get(machine.id) ?? null),
       }
@@ -40,13 +43,16 @@ function selectionHosts(entry: ProjectDraftEntry, projects: Project[], metadata:
   ].filter((host) => !entry.lead || host.id === 'local')
 }
 
-export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCreated, projectChoices, onSwitchProject, recents, onOpenRecent }: {
+export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCreated, projectChoices, onSwitchProject, onNewProject, empty, onSetUpAgent, recents, onOpenRecent }: {
   entry: ProjectDraftEntry
   projects: Project[]
   defaults: SessionDefaults
   createLocal: (projectId: string, defaults: Partial<SessionDefaults>) => Promise<string>
   projectChoices?: readonly { id: string; name: string }[]
   onSwitchProject?: (groupId: string) => void
+  onNewProject?: () => void
+  empty?: boolean
+  onSetUpAgent?: () => void
   recents?: readonly SessionSummary[]
   onOpenRecent?: (sessionId: string) => void
   onCreated: (scope: SessionScope, seed?: ComposerSeed) => void
@@ -88,7 +94,7 @@ export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCre
   const autoReady = metadata.inventoryReady
   return <ProjectDraft draftId={entry.id} group={entry.group} hosts={hosts} initialHostId={entry.initialHostId}
     autoEnabled={metadata.preferences.autoEnabled} autoReady={autoReady} lastManualHostId={metadata.preferences.projectHosts[entry.groupId]}
-    projectChoices={projectChoices} onSwitchProject={onSwitchProject} recents={recents} onOpenRecent={onOpenRecent}
+    projectChoices={projectChoices} onSwitchProject={onSwitchProject} onNewProject={onNewProject} empty={empty} onSetUpAgent={onSetUpAgent} recents={recents} onOpenRecent={onOpenRecent}
     clientFor={clientFor} defaultFor={defaultFor} refreshHosts={refreshHosts} onCreated={onCreated}
     onRememberHost={(hostId) => { void rpc.invoke('machines.rememberProjectHost', { projectKey: entry.groupId, machineId: hostId })
       .then(() => metadata.refreshInventory()).catch(() => undefined) }} />

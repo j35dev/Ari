@@ -134,6 +134,16 @@ export const projectViewSchema = projectSchema.extend({
 })
 export type Project = z.infer<typeof projectViewSchema>
 
+/** Where a new project's folder would go. */
+export interface ProjectPlace {
+  parent: string
+  path: string
+  /** The folder's own name, with a number when the plain one is in use. */
+  folder: string
+  /** The name that was in use, or null when the folder gets its plain name. */
+  taken: string | null
+}
+
 /** Metadata-only suggestion; a folder becomes trusted only after the user opens it. */
 export const discoveredProjectSchema = z.object({
   path: z.string().min(1),

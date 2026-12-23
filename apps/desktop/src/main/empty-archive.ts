@@ -7,7 +7,8 @@ const CONCURRENT_TREES = 4
 export type ArchiveRow = Pick<
   SessionListEntry,
   'id' | 'parentSessionId' | 'archived' | 'workspaceKind'
->
+> &
+  Partial<Pick<SessionListEntry, 'projectId'>>
 
 export async function destroyArchivedRecord(
   { id, workspaceKind }: ArchiveRow,

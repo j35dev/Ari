@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '@ari/contracts/project'
@@ -248,20 +248,30 @@ describe('first-send shell draft ownership', () => {
     await waitFor(() => expect(calls('command.dispatch')).toHaveLength(1))
     expect(activeSessionOf(splitLayoutSnapshot())).toBe(before)
   })
-  it('opens a project draft after saving a model, without creating a session from setup', async () => {
+  it('has a composer ready without any project, and Send starts a chat of its own', async () => {
     projects = []
     render(<App />)
     const user = userEvent.setup()
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Base URL' }), { target: { value: 'http://127.0.0.1:9/v1' } })
-    fireEvent.change(screen.getByRole('textbox', { name: 'Model id' }), { target: { value: 'first-model' } })
-    await user.click(screen.getByRole('button', { name: 'Save and choose project' }))
-    const chooser = await screen.findByRole('dialog', { name: 'New session' })
-    await user.click(within(chooser).getByRole('button', { name: /Add project/ }))
     await screen.findByRole('button', { name: 'Execution machine' })
-    expect(calls('endpoints.upsert')).toHaveLength(1); expect(calls('session.create')).toHaveLength(0)
+    expect(screen.queryByLabelText('Session project')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Project workspace' })).toBeNull()
+    // New session has nothing to ask, so it opens no chooser.
+    await user.click(screen.getByRole('button', { name: 'New session' }))
+    expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull()
     await sendDraft(user)
     await screen.findByTestId('normal-session')
-    expect(calls('session.create')[0]?.[1]).toMatchObject({ modelId: `ep:${endpoints[0]!.id}` })
+    expect(calls('session.create')).toEqual([['session.create', expect.objectContaining({ projectId: 'loose' })]])
+  })
+  it('moves a chat that has not started into a project, keeping what is typed', async () => {
+    render(<App />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'New session' }))
+    await user.click(await screen.findByRole('option', { name: 'No project' }))
+    await user.type(await screen.findByRole('textbox', { name: 'Message' }), 'Half an idea')
+    await user.click(screen.getByTitle('Choose a project'))
+    await user.click(await screen.findByRole('option', { name: 'First project' }))
+    expect(await screen.findByTitle('Change project')).toHaveTextContent('First project?')
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Half an idea')
   })
 })
 
