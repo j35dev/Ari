@@ -147,8 +147,11 @@ async function choosePlace(
   // The emoji is the project's icon, not part of its folder's name.
   const slug = projectSlug(projectLabel(input.name).label)
   if (input.parent !== undefined) {
-    const parent = dirname(await safePath(deps, join(input.parent, slug)))
-    return { parent, slug }
+    try {
+      return { parent: dirname(await safePath(deps, join(input.parent, slug))), slug }
+    } catch (error) {
+      throw refusedFolder(input.parent, error)
+    }
   }
   const parent = await physicalPath(defaultProjectsFolder(await deps.projects.load(), deps.home))
   try {
