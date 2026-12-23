@@ -300,9 +300,10 @@ it('says what a model is for, how it does here and what it is called, the sugges
   const view = render(<SpeechSettings />)
   const label = await screen.findByText('European languages')
   expect(label.closest('[data-ari-part="settings-row"]')).toHaveTextContent(
-    '2 languages · 740 MB · Fast · Best accuracy · Live wordsParakeet Ultra · CC BY 4.0',
+    '2 languages · 740 MB · Fast · Most accurate · Live words',
   )
   expect(screen.getByTitle('English, German')).toBeInTheDocument()
+  expect(screen.getByTitle('CC BY 4.0')).toHaveTextContent('Parakeet Ultra')
   expect(
     label.compareDocumentPosition(screen.getByText('Tiny model')) &
       Node.DOCUMENT_POSITION_FOLLOWING,

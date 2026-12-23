@@ -21,7 +21,7 @@ import { useEngineSettings } from './useEngineSettings'
 export { sizeLabel, progressLabel, inProgress }
 
 const SPEED = { fastest: 'Fastest', fast: 'Fast', steady: 'Slower' }
-const ACCURACY = { good: 'Good accuracy', better: 'Better accuracy', best: 'Best accuracy' }
+const ACCURACY = { good: 'Some mistakes', better: 'Accurate', best: 'Most accurate' }
 
 /** Every language by its name, for the tooltip. */
 function languageNames(codes: string[]): string {
@@ -29,7 +29,7 @@ function languageNames(codes: string[]): string {
   return codes.map((code) => names.of(code) ?? code).join(', ')
 }
 
-/** What someone needs to choose: languages, size, speed, accuracy. Then the exact name. */
+/** What someone needs to choose: languages, size, speed, accuracy. */
 function ModelFacts({ model }: { model: SpeechModel }) {
   const facts = [
     sizeLabel(model.size),
@@ -47,9 +47,6 @@ function ModelFacts({ model }: { model: SpeechModel }) {
           {model.languages.length === 1 ? 'English only' : `${model.languages.length} languages`}
         </span>
         {facts.map((fact) => ` · ${String(fact)}`)}
-      </span>
-      <span className="block text-[12px] text-fg-subtle">
-        {[model.title && model.name, model.license].filter(Boolean).join(' · ')}
       </span>
     </>
   )
@@ -392,76 +389,6 @@ export function SpeechSettings() {
           />
         </SettingsRow>
       </SettingsSection>
-      <SettingsSection title="Dictated text">
-        <SettingsRow
-          label="Format dictated text"
-          hint="Clean up spacing and sentence casing, and arrange clear spoken lists. Runs locally after transcription; your words and technical names stay intact."
-        >
-          <Switch
-            aria-label="Format dictated text"
-            checked={settings?.speech.formatText ?? true}
-            disabled={!settings}
-            onCheckedChange={(formatText) =>
-              void run('format-text', () => update({ speech: { formatText } }))
-            }
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Spoken formatting commands"
-          hint={
-            'Interpret English commands such as “new paragraph”, “new line”, “bullet point”, “numbered list”, “next item”, “end list”, “full stop” and “question mark”. Say “literal” before a command to keep its words.'
-          }
-        >
-          <Switch
-            aria-label="Spoken formatting commands"
-            checked={settings?.speech.spokenFormatting ?? false}
-            disabled={!settings}
-            onCheckedChange={(spokenFormatting) =>
-              void run('spoken-formatting', () => update({ speech: { spokenFormatting } }))
-            }
-          />
-        </SettingsRow>
-      </SettingsSection>
-      <SettingsSection
-        title="Found on this computer"
-        description="Use existing Handy and Hugging Face GGUF models in place, without another copy."
-        action={
-          <Button size="sm" variant="ghost" onClick={() => void run('rescan', loadModels)}>
-            Rescan
-          </Button>
-        }
-      >
-        {found.length ? (
-          found.map((model) => (
-            <SettingsRow
-              key={model.id}
-              label={model.name}
-              hint={`${model.installed ? (model.installed.source === 'handy' ? 'Handy' : 'Local model') : ''} · ${sizeLabel(model.size)}`}
-            >
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={
-                  pending !== null ||
-                  (model.installed && model.installed.path === activePath && !status.error)
-                }
-                onClick={() => select(model)}
-              >
-                {model.installed && model.installed.path === activePath
-                  ? status.error
-                    ? 'Retry'
-                    : 'Active'
-                  : 'Use model'}
-              </Button>
-            </SettingsRow>
-          ))
-        ) : (
-          <SettingsRow
-            label="No compatible models found"
-            hint="Handy’s older .bin and ONNX models cannot be used. Download a GGUF model below."
-          />
-        )}
-      </SettingsSection>
       <SettingsSection
         title="Models to download"
         description="A finished download is checked and used right away. You can pause one and carry on later."
@@ -478,6 +405,14 @@ export function SpeechSettings() {
                 label={
                   <span className="flex items-center gap-2">
                     {model.title ?? model.name}
+                    {model.title && (
+                      <span
+                        title={model.license}
+                        className="text-[13px] font-normal text-fg-subtle"
+                      >
+                        {model.name}
+                      </span>
+                    )}
                     {model.recommended && <Badge tone="accent">Suggested</Badge>}
                   </span>
                 }
@@ -518,6 +453,76 @@ export function SpeechSettings() {
               </SettingsRow>
             )
           })}
+      </SettingsSection>
+      <SettingsSection
+        title="Found on this computer"
+        description="Use existing Handy and Hugging Face GGUF models in place, without another copy."
+        action={
+          <Button size="sm" variant="ghost" onClick={() => void run('rescan', loadModels)}>
+            Rescan
+          </Button>
+        }
+      >
+        {found.length ? (
+          found.map((model) => (
+            <SettingsRow
+              key={model.id}
+              label={model.name}
+              hint={`${model.installed ? (model.installed.source === 'handy' ? 'Handy' : 'Local model') : ''} · ${sizeLabel(model.size)}`}
+            >
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={
+                  pending !== null ||
+                  (model.installed && model.installed.path === activePath && !status.error)
+                }
+                onClick={() => select(model)}
+              >
+                {model.installed && model.installed.path === activePath
+                  ? status.error
+                    ? 'Retry'
+                    : 'Active'
+                  : 'Use model'}
+              </Button>
+            </SettingsRow>
+          ))
+        ) : (
+          <SettingsRow
+            label="No compatible models found"
+            hint="Handy’s older .bin and ONNX models cannot be used. Download one above."
+          />
+        )}
+      </SettingsSection>
+      <SettingsSection title="Dictated text">
+        <SettingsRow
+          label="Format dictated text"
+          hint="Clean up spacing and sentence casing, and arrange clear spoken lists. Runs locally after transcription; your words and technical names stay intact."
+        >
+          <Switch
+            aria-label="Format dictated text"
+            checked={settings?.speech.formatText ?? true}
+            disabled={!settings}
+            onCheckedChange={(formatText) =>
+              void run('format-text', () => update({ speech: { formatText } }))
+            }
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Spoken formatting commands"
+          hint={
+            'Interpret English commands such as “new paragraph”, “new line”, “bullet point”, “numbered list”, “next item”, “end list”, “full stop” and “question mark”. Say “literal” before a command to keep its words.'
+          }
+        >
+          <Switch
+            aria-label="Spoken formatting commands"
+            checked={settings?.speech.spokenFormatting ?? false}
+            disabled={!settings}
+            onCheckedChange={(spokenFormatting) =>
+              void run('spoken-formatting', () => update({ speech: { spokenFormatting } }))
+            }
+          />
+        </SettingsRow>
       </SettingsSection>
     </SettingsPage>
   )
