@@ -191,7 +191,7 @@ function Table({ text, name }: { text: string; name: string }): ReactNode {
               <th
                 key={index}
                 scope="col"
-                className={NUMBER.test(body[0]?.[index] ?? '') ? 'text-right' : ''}
+                className={NUMBER.test(body[0]?.[index] ?? '') ? 'text-right!' : ''}
               >
                 {cell}
               </th>
