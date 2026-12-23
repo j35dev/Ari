@@ -37,6 +37,7 @@
     "koffi": "3.0.2",
     "lucide-react": "^1.33.0",
     "motion": "^13.1.1",
+    "phonon-tts": "0.10.0",
     "qrcode": "^1.5.4",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

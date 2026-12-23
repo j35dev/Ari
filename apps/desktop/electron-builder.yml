@@ -18,7 +18,12 @@ files:
   # Debug symbols for the pty prebuilds: ~10MB per win32 arch, never loaded.
   - '!**/node_modules/@lydell/node-pty-*/prebuilds/**/*.pdb'
   - '!**/node_modules/@transcribe-cpp/**'
+  # Aria's voice runs the threaded WebAssembly build only.
+  - '!**/node_modules/phonon-tts/{wasm,gpu}/**'
 extraResources:
+  # How Aria's voice says unusual words, and a recording of each voice.
+  - from: resources/voice
+    to: voice
   - from: resources/cli
     to: agent-cli
   # The phone's PWA, served by the gateway under Tailscale (see mobileWebRoot).
@@ -48,6 +53,9 @@ extraResources:
 # so both must be unpacked.
 asarUnpack:
   - '**/node_modules/sherpa-onnx-*/**'
+  # Helper threads load their script from a real file.
+  - '**/node_modules/phonon-tts/**'
+  - 'out/main/voice-thread.js'
   - '**/node_modules/@koromix/koffi-*/**'
   - '**/node_modules/koffi/**'
   - '**/node_modules/@lydell/node-pty/**'

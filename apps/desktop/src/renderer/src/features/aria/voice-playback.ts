@@ -3,20 +3,29 @@ export interface VoiceAudio {
   generation: number
   stop?: boolean
   audio?: Uint8Array
+  /** Silence between the clip before and this one, in seconds. */
+  rest?: number
   volume?: number
 }
+
+/** The rate Aria's voices speak at. The same rate here means clips join without resampling. */
+const SAMPLE_RATE = 24_000
+/** Time to set up the first clip, so its start is not already past when it plays. */
+const LEAD_SECONDS = 0.03
+/** Speech that is stopped fades this fast; a hard cut would click. */
+const FADE_SECONDS = 0.012
 
 /** Decode in arrival order and schedule ready clips on the audio clock. */
 export class VoicePlayback {
   private context: AudioContext | null = null
-  private sources = new Set<AudioBufferSourceNode>()
+  private sources = new Map<AudioBufferSourceNode, GainNode>()
   private ready = Promise.resolve()
   private nextStart = 0
   private abort = new AbortController()
   private generation = -1
   constructor(
     private readonly acknowledge: (id: number, generation: number, error?: string) => void,
-    private readonly create = () => new AudioContext(),
+    private readonly create = () => new AudioContext({ sampleRate: SAMPLE_RATE }),
   ) {}
   stop(): void {
     // Invalidate pending decode/resume work immediately, before the main IPC stop returns.
@@ -28,7 +37,12 @@ export class VoicePlayback {
     this.abort = new AbortController()
     this.ready = Promise.resolve()
     this.nextStart = 0
-    for (const source of this.sources) source.stop()
+    const now = this.context?.currentTime ?? 0
+    for (const [source, gain] of this.sources) {
+      gain.gain.setValueAtTime(gain.gain.value, now)
+      gain.gain.linearRampToValueAtTime(0, now + FADE_SECONDS)
+      source.stop(now + FADE_SECONDS)
+    }
     this.sources.clear()
   }
   async observe(frame: VoiceAudio): Promise<void> {
@@ -37,10 +51,12 @@ export class VoicePlayback {
       this.halt()
       this.generation = frame.generation
     }
-    const { audio, generation, id, volume } = frame
+    const { audio, generation, id, volume, rest } = frame
     if (frame.stop || !audio || id === undefined) return
     const signal = this.abort.signal
-    this.ready = this.ready.then(() => this.schedule(id, generation, audio, volume ?? 1, signal))
+    this.ready = this.ready.then(() =>
+      this.schedule(id, generation, audio, volume ?? 1, rest ?? 0, signal),
+    )
     await this.ready
   }
   private async schedule(
@@ -48,6 +64,7 @@ export class VoicePlayback {
     generation: number,
     audio: Uint8Array,
     volume: number,
+    rest: number,
     signal: AbortSignal,
   ): Promise<void> {
     if (signal.aborted) return
@@ -67,14 +84,16 @@ export class VoicePlayback {
         source.disconnect()
         gain.disconnect()
       }
-      const start = Math.max(context.currentTime, this.nextStart)
+      const { currentTime } = context
+      const start =
+        this.nextStart + rest > currentTime ? this.nextStart + rest : currentTime + LEAD_SECONDS
       try {
         source.start(start)
       } catch (error) {
         disconnect()
         throw error
       }
-      this.sources.add(source)
+      this.sources.set(source, gain)
       this.nextStart = start + buffer.duration
       source.onended = () => {
         disconnect()

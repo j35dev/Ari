@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import { VoicePlayback } from './voice-playback'
 
+const level = () => ({ value: 1, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() })
+
 it('stops immediately and drops audio decoded after a newer generation', async () => {
   let decode!: (value: AudioBuffer) => void
   const source = { connect: vi.fn(), start: vi.fn(), stop: vi.fn(), disconnect: vi.fn() }
@@ -33,7 +35,7 @@ it('stops an active source when new speech replaces it', async () => {
     disconnect: vi.fn(),
     onended: null,
   }
-  const gain = { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }
+  const gain = { gain: level(), connect: vi.fn(), disconnect: vi.fn() }
   const context = {
     currentTime: 0,
     decodeAudioData: vi.fn(async () => ({ duration: 1 })),
@@ -86,7 +88,7 @@ it('schedules ready audio at the previous end and stops both playing and schedul
       .mockReturnValueOnce(sources[0])
       .mockReturnValueOnce(sources[1])
       .mockReturnValueOnce(sources[2]),
-    createGain: vi.fn(() => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() })),
+    createGain: vi.fn(() => ({ gain: level(), connect: vi.fn(), disconnect: vi.fn() })),
   }
   const played = vi.fn()
   const player = new VoicePlayback(played, () => context as unknown as AudioContext)
@@ -94,15 +96,18 @@ it('schedules ready audio at the previous end and stops both playing and schedul
   await player.observe({ generation: 1, id: 1, audio })
   context.currentTime = 10.25
   await player.observe({ generation: 1, id: 2, audio })
-  expect(sources[0]!.start).toHaveBeenCalledWith(10)
-  expect(sources[1]!.start).toHaveBeenCalledWith(11)
+  // The first clip gets a moment to be set up; the next starts where it ends.
+  const first = sources[0]!.start.mock.calls[0]![0] as number
+  expect(first).toBeGreaterThan(10)
+  expect(first).toBeLessThan(10.1)
+  expect(sources[1]!.start).toHaveBeenCalledWith(first + 1)
   expect(played).not.toHaveBeenCalled()
   context.currentTime = 11
   sources[0]!.onended()
   expect(played).toHaveBeenCalledExactlyOnceWith(1, 1)
 
-  await player.observe({ generation: 1, id: 3, audio })
-  expect(sources[2]!.start).toHaveBeenCalledWith(12)
+  await player.observe({ generation: 1, id: 3, audio, rest: 0.5 })
+  expect(sources[2]!.start).toHaveBeenCalledWith(first + 2.5)
   player.stop()
   expect(sources[0]!.stop).not.toHaveBeenCalled()
   expect(sources[1]!.stop).toHaveBeenCalledOnce()

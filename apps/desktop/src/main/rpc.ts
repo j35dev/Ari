@@ -128,7 +128,7 @@ import { VoiceService } from './speech/voice-service'
 import { VoiceTurn } from './speech/voice-turn'
 import { GroqKeyStore } from './speech/groq-key'
 import { GroqSpeech } from './speech/groq'
-import { KOKORO_ID } from './speech/voice-model'
+import { voiceModel } from './speech/voice-model'
 import { SpeechService } from './speech/service'
 import { grantSpeechMicrophone } from './speech/permissions'
 import { createPullRequest } from './gh-pr'
@@ -1542,6 +1542,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     () =>
       getSettingsStore().current.experimental.ariaEnabled &&
       getSettingsStore().current.ariaVoice.mode === 'voice-replies',
+    () => getSettingsStore().current.ariaVoice.progress,
   )
   const played = (
     event: IpcMainEvent,
@@ -2476,6 +2477,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     voice.stop()
     return { stopped: true }
   })
+  r.register('aria.voice.preview', async ({ voice: id }) => {
+    voiceTurn.clear()
+    await voice.preview(id)
+    return { played: true }
+  })
   r.register('aria.voice.arm', async ({ sessionId, text }) => {
     const model = await getSessionStore().loadExisting(sessionId)
     if (
@@ -2512,7 +2518,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('speech.cancel', ({ modelId }) => speech.cancel(modelId))
   r.register('speech.select', (choice) => speech.select(choice))
   r.register('speech.remove', ({ modelId }) => {
-    if (modelId === KOKORO_ID) {
+    if (voiceModel(modelId)) {
       voice.stop()
       voice.unload()
     }

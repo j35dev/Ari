@@ -14,7 +14,13 @@ import {
   installEngine,
   EngineIoError,
 } from './engine'
-import { discoverVoiceModel, KOKORO_ID, KOKORO_FILES, KOKORO_MODEL } from './voice-model'
+import {
+  discoverVoiceModel,
+  voiceModel,
+  voiceStamp,
+  VOICE_MODELS,
+  type VoiceModel,
+} from './voice-model'
 import { verifyDownload } from './download'
 import { withLocalFallback, type GroqSpeech } from './groq'
 import { WINDOWS_SPEECH_RUNTIME_HINT } from './runtime-hint'
@@ -352,7 +358,8 @@ export class SpeechService {
       ),
     )
     const value = await discoverModels(await modelRoots(join(this.#root, 'models')))
-    value.push(await discoverVoiceModel(join(this.#root, 'models')))
+    for (const voice of VOICE_MODELS)
+      value.push(await discoverVoiceModel(join(this.#root, 'models'), voice))
     this.#models = { at: Date.now(), value }
     return value
   }
@@ -593,7 +600,7 @@ export class SpeechService {
       return [`${archive}.partial`, archive]
     }
     const models = join(this.#root, 'models')
-    if (id === KOKORO_ID) return [join(models, KOKORO_ID)]
+    if (voiceModel(id)) return [join(models, id)]
     const model = catalog.find((entry) => entry.id === id)
     if (!model) throw new Error('Unknown speech model.')
     return [`${join(models, model.filename)}.partial`]
@@ -656,7 +663,8 @@ export class SpeechService {
 
   async download(modelId: string): Promise<{ started: boolean }> {
     await this.#init()
-    if (modelId === KOKORO_ID) return this.#downloadVoice()
+    const voice = voiceModel(modelId)
+    if (voice) return this.#downloadVoice(voice)
     const model = catalog.find((entry) => entry.id === modelId)
     if (!model) throw new Error('Unknown speech model.')
     if (this.#downloads.has(modelId)) return { started: false }
@@ -683,16 +691,18 @@ export class SpeechService {
     return { started: true }
   }
 
-  async #downloadVoice(): Promise<{ started: boolean }> {
-    if (this.#downloads.has(KOKORO_ID)) return { started: false }
+  async #downloadVoice(voice: VoiceModel): Promise<{ started: boolean }> {
+    const { id, size } = voice.card
+    if (this.#downloads.has(id)) return { started: false }
     if ([...this.#downloads.keys()].some((id) => id !== 'engine'))
       throw new Error('Another model is downloading. Pause or cancel it first.')
-    const path = join(this.#root, 'models', KOKORO_ID)
-    if ((await discoverVoiceModel(join(this.#root, 'models'))).installed) return { started: false }
-    void this.#start(KOKORO_ID, async (signal) => {
+    const path = join(this.#root, 'models', id)
+    if ((await discoverVoiceModel(join(this.#root, 'models'), voice)).installed)
+      return { started: false }
+    void this.#start(id, async (signal) => {
       await mkdir(path, { recursive: true })
       let completed = 0
-      for (const file of KOKORO_FILES) {
+      for (const file of voice.files) {
         const target = join(path, file.name)
         if ((await stat(target).catch(() => null))?.size === file.size) {
           try {
@@ -704,8 +714,8 @@ export class SpeechService {
           }
         }
         await downloadFile({
-          id: KOKORO_ID,
-          url: `https://huggingface.co/${KOKORO_MODEL.repository}/resolve/${KOKORO_MODEL.revision}/${file.name}`,
+          id,
+          url: file.url,
           path: target,
           size: file.size,
           sha256: file.sha256,
@@ -714,19 +724,19 @@ export class SpeechService {
             this.#emit({
               ...frame,
               received: completed + frame.received,
-              total: KOKORO_MODEL.size,
+              total: size,
             }),
         })
         completed += file.size
       }
       signal.throwIfAborted()
-      await writeFile(join(path, 'verified.json.tmp'), JSON.stringify(KOKORO_FILES))
+      await writeFile(join(path, 'verified.json.tmp'), voiceStamp(voice))
       await rename(join(path, 'verified.json.tmp'), join(path, 'verified.json'))
       this.#emit({
-        id: KOKORO_ID,
+        id,
         phase: 'complete',
-        received: KOKORO_MODEL.size,
-        total: KOKORO_MODEL.size,
+        received: size,
+        total: size,
       })
     })
     return { started: true }
@@ -764,7 +774,8 @@ export class SpeechService {
     const saved = this.#progress.get(id)
     if (this.#downloads.has(id)) throw new Error('Cancel the download first.')
     // The voice keeps its unfinished files where the finished ones go.
-    if (id === KOKORO_ID && (await discoverVoiceModel(join(this.#root, 'models'))).installed)
+    const voice = voiceModel(id)
+    if (voice && (await discoverVoiceModel(join(this.#root, 'models'), voice)).installed)
       return { discarded: false }
     const discarded = await this.#removeLeftovers(id)
     if (saved?.phase === 'paused' || saved?.phase === 'error')
@@ -829,7 +840,7 @@ export class SpeechService {
       await this.#settings.update({ speech: { modelId: null, modelPath: null, enabled: false } })
       this.#model = null
     }
-    if (modelId === KOKORO_ID) await rm(path, { recursive: true })
+    if (voiceModel(modelId)) await rm(path, { recursive: true })
     else await rm(path)
     await rm(`${path}.partial`, { force: true })
     this.#models = null
