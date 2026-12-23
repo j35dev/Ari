@@ -5,8 +5,10 @@ import { FolderPlus, Search } from 'lucide-react'
 import { menuInVariants } from '@ari/ui/motion'
 import { layerRoot } from '@ari/ui/layer-root'
 import { useOverlayRef } from '@ari/ui/overlay-registry'
+import { projectLabel } from '@ari/contracts/project'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import { visibleProjects } from '../features/aria/visibility'
+import { isLooseGroup, LOOSE_GROUP_ID, NO_PROJECT_LABEL } from '../features/machines/loose-group'
 import { cx, menu, outlineButton, primaryButton } from '../lib/recipes'
 import { ContextMark } from './ContextMark'
 
@@ -39,18 +41,29 @@ export interface LauncherProject {
   hostLabel?: string
 }
 
+/** The first choice: a session that belongs to no project. */
+const NO_PROJECT: LauncherProject = {
+  id: LOOSE_GROUP_ID,
+  name: NO_PROJECT_LABEL,
+  path: 'Just a chat. Its files go in your Documents folder.',
+  createdAt: 0,
+  lastOpenedAt: 0,
+}
+
 /**
  * The "New session" launcher: a centered, dimmed project chooser (same modal
  * pattern as the command palette) opened by the sidebar's New session button
  * and Mod+N. One row per project — the lead alternative is a per-row
  * `Alt+Enter` / chip, not a duplicated row — picked with the arrow keys or
- * the mouse, closed by Escape or a click on the scrim. The project the user
- * is currently working in ranks first.
+ * the mouse, closed by Escape or a click on the scrim. "No project" is always
+ * the first row; the project the user is currently working in comes next, and
+ * is the one Enter picks.
  */
 export function NewSessionLauncher({
   open,
   projects,
   sessions,
+  offerNoProject = true,
   preferredProjectId = null,
   onCreate,
   onAddProject,
@@ -61,10 +74,13 @@ export function NewSessionLauncher({
   projects: LauncherProject[]
   /** The live session list, for per-project open counts and recency. */
   sessions: SessionSummary[]
+  /** Whether a session can start without a project here. */
+  offerNoProject?: boolean
   /** The project of the focused session, offered first when set. */
   preferredProjectId?: string | null
   onCreate: (projectId: string, lead: boolean) => void
-  onAddProject: () => void
+  /** Opens the New project popup, named after a search that found nothing. */
+  onAddProject: (name?: string) => void
   onClose: () => void
 }) {
   const [query, setQuery] = useState('')
@@ -88,19 +104,29 @@ export function NewSessionLauncher({
     return [...preferred, ...rest]
   }, [projects, preferredProjectId])
 
+  const search = query.trim()
   const visible = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (q === '') return ranked
-    return ranked.filter(
-      (project) => project.name.toLowerCase().includes(q) || project.path.toLowerCase().includes(q),
-    )
-  }, [query, ranked])
+    const q = search.toLowerCase()
+    const noProject = offerNoProject ? [NO_PROJECT] : []
+    if (q === '') return [...noProject, ...ranked]
+    // A search is for a project by name, so the choice of none steps behind.
+    return [
+      ...ranked.filter(
+        (project) =>
+          project.name.toLowerCase().includes(q) || project.path.toLowerCase().includes(q),
+      ),
+      ...noProject.filter((row) => `${row.name} chat`.toLowerCase().includes(q)),
+    ]
+  }, [search, ranked, offerNoProject])
+  /** Enter on a fresh list picks the place already in hand, or else the first project. */
+  const firstPick =
+    isLooseGroup(preferredProjectId) || visible[0]?.id !== LOOSE_GROUP_ID || visible.length === 1
+      ? 0
+      : 1
 
-  // Opening resets to the head; a changed result list does the same.
   useEffect(() => {
     if (open) {
       setQuery('')
-      setActiveIndex(0)
       inputRef.current?.focus()
     }
   }, [open])
@@ -112,8 +138,9 @@ export function NewSessionLauncher({
   // A new query is a new list. Clamping a stale index would highlight a
   // later match and Enter would open the wrong project.
   useEffect(() => {
-    setActiveIndex(0)
-  }, [query])
+    if (open) setActiveIndex(search === '' ? firstPick : 0)
+    // The pick is made once per list; a row changing under it must not move it.
+  }, [open, search])
 
   // Keep the highlighted row visible inside the capped, scrolling list.
   useLayoutEffect(() => {
@@ -149,7 +176,7 @@ export function NewSessionLauncher({
           break
         }
         case 'Enter': {
-          // Buttons in the dialog (Lead, Add project, Pick a folder) must
+          // Buttons in the dialog (Lead, New project) must
           // receive Enter themselves. The capture listener only owns Enter
           // while the search field is focused.
           if (event.target !== inputRef.current) return
@@ -157,7 +184,7 @@ export function NewSessionLauncher({
           event.stopPropagation()
           const project = state.visible[state.activeIndex]
           if (project) {
-            const lead = event.altKey
+            const lead = event.altKey && project.id !== LOOSE_GROUP_ID
             onClose()
             onCreate(project.id, lead)
           }
@@ -213,16 +240,20 @@ export function NewSessionLauncher({
             <div aria-hidden className="mx-1.5 my-1 h-px bg-border" />
 
             <p className="px-4 py-2 text-2xs text-fg-subtle">
-              Busy Git folders open in a separate worktree.
+              If a project is already busy, the new session works in its own copy.
             </p>
             {visible.length === 0 ? (
               <div className="flex flex-col items-center gap-3 px-6 py-8 text-center">
                 <p className="text-[13px] text-fg-subtle">
-                  {query === '' ? 'No projects yet.' : `No project matches “${query.trim()}”`}
+                  {search === '' ? 'No projects yet.' : `No project matches “${search}”`}
                 </p>
-                <button type="button" onClick={onAddProject} className={primaryButton}>
+                <button
+                  type="button"
+                  onClick={() => onAddProject(search || undefined)}
+                  className={primaryButton}
+                >
                   <FolderPlus size={14} strokeWidth={1.75} aria-hidden />
-                  {query === '' ? 'Pick a folder…' : 'Pick a folder anyway'}
+                  {search === '' ? 'New project…' : `New project “${search}”`}
                 </button>
               </div>
             ) : (
@@ -234,9 +265,13 @@ export function NewSessionLauncher({
                 style={{ maxHeight: LIST_MAX_HEIGHT }}
               >
                 {visible.map((project, index) => {
-                  const openCount = sessions.filter(
-                    (session) => session.projectId === project.id && !session.archived,
-                  ).length
+                  const chat = project.id === LOOSE_GROUP_ID
+                  const { emoji, label } = projectLabel(project.name)
+                  const openCount = chat
+                    ? 0
+                    : sessions.filter(
+                        (session) => session.projectId === project.id && !session.archived,
+                      ).length
                   const meta =
                     openCount > 0 ? `${openCount} open` : (openedLabel(project.lastOpenedAt) ?? '')
                   const missing = project.status === 'missing'
@@ -248,8 +283,8 @@ export function NewSessionLauncher({
                       role="option"
                       tabIndex={-1}
                       aria-selected={index === activeIndex}
-                      aria-label={project.name}
-                      title={project.path}
+                      aria-label={label}
+                      title={chat ? undefined : project.path}
                       onMouseMove={(event) => {
                         // scrollIntoView of the highlighted row fires a move
                         // with no pointer travel and would pull selection back.
@@ -257,7 +292,7 @@ export function NewSessionLauncher({
                         setActiveIndex(index)
                       }}
                       onClick={(event) => {
-                        const lead = event.altKey
+                        const lead = event.altKey && !chat
                         onClose()
                         onCreate(project.id, lead)
                       }}
@@ -268,40 +303,50 @@ export function NewSessionLauncher({
                       style={{ height: ITEM_HEIGHT }}
                     >
                       <span className={missing ? 'opacity-60' : undefined}>
-                        <ContextMark variant="project" />
+                        <ContextMark variant={chat ? 'chats' : 'project'} emoji={emoji} />
                       </span>
                       <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
                         <span
                           className={`truncate text-sm font-medium ${missing ? 'text-fg-subtle' : 'text-fg'}`}
                         >
-                          {project.name}
+                          {label}
                           {missing ? ' (folder missing)' : ''}
                         </span>
-                        {project.hostLabel && <span className="truncate text-2xs text-fg-subtle">{project.hostLabel}</span>}
+                        {project.hostLabel && (
+                          <span className="truncate text-2xs text-fg-subtle">
+                            {project.hostLabel}
+                          </span>
+                        )}
                         {/* Reversed text with left ellipsis keeps the tail —
                             the distinguishing part of a path — visible. */}
-                        <span className="truncate text-left font-mono text-xs text-fg-subtle [direction:rtl]">
-                          {project.path}
-                        </span>
+                        {chat ? (
+                          <span className="truncate text-xs text-fg-subtle">{project.path}</span>
+                        ) : (
+                          <span className="truncate text-left font-mono text-xs text-fg-subtle [direction:rtl]">
+                            {project.path}
+                          </span>
+                        )}
                       </span>
                       <span className="shrink-0 text-xs text-fg-subtle">
-                        {project.id === preferredProjectId ? 'current' : meta}
+                        {!chat && project.id === preferredProjectId ? 'current' : meta}
                       </span>
                       {/* The lead alternative stays quiet text until its row is
                           the one under the pointer or the arrow keys. */}
-                      <button
-                        type="button"
-                        aria-label={`Lead session in ${project.name}`}
-                        title="Lead session (Alt+Enter)"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          onClose()
-                          onCreate(project.id, true)
-                        }}
-                        className="inline-flex h-6 shrink-0 items-center rounded-sm px-1.5 text-xs text-fg-muted opacity-0 transition-[color,background-color,opacity] hover:bg-fg/9 hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring group-hover:opacity-100 group-aria-selected:opacity-100"
-                      >
-                        Lead ↵
-                      </button>
+                      {chat ? null : (
+                        <button
+                          type="button"
+                          aria-label={`Lead session in ${label}`}
+                          title="Lead session (Alt+Enter)"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onClose()
+                            onCreate(project.id, true)
+                          }}
+                          className="inline-flex h-6 shrink-0 items-center rounded-sm px-1.5 text-xs text-fg-muted opacity-0 transition-[color,background-color,opacity] hover:bg-fg/9 hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring group-hover:opacity-100 group-aria-selected:opacity-100"
+                        >
+                          Lead ↵
+                        </button>
+                      )}
                     </div>
                   )
                 })}
@@ -322,9 +367,9 @@ export function NewSessionLauncher({
                 </span>
               </span>
               <span className="flex-1" />
-              <button type="button" onClick={onAddProject} className={outlineButton}>
+              <button type="button" onClick={() => onAddProject()} className={outlineButton}>
                 <FolderPlus size={14} strokeWidth={1.75} aria-hidden />
-                Add project…
+                New project…
               </button>
             </div>
           </motion.div>

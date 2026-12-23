@@ -1,4 +1,4 @@
-import { DEFAULT_PERMISSION_MODE } from '@ari/contracts/common'
+import { DEFAULT_PERMISSION_MODE, type DriverKind } from '@ari/contracts/common'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import type { ProjectAgent } from '@ari/contracts/project'
@@ -7,6 +7,7 @@ import { projectAgentSchema } from '@ari/contracts/project'
 import type { RemoteModelCatalog, RemoteProjectWorkspaces } from '@ari/contracts/remote'
 import type { SessionScope } from '../session/session-client'
 import { Composer, type ComposerSeed } from '../composer/Composer'
+import { readSessionDraftText } from '../composer/use-drafts'
 import { readSessionDraftIntent } from '../composer/draft-recovery-store'
 import { ModelSelector } from '../composer/ModelSelector'
 import {
@@ -17,8 +18,11 @@ import {
   rememberProjectModel,
 } from '../composer/project-models'
 import { ComposerDock } from '../session/ComposerDock'
+import { AgentNeeded, useAgentNeeded } from '../onboarding/AgentNeeded'
+import { onOnboardingShownChange } from '../onboarding/onboarding-presence'
 import { MachinePicker, type DraftMachineSelection } from './MachinePicker'
 import { HeadingProject } from './HeadingProject'
+import { isLooseGroup } from './loose-group'
 import { outlineButton } from '../../lib/recipes'
 import { TextPicker, sentenceCase } from '../session/TextPicker'
 import { ModeMark } from '../session/mode-mark'
@@ -92,10 +96,23 @@ const choiceSchema = z.object({
   workspaceLocked: z.boolean(),
   pick: projectAgentSchema.nullable(),
   modelSelected: z.boolean().optional(),
+  offer: z
+    .object({
+      hostId: z.string(),
+      projectId: z.string(),
+      agent: projectAgentSchema.pick({ driverKind: true, modelId: true, effort: true }),
+    })
+    .nullish(),
 })
+/** The agent the composer proposed by itself, and the place it was proposed for. */
+type Offer = NonNullable<z.infer<typeof choiceSchema>['offer']>
+
+/** What is saved for a project. The driver is null when nobody has chosen one. */
+export type SavedAgent = Omit<ProjectAgent, 'driverKind'> & { driverKind: DriverKind | null }
 
 export function ProjectDraft({
   draftId,
+  setup = null,
   group,
   hosts,
   initialHostId,
@@ -109,15 +126,26 @@ export function ProjectDraft({
   onCreated,
   projectChoices = [],
   onSwitchProject,
+  onNewProject,
+  empty = false,
+  onSetUpAgent,
   recents = [],
   onOpenRecent,
 }: {
   draftId: string
+  /** The setup finished last in this window; a new one brings its agent to an open draft. */
+  setup?: { driverKind: DriverKind | null } | null
   group: RepositoryGroup
   /** Every project this draft could move to, the current one included. */
   projectChoices?: readonly { id: string; name: string }[]
   /** Moves the draft, with what is typed in it, to another project. */
   onSwitchProject?: (groupId: string) => void
+  /** Makes a project from the heading's picker. */
+  onNewProject?: () => void
+  /** The project was just made: there is no code in it to explain or fix. */
+  empty?: boolean
+  /** Opens setup, offered when no agent on this PC can take a prompt. */
+  onSetUpAgent?: () => void
   /** The project's latest sessions, offered under the composer. */
   recents?: readonly SessionSummary[]
   onOpenRecent?: (sessionId: string) => void
@@ -128,10 +156,12 @@ export function ProjectDraft({
   refreshHosts: (hostIds: readonly string[]) => Promise<SelectionHost[]>
   lastManualHostId?: string
   clientFor: (hostId: string) => ProjectDraftClient
-  defaultFor: (hostId: string, projectId: string) => ProjectAgent | null
+  defaultFor: (hostId: string, projectId: string) => SavedAgent | null
   onRememberHost: (hostId: string) => void
-  onCreated: (scope: SessionScope, seed?: ComposerSeed) => void
+  onCreated: (scope: SessionScope, seed?: ComposerSeed, pick?: ProjectAgent) => void
 }) {
+  /** A chat with no project: there is no folder to describe or to choose a copy of. */
+  const loose = isLooseGroup(group.id)
   const [restored] = useState(() => {
     try {
       const raw = localStorage.getItem(attemptKey(draftId))
@@ -199,6 +229,41 @@ export function ProjectDraft({
         ? choices[0]!.projectId
         : null
   const [catalog, setCatalog] = useState<RemoteModelCatalog | null>(null)
+  const [catalogFailed, setCatalogFailed] = useState(false)
+  // Setup may have connected an agent since the catalog was read.
+  const [setupRuns, setSetupRuns] = useState(0)
+  useEffect(() => onOnboardingShownChange((shown) => !shown && setSetupRuns((n) => n + 1)), [])
+  /**
+   * The first agent proposed here stays until the user changes it. Agents are
+   * still being found seconds after launch, and other chats and settings move
+   * the project's usual agent; none of that may move a message being written.
+   */
+  const [offer, setOffer] = useState<Offer | null>(() =>
+    savedChoice?.offer &&
+    (readSessionDraftText(`project-draft:${draftId}`).trim() !== '' ||
+      readSessionDraftIntent(`project-draft:${draftId}`).images.length > 0)
+      ? savedChoice.offer
+      : null,
+  )
+  const [setupAgent, setSetupAgent] = useState<DriverKind | null>(null)
+  const setupSeen = useRef(setup)
+  useEffect(() => {
+    if (setupSeen.current === setup) return
+    setupSeen.current = setup
+    if (!setup?.driverKind) return
+    // Finishing setup is a choice, so its agent takes the place of the proposed one.
+    setSetupAgent(setup.driverKind)
+    setOffer(null)
+    setCatalog(null)
+    setSetupRuns((n) => n + 1)
+  }, [setup])
+  // With another machine to choose, the picker below the composer has to stay.
+  const agentNeeded =
+    useAgentNeeded(selection.hostId === 'local' ? catalog : null) &&
+    selection.hostId === 'local' &&
+    hosts.length === 1
+  /** A first prompt goes into the composer, to be read and changed before it is sent. */
+  const [idea, setIdea] = useState<ComposerSeed>()
   const [workspaces, setWorkspaces] = useState<RemoteProjectWorkspaces | null>(null)
   const [workspaceToken, setWorkspaceToken] = useState<string | undefined>(
     savedChoice?.workspaceToken,
@@ -243,6 +308,7 @@ export function ProjectDraft({
   const available = catalog?.providers.filter(readyProjectProvider) ?? []
   const configured = catalog?.defaults
   const defaultProvider =
+    available.find((row) => row.driverKind === setupAgent) ??
     available.find((row) => row.driverKind === preference?.driverKind) ??
     available.find((row) => row.driverKind === saved?.driverKind) ??
     available.find((row) => row.driverKind === configured?.driverKind) ??
@@ -277,17 +343,34 @@ export function ProjectDraft({
     defaultProvider?.models.find((row) => row.id === defaultModel)?.efforts ??
     defaultProvider?.efforts ??
     []
-  const pick =
-    chosenPick ??
+  const held =
+    offer && offer.hostId === selection.hostId && offer.projectId === projectId
+      ? offer.agent
+      : null
+  const proposed =
+    held ??
     (projectId && defaultProvider
       ? {
           driverKind: defaultProvider.driverKind,
           modelId: defaultModel,
-          permissionMode:
-            saved?.permissionMode ?? configured?.permissionMode ?? DEFAULT_PERMISSION_MODE,
           effort: defaultEfforts.some((row) => row.id === defaultEffort) ? defaultEffort : null,
         }
       : null)
+  if (!held && !chosenPick && proposed && projectId && selection.hostId)
+    setOffer({ hostId: selection.hostId, projectId, agent: proposed })
+  const pick =
+    chosenPick ??
+    (proposed && {
+      ...proposed,
+      permissionMode:
+        saved?.permissionMode ?? configured?.permissionMode ?? DEFAULT_PERMISSION_MODE,
+    })
+  // The first look at the agents can take seconds. Writing goes on; sending waits for it.
+  const finding =
+    catalog === null &&
+    !catalogFailed &&
+    selectedHost?.connected === true &&
+    selectedHost.compatible === true
   const provider = catalog?.providers.find((row) => row.driverKind === pick?.driverKind)
   const model = provider?.models.find(
     (row) => row.id === pick?.modelId || row.aliases?.includes(pick?.modelId ?? ''),
@@ -351,6 +434,7 @@ export function ProjectDraft({
   useEffect(() => {
     let alive = true
     setCatalog(null)
+    setCatalogFailed(false)
     if (!client || !selectedHost?.connected || !selectedHost.compatible) return
     void client
       .catalog()
@@ -358,17 +442,19 @@ export function ProjectDraft({
         if (alive) setCatalog(next)
       })
       .catch((error) => {
-        if (alive) setFailure(messageOf(error))
+        if (!alive) return
+        setCatalogFailed(true)
+        setFailure(messageOf(error))
       })
     return () => {
       alive = false
     }
-  }, [client, selectedHost?.connected, selectedHost?.compatible])
+  }, [client, selectedHost?.connected, selectedHost?.compatible, setupRuns])
   useEffect(() => {
     let alive = true
     setWorkspaces(null)
     if (!workspaceLocked) setWorkspaceToken(undefined)
-    if (!client || !projectId || attemptRef.current) return
+    if (!client || !projectId || loose || attemptRef.current) return
     void client
       .workspaces(projectId)
       .then((next) => {
@@ -380,7 +466,7 @@ export function ProjectDraft({
     return () => {
       alive = false
     }
-  }, [client, projectId])
+  }, [client, projectId, loose])
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -393,6 +479,7 @@ export function ProjectDraft({
           workspaceLocked,
           pick: chosenPick,
           modelSelected,
+          offer,
         }),
       )
     } catch {
@@ -407,6 +494,7 @@ export function ProjectDraft({
     workspaceLocked,
     chosenPick,
     modelSelected,
+    offer,
   ])
 
   const rememberAttempt = (next: Attempt) => {
@@ -496,7 +584,7 @@ export function ProjectDraft({
         await client.prompt(scope, { draftId, text, attachmentIds })
         rememberProjectModel(group.id, frozenPick, provider, modelSelected, submittedAt)
         localStorage.removeItem(attemptKey(draftId))
-        handOff(scope)
+        handOff(scope, undefined, frozenPick)
       } catch (error) {
         setFailure(
           attemptRef.current
@@ -539,11 +627,15 @@ export function ProjectDraft({
         }
         verifyScope(scope, original.hostId)
         rememberAttempt({ ...original, scope, phase: 'stage' })
-        handOff(scope, {
-          text: original.text,
-          nonce: Date.now(),
-          images: readSessionDraftIntent(`project-draft:${draftId}`).images,
-        })
+        handOff(
+          scope,
+          {
+            text: original.text,
+            nonce: Date.now(),
+            images: readSessionDraftIntent(`project-draft:${draftId}`).images,
+          },
+          original.pick ?? pick ?? undefined,
+        )
       } else if (original.phase === 'prompt' && original.scope) {
         if (await client.checkPrompt(draftId, original.scope)) {
           if (original.pick) {
@@ -559,7 +651,7 @@ export function ProjectDraft({
             )
           }
           localStorage.removeItem(attemptKey(draftId))
-          handOff(original.scope)
+          handOff(original.scope, undefined, original.pick ?? pick ?? undefined)
         } else
           setFailure(
             'The first prompt outcome is still unknown. This draft remains on its original machine.',
@@ -576,12 +668,16 @@ export function ProjectDraft({
       setChecking(false)
     }
   }
-  const openCreated = (scope: SessionScope, text: string) =>
-    handOff(scope, {
-      text,
-      nonce: Date.now(),
-      images: readSessionDraftIntent(`project-draft:${draftId}`).images,
-    })
+  const openCreated = (scope: SessionScope, text: string, createdPick?: ProjectAgent) =>
+    handOff(
+      scope,
+      {
+        text,
+        nonce: Date.now(),
+        images: readSessionDraftIntent(`project-draft:${draftId}`).images,
+      },
+      createdPick ?? pick ?? undefined,
+    )
   return (
     <div
       className="ari-session-canvas relative isolate flex h-full min-h-0 flex-col"
@@ -592,22 +688,28 @@ export function ProjectDraft({
         centered
         heading={
           <>
-            <span className="ari-heading-ask">What should we build in</span>{' '}
-            {onSwitchProject && projectChoices.length > 1 ? (
+            <span className="ari-heading-ask">
+              {loose ? 'What should we' : 'What should we build in'}
+            </span>{' '}
+            {onSwitchProject ? (
               <HeadingProject
-                current={group}
+                // The list has the name as it is now; the draft kept the one it began with.
+                current={projectChoices.find((choice) => choice.id === group.id) ?? group}
                 choices={projectChoices}
                 disabled={locked || pending}
                 onSwitch={onSwitchProject}
+                onNewProject={onNewProject}
               />
             ) : (
-              <span>{group.name}?</span>
+              <span>{loose ? 'build?' : `${group.name}?`}</span>
             )}
           </>
         }
         canvasRef={canvasRef}
         reducedMotion={false}
-        onStart={(prompt) => send(prompt, [])}
+        onStart={(text) => setIdea({ text, nonce: Date.now() })}
+        instead={agentNeeded ? <AgentNeeded /> : undefined}
+        blank={loose || empty}
         recents={pending || handingOff || attempt ? [] : recents}
         onOpenRecent={onOpenRecent}
       >
@@ -633,7 +735,7 @@ export function ProjectDraft({
                       type="button"
                       disabled={pending}
                       className={outlineButton}
-                      onClick={() => openCreated(attempt.scope!, attempt.text)}
+                      onClick={() => openCreated(attempt.scope!, attempt.text, attempt.pick)}
                     >
                       Open created session
                     </button>
@@ -645,62 +747,76 @@ export function ProjectDraft({
         )}
         <Composer
           sessionId={`project-draft:${draftId}`}
-          dictationTargetKey={JSON.stringify([selection.hostId, projectId, workspaceToken])}
+          seed={idea}
           draftOnly
           remoteInput={selection.hostId !== 'local'}
           centered
           disabled={
             pending || handingOff || autoSampling || attempt !== null || restored.error !== null
           }
-          sendPending={pending || handingOff}
+          sendPending={pending || handingOff || finding}
+          sendNote={finding ? (pick ? 'Finding your agents…' : null) : undefined}
           onSend={send}
-          placeholder="Describe what you want to do in this project…"
+          placeholder={
+            loose
+              ? 'Ask anything, or describe what you want to make…'
+              : 'Describe what you want to do in this project…'
+          }
           leading={
             <div className="ari-picker-group">
-              <ModelSelector
-                driverKind={pick?.driverKind ?? 'ari-core'}
-                modelId={pick?.modelId ?? null}
-                hostCatalog={catalog}
-                suggestedModelFor={projectId ? suggestedModelFor : undefined}
-                disabled={attempt !== null || pending}
-                onChange={(next) => {
-                  if (attemptRef.current) return
-                  // The reasoning level carries over within one agent, as in a
-                  // session, when the new model offers it; another agent starts over.
-                  const nextProvider = catalog?.providers.find(
-                    (row) => row.driverKind === next.driverKind,
-                  )
-                  const nextModel = nextProvider?.models.find(
-                    (row) => row.id === next.modelId || row.aliases?.includes(next.modelId ?? ''),
-                  )
-                  const kept =
-                    next.driverKind === pick?.driverKind &&
-                    pick.effort !== null &&
-                    (nextModel?.efforts ?? nextProvider?.efforts ?? []).some(
-                      (effort) => effort.id === pick.effort,
+              {finding && !pick ? (
+                <span
+                  role="status"
+                  className="inline-flex h-[30px] items-center px-2.5 text-[12.5px] text-fg-muted"
+                >
+                  Finding your agents…
+                </span>
+              ) : (
+                <ModelSelector
+                  driverKind={pick?.driverKind ?? 'ari-core'}
+                  modelId={pick?.modelId ?? null}
+                  hostCatalog={catalog}
+                  suggestedModelFor={projectId ? suggestedModelFor : undefined}
+                  disabled={attempt !== null || pending}
+                  onChange={(next) => {
+                    if (attemptRef.current) return
+                    // The reasoning level carries over within one agent, as in a
+                    // session, when the new model offers it; another agent starts over.
+                    const nextProvider = catalog?.providers.find(
+                      (row) => row.driverKind === next.driverKind,
                     )
-                      ? pick.effort
+                    const nextModel = nextProvider?.models.find(
+                      (row) => row.id === next.modelId || row.aliases?.includes(next.modelId ?? ''),
+                    )
+                    const kept =
+                      next.driverKind === pick?.driverKind &&
+                      pick.effort !== null &&
+                      (nextModel?.efforts ?? nextProvider?.efforts ?? []).some(
+                        (effort) => effort.id === pick.effort,
+                      )
+                        ? pick.effort
+                        : null
+                    setChosenPick({
+                      ...next,
+                      effort: kept,
+                      permissionMode: catalog?.defaults?.permissionMode ?? DEFAULT_PERMISSION_MODE,
+                    })
+                    setModelSelected(true)
+                  }}
+                  effort={
+                    pick && (efforts.length > 0 || pick.effort !== null)
+                      ? {
+                          options: efforts,
+                          value: pick.effort,
+                          label: pick.effort ? sentenceCase(pick.effort) : 'Agent default',
+                          onChange: (effort) => setChosenPick({ ...pick, effort }),
+                          resettable: true,
+                          disabled: attempt !== null || pending,
+                        }
                       : null
-                  setChosenPick({
-                    ...next,
-                    effort: kept,
-                    permissionMode: catalog?.defaults?.permissionMode ?? DEFAULT_PERMISSION_MODE,
-                  })
-                  setModelSelected(true)
-                }}
-                effort={
-                  pick && (efforts.length > 0 || pick.effort !== null)
-                    ? {
-                        options: efforts,
-                        value: pick.effort,
-                        label: pick.effort ? sentenceCase(pick.effort) : 'Agent default',
-                        onChange: (effort) => setChosenPick({ ...pick, effort }),
-                        resettable: true,
-                        disabled: attempt !== null || pending,
-                      }
-                    : null
-                }
-              />
+                  }
+                />
+              )}
               {pick && (
                 <TextPicker
                   label="Permission mode"
@@ -788,15 +904,15 @@ export function ProjectDraft({
                     options={[
                       {
                         value: '',
-                        label: 'Automatic isolation',
-                        hint: 'Ari picks a checkout or a fresh worktree',
+                        label: 'Automatic folder',
+                        hint: 'Works in the project folder, or in a copy when that is busy',
                       },
                       ...workspaces.options.map((option) => ({
                         value: option.token,
                         label: option.label,
                         hint:
                           option.kind === 'worktree'
-                            ? 'A new worktree; the checkout stays as it is'
+                            ? 'Your folder stays as it is'
                             : option.branch
                               ? `Works on ${option.branch}`
                               : undefined,
@@ -805,9 +921,23 @@ export function ProjectDraft({
                   />
                 )}
               </MachinePicker>
-              {!attempt && pickReason && (
+              {/* Until the agents have been read there is nothing to choose from yet. */}
+              {!attempt && catalog && pickReason && (
                 <p className="mt-1 text-xs text-fg-subtle" role="status">
-                  {pickReason}
+                  {available.length === 0 && selection.hostId === 'local' && onSetUpAgent ? (
+                    <>
+                      No agent is ready on this PC yet.{' '}
+                      <button
+                        type="button"
+                        onClick={onSetUpAgent}
+                        className="rounded-sm font-medium text-fg underline decoration-border-strong underline-offset-2 hover:decoration-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                      >
+                        Set one up
+                      </button>
+                    </>
+                  ) : (
+                    pickReason
+                  )}
                 </p>
               )}
             </>

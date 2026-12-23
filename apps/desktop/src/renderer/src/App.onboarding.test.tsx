@@ -18,6 +18,7 @@ import {
   versionFixture,
 } from './features/machines/fixtures.test-support'
 import { spaceActions, spaceStoreSnapshot } from './features/spaces'
+import { setSidebarView, sidebarView } from './shell/use-sidebar-view'
 import { keepAliveActions } from './features/session/session-keep-alive'
 import { dropDraftIntentMemory } from './features/composer/draft-recovery-store'
 import { dropDraftTextMemory } from './features/composer/use-drafts'
@@ -181,6 +182,8 @@ beforeEach(() => {
       }
       case 'session.workspace':
         return { path: project.path }
+      case 'providers.accounts':
+        return { accounts: [] }
       case 'providers.detect':
         return [
           {
@@ -203,22 +206,13 @@ beforeEach(() => {
   })
 })
 
-/** Welcome → the detected agent → the pre-ticked project → look, up to Finish setup. */
-async function walkFirstRun() {
-  await screen.findByRole('heading', { name: 'Welcome to Ari' })
-  await screen.findByText('Found Claude Code')
-  fireEvent.click(screen.getByRole('button', { name: 'Get started' }))
-  await screen.findByRole('radio', { name: 'Claude Code', checked: true })
-  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-  await screen.findByRole('checkbox', { name: /^Ari /, checked: true })
-  fireEvent.click(screen.getByRole('button', { name: 'Add 1 project' }))
-  await screen.findByRole('heading', { name: 'Make it yours' })
-}
-
-/** Finishes setup and waits out the launch checklist and the zoom into the workspace. */
+/** Takes the detected agent and the offered folder, and waits out the zoom into the workspace. */
 async function finishFirstRun() {
-  await walkFirstRun()
-  fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+  await screen.findByRole('heading', { name: 'What do you already use?' })
+  await screen.findByText('Ready to use')
+  expect(screen.getByRole('radio', { name: 'Claude' })).toBeChecked()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Also add your folder Ari' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
   await waitFor(() => expect(screen.queryByRole('main', { name: 'Ari setup' })).toBeNull(), {
     timeout: 5000,
   })
@@ -329,6 +323,55 @@ describe('App onboarding integration', () => {
       'aria-current',
       'page',
     )
+  })
+
+  it('stays on Bots when Aria finishes loading after the user went there', async () => {
+    settings = settingsSchema.parse({
+      experimental: { ariaEnabled: true },
+      version: 1,
+      onboarding: { completedAt: 1 },
+    })
+    projects = [project]
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const original = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (method, params) => {
+      if (method === 'aria.open') await pending
+      return original(method, params)
+    })
+    render(<App />)
+    await waitFor(() =>
+      expect(invoke.mock.calls.some(([method]) => method === 'aria.open')).toBe(true),
+    )
+    act(() => setSidebarView('bots'))
+    const listed = invoke.mock.calls.filter(([method]) => method === 'session.list').length
+    finish()
+    await waitFor(() =>
+      expect(
+        invoke.mock.calls.filter(([method]) => method === 'session.list').length,
+      ).toBeGreaterThan(listed),
+    )
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(sidebarView()).toBe('bots')
+  })
+
+  it('reopens on Bots without opening Aria over it', async () => {
+    settings = settingsSchema.parse({
+      experimental: { ariaEnabled: true },
+      version: 1,
+      onboarding: { completedAt: 1 },
+    })
+    projects = [project]
+    setSidebarView('bots')
+    render(<App />)
+    await waitFor(() =>
+      expect(invoke.mock.calls.some(([method]) => method === 'project.list')).toBe(true),
+    )
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    expect(sidebarView()).toBe('bots')
+    expect(invoke.mock.calls.some(([method]) => method === 'aria.open')).toBe(false)
   })
 
   it('opens a fresh Aria chat only after its sidebar confirmation', async () => {
@@ -583,7 +626,7 @@ describe('App onboarding integration', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Run setup again' }))
-    await screen.findByRole('heading', { name: 'Welcome to Ari' })
+    await screen.findByRole('heading', { name: 'What do you already use?' })
     expect(input).not.toBeVisible()
     const count = invoke.mock.calls.length
     fireEvent.keyDown(window, { key: 'n', ctrlKey: true })
@@ -592,7 +635,7 @@ describe('App onboarding integration', () => {
     expect(invoke.mock.calls.slice(count).some(([method]) => method === 'session.create')).toBe(
       false,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Back to workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Ari' }))
     expect(await screen.findByRole('button', { name: 'Run setup again' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
     await screen.findByRole('button', { name: 'Execution machine' })
@@ -647,9 +690,9 @@ describe('App onboarding integration', () => {
       },
     ]
     render(<App />)
-    await walkFirstRun()
+    await screen.findByText('Ready to use')
     expect(settings.onboarding?.completedAt).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => expect(settings.onboarding?.completedAt).toBeGreaterThan(0))
     expect(invoke.mock.calls.some(([method]) => method === 'session.create')).toBe(false)
     expect(sessions[0]?.id).toBe('sess_existing_first')
@@ -657,7 +700,7 @@ describe('App onboarding integration', () => {
 
   it('remembers a skip across remounts without requiring an agent or project', async () => {
     const first = render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Skip' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip for now' }))
     await screen.findByText('Opened session sess_aria')
     first.unmount()
     render(<App />)

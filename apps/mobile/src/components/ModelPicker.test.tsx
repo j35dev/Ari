@@ -54,6 +54,15 @@ describe('the model chip in a session', () => {
   })
 })
 
+/** Enough models that the list is worth searching. */
+function manyModels(): void {
+  const provider = app.catalog!.providers.find((entry) => entry.driverKind === 'opencode')!
+  provider.models = [
+    ...provider.models,
+    ...Array.from({ length: 8 }, (_, index) => ({ id: `local/${index}`, label: `Local ${index}` })),
+  ]
+}
+
 function picker(fixedProvider = false): {
   select: ReturnType<typeof vi.fn>
   close: ReturnType<typeof vi.fn>
@@ -88,9 +97,29 @@ describe('desktop model picker', () => {
     fireEvent.click(screen.getByRole('button', { name: /Desktop model/ }))
     expect(select).toHaveBeenCalledWith(kind, 'native-model')
     expect(modelChipLabel(app.catalog, kind, '')).toBe(name)
-    expect(modelSelectionLabel(app.catalog, kind, '')).toBe(`${name} · Default model`)
+    expect(modelSelectionLabel(app.catalog, kind, '')).toBe(`${name}, Default model`)
   })
+  it('needs no search for a list read at a glance', () => {
+    picker()
+    expect(screen.queryByRole('searchbox')).toBeNull()
+  })
+
+  it('says why the model cannot change now, and offers none', () => {
+    render(
+      <ModelPicker
+        driverKind="opencode"
+        modelId=""
+        locked="The model can change once this turn is done."
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('status').textContent).toContain('once this turn is done')
+    expect(screen.queryByRole('button', { name: /Sonnet/ })).toBeNull()
+  })
+
   it('searches the desktop list and sends the exact native model ID', () => {
+    manyModels()
     const { select, close } = picker()
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), {
       target: { value: 'openai/' },
@@ -102,6 +131,7 @@ describe('desktop model picker', () => {
   })
 
   it('resets the search when switching agents and exposes only their models', () => {
+    manyModels()
     const { select } = picker()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'sonnet' } })
     fireEvent.click(screen.getByRole('button', { name: 'Codex' }))
@@ -113,31 +143,31 @@ describe('desktop model picker', () => {
     const { select } = picker()
     fireEvent.click(screen.getByRole('button', { name: 'Claude Code' }))
     expect(screen.getByRole('status').textContent).toContain('Sign in to Claude')
-    expect(screen.queryByRole('button', { name: 'Provider default' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /own choice/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Sonnet/ })).toBeNull()
     expect(select).not.toHaveBeenCalled()
   })
 
   it('preserves desktop defaults without baking their current IDs into a request', () => {
     const { select } = picker()
-    fireEvent.click(screen.getByRole('button', { name: /^Desktop default/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Same as your computer/ }))
     expect(select).toHaveBeenCalledWith('', '')
   })
 
   it('keeps an existing session within its own provider', () => {
     picker(true)
     expect(screen.queryByRole('button', { name: 'Codex' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Desktop default/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Same as your computer/ })).toBeNull()
     expect(screen.getByRole('button', { name: /Sonnet/ })).toBeTruthy()
   })
 
   it('retains an unknown current native model ID in the displayed label', () => {
     expect(modelSelectionLabel(app.catalog, 'opencode', 'private/model')).toBe(
-      'OpenCode · private/model',
+      'OpenCode, private/model',
     )
   })
 
   it('shows the effective desktop agent when no explicit mobile choice is made', () => {
-    expect(modelSelectionLabel(app.catalog, '', '')).toBe('Desktop default · OpenCode')
+    expect(modelSelectionLabel(app.catalog, '', '')).toBe('Same as your computer, OpenCode')
   })
 })

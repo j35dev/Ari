@@ -41,7 +41,7 @@ export function paceLabel(bytesPerSecond: number | null, remaining: number): str
   const seconds = remaining / bytesPerSecond
   const left =
     seconds < 60
-      ? 'under a minute left'
+      ? 'under 1 min left'
       : seconds < 5_400
         ? `${Math.round(seconds / 60)} min left`
         : `${Math.round(seconds / 3_600)} h left`
@@ -150,9 +150,12 @@ export function DownloadControls({
         : `Paused · ${amount}`
   return (
     <span className="flex items-center gap-2" data-download={active ? 'active' : 'paused'}>
-      <span className="flex w-60 flex-col gap-1.5">
+      <span className="flex w-64 flex-col gap-1.5">
         {error && <Failure text={error} />}
-        <span role="status" className="text-end text-[12.5px] tabular-nums text-fg-subtle">
+        <span
+          role="status"
+          className="whitespace-nowrap text-end text-[12.5px] tabular-nums text-fg-subtle"
+        >
           {line}
         </span>
         <span

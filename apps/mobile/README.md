@@ -32,25 +32,36 @@ bundle without deploying it.
 
 ## Mobile workflow
 
-Home is one list of every session on the paired computer, on shelves: the
-ones waiting on you (approvals, questions and failures, read from every
-authorized page), the ones working, pinned, then recent. A project filter and
-search narrow it; press and hold a row to pin, rename or archive. A session
-waiting on a single approval offers the provider's own allow-once and deny
-choices on its row; standing grants, questions and anything with more than one
-request are answered inside the session. Creation
-offers a draft, provider, model, effort and permission mode. Settings holds
-the computer, connection, theme, installation instructions and private-beta
-access controls for the owner.
+A bar at the thumb leads to Home, Aria and Bots, and starts a new chat. It is the
+same card, in the same place, as the composer it gives way to inside a chat.
 
-Aria has the first row of Home when she is turned on at the computer and this
+Home opens on one line that says how things stand. Under it, everything waiting
+on you is a card in one deck, read from every authorized page: a command or an
+edit is allowed once or denied with the provider's own options, a question is
+answered with its choices or in words, and the card folds shut when the computer
+has the answer. A card takes no answer in its first half second, so a tap meant
+for something else cannot say yes. Standing grants are never offered here, only
+inside the session. Then come the sessions at work, with what each is doing now,
+and the rest by day. Press and hold a row to pin, rename or archive it. Search
+lists the projects, loose chats and archived sessions, and finds any session by
+name.
+
+A new chat asks what to build and in which project, or in none when the computer
+offers chats without a folder. It keeps a draft, takes dictation, and has the
+model with its effort in one button beside the permission mode. Settings starts
+with notifications, theme and the computer; connection details and private-beta
+access controls for the owner come last.
+
+Aria is in the bar when she is turned on at the computer and this
 phone was approved for every project. It opens her chat, exactly the one the
 desktop shows, with a Desk tab listing the sessions she started: what needs
 you, what is working, and what finished. A phone approved for only some
 projects is not offered Aria, because she reaches all of them.
 
-Within a session, Chat keeps the composer reachable above a software
-keyboard. The composer attaches a photo from the camera or the library
+Within a session, Chat, Changes, Files and Terminal are one tap apart. Reading
+down the conversation puts that row away, and scrolling up brings it back; a
+finished turn ends with a line naming the files it changed. The composer stays
+reachable above a software keyboard. The composer attaches a photo from the camera or the library
 (resized on the phone to fit the one-megabyte limit) and takes dictation where
 the browser offers speech recognition; dictated text lands in the draft and is
 never sent on its own. Queue, Steer and Stop retain their different meanings. Tool output
@@ -79,6 +90,8 @@ explicit approval, records the matching public key against a device id.
 - Pairing is finished by the _desktop_, never by the link: whoever photographs
   the QR code still has to be approved, by name and confirmation code, on the
   computer being reached.
+  Reading a code sends the request at once; the phone
+  shows the confirmation code and can do nothing more until the computer allows it.
 - Under Ari Connect, WorkOS identifies the account; the broker admits only
   approved, verified-email invitations bound to an immutable identity.
   Desktop-approved devices additionally prove their keys to obtain signed,
@@ -91,16 +104,21 @@ explicit approval, records the matching public key against a device id.
 
 ## Data on the device
 
-| Kept                                                                              | Not kept                                            |
-| --------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Device key (IndexedDB, non-exportable)                                            | Bearer tokens (memory only)                         |
-| Device id and name                                                                | Transcripts, diffs, tool output                     |
-| The desktop's address                                                             | Provider keys, filesystem contents                  |
-| Drafts and uncertain command receipts (sessionStorage, scoped by computer/device) | Attachment bytes or terminal input                  |
-| Shell identifiers and the chosen theme                                            | Account or managed-access tokens in browser storage |
+| Kept                                                                               | Not kept                                            |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Device key (IndexedDB, non-exportable)                                             | Bearer tokens (memory only)                         |
+| Device id and name                                                                 | Transcripts, diffs, tool output                     |
+| The desktop's address                                                              | Provider keys, filesystem contents                  |
+| Drafts and messages still being confirmed (sessionStorage, by computer and device) | Attachment bytes or terminal input                  |
+| Terminal identifiers and the chosen theme                                          | Account or managed-access tokens in browser storage |
 
-Restored drafts and receipts are never sent automatically. Retrying an
-uncertain prompt, creation, fork or integration uses its original receipt.
+Nothing is ever sent twice by itself. When the answer to a message, a new chat,
+a fork or a terminal is lost, the phone asks the computer what became of it
+under the key it was sent with: at once, again with growing pauses, and again
+when the app or the connection comes back. A message also counts as sent when
+the chat or its queue shows it. Only if a computer that does answer has nothing
+to say for about 20 seconds does the phone say it could not confirm it, and
+leave sending again to the user.
 The service worker caches only public shell assets and bypasses account and
 gateway APIs. New versions wait for an explicit update action.
 
@@ -130,7 +148,7 @@ or fails; a turn under about twenty seconds finishes quietly. Tapping one opens
 that session. A notification carries the session's title and one plain line
 ("Wants to run a command", the question, "Finished") and never code, diffs,
 paths or tool arguments. It is sent only to a phone that can open that session,
-and only while Mobile access is on; removing a phone removes its subscription.
+and only while phone access is on; removing a phone removes its subscription.
 
 Notifications are available on direct connections such as Tailscale. The desktop
 sends to the browser's push service (Apple, Google, or Mozilla). Web Push
@@ -140,12 +158,13 @@ to receive notifications.
 
 ## Desktop setup and boundaries
 
-On the computer, open Settings → Mobile access. Choose your own Tailscale
-connection or configure the Ari Connect broker and sign in. Review the
-device's confirmation code and optionally grant terminal access. Every approved
+On the computer, open Settings → Phone and press Connect a phone. Keep the same
+link (Tailscale Funnel) or take a quick link (Cloudflare); a private Tailscale
+address, your own Cloudflare address and Ari Connect are under Advanced. Review
+the device's confirmation code and optionally grant terminal access. Every approved
 phone or computer can reach all existing and future projects on this host. Older
 paired devices migrate to that scope while keeping their separate terminal grant. A terminal runs as the desktop user and is not a project sandbox.
-Removing the device or disabling Mobile access closes its remote access.
+Removing the device or turning phone access off closes its remote access.
 
 Provider installation, provider credentials, permission ceilings and new
 filesystem roots stay in desktop settings. Files are previews rather than a

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RemoteBot } from '@ari/contracts/remote'
-import { answerField, botOfSession, botsLine, botStatusText, sortBots } from './bots'
+import { answerField, botOfSession, botStatusText, sortBots } from './bots'
 
 function bot(name: string, fields: Partial<RemoteBot> = {}): RemoteBot {
   return {
@@ -40,17 +40,6 @@ describe('bots on the phone', () => {
       bot('Stuck', { status: 'needs-you' }),
     ]).map((entry) => entry.name)
     expect(order).toEqual(['Stuck', 'Busy', 'News', 'New', 'Old'])
-  })
-  it('sums the bots up in one line for home', () => {
-    expect(botsLine([])).toBe('Make a bot that works for you')
-    expect(botsLine([bot('Scout'), bot('Writer', { status: 'needs-you' })])).toBe(
-      'Writer needs you',
-    )
-    expect(botsLine([bot('A', { status: 'working' }), bot('B', { status: 'working' })])).toBe(
-      '2 bots working',
-    )
-    expect(botsLine([bot('Scout', { unread: true })])).toBe('Scout has something for you')
-    expect(botsLine([bot('A'), bot('B')])).toBe('2 bots')
   })
   it('finds the bot whose chat a session is, and says what it is doing', () => {
     const scout = bot('Scout')

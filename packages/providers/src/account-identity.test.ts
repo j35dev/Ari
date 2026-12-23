@@ -52,6 +52,10 @@ describe('parseCodexIdentity', () => {
     ).toEqual({ signedIn: true, email: 'dev@example.com', plan: 'plus' })
   })
 
+  it('cannot say when the configured model provider needs no OpenAI account', () => {
+    expect(parseCodexIdentity({ account: null, requiresOpenaiAuth: false })).toBeNull()
+  })
+
   it('falls back to the account type for an API key', () => {
     expect(parseCodexIdentity({ account: { type: 'apiKey' } })).toEqual({
       signedIn: true,

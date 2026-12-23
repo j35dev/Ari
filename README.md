@@ -229,20 +229,26 @@ A paired phone is a remote control for the desktop. It creates sessions, sends p
 follow-ups, steers and interrupts turns, and answers approvals with the provider's exact choices,
 while the agents keep running on your computer. Closing the phone changes nothing about the work.
 
-**Setup.** Install [Tailscale](https://tailscale.com) on both devices, then turn on
-**Settings → Remote → Enable** and **Enable Serve**. No Ari account is needed.
+**Setup.** Open **Settings → Phone**, press **Connect a phone**, scan the code with the phone's
+camera and press **Allow** on the computer. Nothing has to be installed on the phone, and no Ari
+account is needed. There are two links to choose from:
 
-With Tailscale, the desktop publishes its gateway on your tailnet and serves the phone app from
-that same address. Remote traffic stays on your tailnet, and the phone can be on cellular while
-the computer is on home Wi-Fi.
+- **Keep the same link** (recommended). Connect once and it stays connected. It uses a public
+  [Tailscale](https://tailscale.com) address and needs one free sign-in, on the computer only.
+- **Quick link.** Ready right away with no sign-in, through Cloudflare. Its address changes when Ari
+  or the computer restarts, and then the phone scans again.
+
+Both are public addresses, but nothing gets in without your approval at the computer. Under
+**Advanced** you can use your own Cloudflare address, or keep everything on your own tailnet by
+installing Tailscale on the phone too.
 
 **Pairing.** Every device is approved at the computer, by name and a short confirmation code.
-Each approval carries a project grant: a phone reaches only the projects you picked, and
-revoking it is immediate. The phone's key never leaves it, because pairing stores a
+An approved phone can see all your projects; the terminal is a separate permission, and removing a
+phone is immediate. The phone's key never leaves it, because pairing stores a
 non-extractable browser key, not a password.
 
-A phone approved for all projects can open Aria while she is enabled on the desktop. On a direct
-connection such as Tailscale, you can opt in to encrypted Web Push notifications for session
+A phone approved for all projects can open Aria while she is enabled on the desktop. On any
+connection except Ari Connect, you can opt in to encrypted Web Push notifications for session
 completions, failures, and requests that need you.
 
 See [`apps/mobile/README.md`](./apps/mobile/README.md) for installing the app on your phone and
@@ -416,8 +422,9 @@ one-time steps on each system.
 <details>
 <summary><b>Does my code leave my machine?</b></summary>
 <br>
-Only through the agents and endpoints you choose to use. Ari has no telemetry, and the phone
-connection over Tailscale stays on your own tailnet. See <a href="#privacy">Privacy</a>.
+Only through the agents and endpoints you choose to use. Ari has no telemetry. A phone's
+Tailscale link is encrypted from the phone to your computer; a Cloudflare link passes through
+Cloudflare, which could read it. See <a href="#privacy">Privacy</a>.
 </details>
 
 <details>

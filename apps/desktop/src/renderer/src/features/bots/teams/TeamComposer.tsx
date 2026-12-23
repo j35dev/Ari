@@ -232,9 +232,9 @@ export function TeamComposer({
         <div className="bot-chat-composer-tools">
           <SpeechButton
             statusSlot={speechStatus}
-            captureTarget={() => {
+            captureTarget={(onLost) => {
               input.current?.focus()
-              return captureTextTarget(input.current)
+              return captureTextTarget(input.current, onLost)
             }}
           />
           <ChatComposerAction stopping={stopping} ready={ready} onSend={submit} onStop={onStop} />

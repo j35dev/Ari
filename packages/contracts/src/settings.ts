@@ -540,6 +540,15 @@ export const settingsSchema = z.object({
       port: z.number().int().min(0).max(65535).default(8787),
       /** Exact origins, e.g. 'https://connect.example.com'. Never a pattern. */
       allowedOrigins: z.array(remoteOriginSchema).default([]),
+      /**
+       * The internet link phones use, once one has worked: 'stable' (Tailscale
+       * Funnel), 'quick' (a Cloudflare address that changes each start) or
+       * 'custom' (the user's own Cloudflare address). Absent or 'none' leaves the
+       * private Tailscale setup and Ari Connect.
+       */
+      link: z.enum(['none', 'stable', 'quick', 'custom']).optional(),
+      /** Keep the computer awake for as long as phones may connect. */
+      stayAwake: z.boolean().optional(),
     })
     .default({ enabled: false, port: 8787, allowedOrigins: [] }),
   window: z
@@ -677,6 +686,8 @@ export const settingsUpdateSchema = z.object({
       enabled: z.boolean(),
       port: z.number().int().min(0).max(65535),
       allowedOrigins: z.array(remoteOriginSchema),
+      link: z.enum(['none', 'stable', 'quick', 'custom']),
+      stayAwake: z.boolean(),
     })
     .partial()
     .optional(),

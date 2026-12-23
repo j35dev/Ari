@@ -13,21 +13,27 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('mobile recovery state', () => {
-  it('restores the exact uncertain submission without sharing receipts between phones or computers', () => {
+  it('restores exactly what was sent without sharing it between phones or computers', () => {
     const pending = {
-      key: 'receipt-12345678',
+      key: 'original-12345678',
       mode: 'queue' as const,
       text: 'continue the task',
       attachmentIds: ['image-1'],
     }
-    writePending('https://one.example', 'phone-1', 'session-1', pending)
-    expect(readPending('https://one.example', 'phone-1', 'session-1')).toEqual(pending)
-    expect(readPending('https://two.example', 'phone-1', 'session-1')).toBeNull()
-    expect(readPending('https://one.example', 'phone-2', 'session-1')).toBeNull()
-    writePending('https://one.example', 'phone-1', 'session-1', null)
-    expect(readPending('https://one.example', 'phone-1', 'session-1')).toBeNull()
+    writePending('https://one.example', 'phone-1', 'session-1', [
+      pending,
+      { ...pending, key: 'second-12345678', after: null, twins: 1 },
+    ])
+    expect(readPending('https://one.example', 'phone-1', 'session-1')).toEqual([
+      pending,
+      { ...pending, key: 'second-12345678', after: null, twins: 1 },
+    ])
+    expect(readPending('https://two.example', 'phone-1', 'session-1')).toEqual([])
+    expect(readPending('https://one.example', 'phone-2', 'session-1')).toEqual([])
+    writePending('https://one.example', 'phone-1', 'session-1', [])
+    expect(sessionStorage.getItem('ari.pending:https://one.example:phone-1:session-1')).toBeNull()
   })
-  it('rejects a corrupt receipt and a command from another session', () => {
+  it('rejects a corrupt record and a command from another session', () => {
     const key = 'ari.pending:https://one.example:phone-1:session-1'
     sessionStorage.setItem(
       key,
@@ -35,10 +41,10 @@ describe('mobile recovery state', () => {
         op: 'session.archive',
         sessionId: 'session-1',
         clientCommandId: 'one',
-        idempotencyKey: 'receipt-1234',
+        idempotencyKey: 'original-1234',
       }),
     )
-    expect(readPending('https://one.example', 'phone-1', 'session-1')).toBeNull()
+    expect(readPending('https://one.example', 'phone-1', 'session-1')).toEqual([])
     sessionStorage.setItem(
       key,
       JSON.stringify({
@@ -46,10 +52,25 @@ describe('mobile recovery state', () => {
         sessionId: 'session-2',
         text: 'hello',
         clientCommandId: 'one',
-        idempotencyKey: 'receipt-1234',
+        idempotencyKey: 'original-1234',
       }),
     )
-    expect(readPending('https://one.example', 'phone-1', 'session-1')).toBeNull()
+    expect(readPending('https://one.example', 'phone-1', 'session-1')).toEqual([])
+  })
+  it('still reads the single command earlier versions kept', () => {
+    sessionStorage.setItem(
+      'ari.pending:https://one.example:phone-1:session-1',
+      JSON.stringify({
+        op: 'session.prompt',
+        sessionId: 'session-1',
+        text: 'hello',
+        clientCommandId: 'original-1234',
+        idempotencyKey: 'original-1234',
+      }),
+    )
+    expect(readPending('https://one.example', 'phone-1', 'session-1')).toEqual([
+      { key: 'original-1234', text: 'hello', mode: 'send', attachmentIds: [] },
+    ])
   })
   it('keeps offline drafts scoped to their computer and session', () => {
     writeDraft('https://one.example', 'session-1', 'offline draft')
@@ -65,11 +86,11 @@ describe('mobile recovery state', () => {
   it('restores shell identity and pending creation, and remembers an explicit close', () => {
     writeTerminalState('https://one.example', 'phone-1', 'session-1', {
       terminalId: null,
-      creationKey: 'receipt-1234',
+      creationKey: 'original-1234',
       closed: false,
     })
     expect(readTerminalState('https://one.example', 'phone-1', 'session-1').creationKey).toBe(
-      'receipt-1234',
+      'original-1234',
     )
     writeTerminalState('https://one.example', 'phone-1', 'session-1', {
       terminalId: 'terminal-1',

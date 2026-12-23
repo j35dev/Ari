@@ -5,8 +5,22 @@ export type GraphDirection = 'right' | 'down'
 export const NODE_WIDTH = 196,
   NODE_HEIGHT = 88
 
+/** Box width and spacing. A phone gets narrower boxes, so two still sit side by side. */
+export interface GraphSize {
+  node: number
+  margin: number
+  across: number
+  down: number
+}
+export const GRAPH_SIZE: GraphSize = { node: NODE_WIDTH, margin: 52, across: 248, down: 164 }
+export const PHONE_GRAPH_SIZE: GraphSize = { node: 136, margin: 14, across: 152, down: 132 }
+
 /** Collapse cycles before ranking, then order each layer by its neighbors to reduce crossings. */
-export function layoutGraph(spec: GraphSpec, direction: GraphDirection) {
+export function layoutGraph(
+  spec: GraphSpec,
+  direction: GraphDirection,
+  size: GraphSize = GRAPH_SIZE,
+) {
   const adjacency = new Map(spec.nodes.map((node) => [node.id, [] as string[]]))
   for (const edge of spec.edges) adjacency.get(edge.from)?.push(edge.to)
   let index = 0
@@ -88,15 +102,21 @@ export function layoutGraph(spec: GraphSpec, direction: GraphDirection) {
       positions.set(
         id,
         direction === 'right'
-          ? { x: 52 + rank * 276, y: 52 + cross * 132, rank }
-          : { x: 52 + cross * 248, y: 52 + rank * 164, rank },
+          ? { x: size.margin + rank * (size.node + 80), y: size.margin + cross * 132, rank }
+          : { x: size.margin + cross * size.across, y: size.margin + rank * size.down, rank },
       )
     }),
   )
   return {
     positions,
-    width: direction === 'right' ? layers.length * 276 + 28 : slots * 248 + 52,
-    height: direction === 'right' ? slots * 132 + 60 : layers.length * 164 + 28,
+    width:
+      direction === 'right'
+        ? layers.length * (size.node + 80) + 2 * size.margin - 76
+        : slots * size.across + 2 * size.margin - (size.across - size.node),
+    height:
+      direction === 'right'
+        ? slots * 132 + 2 * size.margin - 44
+        : layers.length * size.down + 2 * size.margin - (size.down - NODE_HEIGHT),
   }
 }
 
@@ -105,9 +125,10 @@ export function graphEdgePath(
   b: { x: number; y: number },
   direction: GraphDirection,
   self = false,
+  nodeWidth = NODE_WIDTH,
 ): { path: string; labelX: number; labelY: number } {
   if (self) {
-    const x = a.x + NODE_WIDTH,
+    const x = a.x + nodeWidth,
       y = a.y + NODE_HEIGHT / 2
     return {
       path: `M${x},${y} C${x + 60},${y - 104} ${x - 44},${y - 104} ${x - 26},${a.y - 4}`,
@@ -116,10 +137,10 @@ export function graphEdgePath(
     }
   }
   if (direction === 'down') {
-    const sx = a.x + NODE_WIDTH / 2,
+    const sx = a.x + nodeWidth / 2,
       sy = a.y + NODE_HEIGHT,
       forward = b.y > a.y,
-      tx = b.x + NODE_WIDTH / 2,
+      tx = b.x + nodeWidth / 2,
       ty = forward ? b.y - 4 : b.y + NODE_HEIGHT + 4
     return {
       path: forward
@@ -129,10 +150,10 @@ export function graphEdgePath(
       labelY: (sy + ty) / 2,
     }
   }
-  const sx = a.x + NODE_WIDTH,
+  const sx = a.x + nodeWidth,
     sy = a.y + NODE_HEIGHT / 2,
     forward = b.x > a.x,
-    tx = forward ? b.x - 4 : b.x + NODE_WIDTH + 4,
+    tx = forward ? b.x - 4 : b.x + nodeWidth + 4,
     ty = b.y + NODE_HEIGHT / 2
   return {
     path: forward

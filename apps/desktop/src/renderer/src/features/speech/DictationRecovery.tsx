@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, type ReactNode } from 'react'
 import { useToast } from '@ari/ui/toast'
 
-const RecoveryContext = createContext<(text: string) => void>(() => undefined)
+/** `drafted` says the text already is in the draft of the chat it was spoken in. */
+type Keep = (text: string, drafted?: boolean) => void
+const RecoveryContext = createContext<Keep>(() => undefined)
 
 export function useKeepDictation() {
   return useContext(RecoveryContext)
@@ -10,8 +12,15 @@ export function useKeepDictation() {
 /** Keeps the result accessible even when the composer is hidden or unmounted. */
 export function DictationRecoveryProvider({ children }: { children: ReactNode }) {
   const { toast, update, dismiss } = useToast()
-  const keep = useCallback(
-    (text: string) => {
+  const keep = useCallback<Keep>(
+    (text, drafted = false) => {
+      if (drafted) {
+        toast({
+          title: 'Dictation saved',
+          description: 'It is waiting in the message box of the chat you were in.',
+        })
+        return
+      }
       const copy = async () => {
         try {
           await navigator.clipboard.writeText(text)

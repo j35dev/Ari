@@ -87,9 +87,9 @@ export function BotComposer({
           <SpeechButton
             statusSlot={speechStatus}
             disabled={disabled}
-            captureTarget={() => {
+            captureTarget={(onLost) => {
               input.current?.focus()
-              return captureTextTarget(input.current)
+              return captureTextTarget(input.current, onLost)
             }}
           />
           <ChatComposerAction

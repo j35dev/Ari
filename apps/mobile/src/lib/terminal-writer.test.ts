@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { RemoteError } from './gateway-client'
 import { TerminalWriter } from './terminal-writer'
 afterEach(() => vi.useRealTimers())
 
@@ -19,39 +20,63 @@ describe('terminal input', () => {
     expect(send.mock.calls.slice(1).map((args) => (args[0] as string).length)).toEqual([16384, 616])
     writer.dispose()
   })
-  it('keeps the failed receipt and blocks later input until an explicit retry', async () => {
+  it('finds out by itself whether input ran when its answer is lost, and goes on', async () => {
+    vi.useFakeTimers()
+    const send = vi.fn().mockRejectedValueOnce(new Error('lost')).mockResolvedValue(undefined)
+    const find = vi.fn().mockResolvedValue({ is: 'done', result: {} })
+    const blocked = vi.fn()
+    const writer = new TerminalWriter(send, blocked, find)
+    const first = writer.write('npm test\r')
+    await vi.advanceTimersByTimeAsync(80)
+    await first
+    expect(find).toHaveBeenCalledExactlyOnceWith(send.mock.calls[0]?.[1], expect.anything())
+    const second = writer.write('ls\r')
+    await vi.advanceTimersByTimeAsync(80)
+    await second
+    expect(send.mock.calls.map((args) => args[0] as string)).toEqual(['npm test\r', 'ls\r'])
+    expect(blocked).not.toHaveBeenCalled()
+    writer.dispose()
+  })
+  it('sends nothing more until the user goes on when nobody can say, and never the same input twice', async () => {
+    vi.useFakeTimers()
+    let answer!: (outcome: { is: 'unknown' }) => void
+    const send = vi.fn().mockRejectedValueOnce(new Error('lost')).mockResolvedValue(undefined)
+    const find = vi.fn(() => new Promise<{ is: 'unknown' }>((resolve) => (answer = resolve)))
+    const blocked = vi.fn()
+    const writer = new TerminalWriter(send, blocked, find)
+    const failed = [writer.write('cd build\r')]
+    await vi.advanceTimersByTimeAsync(80)
+    // Typed while the answer is being looked for: it only made sense after the first.
+    failed.push(writer.write('rm file\r'))
+    const results = Promise.allSettled(failed)
+    await vi.advanceTimersByTimeAsync(1000)
+    answer({ is: 'unknown' })
+    expect((await results).map((entry) => entry.status)).toEqual(['rejected', 'rejected'])
+    expect(blocked).toHaveBeenCalledOnce()
+    await expect(writer.write('ls\r')).rejects.toThrow('Go on')
+    expect(send).toHaveBeenCalledOnce()
+    writer.goOn()
+    const next = writer.write('ls\r')
+    await vi.advanceTimersByTimeAsync(80)
+    await next
+    expect(send.mock.calls.map((args) => args[0] as string)).toEqual(['cd build\r', 'ls\r'])
+    writer.dispose()
+  })
+  it('reports refused input without stopping the terminal', async () => {
     vi.useFakeTimers()
     const send = vi
       .fn()
-      .mockRejectedValueOnce(new Error('lost acknowledgement'))
+      .mockRejectedValueOnce(new RemoteError('not_found', 'Terminal gone'))
       .mockResolvedValue(undefined)
-    const error = vi.fn()
-    const check = vi.fn().mockResolvedValue(undefined)
-    const writer = new TerminalWriter(send, error, check)
-    const pending = writer.write('npm test\r').catch((failure: unknown) => failure)
+    const find = vi.fn()
+    const writer = new TerminalWriter(send, vi.fn(), find)
+    const refused = expect(writer.write('ls\r')).rejects.toThrow('Terminal gone')
     await vi.advanceTimersByTimeAsync(80)
-    expect(await pending).toBeInstanceOf(Error)
-    await expect(writer.write('rm file\r')).rejects.toThrow('Retry the pending')
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(send).toHaveBeenCalledTimes(1)
-    await writer.retry()
-    expect(send).toHaveBeenCalledTimes(1)
-    expect(check).toHaveBeenCalledExactlyOnceWith(send.mock.calls[0]?.[1])
-    expect(error).toHaveBeenCalledTimes(1)
-    writer.dispose()
-  })
-  it('keeps input blocked when the explicit retry also loses its acknowledgement', async () => {
-    vi.useFakeTimers()
-    const send = vi.fn().mockRejectedValue(new Error('lost acknowledgement'))
-    const check = vi.fn().mockRejectedValue(new Error('receipt absent'))
-    const writer = new TerminalWriter(send, vi.fn(), check)
-    const pending = writer.write('deploy\r').catch(() => undefined)
+    await refused
+    expect(find).not.toHaveBeenCalled()
+    const next = writer.write('ls\r')
     await vi.advanceTimersByTimeAsync(80)
-    await pending
-    await expect(writer.retry()).rejects.toThrow('still unacknowledged')
-    await expect(writer.write('another command\r')).rejects.toThrow('Retry the pending')
-    expect(send).toHaveBeenCalledTimes(1)
-    expect(check).toHaveBeenCalledExactlyOnceWith(send.mock.calls[0]?.[1])
+    await next
     writer.dispose()
   })
 })

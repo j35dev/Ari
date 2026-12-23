@@ -75,7 +75,10 @@ vi.mock('electron', async () => {
                 ? { id: request.id, error: 'Invalid GGUF model' }
                 : {
                     id: request.id,
-                    result: { text: request.kind === 'transcribe' ? 'local transcript' : '' },
+                    result:
+                      request.kind === 'listen'
+                        ? { received: request.pcm!.length, text: null }
+                        : { text: request.kind === 'transcribe' ? 'local transcript' : '' },
                   },
             )
           })
@@ -84,7 +87,10 @@ vi.mock('electron', async () => {
       kill: vi.fn(() => child.emit('exit', 0)),
     })
   })
-  return { utilityProcess: { fork: mocks.fork } }
+  return {
+    app: { getPreferredSystemLanguages: () => ['en-US'] },
+    utilityProcess: { fork: mocks.fork },
+  }
 })
 const roots: string[] = []
 const verifyFixture = engineModule.verifyInstalledEngine
@@ -177,9 +183,11 @@ it('uses one warm inference process and clears selection when its own model is r
   expect(store.current.speech).toMatchObject({ enabled: false, modelPath: null, modelId: null })
   await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
 })
-it('previews a running recording without standing in the way of the real transcription', async () => {
+it('listens to a running recording without standing in the way of the real transcription', async () => {
   const { dir, service } = await setup()
-  expect(await service.preview(new Float32Array([0.1]))).toBeNull()
+  expect(
+    await service.listen({ listening: 'one', from: 0, pcm: new Float32Array([0.1]) }),
+  ).toBeNull()
   const folder = join(dir, 'speech', 'models')
   await mkdir(folder, { recursive: true })
   const path = join(folder, 'custom.gguf')
@@ -188,18 +196,17 @@ it('previews a running recording without standing in the way of the real transcr
     (model) => model.installed && model.installed.path === path,
   )!
   await selectReady(service, { modelId: entry.id })
-  expect(await service.preview(new Float32Array([0.1]))).toEqual({
-    text: 'local transcript',
-    words: [],
-  })
+  const clip = { listening: 'one', from: 0, pcm: new Float32Array([0.1]) }
+  expect(await service.listen(clip)).toEqual({ received: 1, text: null })
   // An empty clip only warms the model up.
-  expect(await service.preview(new Float32Array(0))).toBeNull()
+  expect(await service.listen({ ...clip, pcm: new Float32Array(0) })).toBeNull()
   mocks.manual = true
   const { postMessage } = mocks.fork.mock.results[0]!.value
   const sent = postMessage.mock.calls.length
-  void service.transcribe(new Float32Array([0.1])).catch(() => undefined)
+  void service.transcribe(new Float32Array([0.1]), undefined, 'one').catch(() => undefined)
   await vi.waitFor(() => expect(postMessage.mock.calls.length).toBe(sent + 1))
-  expect(await service.preview(new Float32Array([0.1]))).toBeNull()
+  expect(postMessage.mock.lastCall![0]).toMatchObject({ kind: 'transcribe', listening: 'one' })
+  expect(await service.listen(clip)).toBeNull()
   expect(postMessage.mock.calls.length).toBe(sent + 1)
 })
 it('never removes Handy models and leaves an invalid selected model unarmed', async () => {
@@ -892,7 +899,7 @@ it('offers the official VC++ runtime link only for unexplained early Windows cra
     expect(speechWorkerExitError(platform, code, loaded, knownCause)).not.toContain('Visual C++')
 })
 
-it('reports a crash after a successful load without the runtime hint', async () => {
+it('answers a dictation on the processor after the engine crashed, and reports a second crash', async () => {
   const { dir, service } = await setup()
   const path = join(dir, 'custom.gguf')
   await writeFile(path, 'gguf')
@@ -902,8 +909,24 @@ it('reports a crash after a successful load without the runtime hint', async () 
   const pending = service.transcribe(new Float32Array([0]))
   while (child.postMessage.mock.calls.length < 2)
     await new Promise<void>((resolve) => setImmediate(resolve))
-  const rejected = expect(pending).rejects.toThrow('The speech engine stopped. Please retry.')
+  mocks.manual = false
   child.emit('exit', -1073741819)
+  expect(await pending).toEqual({ text: 'local transcript' })
+  expect(mocks.fork.mock.calls[0]![2].env).not.toHaveProperty('ARI_SPEECH_CPU')
+  expect(mocks.fork.mock.calls[1]![2].env).toMatchObject({ ARI_SPEECH_CPU: '1' })
+
+  mocks.manual = true
+  const second = mocks.fork.mock.results[1]!.value
+  // The model may be loading again as well, so only the recordings count.
+  const sent = (): number =>
+    second.postMessage.mock.calls.filter(
+      ([request]: [{ kind: string }]) => request.kind === 'transcribe',
+    ).length
+  const before = sent()
+  const again = service.transcribe(new Float32Array([0]))
+  while (sent() === before) await new Promise<void>((resolve) => setImmediate(resolve))
+  const rejected = expect(again).rejects.toThrow('The speech engine stopped. Please retry.')
+  second.emit('exit', -1073741819)
   await rejected
 })
 
@@ -917,6 +940,11 @@ it('shows the shared runtime hint when the worker dies before loading a model', 
   const child = mocks.fork.mock.results[0]!.value
   await vi.waitFor(() => expect(child.postMessage).toHaveBeenCalledOnce())
   child.emit('exit', -1073741819)
+  // Once more without the graphics card, in case its driver was to blame.
+  await vi.waitFor(() => expect(mocks.fork).toHaveBeenCalledTimes(2))
+  const second = mocks.fork.mock.results[1]!.value
+  await vi.waitFor(() => expect(second.postMessage).toHaveBeenCalledOnce())
+  second.emit('exit', -1073741819)
   await vi.waitFor(() =>
     expect(service.status().error).toContain(
       process.platform === 'win32' ? WINDOWS_SPEECH_RUNTIME_HINT : 'The speech engine stopped',

@@ -73,6 +73,10 @@ import { cachedEffortLookup } from './remote-efforts'
 import { resolveSecretBox, safeStorageBox } from './secret-box'
 import { RemoteOrigins } from './remote-origins'
 import { TailscaleServe, type TailscaleState } from './tailscale'
+import { TailscaleFunnel } from './tailscale-funnel'
+import { PhoneLink } from './phone-link'
+import { probeLink } from './phone-link-probe'
+import { CoworkTunnel, ensureCloudflared } from './cowork-tunnel'
 import { mobileWebRoot } from './mobile-web-root'
 import { descendantIds } from './subtree-ids'
 import { destroyArchivedRecord, emptyArchive, type ArchiveRow } from './empty-archive'
@@ -82,7 +86,7 @@ import { AttachmentStore } from './attachments'
 import { SnapshotsService } from './snapshots/service'
 import { createSession, type SessionCreateDeps } from './session-create'
 import { launchEffortLookup } from './launch-efforts'
-import { createProject } from './project-create'
+import { createProject, placeProject } from './project-create'
 import { AriaThread } from './aria-thread'
 import { TriageService } from './triage/service'
 import { TriageCaseStore } from './triage/case-store'
@@ -113,6 +117,7 @@ import { modelTitleStrategy } from '@ari/engine/title'
 import type { SessionListEntry } from '@ari/engine/session-store'
 import { ManagedWorkspaces } from '@ari/engine/git'
 import { isHelmSession } from '@ari/contracts/helm'
+import { isChatProjectId } from '@ari/contracts/loose'
 import type { HelmProject } from '@ari/contracts/agent-control'
 import { RpcRegistry } from './rpc-registry'
 import { AppNavigation } from './app-navigation'
@@ -138,6 +143,7 @@ import { listHubItems, viewHubItem } from './github-hub'
 import {
   getEndpointStore,
   botsRoot,
+  getChatFolders,
   getProjectStore,
   getSessionStore,
   getSettingsStore,
@@ -234,7 +240,7 @@ import { resolveAcpLaunch, probeLaunch, probeSessionMeta } from '@ari/providers/
 import { openProviderSetupTerminal } from './provider-setup'
 import { ProviderAccounts } from './provider-accounts'
 import { detectConnection, driverLabelOf, unavailableReason } from './provider-connections'
-import { forgetVersions } from '@ari/providers/detector'
+import { detectDriver, forgetVersions } from '@ari/providers/detector'
 import { providerEnvironment, setProviderEnvironment } from './provider-env'
 import type { AcpLaunch, AcpMcpServer } from '@ari/providers/acp/connection'
 import { currentModelId } from '@ari/providers/acp/protocol'
@@ -930,6 +936,23 @@ function refreshDetections(): Promise<RpcResults['providers.detect']> {
   }).then((round) => round.enriched)
 }
 
+/** One provider by its files alone. No program is started, so nothing waits on a slow one. */
+async function detectBriefly(kind: DriverKind): Promise<Detection> {
+  const env = await resolveDetectionEnvironment()
+  await settingsReady()
+  const account = providerEnvironment(kind)
+  return detectConnection(
+    kind,
+    {
+      ...env,
+      vars: { ...env.vars, ...account },
+      separateAccount: Object.keys(account).length > 0,
+    },
+    getSettingsStore().current,
+    (of, from, options) => detectDriver(of, from, { ...options, readVersion: false }),
+  )
+}
+
 async function detectionsForClient(): Promise<RpcResults['providers.detect']> {
   const detections = await probeAllDetections()
   if (updateCache !== null && Date.now() - updateCache.at < UPDATE_CACHE_TTL_MS) {
@@ -963,8 +986,7 @@ function providerAccounts(userData: string): ProviderAccounts {
     settings: () => getSettingsStore().current,
     update: (patch) => getSettingsStore().update(patch),
     detectEnvironment: () => resolveDetectionEnvironment(),
-    binaryPath: async (kind) =>
-      (await rawDetections()).find((row) => row.kind === kind)?.binaryPath ?? null,
+    binaryPath: async (kind) => (await detectBriefly(kind)).binaryPath,
     busy: async (kind) => {
       const engine = engineRef
       if (engine === null) return false
@@ -1020,6 +1042,11 @@ function ariaThread(): AriaThread {
 let machinesRef: MachinesService | null = null
 let remoteConnectRef: RemoteConnectService | null = null
 
+function requireRemote(): RemoteService {
+  if (remoteRef === null) throw new Error('Phone access is still starting on this computer.')
+  return remoteRef
+}
+
 /** The port the gateway is bound to, or the one settings name before it runs. */
 function gatewayPort(): number {
   const origin = remoteRef?.state().origin ?? null
@@ -1027,7 +1054,12 @@ function gatewayPort(): number {
   return Number.isInteger(bound) && bound > 0 ? bound : getSettingsStore().current.remote.port
 }
 
-let remoteServicesRef: { origins: RemoteOrigins; tailscale: TailscaleServe } | null = null
+interface RemoteServices {
+  origins: RemoteOrigins
+  tailscale: TailscaleServe
+  link: PhoneLink
+}
+let remoteServicesRef: RemoteServices | null = null
 
 /**
  * Tailscale Serve and the origins it contributes, built once per process.
@@ -1036,11 +1068,49 @@ let remoteServicesRef: { origins: RemoteOrigins; tailscale: TailscaleServe } | n
  * from the {@linkcode RemoteOrigins} instance: a second window refreshing a
  * private copy would leave the listener trusting an origin set nobody updates.
  */
-function remoteServices(): { origins: RemoteOrigins; tailscale: TailscaleServe } {
+function remoteServices(): RemoteServices {
   if (remoteServicesRef !== null) return remoteServicesRef
-  const tailscale = new TailscaleServe({ port: gatewayPort, profileDir: app.getPath('userData') })
+  const userData = app.getPath('userData')
+  const tailscale: TailscaleServe = new TailscaleServe({
+    port: gatewayPort,
+    profileDir: userData,
+    ours: (mapping) => funnel.owns(mapping),
+  })
+  const funnel = new TailscaleFunnel({ serve: tailscale, profileDir: userData })
+  // The same program and folder Team hosting uses, so it is downloaded once.
+  const cloudflared = join(userData, 'cowork-host', 'cloudflared')
+  const link = new PhoneLink({
+    file: join(userData, 'remote', 'phone-link.json'),
+    listen: (options) => requireRemote().startLink(options),
+    unlisten: () => requireRemote().stopLink(),
+    tunnel: (changed) =>
+      new CoworkTunnel({
+        binary: () => ensureCloudflared({ dir: cloudflared }),
+        home: join(cloudflared, 'home'),
+        onChange: changed,
+      }),
+    funnel,
+    probe: probeLink,
+    secrets: () => {
+      if (!safeStorage.isEncryptionAvailable()) return null
+      if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
+        return null
+      return safeStorageBox(safeStorage)
+    },
+    remember: async (kind) => {
+      const store = getSettingsStore()
+      const next = kind ?? 'none'
+      if ((store.current.remote.link ?? 'none') !== next)
+        await store.update({ remote: { link: next } })
+    },
+    devices: () => remoteRef?.state().devices ?? [],
+    forget: (deviceId) => void remoteRef?.revokeDevice(deviceId),
+    openExternal: (url) => shell.openExternal(url),
+    onChange: () => void remoteRef?.publish(),
+  })
   remoteServicesRef = {
     tailscale,
+    link,
     origins: new RemoteOrigins({
       status: () => tailscale.status(),
       configured: () => getSettingsStore().current.remote.allowedOrigins,
@@ -1843,6 +1913,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     // registered folder path by id.
     resolveWorkspace: async (projectId) => {
       if (projectId === 'adhoc') return homedir()
+      if (isChatProjectId(projectId)) return getChatFolders().ensure(projectId)
       await getProjectStore().load()
       return getProjectStore().get(projectId)?.path ?? null
     },
@@ -1999,6 +2070,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   })
   const sessionDeps: SessionCreateDeps = {
     loadProject,
+    chats: getChatFolders(),
     createSession: (session) => engine.createSession(session),
     prepareRootWorkspace: async (session, mode, baseSnapshotCommit) =>
       (await controlReady).prepareRootWorkspace(session, mode, baseSnapshotCommit),
@@ -2392,7 +2464,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     const roots = getProjectStore()
       .list()
       .map((p) => p.path)
-    return [...roots, ...(await worktreeRoots.get())]
+    return [...roots, ...getChatFolders().existingRoots(), ...(await worktreeRoots.get())]
   }
 
   /** Resolves a renderer-supplied path inside the jail; throws when outside. */
@@ -2525,10 +2597,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return speech.remove(modelId)
   })
   r.register('speech.discard', ({ modelId }) => speech.discard(modelId))
-  r.register('speech.transcribe', ({ pcm, language }) =>
-    speech.transcribe(new Float32Array(pcm), language),
+  r.register('speech.transcribe', ({ pcm, language, listening }) =>
+    speech.transcribe(new Float32Array(pcm), language, listening),
   )
-  r.register('speech.preview', ({ pcm }) => speech.preview(pcm))
+  r.register('speech.listen', (clip) => speech.listen(clip))
 
   r.register('settings.update', async (params) => {
     await settingsReady()
@@ -2583,7 +2655,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   // the same origin, so the phone's app talks to an API it is not cross-origin
   // with. The Serve state is process-wide for the same reason the gateway is:
   // the running listener reads its allowlist from this instance.
-  const { origins, tailscale } = remoteServices()
+  const { origins, tailscale, link } = remoteServices()
   /**
    * Re-reads Tailscale and republishes, because a tailnet address appearing is
    * exactly what turns the panel's pairing notice into a QR code.
@@ -2654,7 +2726,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         defaultDriverKind: () => getSettingsStore().current.sessions.defaultDriverKind,
         hasProject: async (projectId) => {
           await getProjectStore().load()
-          return getProjectStore().get(projectId) !== undefined
+          return getProjectStore().get(projectId) !== null
         },
         listProjects: async () => {
           await getProjectStore().load()
@@ -2695,6 +2767,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         },
         bots: () => botsRef ?? null,
         push: remotePush,
+        chats: getChatFolders(),
         mintSessionId: () =>
           `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
         desktop: {
@@ -2767,6 +2840,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
             return state.serving && state.owned === true && state.origin ? [state.origin] : []
           },
         },
+        link,
         webRoot: () =>
           mobileWebRoot({
             isPackaged: app.isPackaged,
@@ -2840,17 +2914,24 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('remote.enable', async (params) => {
     // The setting is written first: it is what makes the choice survive a
     // restart, and a gateway that failed to listen must not look enabled.
-    await getSettingsStore().update({ remote: { enabled: true, port: params.port } })
+    const settings = await getSettingsStore().update({
+      remote: { enabled: true, port: params.port },
+    })
+    options.onSettingsChanged?.(settings)
     const state = await remote.start(params.port)
     // Now there is a listener for Serve to point at, and a tailnet address is
     // what the pairing panel needs before it can show a QR code.
     if (remote.running) await tailscale.resume(gatewayPort())
     await refreshTailscale()
     await connect.status()
+    const kind = getSettingsStore().current.remote.link ?? 'none'
+    if (remote.running && kind !== 'none') void resumeLink(kind)
     return state
   })
   r.register('remote.disable', async () => {
-    await getSettingsStore().update({ remote: { enabled: false } })
+    options.onSettingsChanged?.(await getSettingsStore().update({ remote: { enabled: false } }))
+    // The kind of link stays chosen; its address stops leading here.
+    await link.stop({ withdraw: true })
     await connect.stop()
     await remote.stop()
     // Leaving the mapping would send every phone to a listener that is gone,
@@ -2875,6 +2956,46 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('remote.updateDeviceGrants', (params) =>
     remote.updateDeviceGrants(params.deviceId, params.projectIds, params.allowTerminal),
   )
+
+  const resumeLink = (kind: Parameters<PhoneLink['resume']>[0]): Promise<void> =>
+    link
+      .resume(kind)
+      .catch((error: unknown) => log.warn('phone link did not start', { error: String(error) }))
+  /** One press turns phone access on and starts the link it needs. */
+  const withPhoneAccess = async (
+    task: () => Promise<void>,
+  ): Promise<RpcResults['remote.status']> => {
+    if (!remote.running) {
+      options.onSettingsChanged?.(await getSettingsStore().update({ remote: { enabled: true } }))
+      const started = await remote.start(getSettingsStore().current.remote.port)
+      if (!remote.running) throw new Error(started.error ?? 'Phone access could not start.')
+      void tailscale.resume(gatewayPort()).then(refreshTailscale)
+      void connect.status()
+    }
+    await task()
+    return remote.state()
+  }
+  r.register('remote.link.use', (params) => withPhoneAccess(() => link.use(params.kind)))
+  r.register('remote.link.custom', (params) =>
+    withPhoneAccess(() => link.setCustom(params.address, params.token)),
+  )
+  r.register('remote.link.check', async () => {
+    await link.check()
+    return remote.state()
+  })
+  r.register('remote.link.continue', async () => {
+    await link.continue()
+    return remote.state()
+  })
+  r.register('remote.link.cancel', async () => {
+    await link.cancel()
+    return remote.state()
+  })
+  r.register('remote.link.off', async () => {
+    await link.off()
+    // A code still on screen would lead to an address that is gone.
+    return remote.cancelInvite()
+  })
 
   r.register('remote.tailscale.status', () => refreshTailscale())
   r.register('remote.tailscale.enable', async (params) => {
@@ -2909,6 +3030,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         await remote.stop()
         return
       }
+      // The internet link does not wait for Tailscale's answers.
+      const kind = settings.remote.link ?? 'none'
+      if (remote.running && kind !== 'none') void resumeLink(kind)
       if (remote.running) await tailscale.resume(gatewayPort())
       await refreshTailscale()
       if (stopping) return
@@ -2917,7 +3041,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     .catch(() => log.error('remote access did not start on boot'))
 
   shutdownTasks.push(async () => {
-    await Promise.allSettled([connect.stop(), remote.stop()])
+    await Promise.allSettled([link.stop(), connect.stop(), remote.stop()])
     if (remoteStarting) await remoteReady
     await Promise.all([connect.stop(), remote.stop()])
   })
@@ -3322,6 +3446,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     }
     await store.destroy(id)
     await runtime?.release(id)
+    if (model.session) await getChatFolders().removeEmpty(model.session.projectId)
   }
 
   let archiveCleanup = Promise.resolve()
@@ -3333,7 +3458,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     }
     return destroyArchivedRecord(row, {
       queueRelease: (id) => workspaces.queueRelease(id),
-      destroy: (id) => store.destroyArchived(id),
+      destroy: async (id) => {
+        const destroyed = await store.destroyArchived(id)
+        if (destroyed && row.projectId) await getChatFolders().removeEmpty(row.projectId)
+        return destroyed
+      },
       releaseInBackground: (id, worktree) => {
         archiveCleanup = archiveCleanup
           .then(async () => {
@@ -3487,7 +3616,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     attachment: await attachmentStore.read(params.id),
   }))
 
-  r.register('providers.detect', () => detectionsForClient())
+  r.register('providers.detect', (params) =>
+    params?.brief === true
+      ? Promise.all(ALL_PROVIDER_KINDS.map(detectBriefly))
+      : detectionsForClient(),
+  )
   r.register('providers.rescan', () => redetect())
 
   r.register('providers.accounts', ({ kind, fresh, brief }) =>
@@ -3794,6 +3927,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           claudeHome:
             providerEnvironment('claude')['CLAUDE_CONFIG_DIR'] ?? process.env['CLAUDE_CONFIG_DIR'],
           codexHome: providerEnvironment('codex')['CODEX_HOME'] ?? process.env['CODEX_HOME'],
+          // Chats without a project leave agent history too, but are not projects.
+          exclude: getChatFolders().existingRoots(),
         }),
       )
       .finally(() => {
@@ -3814,11 +3949,20 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   // Opening is add + mark-open: the store canonicalizes the path so the same
   // folder never yields two sidebar groups.
   // The renderer's counterpart to Aria's `project create`, with no progress stream.
-  r.register('project.create', async ({ name }) => {
-    const result = await createProject(
-      { projects: getProjectStore(), home: homedir(), userData: app.getPath('userData') },
-      { name },
-    )
+  const projectPlaces = (): Parameters<typeof placeProject>[0] => ({
+    projects: getProjectStore(),
+    home: homedir(),
+    userData: app.getPath('userData'),
+  })
+  r.register('project.place', (input) => placeProject(projectPlaces(), input))
+  r.register('project.rename', async ({ id, name }) => {
+    const project = await getProjectStore().rename(id, name)
+    void refreshProjectContext()
+    rpcRegistry.publish('projects.changed', {})
+    return project
+  })
+  r.register('project.create', async (input) => {
+    const result = await createProject(projectPlaces(), input)
     const project = getProjectStore().get(result.projectId)
     if (project?.status === 'ok') void ensureProjectWatched(project)
     void refreshProjectContext()

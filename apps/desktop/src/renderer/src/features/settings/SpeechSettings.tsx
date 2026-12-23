@@ -6,6 +6,7 @@ import {
   speechShortcutError,
   speechBindingsError,
 } from '@ari/contracts/settings'
+import { Badge } from '@ari/ui/badge'
 import { Button } from '@ari/ui/button'
 import { Switch } from '@ari/ui/switch'
 import { rpc } from '../../lib/rpc'
@@ -18,6 +19,38 @@ import { SETTINGS_FIELD_CLASS, SettingsSection } from './SettingsSection'
 import { useEngineSettings } from './useEngineSettings'
 
 export { sizeLabel, progressLabel, inProgress }
+
+const SPEED = { fastest: 'Fastest', fast: 'Fast', steady: 'Slower' }
+const ACCURACY = { good: 'Some mistakes', better: 'Accurate', best: 'Most accurate' }
+
+/** Every language by its name, for the tooltip. */
+function languageNames(codes: string[]): string {
+  const names = new Intl.DisplayNames(['en'], { type: 'language' })
+  return codes.map((code) => names.of(code) ?? code).join(', ')
+}
+
+/** What someone needs to choose: languages, size, speed, accuracy. */
+function ModelFacts({ model }: { model: SpeechModel }) {
+  const facts = [
+    sizeLabel(model.size),
+    model.wait !== undefined
+      ? `Text ${(model.wait / 1000).toFixed(1)} s after you stop, on this computer`
+      : model.speed && SPEED[model.speed],
+    model.accuracy && ACCURACY[model.accuracy],
+    model.live && 'Live words',
+  ].filter(Boolean)
+  return (
+    <>
+      <span className="block">{model.description}</span>
+      <span className="block">
+        <span title={languageNames(model.languages)}>
+          {model.languages.length === 1 ? 'English only' : `${model.languages.length} languages`}
+        </span>
+        {facts.map((fact) => ` · ${String(fact)}`)}
+      </span>
+    </>
+  )
+}
 
 export function SpeechSettings() {
   const { settings, update } = useEngineSettings()
@@ -240,7 +273,7 @@ export function SpeechSettings() {
           label="Active model"
           hint={
             status.model ? (
-              <span title={activePath ?? undefined}>{status.model.name}</span>
+              <span title={activePath ?? undefined}>{status.model.title ?? status.model.name}</span>
             ) : (
               'Use a model found below, or download one to set it up automatically.'
             )
@@ -356,35 +389,70 @@ export function SpeechSettings() {
           />
         </SettingsRow>
       </SettingsSection>
-      <SettingsSection title="Dictated text">
-        <SettingsRow
-          label="Format dictated text"
-          hint="Clean up spacing and sentence casing, and arrange clear spoken lists. Runs locally after transcription; your words and technical names stay intact."
-        >
-          <Switch
-            aria-label="Format dictated text"
-            checked={settings?.speech.formatText ?? true}
-            disabled={!settings}
-            onCheckedChange={(formatText) =>
-              void run('format-text', () => update({ speech: { formatText } }))
-            }
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Spoken formatting commands"
-          hint={
-            'Interpret English commands such as “new paragraph”, “new line”, “bullet point”, “numbered list”, “next item”, “end list”, “full stop” and “question mark”. Say “literal” before a command to keep its words.'
-          }
-        >
-          <Switch
-            aria-label="Spoken formatting commands"
-            checked={settings?.speech.spokenFormatting ?? false}
-            disabled={!settings}
-            onCheckedChange={(spokenFormatting) =>
-              void run('spoken-formatting', () => update({ speech: { spokenFormatting } }))
-            }
-          />
-        </SettingsRow>
+      <SettingsSection
+        title="Models to download"
+        description="A finished download is checked and used right away. You can pause one and carry on later."
+      >
+        {models
+          .filter((model) => model.repository)
+          .sort((a, b) => Number(b.recommended ?? false) - Number(a.recommended ?? false))
+          .map((model) => {
+            const frame = progress[model.id]
+            const active = model.installed && model.installed.path === activePath
+            return (
+              <SettingsRow
+                key={model.id}
+                label={
+                  <span className="flex items-center gap-2">
+                    {model.title ?? model.name}
+                    {model.title && (
+                      <span
+                        title={model.license}
+                        className="text-[13px] font-normal text-fg-subtle"
+                      >
+                        {model.name}
+                      </span>
+                    )}
+                    {model.recommended && <Badge tone="accent">Suggested</Badge>}
+                  </span>
+                }
+                hint={<ModelFacts model={model} />}
+              >
+                {model.installed && !inProgress(frame) ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={pending !== null || Boolean(active && !status.error)}
+                      onClick={() => select(model)}
+                    >
+                      {active ? (status.error ? 'Retry' : 'Active') : 'Use model'}
+                    </Button>
+                    {model.installed.source === 'ari' && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={pending !== null}
+                        onClick={() =>
+                          void run(model.id, () =>
+                            rpc.invoke('speech.remove', { modelId: model.id }),
+                          )
+                        }
+                      >
+                        Remove
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <DownloadControls
+                    id={model.id}
+                    name={model.name}
+                    disabled={pending !== null || modelBusy}
+                  />
+                )}
+              </SettingsRow>
+            )
+          })}
       </SettingsSection>
       <SettingsSection
         title="Found on this computer"
@@ -422,60 +490,39 @@ export function SpeechSettings() {
         ) : (
           <SettingsRow
             label="No compatible models found"
-            hint="Handy’s older .bin and ONNX models cannot be used. Download a GGUF model below."
+            hint="Handy’s older .bin and ONNX models cannot be used. Download one above."
           />
         )}
       </SettingsSection>
-      <SettingsSection
-        title="Download a model"
-        description="Downloads can be cancelled and resumed. Each finished model is checked and selected automatically."
-      >
-        {models
-          .filter((model) => model.repository)
-          .map((model) => {
-            const frame = progress[model.id]
-            const active = model.installed && model.installed.path === activePath
-            return (
-              <SettingsRow
-                key={model.id}
-                label={`${model.name}${model.recommended ? ' · Recommended' : ''}`}
-                hint={`${sizeLabel(model.size)} · ${model.languages.length === 1 && model.languages[0] === 'en' ? 'English' : `${model.languages.length} languages`} · ${model.description}`}
-              >
-                {model.installed && !inProgress(frame) ? (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={pending !== null || Boolean(active && !status.error)}
-                      onClick={() => select(model)}
-                    >
-                      {active ? (status.error ? 'Retry' : 'Active') : 'Use model'}
-                    </Button>
-                    {model.installed.source === 'ari' && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={pending !== null}
-                        onClick={() =>
-                          void run(model.id, () =>
-                            rpc.invoke('speech.remove', { modelId: model.id }),
-                          )
-                        }
-                      >
-                        Remove
-                      </Button>
-                    )}
-                  </>
-                ) : (
-                  <DownloadControls
-                    id={model.id}
-                    name={model.name}
-                    disabled={pending !== null || modelBusy}
-                  />
-                )}
-              </SettingsRow>
-            )
-          })}
+      <SettingsSection title="Dictated text">
+        <SettingsRow
+          label="Format dictated text"
+          hint="Clean up spacing and sentence casing, and arrange clear spoken lists. Runs locally after transcription; your words and technical names stay intact."
+        >
+          <Switch
+            aria-label="Format dictated text"
+            checked={settings?.speech.formatText ?? true}
+            disabled={!settings}
+            onCheckedChange={(formatText) =>
+              void run('format-text', () => update({ speech: { formatText } }))
+            }
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Spoken formatting commands"
+          hint={
+            'Interpret English commands such as “new paragraph”, “new line”, “bullet point”, “numbered list”, “next item”, “end list”, “full stop” and “question mark”. Say “literal” before a command to keep its words.'
+          }
+        >
+          <Switch
+            aria-label="Spoken formatting commands"
+            checked={settings?.speech.spokenFormatting ?? false}
+            disabled={!settings}
+            onCheckedChange={(spokenFormatting) =>
+              void run('spoken-formatting', () => update({ speech: { spokenFormatting } }))
+            }
+          />
+        </SettingsRow>
       </SettingsSection>
     </SettingsPage>
   )

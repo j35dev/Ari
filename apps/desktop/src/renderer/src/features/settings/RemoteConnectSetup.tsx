@@ -45,22 +45,13 @@ export function RemoteConnectSetup({
   const canSignIn = ['signed-out', 'denied', 'error'].includes(state.phase)
   const connected = !['unconfigured', 'signed-out'].includes(state.phase)
   return (
-    <section aria-labelledby="remote-connect-heading" className="space-y-3 px-4 py-3.5">
-      <h2
-        id="remote-connect-heading"
-        className="flex items-center gap-2.5 text-sm font-medium text-fg"
-      >
-        <span
-          aria-hidden="true"
-          className="flex size-5 items-center justify-center rounded-sm bg-surface-2 text-xs font-medium tabular-nums text-fg-muted"
-        >
-          2
-        </span>
+    <section aria-labelledby="remote-connect-heading" className="space-y-3">
+      <h4 id="remote-connect-heading" className="text-sm font-medium text-fg">
         {summaries[state.phase]}
-      </h2>
+      </h4>
       <p className="text-sm leading-relaxed text-fg-muted">
         {state.phase === 'unconfigured'
-          ? 'Ari Connect has not been configured on this computer. Your Ari administrator provides the service address. You can use Tailscale now.'
+          ? 'Ari Connect has not been configured on this computer. Your Ari administrator provides the service address.'
           : state.phase === 'signed-out'
             ? 'Use an invited Ari account. Sign-in opens your browser; you will approve this computer there.'
             : state.phase === 'awaiting-approval'
@@ -72,7 +63,7 @@ export function RemoteConnectSetup({
                   : state.phase === 'connecting'
                     ? 'The connector is starting. Keep this computer awake while Ari checks its connection.'
                     : state.phase === 'ready'
-                      ? 'Your managed connection is ready. Pair a phone below to give it explicit project access.'
+                      ? 'Your managed connection is ready. Show a code to connect a phone through it.'
                       : state.phase === 'denied'
                         ? 'The request was denied or expired. Check your invitation with the Ari administrator, then sign in again.'
                         : 'Check the error below and retry. Agents continue working on this computer.'}
@@ -118,9 +109,7 @@ export function RemoteConnectSetup({
             Sign in with Ari Connect
           </Button>
           {!enabled ? (
-            <p className="text-[13px] text-fg-subtle">
-              Enable mobile access above before connecting.
-            </p>
+            <p className="text-[13px] text-fg-subtle">Turn phone access on above first.</p>
           ) : null}
         </form>
       ) : null}
@@ -155,8 +144,8 @@ export function RemoteConnectSetup({
       {connected && confirmDisconnect ? (
         <div className="space-y-3 border-t border-border pt-3.5">
           <p className="text-sm leading-relaxed text-fg-muted">
-            Disconnecting removes this computer from Ari Connect. Tailscale and local agents stay
-            available.
+            This removes the computer from Ari Connect. Your other links and your agents are not
+            affected.
           </p>
           <div className="flex gap-2">
             <Button variant="danger" disabled={disabled} onClick={signOut}>

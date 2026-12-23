@@ -1,12 +1,14 @@
-export type Destination = 'home' | 'settings' | 'new' | 'aria' | 'bots'
+export type Destination = 'home' | 'settings' | 'new' | 'search' | 'aria' | 'bots'
 export interface MobileRoute {
   destination: Destination
   sessionId: string | null
   /** A bot's own screen, over the Bots list. */
   botId?: string | null
+  /** A file a chat shared, open over it. It never enters the address: a reload shows the chat. */
+  file?: { sessionId: string; path: string; title?: string }
 }
 
-const DESTINATIONS: readonly Destination[] = ['settings', 'new', 'aria', 'bots']
+const DESTINATIONS: readonly Destination[] = ['settings', 'new', 'search', 'aria', 'bots']
 
 /** Routes use the query string so invitation fragments remain private and disposable. */
 export function readRoute(href: string): MobileRoute {

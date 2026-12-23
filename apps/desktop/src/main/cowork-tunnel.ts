@@ -327,9 +327,18 @@ export class CoworkTunnel {
     }
     this.#child = child
     let lastError: string | null = null
-    const read = (chunk: Buffer | string) => {
+    // A chunk can end in the middle of the line that names the address.
+    const reader = () => {
+      let rest = ''
+      return (chunk: Buffer | string) => {
+        const lines = (rest + String(chunk)).split(/\r?\n/)
+        rest = (lines.pop() ?? '').slice(-4_096)
+        read(lines)
+      }
+    }
+    const read = (lines: string[]) => {
       if (generation !== this.#generation) return
-      for (const line of String(chunk).split(/\r?\n/)) {
+      for (const line of lines) {
         if (!line.trim()) continue
         const address = config.mode === 'quick' ? QUICK_ADDRESS.exec(line)?.[0] : null
         if (address) this.#set({ address: address.toLowerCase() })
@@ -340,8 +349,8 @@ export class CoworkTunnel {
         lastError = errorOf(line) ?? lastError
       }
     }
-    child.stdout?.on('data', read)
-    child.stderr?.on('data', read)
+    child.stdout?.on('data', reader())
+    child.stderr?.on('data', reader())
     child.once('error', (error) => this.#exited(generation, error.message))
     child.once('exit', () => this.#exited(generation, lastError))
   }

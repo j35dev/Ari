@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import type { RemoteBot } from '@ari/contracts/remote'
+import { forgetFinished, noteList } from '../../lib/finished'
 import { HomeScreen } from './HomeScreen'
 
 function summary(id: string, fields: Partial<SessionSummary> = {}): SessionSummary {
@@ -21,6 +22,7 @@ const app = vi.hoisted(() => ({
   error: null as string | null,
   refreshing: false,
   refresh: vi.fn(async () => {}),
+  showingHome: vi.fn(),
   reconnect: vi.fn(async () => {}),
   session: {
     usable: true,
@@ -31,7 +33,7 @@ const app = vi.hoisted(() => ({
 }))
 vi.mock('../../lib/app-state', () => ({ useApp: () => app }))
 
-const handlers = { onOpen: vi.fn(), onNewSession: vi.fn(), onSettings: vi.fn() }
+const handlers = { onOpen: vi.fn(), onNewSession: vi.fn(), onSearch: vi.fn(), onSettings: vi.fn() }
 beforeEach(() => {
   app.connection = 'connected'
   app.error = null
@@ -66,18 +68,77 @@ afterEach(() => {
   cleanup()
   vi.clearAllMocks()
 })
+/** A card takes no answer in the moment it appears. */
+const arm = async (): Promise<void> => {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 480)))
+}
+const waitingOn = (pendingApprovals: unknown[], pendingInputs: unknown[] = []): object => ({
+  items: [
+    {
+      sessionId: 'Fix pairing',
+      projectId: 'ari',
+      title: 'Fix pairing',
+      status: 'waiting-approval',
+      updatedAt: Date.now(),
+      seq: 1,
+      pendingApprovals,
+      pendingInputs,
+      error: null,
+    },
+  ],
+  nextCursor: null,
+})
+const approval = (approvalId: string, command: string): object => ({
+  approvalId,
+  toolName: 'Bash',
+  summaryJson: JSON.stringify({ command }),
+  options: [
+    { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+    { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+    { optionId: 'no', name: 'Deny', kind: 'reject_once' },
+  ],
+})
 const shelf = (name: string): HTMLElement => screen.getByRole('region', { name })
 
 describe('home', () => {
   it('opens on what needs the user, then what is working, then the rest', async () => {
     render(<HomeScreen {...handlers} />)
     const needsYou = await screen.findByRole('region', { name: 'Needs you' })
-    expect(within(needsYou).getByText('Wants to use Bash')).toBeTruthy()
-    expect(within(shelf('Running')).getByText('Refactor shell')).toBeTruthy()
-    expect(within(shelf('Recent')).getByText('Landing page')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '1 needs you, 1 working' })).toBeTruthy()
+    expect(within(shelf('Working')).getByText('Refactor shell')).toBeTruthy()
+    expect(within(shelf('Today')).getByText('Landing page')).toBeTruthy()
     expect(screen.queryByText('Old spike')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Open Fix pairing' }))
+    fireEvent.click(within(needsYou).getByRole('button', { name: 'Open Fix pairing' }))
     expect(handlers.onOpen).toHaveBeenCalledWith('Fix pairing')
+  })
+
+  it('puts the newest activity first, and marks a chat that finished since it was opened', () => {
+    const now = Date.now()
+    app.sessions = [
+      summary('Older', { updatedAt: now - 2 }),
+      summary('Newer', { updatedAt: now - 1 }),
+    ]
+    const names = (): (string | null)[] =>
+      within(shelf('Today'))
+        .getAllByRole('button')
+        .map((row) => row.getAttribute('aria-label'))
+    const home = render(<HomeScreen {...handlers} />)
+    expect(names()).toEqual(['Open Newer', 'Open Older'])
+    act(() => {
+      noteList(app.origin, [{ id: 'Older', status: 'running' }])
+      noteList(app.origin, [{ id: 'Older', status: 'idle' }])
+    })
+    app.sessions = [summary('Newer', { updatedAt: now - 1 }), summary('Older', { updatedAt: now })]
+    home.rerender(<HomeScreen {...handlers} />)
+    expect(names()).toEqual(['Open Older, finished', 'Open Newer'])
+    forgetFinished(app.origin)
+  })
+
+  it('says when it is on screen, so the list is kept fresh only then', () => {
+    const home = render(<HomeScreen {...handlers} active />)
+    expect(app.showingHome).toHaveBeenLastCalledWith(true)
+    home.rerender(<HomeScreen {...handlers} active={false} />)
+    expect(app.showingHome).toHaveBeenLastCalledWith(false)
   })
 
   it('names the computer and its connection, and leads to settings', () => {
@@ -87,43 +148,10 @@ describe('home', () => {
     expect(handlers.onSettings).toHaveBeenCalledOnce()
   })
 
-  it('opens provider usage from the header, when the computer offers it', () => {
-    const { unmount } = render(<HomeScreen {...handlers} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Usage' }))
-    expect(screen.getByRole('dialog', { name: 'Usage' })).toBeTruthy()
-    unmount()
-    app.session.supports.mockImplementation((op) => op !== 'usage.allowance')
+  it('leads to search', () => {
     render(<HomeScreen {...handlers} />)
-    expect(screen.queryByRole('button', { name: 'Usage' })).toBeNull()
-  })
-
-  it('narrows to a project, and to a search', async () => {
-    render(<HomeScreen {...handlers} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Website' }))
-    expect(screen.getByText('Landing page')).toBeTruthy()
-    expect(screen.queryByText('Refactor shell')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'All' }))
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search sessions' }), {
-      target: { value: 'refactor' },
-    })
-    expect(screen.getByText('Refactor shell')).toBeTruthy()
-    expect(screen.queryByText('Landing page')).toBeNull()
-  })
-
-  it('keeps archived sessions behind a toggle', () => {
-    render(<HomeScreen {...handlers} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Show archived' }))
-    expect(within(shelf('Archived')).getByText('Old spike')).toBeTruthy()
-  })
-
-  it('starts a new chat from the round button, when the computer allows it', () => {
-    const { unmount } = render(<HomeScreen {...handlers} />)
-    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
-    expect(handlers.onNewSession).toHaveBeenCalledOnce()
-    unmount()
-    app.session.supports.mockImplementation((op) => op !== 'session.create')
-    render(<HomeScreen {...handlers} />)
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New chat' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    expect(handlers.onSearch).toHaveBeenCalledOnce()
   })
 
   it('says so when it cannot check what needs the user', async () => {
@@ -136,14 +164,14 @@ describe('home', () => {
     app.sessions = []
     app.session.query.mockResolvedValue({ items: [], nextCursor: null })
     render(<HomeScreen {...handlers} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Start a session' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start something' }))
     expect(handlers.onNewSession).toHaveBeenCalledOnce()
   })
 
   it('offers reconnecting while the computer is out of reach', () => {
     app.connection = 'unreachable'
     render(<HomeScreen {...handlers} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    fireEvent.click(screen.getByRole('button', { name: /^(Retry|Try again)$/ }))
     expect(app.reconnect).toHaveBeenCalledOnce()
   })
 
@@ -181,18 +209,17 @@ describe('home', () => {
         sessionId: 'Landing page',
       }),
     )
-    // Once on arrival, then once after each action.
-    expect(app.refresh).toHaveBeenCalledTimes(4)
+    // Once after each action.
+    expect(app.refresh).toHaveBeenCalledTimes(3)
   })
 
   it('refreshes when the list is pulled down from its top', () => {
     render(<HomeScreen {...handlers} />)
-    expect(app.refresh).toHaveBeenCalledOnce()
     const list = screen.getByTestId('home-scroll')
     fireEvent.touchStart(list, { touches: [{ clientY: 10 }] })
     fireEvent.touchMove(list, { touches: [{ clientY: 210 }] })
     fireEvent.touchEnd(list)
-    expect(app.refresh).toHaveBeenCalledTimes(2)
+    expect(app.refresh).toHaveBeenCalledOnce()
   })
 
   it('shows a dead turn as not responding and says what a running agent is doing', () => {
@@ -206,141 +233,100 @@ describe('home', () => {
     ]
     app.session.query.mockResolvedValue({ items: [], nextCursor: null })
     render(<HomeScreen {...handlers} />)
-    expect(within(shelf('Running')).getByText('Reading the gateway tests')).toBeTruthy()
-    expect(within(shelf('Running')).queryByText('Orphaned')).toBeNull()
-    expect(within(shelf('Recent')).getByText(/Not responding/)).toBeTruthy()
+    expect(within(shelf('Working')).getByText('Reading the gateway tests')).toBeTruthy()
+    expect(within(shelf('Working')).queryByText('Orphaned')).toBeNull()
+    expect(within(shelf('Today')).getByText(/Not responding/)).toBeTruthy()
   })
 
-  it('answers a lone approval from the list with the provider’s own option', async () => {
-    const options = [
-      { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
-      { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
-      { optionId: 'no', name: 'Deny', kind: 'reject_once' },
-    ]
-    app.session.query.mockResolvedValue({
-      items: [
-        {
-          sessionId: 'Fix pairing',
-          projectId: 'ari',
-          title: 'Fix pairing',
-          status: 'waiting-approval',
-          updatedAt: Date.now(),
-          seq: 1,
-          pendingApprovals: [
-            {
-              approvalId: 'a',
-              toolName: 'Bash',
-              summaryJson: JSON.stringify({ command: 'pnpm test' }),
-              options,
-            },
-          ],
-          pendingInputs: [],
-          error: null,
-        },
-      ],
-      nextCursor: null,
-    })
+  it('answers a request from its card with the provider’s own option', async () => {
+    app.session.query.mockResolvedValue(waitingOn([approval('a', 'pnpm test')]))
     render(<HomeScreen {...handlers} />)
     const needsYou = await screen.findByRole('region', { name: 'Needs you' })
     expect(within(needsYou).getByText('pnpm test')).toBeTruthy()
     // A standing grant is never one tap away: it is read in the session.
     expect(within(needsYou).queryByRole('button', { name: /Always allow/ })).toBeNull()
+    // A tap already on its way when the card appeared answers nothing.
+    fireEvent.click(within(needsYou).getByRole('button', { name: 'Allow once: Fix pairing' }))
+    expect(app.session.send).not.toHaveBeenCalled()
+    await arm()
     fireEvent.click(within(needsYou).getByRole('button', { name: 'Deny: Fix pairing' }))
     await waitFor(() =>
-      expect(app.session.send).toHaveBeenCalledWith({
+      expect(app.session.send).toHaveBeenCalledExactlyOnceWith({
         op: 'approval.respond',
         sessionId: 'Fix pairing',
         approvalId: 'a',
         optionId: 'no',
       }),
     )
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull())
     expect(handlers.onOpen).not.toHaveBeenCalled()
   })
 
-  it('leaves two pending approvals to be read in the session', async () => {
-    const option = { optionId: 'once', name: 'Allow once', kind: 'allow_once' }
-    const pending = (approvalId: string): unknown => ({
-      approvalId,
-      toolName: 'Bash',
-      summaryJson: '{}',
-      options: [option],
-    })
-    app.session.query.mockResolvedValue({
-      items: [
-        {
-          sessionId: 'Fix pairing',
-          projectId: 'ari',
-          title: 'Fix pairing',
-          status: 'waiting-approval',
-          updatedAt: Date.now(),
-          seq: 1,
-          pendingApprovals: [pending('a'), pending('b')],
-          pendingInputs: [],
-          error: null,
-        },
-      ],
-      nextCursor: null,
-    })
+  it('takes several requests one at a time, and answers only the one in front', async () => {
+    app.session.query.mockResolvedValue(
+      waitingOn(
+        [approval('a', 'pnpm test'), approval('b', 'git push')],
+        [{ inputId: 'in', prompt: 'Which branch?', choicesJson: null }],
+      ),
+    )
     render(<HomeScreen {...handlers} />)
     const needsYou = await screen.findByRole('region', { name: 'Needs you' })
-    expect(within(needsYou).queryByRole('button', { name: /Allow once/ })).toBeNull()
+    expect(screen.getByRole('heading', { name: /^3 need you/ })).toBeTruthy()
+    expect(within(needsYou).getByText('pnpm test')).toBeTruthy()
+    expect(within(needsYou).queryByText('git push')).toBeNull()
+    // Putting it off shows the next; nothing has been answered.
+    fireEvent.click(within(needsYou).getByRole('button', { name: /^Show next/ }))
+    expect(app.session.send).not.toHaveBeenCalled()
+    expect(within(needsYou).getByText('git push')).toBeTruthy()
+    await arm()
+    fireEvent.click(within(needsYou).getByRole('button', { name: 'Allow once: Fix pairing' }))
+    await waitFor(() =>
+      expect(app.session.send).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ approvalId: 'b', optionId: 'once' }),
+      ),
+    )
+    // The one behind it comes forward, a question answered with words.
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Your answer' }), {
+      target: { value: 'main' },
+    })
+    await arm()
+    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
+    await waitFor(() =>
+      expect(app.session.send).toHaveBeenLastCalledWith({
+        op: 'input.respond',
+        sessionId: 'Fix pairing',
+        inputId: 'in',
+        value: 'main',
+      }),
+    )
   })
 
-  it('offers Aria only when the computer does, and says what she is holding', async () => {
-    const onAria = vi.fn()
-    app.sessions = [
-      summary('Fix pairing', {
-        status: 'waiting-approval',
-        createdBy: { kind: 'session', sessionId: 'aria-chat' },
-      }),
-    ]
-    const { unmount } = render(<HomeScreen {...handlers} onAria={onAria} />)
-    const row = await screen.findByRole('button', { name: 'Open Aria: 1 thing needs you' })
-    fireEvent.click(row)
-    expect(onAria).toHaveBeenCalledOnce()
-    unmount()
-    app.session.supports.mockImplementation((op) => op !== 'aria.open')
-    render(<HomeScreen {...handlers} onAria={onAria} />)
-    expect(screen.queryByRole('button', { name: /Open Aria/ })).toBeNull()
+  it('hands a card back with the reason when the answer did not go through', async () => {
+    app.session.query.mockResolvedValue(waitingOn([approval('a', 'pnpm test')]))
+    app.session.send.mockRejectedValue(new Error('That request is no longer waiting.'))
+    render(<HomeScreen {...handlers} />)
+    const allow = await screen.findByRole('button', { name: 'Allow once: Fix pairing' })
+    await arm()
+    fireEvent.click(allow)
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'That request is no longer waiting.',
+    )
+    expect((allow as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('takes no answer while the computer is out of reach', async () => {
+    const view = render(<HomeScreen {...handlers} />)
+    app.session.query.mockResolvedValue(waitingOn([approval('a', 'pnpm test')]))
+    app.sessions = [summary('Fix pairing', { status: 'waiting-approval', updatedAt: 5 })]
+    app.connection = 'reconnecting'
+    view.rerender(<HomeScreen {...handlers} />)
+    const allow = await screen.findByRole('button', { name: 'Allow once: Fix pairing' })
+    expect((allow as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('does not claim anything is working while the computer is out of reach', () => {
     app.connection = 'reconnecting'
     render(<HomeScreen {...handlers} />)
-    expect(within(shelf('Running')).getByText(/Was working/)).toBeTruthy()
-    expect(shelf('Running').querySelector('.status-pulse')).toBeNull()
-  })
-
-  it('leads to the bots, naming the one that needs the user', () => {
-    const onBots = vi.fn()
-    render(<HomeScreen {...handlers} onBots={onBots} />)
-    expect(screen.queryByRole('button', { name: /Open Bots/ })).toBeNull()
-    cleanup()
-    app.botsOffered = true
-    app.bots = [bot('Scout', 'idle'), bot('Writer', 'needs-you')]
-    render(<HomeScreen {...handlers} onBots={onBots} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Open Bots: Writer needs you' }))
-    expect(onBots).toHaveBeenCalledOnce()
+    expect(within(shelf('Working')).getByText('Was working when last seen')).toBeTruthy()
   })
 })
-
-function bot(name: string, status: RemoteBot['status']): RemoteBot {
-  return {
-    id: `bot_${name.toLowerCase()}00`,
-    name,
-    role: '',
-    look: { shape: 'round', style: 'flat', colour: 0 },
-    driverKind: 'claude',
-    modelId: null,
-    effort: null,
-    permissionMode: 'full',
-    sessionId: `chat-${name}`,
-    status,
-    line: null,
-    lineAt: null,
-    unread: false,
-    nextRunAt: null,
-    routineCount: 0,
-    working: 0,
-  }
-}

@@ -48,6 +48,7 @@ interface Invitation {
   /** What an installed app's user types instead of scanning; `undefined` once disabled. */
   code?: string
   failedResolves: number
+  requests: number
   gatewayOrigin: string
   expiresAt: number
   createdAt: number
@@ -100,6 +101,10 @@ const DEFAULT_TOKEN_TTL_MS = 12 * 60 * 60 * 1000
 const MAX_CHALLENGES = 256
 /** Wrong typed codes an open invitation tolerates before its code stops resolving. */
 const MAX_FAILED_RESOLVES = 8
+/** Registrations one invitation takes; a phone that retries needs a few, never this many. */
+const MAX_REQUESTS = 20
+/** How long a finished invitation is still named, so a slow phone hears how it ended. */
+const FORGET_AFTER_MS = 10 * 60 * 1000
 
 interface Challenge {
   /** Set for a redemption challenge, which is bound to its invitation. */
@@ -206,15 +211,35 @@ export class PairingService {
     const code = this.#mintCode()
     const createdAt = this.#now()
     const expiresAt = createdAt + this.#ttlMs
+    for (const [id, old] of this.#invitations)
+      if (old.expiresAt + FORGET_AFTER_MS < createdAt) this.#invitations.delete(id)
     this.#invitations.set(invitationId, {
       invitationId,
       code,
       failedResolves: 0,
+      requests: 0,
       gatewayOrigin,
       createdAt,
       expiresAt,
     })
     return { invitationId, code, gatewayOrigin, expiresAt }
+  }
+
+  /**
+   * Takes an invitation back. The code leaving the screen is not enough: until
+   * it expired, whoever photographed it could still ask to pair with it.
+   */
+  cancel(invitationId: string): void {
+    const invitation = this.#invitations.get(invitationId)
+    if (invitation === undefined || this.status(invitationId) !== 'pending') return
+    invitation.denied = true
+    invitation.pending = undefined
+  }
+
+  /** Whether an id names an invitation that can still lead to a pairing. */
+  isInvitationOpen(invitationId: string): boolean {
+    const status = this.status(invitationId)
+    return status === 'pending' || status === 'approved'
   }
 
   /** The code the desktop displays, or `null` once it can no longer be typed. */
@@ -279,11 +304,22 @@ export class PairingService {
     if (!isUsableP256Key(request.publicKey)) {
       return { ok: false, code: 'unsupported_capability' }
     }
+    if (invitation.requests >= MAX_REQUESTS) return { ok: false, code: 'rate_limited' }
+    invitation.requests += 1
     const pending: PendingDevice = {
       displayName: request.displayName,
       publicKey: request.publicKey,
       confirmationCode: pairingConfirmationCode(`${request.publicKey.x}.${request.publicKey.y}`),
     }
+    // The code is short enough to search for, so a second key that shows the
+    // same one is never let in behind the first: the approval names the code.
+    const waiting = invitation.pending
+    if (
+      waiting !== undefined &&
+      waiting.confirmationCode === pending.confirmationCode &&
+      (waiting.publicKey.x !== request.publicKey.x || waiting.publicKey.y !== request.publicKey.y)
+    )
+      return { ok: false, code: 'conflict' }
     invitation.pending = pending
     // The desktop's prompt appears because a device asked, not because a
     // timer fired and looked.
@@ -393,19 +429,29 @@ export class PairingService {
   /**
    * A nonce for a remembered device to sign. Issued whether or not the device
    * exists, so this route answers the same thing to someone guessing ids as it
-   * does to the phone it belongs to.
+   * does to the phone it belongs to. Only a real device's nonce is kept: the
+   * store is bounded, and guesses must not push out the one a phone is signing.
    */
   challenge(deviceId: string): { nonce: string; expiresAt: number } {
     const expiresAt = this.#now() + this.#ttlMs
-    return { nonce: this.#issueChallenge(expiresAt, { deviceId }), expiresAt }
+    return {
+      nonce: this.#devices.has(deviceId)
+        ? this.#issueChallenge(expiresAt, { deviceId })
+        : randomBytes(32).toString('base64url'),
+      expiresAt,
+    }
   }
 
   /** A route challenge has a separate signature domain and cannot redeem a legacy nonce. */
   routeChallenge(input: Omit<RouteChallenge, 'nonce' | 'issuedAt' | 'expiresAt'>): RouteChallenge {
     const issuedAt = this.#now()
     const expiresAt = issuedAt + 30_000
-    const nonce = this.#issueChallenge(expiresAt, { deviceId: input.deviceId })
+    const known = this.#devices.has(input.deviceId)
+    const nonce = known
+      ? this.#issueChallenge(expiresAt, { deviceId: input.deviceId })
+      : randomBytes(32).toString('base64url')
     const payload: RouteChallenge = { ...input, nonce, issuedAt, expiresAt }
+    if (!known) return payload
     this.#challenges.set(nonce, {
       deviceId: input.deviceId,
       audience: input.audience,
@@ -580,6 +626,9 @@ export class PairingService {
 
   #mintToken(deviceId: string, audience?: string): string {
     const token = randomBytes(32).toString('base64url')
+    const now = this.#now()
+    for (const [digest, entry] of this.#tokens)
+      if (entry.expiresAt <= now) this.#tokens.delete(digest)
     this.#tokens.set(tokenDigest(token), {
       deviceId,
       expiresAt:

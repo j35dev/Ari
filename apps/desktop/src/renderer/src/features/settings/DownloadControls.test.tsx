@@ -83,6 +83,6 @@ it('keeps what arrived after a failure and says what happened', () => {
 it('writes amounts and pace the way people read them', () => {
   expect(amountLabel(400_000_000, 1_200_000_000)).toBe('0.4 of 1.2 GB')
   expect(paceLabel(null, 1)).toBe('')
-  expect(paceLabel(12_000_000, 60_000_000)).toBe('12 MB/s · under a minute left')
+  expect(paceLabel(12_000_000, 60_000_000)).toBe('12 MB/s · under 1 min left')
   expect(paceLabel(50_000, 900_000_000)).toBe('50 KB/s · 5 h left')
 })

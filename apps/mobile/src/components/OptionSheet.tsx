@@ -32,16 +32,16 @@ export function OptionSheet<T extends string>({
             <button
               type="button"
               aria-pressed={option.value === selected}
-              className="flex min-h-14 w-full items-center gap-3 rounded-xl px-1 py-2.5 text-left active:bg-surface-1"
+              className="flex min-h-14 w-full items-center gap-3 py-2.5 text-left"
               onClick={() => {
                 onSelect(option.value)
                 onClose()
               }}
             >
               <span className="min-w-0 flex-1">
-                <span className="block text-[15px] font-medium">{option.label}</span>
+                <span className="block text-[16px]">{option.label}</span>
                 {option.description !== undefined && (
-                  <span className="mt-0.5 block text-xs leading-relaxed text-fg-muted">
+                  <span className="mt-0.5 block text-[13px] leading-relaxed text-fg-subtle">
                     {option.description}
                   </span>
                 )}
@@ -51,7 +51,7 @@ export function OptionSheet<T extends string>({
           </li>
         ))}
       </ul>
-      {note !== undefined && <p className="pb-2 text-xs text-fg-subtle">{note}</p>}
+      {note !== undefined && <p className="pb-2 text-[13px] text-fg-subtle">{note}</p>}
     </BottomSheet>
   )
 }

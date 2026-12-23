@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RemoteBot, RemoteBotDetails, RemoteModelCatalog } from '@ari/contracts/remote'
 import { useBotCards } from './BotCard'
@@ -10,10 +10,14 @@ import { BotsScreen } from './BotsScreen'
 const app = vi.hoisted(() => ({
   connection: 'connected',
   wake: 0,
+  origin: 'https://phone.test',
+  projects: [],
+  sessions: [],
   bots: [] as RemoteBot[],
   catalog: ((): RemoteModelCatalog | null => null)(),
   refresh: vi.fn(async () => {}),
   session: {
+    usable: true,
     supports: vi.fn((_op: string) => true),
     query: vi.fn<(op: string, params?: unknown) => Promise<unknown>>(),
     send: vi.fn<(command: Record<string, unknown>) => Promise<unknown>>(),
@@ -119,20 +123,58 @@ describe('a bot on the phone', () => {
 describe('the bots list', () => {
   it('lists the bots and opens one', () => {
     const onOpen = vi.fn()
-    render(<BotsScreen onBack={vi.fn()} onOpen={onOpen} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Scout, ready' }))
+    render(<BotsScreen onOpen={onOpen} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Scout/ }))
     expect(onOpen).toHaveBeenCalledWith('bot_scout00')
+  })
+
+  it('answers a bot in place, on its card', async () => {
+    app.session.query.mockResolvedValue({
+      items: [
+        {
+          sessionId: 'chat-scout',
+          projectId: 'ari',
+          title: 'Scout',
+          status: 'waiting-input',
+          updatedAt: 1,
+          seq: 1,
+          pendingApprovals: [],
+          pendingInputs: [
+            {
+              inputId: 'in',
+              prompt: 'Post it now?',
+              choicesJson: JSON.stringify(['Post', 'Hold']),
+            },
+          ],
+          error: null,
+        },
+      ],
+      nextCursor: null,
+    })
+    render(<BotsScreen onOpen={vi.fn()} />)
+    expect(await screen.findByRole('heading', { name: 'Post it now?' })).toBeTruthy()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 480)))
+    fireEvent.click(screen.getByRole('button', { name: 'Hold' }))
+    await waitFor(() =>
+      expect(app.session.send).toHaveBeenCalledWith({
+        op: 'input.respond',
+        sessionId: 'chat-scout',
+        inputId: 'in',
+        value: 'Hold',
+      }),
+    )
   })
 
   it('makes a bot from the phone and opens it', async () => {
     app.bots = []
+    app.session.query.mockResolvedValue({ items: [], nextCursor: null })
     app.session.send.mockResolvedValue({
       ok: true,
       result: { bot: { ...scout, id: 'bot_new000' } },
     })
     const onOpen = vi.fn()
-    render(<BotsScreen onBack={vi.fn()} onOpen={onOpen} />)
-    fireEvent.click(screen.getByRole('button', { name: 'New bot' }))
+    render(<BotsScreen onOpen={onOpen} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start from scratch' }))
     const make = screen.getByRole<HTMLButtonElement>('button', { name: 'Make bot' })
     // No name and no model yet: the computer would refuse, so the phone does not ask.
     expect(make.disabled).toBe(true)
@@ -143,8 +185,8 @@ describe('the bots list', () => {
       defaults: { driverKind: 'claude', modelId: 'sonnet' },
       providers: [],
     } as unknown as RemoteModelCatalog
-    render(<BotsScreen onBack={vi.fn()} onOpen={onOpen} />)
-    fireEvent.click(screen.getByRole('button', { name: 'New bot' }))
+    render(<BotsScreen onOpen={onOpen} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start from scratch' }))
     fireEvent.change(screen.getByPlaceholderText('Scout'), { target: { value: ' Herald ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Make bot' }))
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith('bot_new000'))

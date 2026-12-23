@@ -16,6 +16,8 @@ export const machineIdentitySchema = z.object({
   protocolVersion: z.number().int().positive(),
   capabilities: z.array(z.string().min(1).max(100)).max(200),
   machinesExtensions: machinesExtensionsSchema.optional(),
+  /** The machine can start a session without a project. */
+  looseChats: z.boolean().optional(),
   routeIdentity: z
     .object({ version: z.literal(1) })
     .strict()

@@ -1,12 +1,13 @@
 import { useId, useMemo, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import type { Inspect } from './charts'
+import { NARROW, type Inspect } from './charts'
 import { CanvasViewport } from './CanvasViewport'
 import {
   graphEdgePath,
   layoutGraph,
   NODE_HEIGHT,
-  NODE_WIDTH,
+  GRAPH_SIZE,
+  PHONE_GRAPH_SIZE,
   type GraphDirection,
   type GraphSpec,
 } from './graph-layout'
@@ -14,6 +15,10 @@ import { pointDetail } from './interaction'
 
 /** The canvas frame, padding and scrollbar gutter take this much of the reply's width. */
 const CANVAS_INSET = 64
+
+/** Whole words where they fit; only a word longer than the line is split. */
+const wrapLabel = (label: string, max: number): string[] =>
+  label.match(new RegExp(`.{1,${String(max)}}(?:\\s|$)|.{1,${String(max)}}`, 'g')) ?? [label]
 
 export function GraphDiagram({
   spec,
@@ -28,16 +33,21 @@ export function GraphDiagram({
   const [chosen, setDirection] = useState<GraphDirection | null>(null)
   const [hovered, setHovered] = useState<string[]>([])
   const [selected, setSelected] = useState<string | null>(null)
+  const compact = width !== null && width < NARROW
+  const size = compact ? PHONE_GRAPH_SIZE : GRAPH_SIZE
+  const NODE_WIDTH = size.node
   // A left-to-right flow that cannot fit a narrow reply starts top-to-bottom instead.
   const direction = useMemo<GraphDirection>(() => {
     if (chosen !== null) return chosen
     if (width === null || spec.direction !== 'right') return spec.direction
+    if (compact) return layoutGraph(spec, 'right', size).width > width - 24 ? 'down' : 'right'
     const room = width - CANVAS_INSET
     return layoutGraph(spec, 'right').width > room && layoutGraph(spec, 'down').width <= room
       ? 'down'
       : 'right'
-  }, [chosen, spec, width])
-  const layout = useMemo(() => layoutGraph(spec, direction), [spec, direction])
+  }, [chosen, spec, width, compact, size])
+  const layout = useMemo(() => layoutGraph(spec, direction, size), [spec, direction, size])
+  const described = compact ? 20 : 27
   const names = new Map(spec.nodes.map((node) => [node.id, node.label]))
   const active = selected ? [selected] : hovered
   const related = new Set(active)
@@ -100,6 +110,7 @@ export function GraphDiagram({
       height={layout.height}
       label={spec.title}
       controls={controls}
+      compact={compact}
     >
       <svg
         className="ari-viz-svg ari-viz-graph"
@@ -134,7 +145,13 @@ export function GraphDiagram({
           const a = layout.positions.get(edge.from),
             b = layout.positions.get(edge.to)
           if (!a || !b) return null
-          const { path, labelX, labelY } = graphEdgePath(a, b, direction, edge.from === edge.to)
+          const { path, labelX, labelY } = graphEdgePath(
+            a,
+            b,
+            direction,
+            edge.from === edge.to,
+            NODE_WIDTH,
+          )
           const highlighted = active.includes(edge.from) || active.includes(edge.to)
           const label = `${names.get(edge.from) ?? edge.from} → ${names.get(edge.to) ?? edge.to}${edge.label ? `: ${edge.label}` : ''}`
           return (
@@ -189,7 +206,7 @@ export function GraphDiagram({
           const p = layout.positions.get(node.id)
           if (!p) return null
           const label = `${node.label}${node.description ? `: ${node.description}` : ''}`
-          const lines = node.label.match(/.{1,23}(?:\s|$)|.{1,23}/g) ?? [node.label]
+          const lines = wrapLabel(node.label, compact ? 17 : 23)
           const incoming = spec.edges.filter((edge) => edge.to === node.id).length,
             outgoing = spec.edges.filter((edge) => edge.from === node.id).length
           const selectedNode = active.includes(node.id),
@@ -275,8 +292,8 @@ export function GraphDiagram({
                   y={p.y + (lines.length > 1 ? 71 : 60)}
                   textAnchor="middle"
                 >
-                  {node.description.length > 27
-                    ? `${node.description.slice(0, 26)}…`
+                  {node.description.length > described
+                    ? `${node.description.slice(0, described - 1)}…`
                     : node.description}
                 </text>
               )}

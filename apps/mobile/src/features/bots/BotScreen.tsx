@@ -1,13 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import type { RemoteBot, RemoteBotDetails } from '@ari/contracts/remote'
 import type { BotCardState } from '@ari/contracts/bots'
@@ -15,20 +6,17 @@ import { platformHint } from '@ari/contracts/bot-cards'
 import { BotAvatar } from '@ari/ui/bot-avatar'
 import { useApp } from '../../lib/app-state'
 import { answerField } from '../../lib/bots'
-import { BotCardsProvider, type BotCards } from './BotCard'
+import { SessionScreen } from '../session/SessionScreen'
+import { BotCardsProvider, type BotCards } from './bot-cards'
 import type { BotSend } from './BotPanels'
-
-const SessionScreen = lazy(async () => {
-  const module = await import('../session/SessionScreen')
-  return { default: module.SessionScreen }
-})
 
 const POLL_MS = 15_000
 
 /** What the chat screen needs to be a bot's: who it is, its panels, and its actions. */
 export interface BotMode {
   bot: RemoteBot
-  details: RemoteBotDetails
+  /** Its routines, memory and instructions, or null until the computer has sent them. */
+  details: RemoteBotDetails | null
   send: BotSend
   cards: BotCards
   /** The chat was cleared; follow its new session. */
@@ -154,7 +142,8 @@ export function BotScreen({
   }, [saved, platform, session, botId, load])
   // A fresh read is the truth again once it arrives.
   useEffect(() => setStates(null), [details])
-  if (bot === null || details === null || bot.sessionId === null)
+  // The list already names its chat, so that opens at once; the rest follows.
+  if (bot === null || missing || bot.sessionId === null)
     return (
       <div className="mobile-shell">
         <header className="flex shrink-0 items-center gap-1 px-2 pb-1 pt-[max(0.5rem,env(safe-area-inset-top))]">
@@ -196,25 +185,23 @@ export function BotScreen({
     )
   return (
     <BotCardsProvider value={cards}>
-      <Suspense fallback={null}>
-        <SessionScreen
-          sessionId={bot.sessionId}
-          onBack={onBack}
-          onForked={onOpenSession}
-          onOpenSession={onOpenSession}
-          bot={{
-            bot,
-            details,
-            send,
-            cards,
-            onReset: () => void load().then(refresh),
-            onDeleted: () => {
-              void refresh()
-              onBack()
-            },
-          }}
-        />
-      </Suspense>
+      <SessionScreen
+        sessionId={bot.sessionId}
+        onBack={onBack}
+        onForked={onOpenSession}
+        onOpenSession={onOpenSession}
+        bot={{
+          bot,
+          details,
+          send,
+          cards,
+          onReset: () => void load().then(refresh),
+          onDeleted: () => {
+            void refresh()
+            onBack()
+          },
+        }}
+      />
     </BotCardsProvider>
   )
 }

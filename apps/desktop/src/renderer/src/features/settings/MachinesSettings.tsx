@@ -264,7 +264,7 @@ export function MachinesSettings({
                 <div className="min-w-0">
                   <p className={SETTINGS_LABEL_CLASS}>No remote computers yet</p>
                   <p className={cx('mt-0.5', SETTINGS_HINT_CLASS)}>
-                    Add the Tailscale address shown in Mobile access on the host.
+                    Add the Tailscale address shown in Settings, Phone on the host.
                   </p>
                 </div>
               </div>
@@ -292,9 +292,9 @@ export function MachinesSettings({
         <SettingsSection title="Host this computer">
           <SettingsRow
             label="Let other computers connect"
-            hint="Approve them in Mobile access after comparing the code on both screens. Terminal access is a separate grant."
+            hint="Approve them in Settings, Phone after comparing the code on both screens. Terminal access is a separate grant."
           >
-            {onHosting && <Button onClick={onHosting}>Open Mobile access</Button>}
+            {onHosting && <Button onClick={onHosting}>Open Phone</Button>}
           </SettingsRow>
         </SettingsSection>
       </div>
@@ -552,7 +552,7 @@ function MachineCard({
                 : `Pairing ${pairing.status}`}
             </p>
             <p className={cx('mt-0.5', SETTINGS_HINT_CLASS)}>
-              Compare this code on the host, then approve this computer in Mobile access.
+              Compare this code on the host, then approve this computer in Settings, Phone.
               {pairing?.expiresAt
                 ? ` Expires ${new Date(pairing.expiresAt).toLocaleTimeString()}.`
                 : ''}

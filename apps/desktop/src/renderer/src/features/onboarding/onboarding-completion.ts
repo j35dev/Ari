@@ -60,7 +60,7 @@ export function createOnboardingCompletion(
     if (failed.length > 0)
       return err({
         stage: 'projects',
-        message: `Could not add ${failed.map((p) => p.name).join(', ')}. Check these folders and retry. Successfully added projects are kept.`,
+        message: `Ari couldn’t open ${failed.map((p) => p.name).join(', ')}. ${failed.length === 1 ? 'The folder may have been moved' : 'The folders may have been moved'}.`,
         failedPaths: failed.map((p) => p.path),
       })
 
@@ -78,8 +78,7 @@ export function createOnboardingCompletion(
       log.warn('onboarding completion could not be saved', error)
       return err({
         stage: 'settings',
-        message:
-          'Your setup is kept, but completion could not be saved. Retry, or leave setup for now without marking it complete.',
+        message: 'Ari couldn’t save your setup. Your sign-in is kept.',
         failedPaths: [],
       })
     }

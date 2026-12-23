@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RemoteApproval, RemoteInput } from '@ari/contracts/remote'
 import { AttentionDock } from './AttentionDock'
+
+/** A request takes no answer in the moment it appears. */
+const arm = async (): Promise<void> => {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 480)))
+}
 
 afterEach(cleanup)
 
@@ -48,8 +53,18 @@ describe('what the agent is waiting on', () => {
     ).toBeTruthy()
   })
 
+  it('ignores a tap that was already on its way when the request appeared', async () => {
+    const { onApprove } = dock([commit])
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
+    expect(onApprove).not.toHaveBeenCalled()
+    await arm()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
+    expect(onApprove).toHaveBeenCalledExactlyOnceWith('ap_1', 'once')
+  })
+
   it('offers the provider’s own choices and sends back the one picked', async () => {
     const { onApprove } = dock([commit])
+    await arm()
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(
       expect.arrayContaining(['Allow once', 'Always allow git commit', 'Deny']),
     )
@@ -60,9 +75,10 @@ describe('what the agent is waiting on', () => {
     )
   })
 
-  it('locks the choices while one is being sent', () => {
+  it('locks the choices while one is being sent', async () => {
     const handlers = { onApprove: vi.fn(() => new Promise<void>(() => {})), onAnswer: vi.fn() }
     render(<AttentionDock approvals={[commit]} inputs={[]} {...handlers} />)
+    await arm()
     fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
     fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
     expect(handlers.onApprove).toHaveBeenCalledOnce()
@@ -99,8 +115,9 @@ describe('what the agent is waiting on', () => {
     expect(screen.getByText('apps/mobile/src/App.tsx')).toBeTruthy()
   })
 
-  it('asks the agent’s question and sends a typed answer', () => {
+  it('asks the agent’s question and sends a typed answer', async () => {
     const { onAnswer } = dock([], [question])
+    await arm()
     expect(screen.getByText('Which branch?')).toBeTruthy()
     fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), {
       target: { value: 'main' },
@@ -109,11 +126,12 @@ describe('what the agent is waiting on', () => {
     expect(onAnswer).toHaveBeenCalledWith('in_1', 'main')
   })
 
-  it('offers the agent’s own choices when it gave some', () => {
+  it('offers the agent’s own choices when it gave some', async () => {
     const { onAnswer } = dock(
       [],
       [{ ...question, choicesJson: JSON.stringify(['main', 'release/0.3']) }],
     )
+    await arm()
     fireEvent.click(screen.getByRole('button', { name: 'release/0.3' }))
     expect(onAnswer).toHaveBeenCalledWith('in_1', 'release/0.3')
     expect(screen.queryByRole('textbox')).toBeNull()
@@ -127,6 +145,7 @@ describe('what the agent is waiting on', () => {
       onAnswer: vi.fn(),
     }
     render(<AttentionDock approvals={[commit]} inputs={[]} {...handlers} />)
+    await arm()
     fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
     expect((await screen.findByRole('alert')).textContent).toBe('Reconnect before answering.')
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Allow once' }).disabled).toBe(

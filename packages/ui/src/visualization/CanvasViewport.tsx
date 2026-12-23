@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from 'react'
 
-const PADDING = 24,
+const ROOMY = 24,
+  SNUG = 8,
   MIN_ZOOM = 0.01,
-  MAX_ZOOM = 3
+  MAX_ZOOM = 3,
+  /** A diagram shrinks to a phone only this far; past it the words are too small to read. */
+  MIN_FIT = 0.7
 export const clampZoom = (value: number): number => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value))
 
 /** A bounded, native two-axis scroller keeps diagrams out of the transcript's layout. */
@@ -13,13 +16,18 @@ export function CanvasViewport({
   label,
   children,
   controls,
+  compact = false,
 }: {
   width: number
   height: number
   label: string
   children: ReactNode
   controls?: ReactNode
+  /** On a phone: less margin, and the diagram opens already fitted to the width. */
+  compact?: boolean
 }) {
+  const PADDING = compact ? SNUG : ROOMY
+  const [fitted, setFitted] = useState(1)
   const viewport = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(1)
   const zoomRef = useRef(1)
@@ -58,7 +66,7 @@ export function CanvasViewport({
       zoomRef.current = next
       setZoom(next)
     },
-    [width, height],
+    [width, height, PADDING],
   )
   useLayoutEffect(() => {
     const el = viewport.current,
@@ -74,13 +82,19 @@ export function CanvasViewport({
       )
       anchor.current = null
     }
-  }, [zoom, width, height])
+  }, [zoom, width, height, PADDING])
   useLayoutEffect(() => {
     if (viewport.current) {
       viewport.current.scrollLeft = 0
       viewport.current.scrollTop = 0
+      if (!compact) return
+      const room = viewport.current.clientWidth - PADDING * 2
+      const value = room > 0 ? Math.max(MIN_FIT, Math.min(1, room / width)) : 1
+      zoomRef.current = value
+      setZoom(value)
+      setFitted(value)
     }
-  }, [width, height])
+  }, [width, height, compact, PADDING])
   useEffect(() => {
     const el = viewport.current
     if (!el) return
@@ -235,7 +249,9 @@ export function CanvasViewport({
         data-zoom={zoom}
         // Tall enough to show the diagram whole; the stylesheet caps it.
         style={
-          { '--ari-viz-canvas-height': `${String(height + PADDING * 2 + 2)}px` } as CSSProperties
+          {
+            '--ari-viz-canvas-height': `${String(Math.ceil(height * fitted) + PADDING * 2 + 2)}px`,
+          } as CSSProperties
         }
         onPointerDown={start}
         onPointerMove={move}
@@ -254,8 +270,8 @@ export function CanvasViewport({
               width,
               height,
               transform: `scale(${zoom})`,
-              left: `max(24px, calc((100% - ${width * zoom}px) / 2))`,
-              top: `max(24px, calc((100% - ${height * zoom}px) / 2))`,
+              left: `max(${PADDING}px, calc((100% - ${width * zoom}px) / 2))`,
+              top: `max(${PADDING}px, calc((100% - ${height * zoom}px) / 2))`,
             }}
           >
             {children}

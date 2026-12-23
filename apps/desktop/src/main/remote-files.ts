@@ -27,6 +27,11 @@ function excluded(name: string): boolean {
   )
 }
 
+/** Whether any part of a resolved path names a credential file or folder. */
+export function isCredentialPath(path: string): boolean {
+  return path.split(/[\\/]/).some(excluded)
+}
+
 /** The same exclusions and resolved-name checks for Git snapshot/read projections. */
 export async function remotePathIsSafe(workspace: string, path: string): Promise<boolean> {
   if (!remoteFilePathSchema.safeParse(path).success || !path || path.split('/').some(excluded)) return false

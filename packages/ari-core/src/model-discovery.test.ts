@@ -24,6 +24,8 @@ describe('modelsPathFor', () => {
   it('maps each flavor to its listing path', () => {
     expect(modelsPathFor('openai-chat')).toBe('/models')
     expect(modelsPathFor('anthropic-messages')).toBe('/models')
+    expect(modelsPathFor('anthropic-messages', 'https://api.anthropic.com')).toBe('/v1/models')
+    expect(modelsPathFor('anthropic-messages', 'https://api.anthropic.com/v1')).toBe('/models')
     expect(modelsPathFor('ollama')).toBe('/api/tags')
   })
 

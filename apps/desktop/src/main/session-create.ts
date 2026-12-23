@@ -1,9 +1,13 @@
 import type { SessionCreateParams } from '@ari/contracts/rpc'
 import type { Session, SessionWorkspace } from '@ari/contracts/session'
 import type { ExternalSource } from '@ari/contracts/external'
+import { isChatProjectId } from '@ari/contracts/loose'
+import { withChatFolder, type ChatFolders } from './chat-folders'
 
 export interface SessionCreateDeps {
   loadProject: (projectId: string) => Promise<unknown>
+  /** Makes the folder of a chat started without a project. */
+  chats?: Pick<ChatFolders, 'create'>
   createSession: (session: Session) => Promise<void>
   prepareRootWorkspace?: (
     session: Session,
@@ -23,10 +27,19 @@ export async function createSession(
     admissionGuard?: () => void
   },
 ): Promise<{ sessionId: string }> {
-  // A session always runs inside a project: without one there is no workspace
-  // to jail the terminal and file tools against. The renderer resolves a
-  // project before it gets here, so a miss means a caller skipped that step —
-  // fail loudly rather than minting another Unfiled session.
+  return withChatFolder(deps.chats, params.projectId, (projectId) =>
+    createInProject(deps, { ...params, projectId }, selection),
+  )
+}
+
+async function createInProject(
+  deps: SessionCreateDeps,
+  params: SessionCreateParams,
+  selection: Parameters<typeof createSession>[2],
+): Promise<{ sessionId: string }> {
+  // A session always runs inside a folder: without one there is no workspace
+  // to jail the terminal and file tools against. An unknown id means a caller
+  // skipped choosing one; fail loudly rather than minting an Unfiled session.
   await deps.loadProject(params.projectId)
   selection?.admissionGuard?.()
   const sessionId =
@@ -46,7 +59,9 @@ export async function createSession(
     createdAt: Date.now(),
     updatedAt: Date.now(),
   }
-  if (deps.prepareRootWorkspace)
+  // A chat's folder is its own, so nothing else can be busy in it.
+  if (isChatProjectId(params.projectId)) session.workspace = { kind: 'project' }
+  else if (deps.prepareRootWorkspace)
     session.workspace = await deps.prepareRootWorkspace(
       session,
       params.workspaceMode,

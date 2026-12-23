@@ -6,19 +6,32 @@ import type { RecordingEvents } from '../speech/recorder'
 
 const mocks = vi.hoisted(() => ({
   ready: false,
+  enabled: undefined as boolean | undefined,
   start: vi.fn(),
   invoke: vi.fn(),
   stop: vi.fn(),
   cancel: vi.fn(),
 }))
-vi.mock('../speech/useSpeech', () => ({ useSpeech: () => ({ status: { ready: mocks.ready } }) }))
+vi.mock('../speech/useSpeech', () => ({
+  useSpeech: () => ({ status: { ready: mocks.ready, enabled: mocks.enabled } }),
+}))
 vi.mock('../speech/recorder', () => ({ startRecording: mocks.start }))
-vi.mock('../../lib/rpc', () => ({ rpc: { invoke: mocks.invoke } }))
+vi.mock('../../lib/rpc', () => ({
+  rpc: {
+    // Reading along is on offer only; `invoke` is the real transcription.
+    invoke: (method: string, params?: unknown) =>
+      method === 'speech.listen' ? Promise.resolve(null) : mocks.invoke(method, params),
+  },
+}))
 beforeEach(() => {
   mocks.ready = false
-  mocks.start
-    .mockReset()
-    .mockResolvedValue({ stop: mocks.stop, cancel: mocks.cancel, level: () => 0.5 })
+  mocks.enabled = undefined
+  mocks.start.mockReset().mockResolvedValue({
+    stop: mocks.stop,
+    cancel: mocks.cancel,
+    level: () => 0.5,
+    peek: () => new Float32Array(0),
+  })
   mocks.stop.mockReset().mockResolvedValue(new Float32Array([0.1]))
   mocks.cancel.mockReset()
   mocks.invoke.mockReset().mockResolvedValue({ text: 'Dictated text' })
@@ -55,7 +68,10 @@ it('records with a ready model, stops on Enter, and inserts the transcript', asy
   await screen.findByRole('button', { name: 'Stop dictation' })
   fireEvent.keyDown(window, { key: 'Enter' })
   await waitFor(() => expect(insert).toHaveBeenCalledWith('Dictated text'))
-  expect(mocks.invoke).toHaveBeenCalledWith('speech.transcribe', { pcm: new Float32Array([0.1]) })
+  expect(mocks.invoke).toHaveBeenCalledWith('speech.transcribe', {
+    pcm: new Float32Array([0.1]),
+    listening: expect.any(String) as string,
+  })
 })
 it('stops the microphone and transcribes a recording when its composer unmounts', async () => {
   mocks.ready = true
@@ -131,7 +147,7 @@ it('releases a pending lease before the reply and leaves a new recording alone w
   }
 })
 
-it('consumes Enter during transcription and releases the composer when it loses focus', async () => {
+it('consumes Enter during transcription and releases the composer when its field goes away', async () => {
   mocks.ready = true
   let resolve!: (result: { text: string }) => void
   mocks.invoke.mockImplementation(
@@ -144,8 +160,8 @@ it('consumes Enter during transcription and releases the composer when it loses 
   let lose!: () => void
   render(
     <SpeechButton
-      captureTarget={(onFocusLost) => {
-        lose = onFocusLost
+      captureTarget={(onLost) => {
+        lose = onLost
         return { insert, cancel() {} }
       }}
     />,
@@ -171,6 +187,23 @@ it('keeps listening when the window loses focus', async () => {
   fireEvent.blur(window)
   expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeInTheDocument()
   expect(mocks.stop).not.toHaveBeenCalled()
+  expect(mocks.cancel).not.toHaveBeenCalled()
+})
+
+it('keeps listening while the engine restarts, and keeps the words when speech is switched off', async () => {
+  mocks.ready = true
+  mocks.enabled = true
+  const button = <SpeechButton captureTarget={() => ({ cancel() {}, async insert() {} })} />
+  const view = render(button)
+  fireEvent.click(screen.getByRole('button'))
+  await screen.findByRole('button', { name: 'Stop dictation' })
+  mocks.ready = false
+  view.rerender(<SpeechButton captureTarget={() => ({ cancel() {}, async insert() {} })} />)
+  expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeEnabled()
+  expect(mocks.stop).not.toHaveBeenCalled()
+  mocks.enabled = false
+  view.rerender(<SpeechButton captureTarget={() => ({ cancel() {}, async insert() {} })} />)
+  await waitFor(() => expect(mocks.stop).toHaveBeenCalledOnce())
   expect(mocks.cancel).not.toHaveBeenCalled()
 })
 

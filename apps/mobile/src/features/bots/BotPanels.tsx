@@ -12,6 +12,7 @@ import {
   type RoutineErrors,
   type RoutineForm,
 } from '@ari/contracts/bot-routine-form'
+import { FoldMark } from '@ari/ui/fold-mark'
 import { BottomSheet } from '../../components/ui'
 import { BotCard, cardSegments, type BotCards } from './BotCard'
 
@@ -93,7 +94,7 @@ export function BotInbox({
             type="button"
             aria-pressed={view === id}
             onClick={() => setView(id)}
-            className="control-chip aria-pressed:bg-fg aria-pressed:text-bg"
+            className="control-chip rounded-[11px] px-3 aria-pressed:bg-surface-2 aria-pressed:font-medium aria-pressed:text-fg"
           >
             {label} <span className="tabular-nums opacity-70">{count}</span>
           </button>
@@ -216,10 +217,15 @@ export function BotRoutines({
           <ul>
             {details.runs.map((run) => (
               <li key={run.id} className="flex min-h-10 items-center gap-3 text-[13px]">
-                <span
-                  aria-hidden
-                  className={`size-1.5 shrink-0 rounded-full ${run.outcome === 'running' ? 'status-pulse bg-success' : run.outcome === 'failed' ? 'bg-danger' : run.outcome === 'skipped' ? 'bg-fg-subtle' : 'bg-success'}`}
-                />
+                <span aria-hidden className="flex w-3.5 shrink-0 justify-center">
+                  {run.outcome === 'running' ? (
+                    <FoldMark width={14} />
+                  ) : (
+                    <span
+                      className={`size-1.5 rounded-full ${run.outcome === 'failed' ? 'bg-danger' : run.outcome === 'skipped' ? 'bg-fg-subtle' : 'bg-success'}`}
+                    />
+                  )}
+                </span>
                 <span className="min-w-0 flex-1 truncate">{run.name}</span>
                 <span className="shrink-0 text-fg-muted">
                   {dayClock(run.startedAt, now)} · {runDetail(run, now)}
@@ -325,7 +331,7 @@ function RoutineSheet({
               type="button"
               aria-pressed={form.kind === kind}
               onClick={() => change({ kind })}
-              className="control-chip aria-pressed:bg-fg aria-pressed:text-bg"
+              className="control-chip rounded-[11px] px-3 aria-pressed:bg-surface-2 aria-pressed:font-medium aria-pressed:text-fg"
             >
               {label}
             </button>

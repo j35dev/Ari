@@ -8,7 +8,7 @@ export interface ReviewedIntegration {
   key: string
 }
 
-/** Restore an uncertain integration using the exact reviewed parent and child snapshots. */
+/** Restores an unconfirmed integration using the exact reviewed parent and child snapshots. */
 export function readIntegration(
   origin: string | null,
   deviceId: string | null,
@@ -26,12 +26,12 @@ export function readIntegration(
       ? { preview: preview.data, key: key.data }
       : null
   } catch (error) {
-    console.warn('Could not restore the integration receipt', error)
+    console.warn('Could not restore the integration request', error)
     return null
   }
 }
 
-/** Retain an integration receipt until the computer confirms its outcome or a definite refusal. */
+/** Keeps an integration request until the computer says how it ended. */
 export function writeIntegration(
   origin: string | null,
   deviceId: string | null,
@@ -44,7 +44,7 @@ export function writeIntegration(
     else sessionStorage.setItem(key, JSON.stringify(reviewed))
     return true
   } catch (error) {
-    console.warn('Could not save the integration receipt', error)
+    console.warn('Could not save the integration request', error)
     return false
   }
 }

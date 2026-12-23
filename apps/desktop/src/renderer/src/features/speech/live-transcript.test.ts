@@ -1,101 +1,78 @@
 import { describe, expect, it, vi } from 'vitest'
-import { cutAfter, followRecording, settle, type Heard } from './live-transcript'
+import { followRecording, type Listen } from './live-transcript'
 
-const word = (text: string, t0Ms: number, t1Ms: number) => ({ text, t0Ms, t1Ms })
-const sound = (seconds: number): Float32Array => new Float32Array(seconds * 16_000).fill(0.5)
+const RATE = 16_000
 const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0))
 
-describe('settle', () => {
-  it('keeps the words two looks agree on and marks the rest as fresh', () => {
-    expect(settle('The car total', 'The cart total looks')).toEqual({
-      settled: 'The',
-      fresh: 'cart total looks',
-    })
-    expect(settle('The cart total', 'The cart total looks')).toEqual({
-      settled: 'The cart total',
-      fresh: 'looks',
-    })
-  })
-})
-
-describe('cutAfter', () => {
-  it('prefers the last finished sentence, clear of the end of the clip', () => {
-    const words = [word('One.', 0, 500), word('Two', 600, 900), word('three.', 1000, 1400)]
-    expect(cutAfter([...words, word('Four', 9000, 9400)], 10_000)).toBe(2)
-    expect(cutAfter(words, 3_000)).toBe(0)
-  })
-
-  it('falls back to the longest pause', () => {
-    const words = [
-      word('a', 0, 100),
-      word('b', 150, 300),
-      word('c', 1500, 1600),
-      word('d', 1700, 1800),
-    ]
-    expect(cutAfter(words, 10_000)).toBe(1)
-  })
-})
-
 describe('followRecording', () => {
-  it('reports words as they are heard, without the guessed full stop', async () => {
-    const answers: (Heard | null)[] = [
+  it('hands over what is new, again after a refusal, and reports the words', async () => {
+    const seconds = 2
+    const sent: [number, number][] = []
+    const answers = [
       null,
-      { text: 'The cart.', words: [] },
-      { text: 'The cart total.', words: [] },
+      { received: 2 * RATE, text: { settled: '', fresh: 'The cart' } },
+      { received: 4 * RATE, text: null },
     ]
     const onText = vi.fn()
+    const listen: Listen = async ({ from, pcm }) => {
+      sent.push([from / RATE, pcm.length / RATE])
+      return answers.length > 0 ? answers.shift()! : { received: from + pcm.length, text: null }
+    }
     const stop = followRecording({
-      peek: () => sound(2),
-      look: async () =>
-        answers.length > 0 ? answers.shift()! : { text: 'The cart total.', words: [] },
+      listening: 'one',
+      peek: () => new Float32Array(seconds * RATE),
+      listen,
       onText,
       wait: tick,
     })
-    await vi.waitFor(() => expect(onText.mock.calls.length).toBeGreaterThanOrEqual(3))
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(4))
     stop()
-    expect(onText.mock.calls[0]![0]).toEqual({ settled: '', fresh: 'The cart' })
-    expect(onText.mock.calls[1]![0]).toEqual({ settled: 'The', fresh: 'cart total' })
-    expect(onText.mock.calls[2]![0]).toEqual({ settled: 'The cart total.', fresh: '' })
+    expect(sent.slice(0, 4)).toEqual([
+      [0, 2],
+      [0, 2],
+      [2, 2],
+      [4, 2],
+    ])
+    expect(onText).toHaveBeenCalledExactlyOnceWith({ settled: '', fresh: 'The cart' })
   })
 
-  it('never asks about silence, and says nothing once stopped', async () => {
-    const look = vi.fn(async () => ({ text: 'late', words: [] }))
+  it('starts over when the engine did, and says nothing once stopped', async () => {
+    const from: number[] = []
+    let finish!: (heard: Awaited<ReturnType<Listen>>) => void
     const onText = vi.fn()
-    let heard = false
     const stop = followRecording({
-      peek: () => (heard ? sound(2) : new Float32Array(32_000)),
-      look,
+      listening: 'one',
+      peek: () => new Float32Array(40 * RATE),
+      listen: (clip) => {
+        from.push(clip.from)
+        expect(clip.pcm.length).toBeLessThanOrEqual(28 * RATE)
+        if (from.length === 1) return Promise.resolve({ received: 28 * RATE, text: null })
+        if (from.length === 2) return Promise.resolve({ received: 0, text: null })
+        return new Promise((resolve) => {
+          finish = resolve
+        })
+      },
       onText,
       wait: tick,
     })
-    await tick()
-    await tick()
-    expect(look).not.toHaveBeenCalled()
-    heard = true
-    await vi.waitFor(() => expect(look).toHaveBeenCalled())
+    await vi.waitFor(() => expect(from).toEqual([0, 28 * RATE, 0]))
     stop()
-    const said = onText.mock.calls.length
+    finish({ received: 1, text: { settled: 'late', fresh: '' } })
     await tick()
-    expect(onText.mock.calls.length).toBeLessThanOrEqual(said + 1)
+    expect(onText).not.toHaveBeenCalled()
   })
 
-  it('sets finished sentences aside so a long recording is not read again', async () => {
-    const asked: number[] = []
+  it('waits for enough sound', async () => {
+    const listen = vi.fn(async () => null)
     const stop = followRecording({
-      peek: (from) => {
-        asked.push(from)
-        return sound(12)
-      },
-      look: async () => ({
-        text: 'First part. Second',
-        words: [word('First', 0, 400), word('part.', 500, 900), word('Second', 3100, 3600)],
-      }),
-      onText: () => undefined,
+      listening: 'one',
+      peek: () => new Float32Array(100),
+      listen,
       wait: tick,
     })
-    await vi.waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(2))
+    await tick()
+    await tick()
     stop()
-    expect(asked[0]).toBe(0)
-    expect(asked[1]).toBeCloseTo(2, 1)
+    expect(listen).not.toHaveBeenCalled()
   })
 })

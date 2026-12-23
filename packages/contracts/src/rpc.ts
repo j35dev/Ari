@@ -11,12 +11,13 @@ import { orchestrationParams, type OrchestrationResults } from './orchestration'
 import { commandSchema } from './commands'
 import { MAX_ATTACHMENT_BASE64_CHARS, MAX_ATTACHMENTS } from './attachments'
 import type { AttachmentRef } from './attachments'
+import type { BankedReset } from './usage-reset'
 import { driverKindSchema, permissionModeSchema } from './common'
 import type { DriverKind } from './common'
 import type { SlashCommand } from './slash-commands'
 import { endpointFlavorSchema, endpointModelSchema } from './endpoint'
 import type { DiscoveredModel, EndpointModel } from './endpoint'
-import type { Project, ProjectDiscovery } from './project'
+import type { Project, ProjectDiscovery, ProjectPlace } from './project'
 import { projectAgentSchema } from './project'
 import type { Settings } from './settings'
 import { settingsUpdateSchema, themeIdSchema } from './settings'
@@ -89,19 +90,13 @@ export interface SessionCommands {
   note: string | null
 }
 
-/** One redeemable reset. Several can be banked with different expiries. */
-export interface ProviderResetCredit {
-  /** Epoch ms, or null when this reset has no reported expiry. */
-  expiresAt: number | null
-}
-
 /** Banked rate-limit resets the signed-in account can redeem. */
 export interface ProviderResetCredits {
   availableCount: number
   /** Epoch ms of the soonest expiry, when the provider reports one. */
   nextExpiresAt: number | null
   /** One entry per reset, soonest first. Omitted when the provider sent only a count. */
-  credits?: ProviderResetCredit[]
+  credits?: BankedReset[]
   /** Claude grant id. Codex redeems by idempotency key and omits this. */
   nextCreditId?: string
 }
@@ -151,6 +146,8 @@ export const codexResetCreditsSchema = z.object({
       z.object({
         status: z.string(),
         expiresAt: z.number().finite().nullable().optional(),
+        resetType: z.string().optional().catch(undefined),
+        title: z.string().nullable().optional().catch(undefined),
       }),
     )
     .nullable()
@@ -260,6 +257,12 @@ export const focusMusicStateSchema = z.object({
   detail: z.string().default(''),
 })
 export type FocusMusicState = z.infer<typeof focusMusicStateSchema>
+
+export const projectPlaceSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  /** The folder the new project's folder goes in. */
+  parent: z.string().min(1).max(32_767).optional(),
+})
 
 export const sessionCreateParamsSchema = z.object({
   projectId: z.string(),
@@ -372,13 +375,26 @@ export interface SpeechModel {
   id: string
   name: string
   description: string
+  /** What the model is good for, in plain words; `name` is what its makers call it. */
+  title?: string
+  /** Measured by us on the same recordings for every model, not claimed by its makers. */
+  speed?: 'fastest' | 'fast' | 'steady'
+  accuracy?: 'good' | 'better' | 'best'
+  /** Reads sound as it comes, so words keep up with the speaker. */
+  live?: boolean
+  license?: string
+  /** How long text took after the last dictations on this computer, in milliseconds. */
+  wait?: number
   languages: string[]
   filename: string
   size: number
   sha256: string | null
   repository: string | null
   revision: string | null
+  /** The one to take on this computer, for the language it is set to. */
   recommended?: boolean
+  /** Replaced by a better one: only offered to those who have it. */
+  retired?: boolean
   partial?: { size: number; updatedAt: number }
   installed: false | { path: string; source: 'ari' | 'handy' | 'other' }
 }
@@ -390,6 +406,8 @@ export interface SpeechStatus {
   engineInstallable?: boolean
   engineReinstallable?: boolean
   model: SpeechModel | null
+  /** Whether speech to text is switched on, ready or not. */
+  enabled?: boolean
   loading?: boolean
   ready: boolean
   error?: string | null
@@ -958,7 +976,8 @@ export const rpcParams = {
   }),
   /** Reads staged bytes back as base64 for transcript thumbnails. */
   'attachments.read': z.object({ id: z.string().min(1).max(128) }),
-  'providers.detect': z.undefined(),
+  /** `brief` goes by files alone, in milliseconds: no versions and no update info. */
+  'providers.detect': z.object({ brief: z.boolean().optional() }).optional(),
   'providers.rescan': z.undefined(),
   'providers.accounts': z.object({
     kind: driverKindSchema,
@@ -1092,8 +1111,14 @@ export const rpcParams = {
   'project.discover': z.undefined(),
   'project.add': z.object({ path: z.string().min(1), name: z.string().optional() }),
   'project.open': z.object({ path: z.string().min(1), name: z.string().optional() }),
-  /** A new empty folder with Git, made where Aria's `project create` would make it. */
-  'project.create': z.object({ name: z.string().trim().min(1).max(120) }),
+  /**
+   * A new empty folder with Git. Without `parent` it is made where Aria's
+   * `project create` would make it.
+   */
+  'project.create': projectPlaceSchema,
+  /** Where `project.create` would put that project, without making anything. */
+  'project.place': projectPlaceSchema,
+  'project.rename': z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(120) }),
   'project.close': z.object({ id: z.string().min(1) }),
   'project.setDefaultAgent': z.object({
     id: z.string().min(1),
@@ -1211,12 +1236,23 @@ export const rpcParams = {
       .union([z.instanceof(Float32Array), z.array(z.number().finite().min(-1).max(1))])
       .refine((pcm) => pcm.length > 0, 'Recording is empty'),
     language: z.string().max(20).optional(),
+    /** The running recording this is the whole of, when `speech.listen` followed it. */
+    listening: z.string().max(64).optional(),
   }),
-  /** The words heard so far, while a recording is still running. An empty clip only loads the model. */
-  'speech.preview': z.object({
+  /**
+   * Adds sound to a recording that is still running and answers with the words
+   * so far. What is read here need not be read again at the end. An empty clip
+   * only loads the model.
+   */
+  'speech.listen': z.object({
+    listening: z.string().min(1).max(64),
+    /** Where the clip starts in the recording, in samples at 16 kHz. */
+    from: z.number().int().min(0),
     pcm: z
       .instanceof(Float32Array)
       .refine((pcm) => pcm.length <= 30 * 16_000, 'Send up to 30 seconds'),
+    /** False when nobody sees the words so far and reading only saves time at the end. */
+    shown: z.boolean().optional(),
   }),
   'settings.update': settingsUpdateSchema,
   'git.status': gitScopeSchema,
@@ -1324,7 +1360,7 @@ export const rpcParams = {
   'remote.enable': z.object({ port: z.number().int().min(0).max(65535).optional() }),
   'remote.disable': z.undefined(),
   /** Mint a single-use invitation to show as a QR code. */
-  'remote.invite': z.object({ method: z.enum(['tailscale', 'connect']) }).optional(),
+  'remote.invite': z.object({ method: z.enum(['tailscale', 'connect', 'link']) }).optional(),
   'remote.cancelInvite': z.undefined(),
   /**
    * The user's decision on the device that asked. All current/future projects are included.
@@ -1346,6 +1382,25 @@ export const rpcParams = {
     projectIds: z.array(z.string().min(1)).default([]),
     allowTerminal: z.boolean(),
   }),
+  /**
+   * Turns phone access on over an internet link and starts making it. A link
+   * that is already in use keeps working until the new one has been checked.
+   */
+  'remote.link.use': z.object({ kind: z.enum(['stable', 'quick', 'custom']) }).strict(),
+  /** Re-reads what the fixed link is waiting for, and carries on once it is there. */
+  'remote.link.check': z.undefined(),
+  /** Opens the page for the step the fixed link is waiting for. */
+  'remote.link.continue': z.undefined(),
+  /** Drops a new link that is still being made, or takes the link in use down. */
+  'remote.link.cancel': z.undefined(),
+  'remote.link.off': z.undefined(),
+  /** The user's own Cloudflare address. A missing token keeps the saved one. */
+  'remote.link.custom': z
+    .object({
+      address: z.string().trim().min(1).max(300),
+      token: z.string().trim().max(4_000).optional(),
+    })
+    .strict(),
   /**
    * Tailscale Serve (P3). The desktop owns the mapping; these methods only
    * read its state and ask for it to be added or removed.
@@ -1515,6 +1570,8 @@ export interface RpcResults
     pathProblem?: string
     /** Every install the PATH search found, the one it would use first. */
     candidates?: string[]
+    /** The vendor's own desktop app found on this computer, e.g. `Claude`. */
+    desktopApp?: string
     /** How turns reach the CLI: over ACP, or as one-shot command line runs. */
     transport?: { mode: 'acp' | 'cli' | 'sdk'; label: string; note?: string; available?: boolean }
   }[]
@@ -1701,6 +1758,8 @@ export interface RpcResults
   'project.add': Project
   'project.open': Project
   'project.create': CreatedProject
+  'project.place': ProjectPlace
+  'project.rename': Project | null
   'project.close': Project | null
   'project.setDefaultAgent': Project | null
   'project.setSetupCommand': Project | null
@@ -1776,10 +1835,13 @@ export interface RpcResults
   'speech.remove': { removed: boolean }
   'speech.discard': { discarded: boolean }
   'speech.transcribe': { text: string }
-  /** Null when the local model is not loaded or is busy; the next look may succeed. */
-  'speech.preview': {
-    text: string
-    words: Array<{ text: string; t0Ms: number; t1Ms: number }>
+  /**
+   * Null when the local model is not loaded or is busy: nothing was taken, send
+   * it again. Otherwise continue from `received`, whatever was sent.
+   */
+  'speech.listen': {
+    received: number
+    text: { settled: string; fresh: string } | null
   } | null
   'settings.update': Settings
   'scm.summary': SourceControlResult<GitSummary>
@@ -1838,6 +1900,12 @@ export interface RpcResults
   'remote.deny': RemoteState
   'remote.revokeDevice': RemoteState
   'remote.updateDeviceGrants': RemoteState
+  'remote.link.use': RemoteState
+  'remote.link.check': RemoteState
+  'remote.link.continue': RemoteState
+  'remote.link.cancel': RemoteState
+  'remote.link.off': RemoteState
+  'remote.link.custom': RemoteState
   'remote.tailscale.status': TailscaleState
   /**
    * Enabling Serve exposes the running gateway, so both fresh states come
@@ -1865,6 +1933,37 @@ export interface RemoteDeviceView {
   pairedAt: number
   lastSeenAt: number | null
   allowTerminal?: boolean
+  /** It last connected through an internet link that no longer exists, so it cannot come back. */
+  oldLink?: boolean
+}
+
+export type PhoneLinkKind = 'stable' | 'quick' | 'custom'
+
+/** What the fixed link still needs from the user, in the order it needs it. */
+export type PhoneLinkStep =
+  'install' | 'open' | 'sign-in' | 'connect' | 'approve-computer' | 'allow'
+
+/** One internet address for phones, from being asked for to being checked. */
+export interface PhoneLinkRoute {
+  kind: PhoneLinkKind
+  /**
+   * 'waiting' needs the user (see `step`); 'checking' has an address that has
+   * not answered from the internet yet; only 'online' has.
+   */
+  status: 'waiting' | 'downloading' | 'starting' | 'checking' | 'online' | 'failed'
+  step: PhoneLinkStep | null
+  address: string | null
+  error: string | null
+}
+
+export interface PhoneLinkState {
+  /** The link phones use now. */
+  current: PhoneLinkRoute | null
+  /** Its replacement, while that is being made and checked. */
+  next: PhoneLinkRoute | null
+  /** The local port a user's own Cloudflare address has to point at. */
+  port: number
+  custom: { address: string | null; hasToken: boolean }
 }
 
 /** Hosted identity and tunnel status; credentials never cross the renderer boundary. */
@@ -1929,6 +2028,8 @@ export interface RemoteState {
   pending: RemotePairingRequestView | null
   /** Why the gateway is not running, when the user asked it to be. */
   error: string | null
+  /** The internet link for phones. Absent from hosts that do not offer one. */
+  link?: PhoneLinkState
 }
 
 /**

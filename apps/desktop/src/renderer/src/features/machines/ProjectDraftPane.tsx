@@ -1,8 +1,10 @@
 import { useCallback, useMemo, useRef } from 'react'
-import type { Project } from '@ari/contracts/project'
+import type { Project, ProjectAgent } from '@ari/contracts/project'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import { remoteModelCatalogSchema, type RemoteModelCatalog, type RemoteHostResources } from '@ari/contracts/remote'
 import type { SessionDefaults } from '../../App'
+import type { LastPick } from '../composer/last-pick'
+import type { OnboardingOutcome } from '../onboarding/onboarding-completion'
 import { rpc } from '../../lib/rpc'
 import { useMachines } from './use-machines'
 import { ProjectDraft, type ProjectDraftClient } from './ProjectDraft'
@@ -11,6 +13,7 @@ import type { ProjectDraftEntry } from './project-draft-registry'
 import type { ComposerSeed } from '../composer/Composer'
 import type { SessionScope } from '../session/session-client'
 import type { SelectionHost } from './machine-policy'
+import { isLooseGroup } from './loose-group'
 
 const usable = (catalog: RemoteModelCatalog | null) => catalog?.providers.some((provider) =>
   provider.available !== false && provider.installed !== false && provider.authStatus !== 'unauthenticated' && provider.models.length > 0,
@@ -22,9 +25,11 @@ const resource = (sample: RemoteHostResources | null): SelectionHost['resources'
 
 function selectionHosts(entry: ProjectDraftEntry, projects: Project[], metadata: ReturnType<typeof useMachines>,
   samples = metadata.resources): SelectionHost[] {
+  // A chat's folder is made when it starts, so there is no project to find.
+  const loose = isLooseGroup(entry.groupId)
   return [
     { id: 'local', name: 'This PC', connected: true, compatible: true,
-      hasProject: entry.group.checkouts.some((checkout) => checkout.local && projects.some((project) => project.id === checkout.projectId && project.status !== 'missing')),
+      hasProject: loose || entry.group.checkouts.some((checkout) => checkout.local && projects.some((project) => project.id === checkout.projectId && project.status !== 'missing')),
       usableCatalog: usable(metadata.localModels), preference: metadata.preferences.hostTiers.local ?? 'normal',
       resources: resource(samples.get('local') ?? null) },
     ...metadata.machines.map((machine) => {
@@ -32,7 +37,7 @@ function selectionHosts(entry: ProjectDraftEntry, projects: Project[], metadata:
       return { id: machine.id, name: machine.name, connected: machine.status === 'connected',
         compatible: machine.versionReady !== false && machine.identity?.machinesExtensions?.operations.includes('session.desktop.create') === true,
         hasProject: entry.group.checkouts.some((checkout) => checkout.hostId === machine.id &&
-          inventory?.projects.some((project) => project.id === checkout.projectId && project.status !== 'missing')),
+          (loose || inventory?.projects.some((project) => project.id === checkout.projectId && project.status !== 'missing'))),
         usableCatalog: inventory?.permissions !== null && inventory?.permissions !== undefined && usable(inventory?.catalog ?? null),
         preference: metadata.preferences.hostTiers[machine.id] ?? 'normal', resources: resource(samples.get(machine.id) ?? null),
       }
@@ -40,20 +45,27 @@ function selectionHosts(entry: ProjectDraftEntry, projects: Project[], metadata:
   ].filter((host) => !entry.lead || host.id === 'local')
 }
 
-export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCreated, projectChoices, onSwitchProject, recents, onOpenRecent }: {
+export function ProjectDraftPane({ entry, remembered, setup, projects, defaults, createLocal, onCreated, projectChoices, onSwitchProject, onNewProject, empty, onSetUpAgent, recents, onOpenRecent }: {
   entry: ProjectDraftEntry
+  /** The agent setup left behind; null when nobody has chosen one. */
+  remembered: LastPick | null
+  /** The setup finished last in this window. */
+  setup: OnboardingOutcome | null
   projects: Project[]
   defaults: SessionDefaults
   createLocal: (projectId: string, defaults: Partial<SessionDefaults>) => Promise<string>
   projectChoices?: readonly { id: string; name: string }[]
   onSwitchProject?: (groupId: string) => void
+  onNewProject?: () => void
+  empty?: boolean
+  onSetUpAgent?: () => void
   recents?: readonly SessionSummary[]
   onOpenRecent?: (sessionId: string) => void
-  onCreated: (scope: SessionScope, seed?: ComposerSeed) => void
+  onCreated: (scope: SessionScope, seed?: ComposerSeed, pick?: ProjectAgent) => void
 }) {
   const metadata = useMachines()
-  const latest = useRef({ metadata, projects, defaults, createLocal })
-  latest.current = { metadata, projects, defaults, createLocal }
+  const latest = useRef({ metadata, projects, defaults, remembered, createLocal })
+  latest.current = { metadata, projects, defaults, remembered, createLocal }
   const clients = useMemo(() => new Map<string, ProjectDraftClient>(), [entry.id])
   const clientFor = useCallback((hostId: string) => {
     const previous = clients.get(hostId)
@@ -76,9 +88,12 @@ export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCre
   const defaultFor = useCallback((hostId: string, projectId: string) => {
     if (hostId !== 'local')
       return latest.current.metadata.inventories.get(hostId)?.projects.find((project) => project.id === projectId)?.defaultAgent ?? null
-    const { defaults, projects } = latest.current
-    return projects.find((project) => project.id === projectId)?.defaultAgent ??
-      { ...defaults, modelId: defaults.driverKind === 'ari-core' ? defaults.modelId : null, effort: null }
+    const { defaults, projects, remembered } = latest.current
+    return projects.find((project) => project.id === projectId)?.defaultAgent ?? {
+      driverKind: remembered?.driverKind ?? null,
+      modelId: remembered?.driverKind === 'ari-core' ? remembered.modelId : null,
+      permissionMode: defaults.permissionMode, effort: null,
+    }
   }, [])
   const hosts = useMemo(() => selectionHosts(entry, projects, metadata), [entry, projects, metadata])
   const refreshHosts = useCallback(async (hostIds: readonly string[]) => {
@@ -86,9 +101,9 @@ export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCre
     return selectionHosts(entry, latest.current.projects, latest.current.metadata, samples)
   }, [entry])
   const autoReady = metadata.inventoryReady
-  return <ProjectDraft draftId={entry.id} group={entry.group} hosts={hosts} initialHostId={entry.initialHostId}
+  return <ProjectDraft draftId={entry.id} setup={setup} group={entry.group} hosts={hosts} initialHostId={entry.initialHostId}
     autoEnabled={metadata.preferences.autoEnabled} autoReady={autoReady} lastManualHostId={metadata.preferences.projectHosts[entry.groupId]}
-    projectChoices={projectChoices} onSwitchProject={onSwitchProject} recents={recents} onOpenRecent={onOpenRecent}
+    projectChoices={projectChoices} onSwitchProject={onSwitchProject} onNewProject={onNewProject} empty={empty} onSetUpAgent={onSetUpAgent} recents={recents} onOpenRecent={onOpenRecent}
     clientFor={clientFor} defaultFor={defaultFor} refreshHosts={refreshHosts} onCreated={onCreated}
     onRememberHost={(hostId) => { void rpc.invoke('machines.rememberProjectHost', { projectKey: entry.groupId, machineId: hostId })
       .then(() => metadata.refreshInventory()).catch(() => undefined) }} />

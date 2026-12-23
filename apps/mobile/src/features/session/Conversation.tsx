@@ -1,70 +1,167 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Check, ChevronRight, Copy } from 'lucide-react'
 import type { Message } from '@ari/contracts/message'
 import { parseSlashCommand } from '@ari/contracts/slash-commands'
-import type { z } from 'zod'
-import type { remoteAttachmentSchema } from '@ari/contracts/remote'
 import { Markdown } from '../../components/Markdown'
-import { EmptyState } from '../../components/EmptyState'
-import { useApp } from '../../lib/app-state'
+import { chatPictures, PictureShelf, type Picture } from '../../lib/chat-pictures'
+import { changedFiles, changedLine } from '../../lib/changed-files'
 import { formatClock } from '../../lib/format'
 import { conversationBlocks, conversationParts } from '../../lib/conversation-parts'
 import { ActivityRun } from './ActivityRun'
 import { BotCard, cardSegments, useBotCards } from '../bots/BotCard'
-import type { OutboxEntry } from './Composer'
+import { ChatFilesContext, useChatFiles, type ChatFiles } from '../media/chat-files'
+import { AttachedPicture } from '../media/ChatPicture'
+import { ImageViewer } from '../media/ImageViewer'
+import type { OutboxEntry } from '../../lib/outbox'
+import { WorkingIndicator } from './WorkingIndicator'
 
 /** A pause this long between messages is worth marking with the time. */
 const PAUSE_MS = 10 * 60 * 1000
+const NOTHING: readonly OutboxEntry[] = []
 
 /** The user's words in bubbles, the agent's unboxed, and its work as one-line steps between. */
 export function Conversation({
   messages,
   sessionId,
   running = false,
+  workingSince,
+  onOpenChanges,
   titleOf,
   onOpenSession,
-  outbox = null,
+  outgoing = NOTHING,
+  onSendAgain,
+  onRemoveOutgoing,
 }: {
   messages: Message[]
   sessionId: string
   /** Whether the agent is working, which keeps its newest run of steps open. */
   running?: boolean
+  /** When the turn in progress began. */
+  workingSince?: number
+  /** Shows what the session changed; without it a finished turn does not name its files. */
+  onOpenChanges?: () => void
   /** The current title of another session, for naming who sent a relayed message. */
   titleOf?: (sessionId: string) => string | undefined
   onOpenSession?: (sessionId: string) => void
-  /** A message sent from this phone that the conversation does not show yet. */
-  outbox?: OutboxEntry | null
+  /** Messages sent from this phone that the conversation does not show yet. */
+  outgoing?: readonly OutboxEntry[]
+  /** Sends one nobody could confirm once more, because the user asked. */
+  onSendAgain?: (entry: OutboxEntry) => void
+  onRemoveOutgoing?: (entry: OutboxEntry) => void
 }): ReactNode {
-  if (messages.length === 0 && outbox === null)
+  const changes = useMemo(() => changesByTurn(messages, running), [messages, running])
+  const { files, viewer } = usePictures(messages, sessionId)
+  if (messages.length === 0 && outgoing.length === 0 && !running)
     return (
-      <EmptyState
-        title="What should we work on?"
-        detail="Describe a task, ask a question, or attach a reference. The agent works inside this project on your computer."
-      />
+      <div className="pt-6">
+        <h2 className="text-[24px] font-semibold tracking-[-0.04em] [word-spacing:0.07em]">
+          What should we work on?
+        </h2>
+        <p className="mt-1.5 text-[16px] text-fg-muted">It happens on your computer.</p>
+      </div>
     )
   return (
-    <ol className="space-y-5">
-      {messages.map((message, index) => {
-        const previous = messages[index - 1]
-        return (
-          <MessageItem
-            key={message.id}
-            message={message}
-            sessionId={sessionId}
-            showTime={previous === undefined || message.createdAt - previous.createdAt > PAUSE_MS}
-            active={running && index === messages.length - 1}
-            titleOf={titleOf}
-            onOpenSession={onOpenSession}
+    <ChatFilesContext value={files}>
+      <ol className="space-y-5">
+        {messages.map((message, index) => {
+          const previous = messages[index - 1]
+          return (
+            <MessageItem
+              key={message.id}
+              message={message}
+              showTime={previous === undefined || message.createdAt - previous.createdAt > PAUSE_MS}
+              active={running && index === messages.length - 1}
+              changed={changes.get(message.id) ?? null}
+              onOpenChanges={onOpenChanges}
+              titleOf={titleOf}
+              onOpenSession={onOpenSession}
+            />
+          )
+        })}
+        {outgoing.map((entry) => (
+          <Outgoing
+            key={entry.key}
+            entry={entry}
+            files={files}
+            onAgain={onSendAgain}
+            onRemove={onRemoveOutgoing}
           />
-        )
-      })}
-      {outbox !== null && <Outgoing entry={outbox} />}
-    </ol>
+        ))}
+      </ol>
+      {running && (
+        <WorkingIndicator {...(workingSince === undefined ? {} : { since: workingSince })} />
+      )}
+      {viewer}
+    </ChatFilesContext>
   )
 }
 
+/** The chat's pictures, each fetched once, and the viewer over them while one is open. */
+function usePictures(
+  messages: readonly Message[],
+  sessionId: string,
+): { files: ChatFiles; viewer: ReactNode } {
+  const [shelf] = useState(() => new PictureShelf())
+  useEffect(() => () => shelf.clear(), [shelf])
+  const [open, setOpen] = useState<{ pictures: Picture[]; start: number } | null>(null)
+  const latest = useRef(messages)
+  useEffect(() => {
+    latest.current = messages
+  })
+  // Stable while words stream in, so a reply being written redraws only itself.
+  const files = useMemo<ChatFiles>(
+    () => ({
+      sessionId,
+      shelf,
+      openPicture: (picture) => {
+        const pictures = chatPictures(latest.current)
+        const start = pictures.findIndex((entry) => entry.key === picture.key)
+        setOpen(start < 0 ? { pictures: [picture], start: 0 } : { pictures, start })
+      },
+    }),
+    [sessionId, shelf],
+  )
+  const close = useCallback(() => setOpen(null), [])
+  return {
+    files,
+    viewer: open !== null && <ImageViewer files={files} {...open} onClose={close} />,
+  }
+}
+
+/** For the last reply of each finished turn, the files that turn changed, in words. */
+function changesByTurn(messages: readonly Message[], running: boolean): Map<string, string> {
+  const lines = new Map<string, string>()
+  let files = new Set<string>()
+  let last: Message | null = null
+  const close = (): void => {
+    const line = changedLine([...files])
+    if (last !== null && line !== null) lines.set(last.id, line)
+    files = new Set()
+    last = null
+  }
+  for (const message of messages) {
+    if (message.role === 'user') close()
+    if (message.role !== 'assistant') continue
+    for (const file of changedFiles(message)) files.add(file)
+    last = message
+  }
+  if (!running) close()
+  return lines
+}
+
 /** The phone's own message, before the computer's copy arrives. */
-function Outgoing({ entry }: { entry: OutboxEntry }): ReactNode {
+function Outgoing({
+  entry,
+  files,
+  onAgain,
+  onRemove,
+}: {
+  entry: OutboxEntry
+  files: ChatFiles
+  onAgain: ((entry: OutboxEntry) => void) | undefined
+  onRemove: ((entry: OutboxEntry) => void) | undefined
+}): ReactNode {
+  const stuck = entry.state === 'unconfirmed' || entry.state === 'refused'
   return (
     <li
       data-role="user"
@@ -72,37 +169,66 @@ function Outgoing({ entry }: { entry: OutboxEntry }): ReactNode {
       className="flex w-full min-w-0 flex-col items-end"
     >
       <div
-        className={`message-bubble max-w-[85%] rounded-[18px] bg-surface-2 px-3 py-2 transition-opacity ${entry.state === 'sending' ? 'opacity-70' : ''}`}
+        className={`message-bubble max-w-[85%] rounded-[20px] bg-surface-2 px-3.5 py-2.5 transition-opacity ${entry.state === 'sending' ? 'opacity-70' : ''}`}
       >
-        <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.5]">{entry.text}</p>
+        {entry.attachmentIds.map((id) => (
+          <AttachedPicture key={id} files={files} id={id} name="Picture" />
+        ))}
+        {entry.text !== '' && (
+          <p className="whitespace-pre-wrap break-words text-[16px] leading-[1.45]">{entry.text}</p>
+        )}
       </div>
-      <p
-        role="status"
-        className={`mt-1 text-[11px] ${entry.state === 'uncertain' ? 'text-warning' : 'text-fg-subtle'}`}
-      >
-        {entry.state === 'sending'
-          ? 'Sending…'
-          : entry.state === 'accepted'
-            ? 'Sent'
-            : 'Not confirmed. Check its receipt below before sending again.'}
-      </p>
+      {entry.state !== 'accepted' && (
+        <p
+          role="status"
+          className={`mt-1 text-[13px] ${stuck ? 'text-fg-muted' : 'text-fg-subtle'}`}
+        >
+          {entry.state === 'sending'
+            ? 'Sending…'
+            : entry.state === 'refused'
+              ? 'Your computer did not take this'
+              : 'Couldn’t confirm this was sent'}
+        </p>
+      )}
+      {stuck && (
+        <div className="-mr-2 flex">
+          <button
+            type="button"
+            className="min-h-11 px-2 text-[14px] font-medium text-accent disabled:opacity-40"
+            disabled={onAgain === undefined}
+            onClick={() => onAgain?.(entry)}
+          >
+            Send again
+          </button>
+          <button
+            type="button"
+            className="min-h-11 px-2 text-[14px] font-medium text-fg-muted"
+            onClick={() => onRemove?.(entry)}
+          >
+            Remove
+          </button>
+        </div>
+      )}
     </li>
   )
 }
 
 const MessageItem = memo(function MessageItem({
   message,
-  sessionId,
   showTime,
   active,
+  changed,
+  onOpenChanges,
   titleOf,
   onOpenSession,
 }: {
   message: Message
-  sessionId: string
   showTime: boolean
   /** The newest message while the agent works: its last block is still streaming. */
   active: boolean
+  /** The files the turn this message ends has changed. */
+  changed: string | null
+  onOpenChanges: (() => void) | undefined
   titleOf: ((sessionId: string) => string | undefined) | undefined
   onOpenSession: ((sessionId: string) => void) | undefined
 }): ReactNode {
@@ -149,7 +275,7 @@ const MessageItem = memo(function MessageItem({
       {message.role === 'system' && <p className="mb-1 text-[11px] text-fg-subtle">System</p>}
       <div
         className={
-          user ? 'message-bubble max-w-[85%] rounded-[18px] bg-surface-2 px-3 py-2' : 'min-w-0'
+          user ? 'message-bubble max-w-[85%] rounded-[20px] bg-surface-2 px-3.5 py-2.5' : 'min-w-0'
         }
       >
         {blocks.map((block, position) =>
@@ -158,7 +284,6 @@ const MessageItem = memo(function MessageItem({
               key={`${message.id}:${block.sourceIndex}`}
               part={block.part}
               user={user}
-              sessionId={sessionId}
               streaming={active && !user && position === blocks.length - 1}
             />
           ) : (
@@ -170,8 +295,24 @@ const MessageItem = memo(function MessageItem({
           ),
         )}
       </div>
-      {message.role === 'assistant' && presentation.copyText.trim() !== '' && !active && (
-        <CopyMessage text={presentation.copyText} />
+      {message.role === 'assistant' && !active && (
+        <div className="-mb-2 flex min-w-0 items-center gap-1">
+          {changed !== null && onOpenChanges !== undefined && (
+            <button
+              type="button"
+              className="flex min-h-11 min-w-0 items-center gap-1 text-left text-[14px] text-fg-muted"
+              onClick={onOpenChanges}
+            >
+              <span className="min-w-0 truncate">
+                Changed <span className="font-medium text-fg">{changed}</span>
+              </span>
+              <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-subtle" />
+            </button>
+          )}
+          {presentation.copyText.trim() !== '' && (
+            <CopyMessage text={presentation.copyText} aside={changed !== null} />
+          )}
+        </div>
       )}
     </li>
   )
@@ -180,14 +321,13 @@ const MessageItem = memo(function MessageItem({
 function Part({
   part,
   user = false,
-  sessionId,
   streaming,
 }: {
   part: Extract<Message['parts'][number], { type: 'text' | 'image' }>
   user?: boolean
-  sessionId: string
   streaming: boolean
 }): ReactNode {
+  const files = useChatFiles()
   if (part.type === 'text') {
     const command = user ? parseSlashCommand(part.text) : null
     if (command) return <CommandChip name={command.name} args={command.args} />
@@ -196,7 +336,9 @@ function Part({
     if (!user) return <AgentText text={part.text} streaming={streaming} />
     return <Markdown text={part.text} streaming={streaming} />
   }
-  return <ImageAttachment sessionId={sessionId} id={part.attachmentId} name={part.name} />
+  return files === null ? null : (
+    <AttachedPicture files={files} id={part.attachmentId} name={part.name} />
+  )
 }
 /** An agent's words; in a bot's chat, the work it hands over is drawn as cards. */
 function AgentText({ text, streaming }: { text: string; streaming: boolean }): ReactNode {
@@ -268,13 +410,13 @@ function Notice({ text }: { text: string }): ReactNode {
   )
 }
 
-function CopyMessage({ text }: { text: string }): ReactNode {
+function CopyMessage({ text, aside }: { text: string; aside: boolean }): ReactNode {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   return (
     <button
       type="button"
       aria-label="Copy reply"
-      className="-ml-3 flex size-11 items-center justify-center text-fg-subtle"
+      className={`flex size-11 shrink-0 items-center justify-center text-fg-subtle ${aside ? 'ml-auto -mr-3' : '-ml-3'}`}
       onClick={() => {
         void navigator.clipboard
           .writeText(text)
@@ -285,65 +427,5 @@ function CopyMessage({ text }: { text: string }): ReactNode {
       {state === 'copied' ? <Check size={15} /> : <Copy size={15} />}
       {state === 'failed' && <span className="sr-only">Clipboard unavailable</span>}
     </button>
-  )
-}
-function ImageAttachment({
-  sessionId,
-  id,
-  name,
-}: {
-  sessionId: string
-  id: string
-  name: string
-}): ReactNode {
-  const app = useApp()
-  const [image, setImage] = useState<string | null>(null)
-  const [failure, setFailure] = useState<string | null>(null)
-  useEffect(() => {
-    const session = app.session
-    if (session === null || !session.supports('attachments.read')) return
-    let cancelled = false
-    void session
-      .query<z.infer<typeof remoteAttachmentSchema>>('attachments.read', {
-        sessionId,
-        attachmentId: id,
-      })
-      .then((result) => {
-        if (cancelled) return
-        if (result.attachment === null) {
-          setFailure(result.error ?? 'Image unavailable')
-          return
-        }
-        if (
-          !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(
-            result.attachment.mimeType,
-          )
-        ) {
-          setFailure('Unsupported image format')
-          return
-        }
-        setImage(`data:${result.attachment.mimeType};base64,${result.attachment.dataBase64}`)
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setFailure(error instanceof Error ? error.message : 'Image unavailable')
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [app.session, sessionId, id])
-  return image === null ? (
-    <p className="py-2 text-xs text-fg-muted">
-      {name} · {failure ?? 'Loading image…'}
-    </p>
-  ) : (
-    <figure className="my-2">
-      <img
-        src={image}
-        alt={name}
-        loading="lazy"
-        className="max-h-96 max-w-full rounded-xl border border-border object-contain"
-      />
-      <figcaption className="mt-1 text-[11px] text-fg-subtle">{name}</figcaption>
-    </figure>
   )
 }

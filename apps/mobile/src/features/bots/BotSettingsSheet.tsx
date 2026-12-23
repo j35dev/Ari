@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { RotateCcw, Trash2 } from 'lucide-react'
+import type { RemoteBotDetails } from '@ari/contracts/remote'
 import { BottomSheet } from '../../components/ui'
 import { useApp } from '../../lib/app-state'
 import type { BotMode } from './BotScreen'
@@ -8,9 +9,11 @@ import { BotForm } from './BotsScreen'
 /** Changing a bot from the phone: its name, job, instructions and model; clearing its chat; deleting it. */
 export function BotSettingsSheet({
   bot,
+  details,
   onClose,
 }: {
   bot: BotMode
+  details: RemoteBotDetails
   onClose: () => void
 }): ReactNode {
   const app = useApp()
@@ -77,7 +80,7 @@ export function BotSettingsSheet({
         initial={{
           name: bot.bot.name,
           role: bot.bot.role,
-          instructions: bot.details.instructions,
+          instructions: details.instructions,
           driverKind: bot.bot.driverKind,
           modelId: bot.bot.modelId ?? '',
         }}

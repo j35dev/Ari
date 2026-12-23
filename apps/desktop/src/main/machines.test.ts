@@ -473,6 +473,7 @@ describe('Machines with two real gateways and engines', () => {
       'machinesExtensions',
       'name',
       'protocolVersion',
+      'sharedFilesExtension',
     ])
     expect(identity.result.capabilities).toContain('pairing.request')
     for (const [id, label] of [

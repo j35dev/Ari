@@ -3,7 +3,7 @@ import type { WidgetSnapshot } from './model'
 
 contextBridge.exposeInMainWorld('ariaWidget', {
   invoke: (method: string, params?: unknown): Promise<unknown> =>
-    method === 'speech.status' || method === 'speech.transcribe'
+    method === 'speech.status' || method === 'speech.listen' || method === 'speech.transcribe'
       ? ipcRenderer.invoke('ari:ariaWidget.speech', { method, payload: params })
       : ipcRenderer.invoke(`ari:${method}`, params),
   onState: (callback: (state: WidgetSnapshot) => void): (() => void) => {

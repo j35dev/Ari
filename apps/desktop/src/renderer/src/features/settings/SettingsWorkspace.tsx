@@ -56,7 +56,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'endpoints', label: 'Endpoints', icon: Plug, group: 'AI' },
   { id: 'permissions', label: 'Permissions', icon: Shield, group: 'AI' },
   { id: 'source-control', label: 'Source control', icon: GitBranch, group: 'Code' },
-  { id: 'remote', label: 'Mobile access', icon: Smartphone, group: 'Connections' },
+  { id: 'remote', label: 'Phone', icon: Smartphone, group: 'Connections' },
   { id: 'machines', label: 'Machines', icon: Monitor, group: 'Connections' },
   { id: 'team', label: 'Team', icon: Users, group: 'Connections' },
   { id: 'integrations', label: 'Integrations', icon: MessageSquare, group: 'Connections' },

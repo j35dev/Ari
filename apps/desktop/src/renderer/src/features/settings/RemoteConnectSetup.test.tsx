@@ -120,7 +120,7 @@ describe('RemoteConnectSetup', () => {
     expect(actions.refresh).toHaveBeenCalledOnce()
     await user.click(screen.getByRole('button', { name: 'Disconnect Ari Connect' }))
     expect(actions.signOut).not.toHaveBeenCalled()
-    expect(screen.getByText(/removes this computer from Ari Connect/)).toBeInTheDocument()
+    expect(screen.getByText(/removes the computer from Ari Connect/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Confirm disconnect' }))
     expect(actions.signOut).toHaveBeenCalledOnce()
   })
@@ -148,7 +148,7 @@ describe('RemoteConnectSetup', () => {
       }),
     )
     expect(screen.getByText('https://connect.example.com/?computer=computer_1')).toBeInTheDocument()
-    expect(screen.getByText(/Pair a phone below/)).toBeInTheDocument()
+    expect(screen.getByText(/Show a code to connect a phone/)).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Sign in with Ari Connect' }),
     ).not.toBeInTheDocument()

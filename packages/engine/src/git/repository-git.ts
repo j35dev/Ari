@@ -66,12 +66,10 @@ export class RepositoryGit {
         } else chunks.push(chunk)
       })
       let stderr = ''
-      if (options.detail)
-        child.stderr.on(
-          'data',
-          (chunk: Buffer) => (stderr = (stderr + chunk.toString('utf8')).slice(-600)),
-        )
-      else child.stderr.resume()
+      child.stderr.on(
+        'data',
+        (chunk: Buffer) => (stderr = (stderr + chunk.toString('utf8')).slice(-600)),
+      )
       child.stdin.on('error', (error: NodeJS.ErrnoException) => {
         if (error.code !== 'EPIPE') log.warn('Git stdin failed', { code: error.code })
       })
@@ -100,9 +98,12 @@ export class RepositoryGit {
         else if (timedOut) finish(err({ code: 'failed', message: 'Git operation timed out.' }))
         else if (options.signal?.aborted)
           finish(err({ code: 'unavailable', message: 'Git request cancelled.' }))
+        else if (code !== 0 && /not a git repository/i.test(stderr))
+          finish(err({ code: 'not-repository', message: 'This folder has no change history.' }))
         else if (code !== 0 && !(options.allowExitOne && code === 1)) {
           log.warn('Git operation failed', { operation: args[0], code })
-          const tail = stderr.trim()
+          // What Git said can name paths and remotes; only callers that ask for it show it.
+          const tail = options.detail ? stderr.trim() : ''
           finish(
             err({
               code: 'failed',

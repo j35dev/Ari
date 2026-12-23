@@ -152,13 +152,15 @@ export const SETTINGS_SEARCH_INDEX = [
   },
   {
     section: 'settings-remote',
-    label: 'Mobile access',
-    keywords: 'phone mobile remote gateway pair qr pairing device revoke invitation serve connect',
+    label: 'Use Ari on your phone',
+    keywords:
+      'mobile access phone iphone android remote gateway pair qr code scan pairing device revoke invitation link quick connect internet awake',
   },
   {
     section: 'settings-remote',
-    label: 'Tailscale',
-    keywords: 'tailnet serve https private network phone reachable funnel',
+    label: 'Tailscale and Cloudflare for your phone',
+    keywords:
+      'tailnet serve https private network phone reachable funnel tunnel domain address same link',
   },
   {
     section: 'settings-endpoints',
@@ -213,7 +215,7 @@ export function filterSettingsIndex(query: string): readonly SettingsIndexEntry[
 }
 
 const GROUP_LABELS: Record<string, string> = {
-  remote: 'Mobile access',
+  remote: 'Phone',
   'source-control': 'Source control',
 }
 

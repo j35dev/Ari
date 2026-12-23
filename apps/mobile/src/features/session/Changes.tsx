@@ -145,11 +145,11 @@ export function Changes({ sessionId }: { sessionId: string }): ReactNode {
 
   return (
     <div>
-      <p className="mb-2 px-1 text-xs text-fg-subtle">
-        {listing.files.length} {listing.files.length === 1 ? 'file' : 'files'} ·{' '}
+      <p className="mb-2.5 px-1 text-[13px] text-fg-subtle">
+        {listing.files.length} {listing.files.length === 1 ? 'file' : 'files'}{' '}
         {listing.base === 'session-base'
-          ? 'against where this session started'
-          : 'uncommitted in the project'}
+          ? 'changed since this session began'
+          : 'changed in the project, not committed yet'}
       </p>
       <ol className="list-group">
         {listing.files.map((file) => {
@@ -159,7 +159,7 @@ export function Changes({ sessionId }: { sessionId: string }): ReactNode {
               <button
                 type="button"
                 onClick={() => void open(file.path).catch(() => undefined)}
-                aria-label={`Show changes in ${file.path}`}
+                aria-label={`Show changes in ${file.path}, ${fileStatus(file)}`}
                 className="flex min-h-14 w-full items-center gap-3 px-3.5 py-2.5 text-left"
               >
                 <StatusLetter file={file} />
@@ -167,10 +167,10 @@ export function Changes({ sessionId }: { sessionId: string }): ReactNode {
                   <span className="block break-words font-mono text-[13px]">
                     {file.path.slice(slash + 1)}
                   </span>
-                  <span className="mt-0.5 block truncate text-xs text-fg-subtle">
-                    {[slash > 0 ? file.path.slice(0, slash) : null, fileStatus(file)]
-                      .filter((part) => part !== null)
-                      .join(' · ')}
+                  <span className="mt-0.5 block truncate text-[13px] text-fg-subtle">
+                    {file.isBinary === true || file.oldPath !== undefined
+                      ? fileStatus(file)
+                      : file.path.slice(0, Math.max(0, slash))}
                   </span>
                 </span>
                 <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-subtle" />
@@ -183,7 +183,7 @@ export function Changes({ sessionId }: { sessionId: string }): ReactNode {
   )
 }
 
-/** The change kind as git's own letter; the words beside the path say the same. */
+/** The change kind as git's own letter; the row's name says it in words. */
 function StatusLetter({ file }: { file: ListedFile }): ReactNode {
   const [letter, tone] =
     file.isNew === true
@@ -231,14 +231,14 @@ function countLines(file: RemoteChangeFile): { added: number; removed: number } 
 /** One file's hunks, with `+`/`-` markers in text rather than color alone. */
 function FileDiff({ file }: { file: RemoteChangeFile }): ReactNode {
   if (file.isBinary === true) {
-    return <p className="mt-2 text-sm text-fg-muted">A binary file cannot be previewed here.</p>
+    return <p className="mt-2 text-sm text-fg-muted">This kind of file cannot be shown here.</p>
   }
   if (file.hunks.length === 0) {
     return (
       <p className="mt-2 text-sm text-fg-muted">
         {file.isNew === true
-          ? 'An added file with no preview in this build — read it on the computer.'
-          : 'No preview for this file in this build.'}
+          ? 'This new file has no preview here. Read it on your computer.'
+          : 'This file cannot be shown here. Read it on your computer.'}
       </p>
     )
   }
@@ -290,5 +290,5 @@ function FileDiff({ file }: { file: RemoteChangeFile }): ReactNode {
 }
 
 function messageOf(failure: unknown): string {
-  return failure instanceof Error ? failure.message : 'the desktop refused that'
+  return failure instanceof Error ? failure.message : 'Your computer refused that.'
 }
