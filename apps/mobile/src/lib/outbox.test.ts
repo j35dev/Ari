@@ -61,7 +61,7 @@ describe('messages on their way', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(states()).toEqual(['accepted'])
     expect(query).toHaveBeenLastCalledWith('command.status', {
-      idempotencyKey: send.mock.calls[0]?.[1],
+      idempotencyKey: send.mock.calls[0]?.[1] as unknown,
     })
     expect(send).toHaveBeenCalledOnce()
     expect(stored()).toEqual([])

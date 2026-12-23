@@ -20,8 +20,7 @@ export type Answer =
   | { is: 'silent' }
   | { is: 'away' }
 
-export type Asker = Pick<MobileSession, 'query'> &
-  Partial<Pick<MobileSession, 'usable' | 'watch'>>
+export type Asker = Pick<MobileSession, 'query'> & Partial<Pick<MobileSession, 'usable' | 'watch'>>
 
 /** Asked again this long after the last answer, and then at the last of these. */
 const PAUSES = [0, 1000, 2000, 4000, 6000]

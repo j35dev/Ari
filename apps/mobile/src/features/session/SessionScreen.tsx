@@ -29,6 +29,7 @@ import { moodOf } from '@ari/contracts/bot-format'
 import type { PermissionMode } from '@ari/contracts/common'
 import type { ChildTask } from '@ari/contracts/agent-control'
 import type { QueuedMessage } from '@ari/contracts/attachments'
+import type { RemoteWorker } from '@ari/contracts/remote'
 import { useApp } from '../../lib/app-state'
 import { useTranscript } from '../../lib/use-transcript'
 import type { OutboxEntry } from '../../lib/outbox'
@@ -36,7 +37,7 @@ import { useSeen } from '../../lib/finished'
 import { useOutbox } from '../../lib/use-outbox'
 import { QueueTray } from './QueueTray'
 import { ConnectionStrip } from '../../components/ConnectionStrip'
-import { agentState, agentsStatus } from '../../lib/delegation'
+import { agentState, agentsStatus, isLive } from '../../lib/delegation'
 import { Agents } from './Agents'
 import { BottomSheet } from '../../components/ui'
 import { AttentionDock } from './AttentionDock'
@@ -88,6 +89,7 @@ const Terminal = lazy(async () => {
 })
 
 const NO_TASKS: ChildTask[] = []
+const NO_WORKERS: RemoteWorker[] = []
 type View =
   'conversation' | 'changes' | 'files' | 'terminal' | 'desk' | 'inbox' | 'routines' | 'memory'
 const BOT_VIEWS = [
@@ -241,9 +243,12 @@ function SessionWorkspace({
     setToolsOpen(false)
   }
   const tasks = snapshot?.tasks ?? NO_TASKS
+  const workers = snapshot?.workers ?? NO_WORKERS
   const parent = snapshot?.parent ?? null
+  const can = (op: string): boolean =>
+    app.session?.supports(op) === true && app.connection === 'connected'
   /** A session that ended its turn to wait is not "ready": its agents are still at it. */
-  const delegated = agentsStatus(tasks)
+  const delegated = agentsStatus(tasks, workers.length)
   const sessions = app.sessions
   // Stable between renders, so streamed updates re-render only the message that changed.
   const titleOf = useCallback(
@@ -252,10 +257,27 @@ function SessionWorkspace({
       (parent?.id === id ? parent.title : sessions.find((entry) => entry.id === id)?.title),
     [tasks, parent, sessions],
   )
-  /** Each running agent is stopped in turn; the desktop carries a stop down to whatever it delegated. */
+  /** While a reply runs its own Stop comes first; the computer ends its sub-agents only after it. */
+  const replying =
+    !stalled &&
+    (snapshot?.session.status === 'running' || snapshot?.session.status === 'waiting-approval')
+  const stopsBelow = !replying && can('session.stopChildren')
+  const agentsLive = workers.length > 0 || tasks.some((task) => isLive(agentState(task)))
+  const canStopAgents =
+    agentsLive && (stopsBelow || (workers.length === 0 && can('session.interrupt')))
+  /** All at once where the computer can; otherwise each running agent in turn. */
   async function stopAgents(): Promise<void> {
     const session = app.session
     if (session === null) return
+    if (stopsBelow) {
+      try {
+        await session.send({ op: 'session.stopChildren', sessionId })
+      } catch (error) {
+        setFailure(messageOf(error))
+      }
+      await load()
+      return
+    }
     const running = tasks.filter((task) => {
       const state = agentState(task)
       return state === 'working' || state === 'needs-you'
@@ -267,8 +289,6 @@ function SessionWorkspace({
       setFailure('Some agents could not be stopped.')
     await load()
   }
-  const can = (op: string): boolean =>
-    app.session?.supports(op) === true && app.connection === 'connected'
   /** Model, effort and mode changes are confirmed by re-reading the session, never assumed. */
   function update(
     change: { modelId: string | null } | { effort: string } | { permissionMode: PermissionMode },
@@ -335,7 +355,7 @@ function SessionWorkspace({
   const place = snapshot === null ? null : placeOf(app.projects, snapshot.summary.projectId)
   const offline = app.connection !== 'connected'
   /** A state worth words of its own; the ordinary ones are the dot beside the title. */
-  const trouble = offline
+  const aside = offline
     ? null
     : stalled
       ? 'Not responding'
@@ -344,8 +364,10 @@ function SessionWorkspace({
         : snapshot?.session.status !== 'running' && !waiting && delegated !== null
           ? delegated
           : null
+  /** Only its agents are at work, which is news but asks for nothing. */
+  const agentsBusy = aside === delegated && delegated?.endsWith('working') === true
   const state =
-    (offline ? 'Last known state' : trouble) ??
+    (offline ? 'Last known state' : aside) ??
     (bot !== undefined
       ? botStatusText(bot.bot)
       : snapshot?.session.status === 'running'
@@ -358,7 +380,7 @@ function SessionWorkspace({
     ? 'bg-fg-subtle'
     : stalled || waiting || delegated?.endsWith('you') === true
       ? 'bg-warning'
-      : snapshot?.session.status === 'running'
+      : snapshot?.session.status === 'running' || agentsBusy
         ? 'working'
         : snapshot?.session.status === 'error'
           ? 'bg-danger'
@@ -408,14 +430,12 @@ function SessionWorkspace({
           />
         )}
         <h1 className="min-w-0 truncate text-[16px] font-semibold tracking-[-0.02em]">{title}</h1>
-        {mark === 'working' ? (
-          // Aria and the bots show it on their own faces.
-          !aria && bot === undefined && <FoldMark width={16} className="ml-2 shrink-0" />
-        ) : (
-          mark !== null && (
-            <span aria-hidden className={`ml-2 size-2 shrink-0 rounded-full ${mark}`} />
-          )
-        )}
+        {mark === 'working'
+          ? // Aria and the bots show it on their own faces.
+            !aria && bot === undefined && <FoldMark width={16} className="ml-2 shrink-0" />
+          : mark !== null && (
+              <span aria-hidden className={`ml-2 size-2 shrink-0 rounded-full ${mark}`} />
+            )}
         <p role="status" className="sr-only">
           {[place?.label, state].filter((part) => part !== undefined).join(', ')}
         </p>
@@ -551,10 +571,10 @@ function SessionWorkspace({
               </button>
             ))}
             <span
-              className={`ml-auto flex min-w-0 text-[13px] ${trouble !== null ? 'text-warning' : 'text-fg-subtle'}`}
+              className={`ml-auto flex min-w-0 text-[13px] ${aside !== null && !agentsBusy ? 'text-warning' : 'text-fg-subtle'}`}
             >
-              {trouble !== null ? (
-                <span className="truncate">{trouble}</span>
+              {aside !== null ? (
+                <span className="truncate">{aside}</span>
               ) : (
                 !aria && bot === undefined && place !== null && <PlaceTag place={place} />
               )}
@@ -748,8 +768,12 @@ function SessionWorkspace({
       {view === 'conversation' && (
         <Agents
           tasks={tasks}
+          workers={workers}
           onOpen={onOpenSession}
-          {...(can('session.interrupt') ? { onStopAll: stopAgents } : {})}
+          {...(canStopAgents ? { onStopAll: stopAgents } : {})}
+          {...(replying && workers.length > 0 && can('session.stopChildren')
+            ? { note: 'You can stop these once the reply is done or stopped.' }
+            : {})}
         />
       )}
       {view === 'conversation' && waiting && snapshot !== null && (

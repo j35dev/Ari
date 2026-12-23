@@ -2,7 +2,12 @@ import { pushMessageParts, type Message, type MessagePart } from '@ari/contracts
 import type { QueuedMessage } from '@ari/contracts/attachments'
 import type { ChildTask } from '@ari/contracts/agent-control'
 import type { ApprovalOption, PermissionMode } from '@ari/contracts/common'
-import type { RemoteApproval, RemoteInput, RemoteSessionSummary } from '@ari/contracts/remote'
+import type {
+  RemoteApproval,
+  RemoteInput,
+  RemoteSessionSummary,
+  RemoteWorker,
+} from '@ari/contracts/remote'
 import type { Session, SessionStatus } from '@ari/contracts/session'
 
 /**
@@ -27,6 +32,8 @@ export interface Transcript {
   /** Messages waiting for the turn in progress; null from desktops that do not say. */
   queued: QueuedMessage[] | null
   tasks: ChildTask[]
+  /** The agent's own sub-agents still at work, which may outlive its reply. */
+  workers: RemoteWorker[]
   parent: { id: string; title: string } | null
   /** Messages older than the first one held; 0 when the transcript is complete. */
   earlier: number
@@ -43,6 +50,8 @@ export interface TranscriptSnapshot {
   /** Absent from desktops that do not send the queue. */
   queuedMessages?: QueuedMessage[]
   tasks?: ChildTask[]
+  /** Absent from desktops that only report them as they change. */
+  workers?: RemoteWorker[]
   parent?: { id: string; title: string } | null
   earlier?: number
 }
@@ -73,7 +82,6 @@ const READ_AFTER = new Set([
   'child.session.stopped',
   'child.session.destroyed',
   'child.session.acknowledged',
-  'background.task.updated',
   'session.provider.switched',
   'session.created',
   'turn.settled',
@@ -115,6 +123,7 @@ export function fromSnapshot(
     pendingInputs: snapshot.pendingInputs,
     queued: snapshot.queuedMessages ?? null,
     tasks: snapshot.tasks ?? previous?.tasks ?? [],
+    workers: snapshot.workers ?? previous?.workers ?? [],
     parent: snapshot.parent ?? null,
     earlier,
   }
@@ -272,6 +281,24 @@ function applyOne(state: Transcript, raw: unknown): Fold {
         },
         reconcile,
       }
+    case 'background.task.updated': {
+      if (event['kind'] !== 'subagent') return { transcript: state, reconcile }
+      const id = String(event['taskId'])
+      const held = state.workers.find((worker) => worker.id === id)
+      const label = String(event['label'] ?? '') || (held?.label ?? '')
+      if (event['status'] !== 'running')
+        return {
+          transcript: { ...state, workers: state.workers.filter((worker) => worker !== held) },
+          // It may have been known by another id: a read says who is left.
+          reconcile: held === undefined ? 'soon' : reconcile,
+        }
+      if (held?.label === label) return { transcript: state, reconcile }
+      const workers =
+        held === undefined
+          ? [...state.workers, { id, label }]
+          : state.workers.map((worker) => (worker === held ? { id, label } : worker))
+      return { transcript: { ...state, workers }, reconcile: 'soon' }
+    }
     case 'message.enqueued': {
       if (state.queued === null) return { transcript: state, reconcile }
       const queued = {

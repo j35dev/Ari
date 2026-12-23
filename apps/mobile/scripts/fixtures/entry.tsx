@@ -88,6 +88,7 @@ const routes: Record<string, string> = {
   sending: '?session=review-files',
   unconfirmed: '?session=review-files',
   offline: '?session=review-session',
+  workers: '?session=review-docs',
   approval: '?session=review-approval',
   question: '?session=review-question',
   long: '?session=review-files',

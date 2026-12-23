@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronRight, GitBranch } from 'lucide-react'
 import type { ChildTask } from '@ari/contracts/agent-control'
+import type { RemoteWorker } from '@ari/contracts/remote'
 import { FoldMark } from '@ari/ui/fold-mark'
 import { BottomSheet } from '../../components/ui'
 import {
@@ -49,32 +50,38 @@ const DOT: Record<Exclude<AgentState, 'working'>, string> = {
  */
 export function Agents({
   tasks,
+  workers,
   onOpen,
   onStopAll,
+  note,
 }: {
   tasks: readonly ChildTask[]
+  /** The agent's own sub-agents still running. They have no chat of their own to open. */
+  workers: readonly RemoteWorker[]
   onOpen: (sessionId: string) => void
   /** Stops every agent still running. Omitted when stopping is not possible. */
   onStopAll?: () => Promise<void>
+  /** Why there is nothing to stop them with just now. */
+  note?: string
 }): ReactNode {
   const [open, setOpen] = useState(false)
   const [stopping, setStopping] = useState(false)
-  if (tasks.length === 0) return null
+  if (tasks.length + workers.length === 0) return null
   const states = tasks.map(agentState)
-  const live = states.some(isLive)
+  const live = workers.length > 0 || states.some(isLive)
   const needsYou = states.includes('needs-you')
   return (
     <>
       <button
         type="button"
-        aria-label={`Delegated agents: ${agentsSummary(tasks)}`}
+        aria-label={`Delegated agents: ${agentsSummary(tasks, workers.length)}`}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
         className="mx-4 mb-2 flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-surface-1 px-3 text-left text-xs text-fg-muted"
       >
         <GitBranch size={14} aria-hidden className="shrink-0 text-accent" />
         <span className={`min-w-0 flex-1 truncate ${needsYou ? 'text-warning' : ''}`}>
-          {agentsSummary(tasks)}
+          {agentsSummary(tasks, workers.length)}
         </span>
         {needsYou ? (
           <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
@@ -99,7 +106,10 @@ export function Agents({
                       onOpen(task.sessionId)
                     }}
                   >
-                    <span aria-hidden className="mt-[6px] flex h-3 w-4 shrink-0 items-center justify-center">
+                    <span
+                      aria-hidden
+                      className="mt-[6px] flex h-3 w-4 shrink-0 items-center justify-center"
+                    >
                       {state === 'working' ? (
                         <FoldMark width={16} />
                       ) : (
@@ -130,7 +140,19 @@ export function Agents({
                 </li>
               )
             })}
+            {workers.map((worker) => (
+              <li key={worker.id} className="flex min-h-12 items-center gap-3 py-1.5">
+                <span aria-hidden className="flex w-4 shrink-0 justify-center">
+                  <FoldMark width={16} />
+                </span>
+                <span className="min-w-0 flex-1 truncate text-[15px] font-medium tracking-tight">
+                  {worker.label || 'Agent'}
+                </span>
+                <span className="shrink-0 text-xs text-fg">{AGENT_LABEL.working}</span>
+              </li>
+            ))}
           </ul>
+          {note !== undefined && <p className="pb-3 text-[13px] text-fg-muted">{note}</p>}
           {live && onStopAll !== undefined && (
             <button
               type="button"

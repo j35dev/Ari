@@ -2,7 +2,11 @@ import { expect, it } from 'vitest'
 import type { RemoteSessionSummary } from '@ari/contracts/remote'
 import { afterList } from './finished'
 
-const row = (id: string, status: RemoteSessionSummary['status'], more = {}) => ({ id, status, ...more })
+const row = (id: string, status: RemoteSessionSummary['status'], more = {}) => ({
+  id,
+  status,
+  ...more,
+})
 const none = { running: [], fresh: [] }
 
 it('marks a chat it saw working once that chat is done', () => {

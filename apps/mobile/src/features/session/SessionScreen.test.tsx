@@ -322,7 +322,20 @@ describe('delegated agents', () => {
     expect(onOpen).toHaveBeenCalledWith('child_ask')
   })
 
-  it('stops every running agent from the sheet, and only those', async () => {
+  /** A computer from before `session.stopChildren`. */
+  const olderOps = (op: string): boolean =>
+    !['events.subscribe', 'models.efforts', 'session.stopChildren'].includes(op)
+  const onlyInterrupts = (): void => {
+    app.session.supports.mockImplementation(olderOps)
+  }
+  afterEach(() => {
+    app.session.supports.mockImplementation(
+      (op) => op !== 'events.subscribe' && op !== 'models.efforts',
+    )
+  })
+
+  it('stops every running agent in turn on an older desktop, and only those', async () => {
+    onlyInterrupts()
     app.session.query.mockResolvedValue({
       ...snapshot,
       tasks: [
@@ -340,6 +353,52 @@ describe('delegated agents', () => {
         { op: 'session.interrupt', sessionId: 'child_ask' },
       ]),
     )
+  })
+
+  describe('sub-agents that outlive the reply', () => {
+    const workers = [{ id: 'w1', label: 'Check every link' }]
+    const openTray = async (): Promise<void> => {
+      fireEvent.click(await screen.findByRole('button', { name: /^Delegated agents:/ }))
+    }
+
+    it('lists them, and stops them with everything else below the chat', async () => {
+      app.session.query.mockResolvedValue({
+        ...snapshot,
+        tasks: [task('child_busy', 'Docs')],
+        workers,
+      })
+      render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
+      await openTray()
+      expect(screen.getByText('Check every link')).toBeTruthy()
+      expect(screen.getByText('Ari, 2 agents working')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Stop all agents' }))
+      await waitFor(() =>
+        expect(app.session.send.mock.calls.map(([command]) => command)).toEqual([
+          { op: 'session.stopChildren', sessionId: 'sess_1' },
+        ]),
+      )
+    })
+
+    it('leaves the reply’s own Stop first while one runs', async () => {
+      app.session.query.mockResolvedValue({
+        ...snapshot,
+        session: { ...snapshot.session, status: 'running' },
+        workers,
+      })
+      render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
+      await openTray()
+      expect(screen.getByText('Check every link')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Stop all agents' })).toBeNull()
+      expect(screen.getByText(/once the reply is done or stopped/)).toBeTruthy()
+    })
+
+    it('shows them without a Stop where the computer has none to offer', async () => {
+      app.session.query.mockResolvedValue({ ...snapshot, workers })
+      onlyInterrupts()
+      render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
+      await openTray()
+      expect(screen.queryByRole('button', { name: 'Stop all agents' })).toBeNull()
+    })
   })
 
   it('shows nothing extra for a session that delegated nothing, including on an older desktop', async () => {

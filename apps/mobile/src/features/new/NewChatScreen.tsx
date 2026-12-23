@@ -1,5 +1,13 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, Check, ChevronDown, ChevronLeft, LoaderCircle, MessageCircle, Mic } from 'lucide-react'
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  LoaderCircle,
+  MessageCircle,
+  Mic,
+} from 'lucide-react'
 import type { PermissionMode } from '@ari/contracts/common'
 import { DEFAULT_PERMISSION_MODE } from '@ari/contracts/common'
 import { LOOSE_PROJECT_ID } from '@ari/contracts/loose'

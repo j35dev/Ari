@@ -11,7 +11,11 @@ type Row = Pick<RemoteSessionSummary, 'id' | 'updatedAt'>
 
 export function markSent(marks: SentMarks, listed: readonly Row[], id: string): SentMarks {
   // The two clocks may disagree, so first place is measured against the list too.
-  const newest = Math.max(0, ...listed.map((row) => row.updatedAt), ...[...marks.values()].map((mark) => mark.at))
+  const newest = Math.max(
+    0,
+    ...listed.map((row) => row.updatedAt),
+    ...[...marks.values()].map((mark) => mark.at),
+  )
   const was = marks.get(id)?.was ?? listed.find((row) => row.id === id)?.updatedAt
   return new Map(marks).set(id, { at: Math.max(Date.now(), newest + 1), was })
 }

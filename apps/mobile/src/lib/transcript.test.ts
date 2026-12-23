@@ -44,6 +44,43 @@ const event = (seq: number, body: Record<string, unknown>): StreamedEvent => ({
   event: { seq, at: 50, sessionId: 's', ...body },
 })
 
+describe('sub-agents the agent runs in the background', () => {
+  const worker = (seq: number, taskId: string, body: Record<string, unknown> = {}) =>
+    event(seq, {
+      type: 'background.task.updated',
+      taskId,
+      kind: 'subagent',
+      label: `Job ${taskId}`,
+      status: 'running',
+      ...body,
+    })
+
+  it('lists those running as the chat is opened, and follows them from there', () => {
+    const start = fromSnapshot({ ...snapshot(), workers: [{ id: 'w1', label: 'Job w1' }] }, null)
+    expect(start.workers).toEqual([{ id: 'w1', label: 'Job w1' }])
+    const { transcript } = applyEvents(start, [
+      worker(11, 'w2'),
+      worker(12, 'shell', { kind: 'shell' }),
+      worker(13, 'w1', { status: 'completed' }),
+      // A later report may leave the label out; the first one stands.
+      worker(14, 'w2', { label: '' }),
+    ])
+    expect(transcript.workers).toEqual([{ id: 'w2', label: 'Job w2' }])
+  })
+
+  it('does not read the chat again for each step a known one reports', () => {
+    const start = fromSnapshot({ ...snapshot(), workers: [{ id: 'w1', label: 'Job w1' }] }, null)
+    const { transcript, reconcile } = applyEvents(start, [worker(11, 'w1', { detail: 'Reading' })])
+    expect(reconcile).toBe('none')
+    expect(transcript.workers).toBe(start.workers)
+  })
+
+  it('keeps what it saw live when an older desktop does not list them', () => {
+    const live = applyEvents(fromSnapshot(snapshot(), null), [worker(11, 'w1')]).transcript
+    expect(fromSnapshot({ ...snapshot(), seq: 11 }, live).workers).toEqual(live.workers)
+  })
+})
+
 describe('the phone transcript', () => {
   it('streams a reply into the message it belongs to without touching the others', () => {
     const start = fromSnapshot(snapshot(), null)

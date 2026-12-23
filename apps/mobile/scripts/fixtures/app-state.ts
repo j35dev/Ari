@@ -353,6 +353,7 @@ const capabilities = [
   'session.steer.attachments',
   'session.dequeue',
   'session.interrupt',
+  'session.stopChildren',
   'session.update',
   'approval.respond',
   'input.respond',
@@ -532,8 +533,7 @@ let app = {
             : [...attention],
           nextCursor: null,
         }
-      if (op === 'attachments.read' || op === 'sharedFile.read')
-        return readMedia(op, args)
+      if (op === 'attachments.read' || op === 'sharedFile.read') return readMedia(op, args)
       if (op === 'session.get' && args.sessionId === 'review-media')
         return conversation('review-media', now - 372_000, [], mediaMessages(now))
       if (op === 'changes.files')
@@ -681,6 +681,14 @@ let app = {
               ],
             },
           ],
+          ...(view === 'workers'
+            ? {
+                workers: [
+                  { id: 'w1', label: 'Check every link in the docs' },
+                  { id: 'w2', label: 'Compare the phone and desktop tables' },
+                ],
+              }
+            : {}),
           ...(view.startsWith('queued') ? { queuedMessages: [...waiting] } : {}),
           pendingApprovals:
             attention.find((item) => item.sessionId === args.sessionId)?.pendingApprovals ?? [],

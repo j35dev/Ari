@@ -34,7 +34,10 @@ export function TabBar({
 }): ReactNode {
   return (
     <div className="tab-bar">
-      <nav aria-label="Main" className="dock-card flex h-14 items-center gap-0.5 pl-1.5 pr-1.5 max-[359px]:gap-0">
+      <nav
+        aria-label="Main"
+        className="dock-card flex h-14 items-center gap-0.5 pl-1.5 pr-1.5 max-[359px]:gap-0"
+      >
         <Tab label="Home" current={current === 'home'} needsYou={homeNeedsYou} onPress={onHome}>
           <span data-home-mark className="flex">
             <AriMark size={21} />

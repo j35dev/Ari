@@ -96,7 +96,8 @@ export function useSeen(origin: string | null, id: string): void {
     const mine = { origin, id }
     open = mine
     const held = read(origin)
-    if (held.fresh.includes(id)) write(origin, { ...held, fresh: held.fresh.filter((e) => e !== id) })
+    if (held.fresh.includes(id))
+      write(origin, { ...held, fresh: held.fresh.filter((e) => e !== id) })
     return () => {
       if (open === mine) open = null
     }
