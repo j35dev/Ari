@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef } from 'react'
-import type { Project } from '@ari/contracts/project'
+import type { Project, ProjectAgent } from '@ari/contracts/project'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import { remoteModelCatalogSchema, type RemoteModelCatalog, type RemoteHostResources } from '@ari/contracts/remote'
 import type { SessionDefaults } from '../../App'
@@ -49,7 +49,7 @@ export function ProjectDraftPane({ entry, projects, defaults, createLocal, onCre
   onSwitchProject?: (groupId: string) => void
   recents?: readonly SessionSummary[]
   onOpenRecent?: (sessionId: string) => void
-  onCreated: (scope: SessionScope, seed?: ComposerSeed) => void
+  onCreated: (scope: SessionScope, seed?: ComposerSeed, pick?: ProjectAgent) => void
 }) {
   const metadata = useMachines()
   const latest = useRef({ metadata, projects, defaults, createLocal })
