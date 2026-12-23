@@ -57,8 +57,10 @@ const CAPABILITIES = {
 
 /** Small SDK seam: test streams need not implement unrelated query control methods. */
 export type ClaudeQuery = AsyncIterable<SDKMessage> &
-  Pick<Query, 'interrupt' | 'close'> &
-  Partial<
+  Pick<Query, 'interrupt' | 'close'> & {
+    /** Present on the SDK's query, missing from its published types. */
+    cancelAsyncMessage?: (uuid: string) => Promise<boolean>
+  } & Partial<
     Pick<
       Query,
       | 'initializationResult'
@@ -112,6 +114,9 @@ export function buildClaudeOptions(session: AdapterSession, binaryPath: string):
     includePartialMessages: true,
     // Subagent prose is journaled into the subagent's own transcript, never the parent's.
     forwardSubagentText: true,
+    // Ari stops background agents itself (`stopTask`). Without saying so, Claude
+    // ends all of them whenever a reply is interrupted.
+    perTaskStopAffordance: true,
     env: session.runtimeEnv ?? { ...process.env },
   }
 }
@@ -137,10 +142,15 @@ export function buildClaudeUserMessage(
   }
 }
 
+/** How long a message may wait behind other work before Ari says why. */
+const WAITING_NOTICE_MS = 8_000
+
 interface PendingPermission {
   toolName: string
   input: Record<string, unknown>
   suggestions: Parameters<CanUseTool>[2]['suggestions']
+  /** The background agent asking, when it is not the conversation itself. */
+  taskId: string | null
   finish: (result: PermissionResult) => void
 }
 interface Turn {
@@ -148,6 +158,8 @@ interface Turn {
   uuids: Set<string>
   completed: boolean
   interrupted: boolean
+  /** Stop ended this reply only; its background agents and shells run on. */
+  keptWorkers: boolean
 }
 
 /** Owns one query and reader across results. A turn never awaits query teardown. */
@@ -166,11 +178,14 @@ function openClaudeSession(
   const children: ChildProcessWithoutNullStreams[] = []
   const treeKills = new Set<Promise<void>>()
   let active: Turn | null = null
-  let stoppingSubagents = false
+  let stoppingSubagents: 'all' | 'foreground' | null = null
+  /** A stopped reply Ari already settled, whose own result is still to come. */
+  let stoppedReplyOpen = false
   let closed = false
   let sessionRef: string | null = session.resumeOf
   let lastActivity = Date.now()
   let interruptFallback: ReturnType<typeof setTimeout> | null = null
+  let waitingNotice: ReturnType<typeof setTimeout> | null = null
   let autonomousRunning = false
   let reportedBackgroundWork = false
   let streamIsAutonomous = false
@@ -184,9 +199,10 @@ function openClaudeSession(
     else if (backgroundHandler) backgroundHandler(events)
     else pendingBackground.push(...events)
   }
-  const denyPending = (): void => {
+  const denyPending = (keepWorkers = false): void => {
     for (const pending of [...permissions.values()])
-      pending.finish({ behavior: 'deny', message: 'Claude turn ended or was interrupted.' })
+      if (!keepWorkers || pending.taskId === null)
+        pending.finish({ behavior: 'deny', message: 'Claude turn ended or was interrupted.' })
     for (const input of [...inputs.values()]) input.cancel()
   }
   function waitForInput<T>(
@@ -215,6 +231,10 @@ function openClaudeSession(
     if (interruptFallback) clearTimeout(interruptFallback)
     interruptFallback = null
   }
+  const clearWaitingNotice = (): void => {
+    if (waitingNotice) clearTimeout(waitingNotice)
+    waitingNotice = null
+  }
   const canUseTool: CanUseTool = (toolName, toolInput, callback) => {
     if (closed || callback.signal.aborted)
       return Promise.resolve({ behavior: 'deny', message: 'Claude session closed.' })
@@ -227,7 +247,15 @@ function openClaudeSession(
         callback.signal.removeEventListener('abort', abort)
         resolve(result)
       }
-      permissions.set(id, { toolName, input: toolInput, suggestions: callback.suggestions, finish })
+      // A subagent's request stays answerable here, and says whose it is.
+      const taskId = tasks.taskIdOf(callback.agentID)
+      permissions.set(id, {
+        toolName,
+        input: toolInput,
+        suggestions: callback.suggestions,
+        taskId,
+        finish,
+      })
       callback.signal.addEventListener('abort', abort, { once: true })
       if (callback.signal.aborted) {
         abort()
@@ -257,8 +285,6 @@ function openClaudeSession(
           },
         ])
       } else {
-        // A subagent's request stays answerable here, and says whose it is.
-        const taskId = tasks.taskIdOf(callback.agentID)
         emit([
           {
             type: 'approval-requested',
@@ -364,19 +390,27 @@ function openClaudeSession(
           (native.type === 'assistant' || native.type === 'stream_event')
         )
           autonomousRunning = true
-        const events = [...tasks.observe(native), ...mapper.map(message)]
+        let events = [...tasks.observe(native), ...mapper.map(message)]
+        if (target) {
+          stoppedReplyOpen = false
+          clearWaitingNotice()
+        } else if (stoppedReplyOpen && native.parent_tool_use_id == null) {
+          // The rest of a reply the user stopped; only its workers still report.
+          events = events.filter(
+            (event) => event.type === 'background-task' || event.type === 'subagent-activity',
+          )
+          if (native.type === 'result') stoppedReplyOpen = false
+        }
         if (native.type === 'result' && target?.interrupted) {
           for (const event of events) if (event.type === 'done') event.stopReason = 'interrupted'
         }
         if (stoppingSubagents && native.type === 'system' && native.subtype === 'task_started') {
-          const late = tasks.interruptSubagents()
+          const late = tasks.interruptSubagents(stoppingSubagents === 'foreground')
           events.push(...late.events)
           for (const taskId of late.nativeIds) {
             void runtime.stopTask?.(taskId).catch((error: unknown) => {
-              log.warn('Claude late subagent stop failed; closing its query', {
-                error: String(error),
-              })
-              void shutdown()
+              log.warn('Claude late subagent stop failed', { error: String(error) })
+              if (stoppingSubagents !== 'foreground') void shutdown()
             })
           }
         }
@@ -433,11 +467,27 @@ function openClaudeSession(
       endedHandler?.()
     }
   }
+  const hasWorkers = (): boolean => tasks.running().length > 0 || reportedBackgroundWork
+  /** Ends a stopped reply now and leaves the query to the workers it started. */
+  const settleStopped = (turn: Turn, resultOwed: boolean): void => {
+    if (closed || active !== turn) return
+    clearInterruptFallback()
+    clearWaitingNotice()
+    emit([{ type: 'done', stopReason: 'interrupted' }], turn)
+    turn.completed = true
+    turn.events.end()
+    active = null
+    stoppedReplyOpen = resultOwed
+    // Its late output must not be taken for the next message's answer.
+    streamIsAutonomous = true
+    if (resultOwed) autonomousRunning = true
+  }
   let shuttingDown: Promise<void> | null = null
   const shutdown = (): Promise<void> => {
     if (shuttingDown) return shuttingDown
     closed = true
     clearInterruptFallback()
+    clearWaitingNotice()
     input.end()
     denyPending()
     active?.events.end()
@@ -637,9 +687,10 @@ function openClaudeSession(
         uuids: new Set(),
         completed: false,
         interrupted: false,
+        keptWorkers: false,
       }
       active = turn
-      stoppingSubagents = false
+      stoppingSubagents = null
       streamIsAutonomous = autonomousRunning
       backgroundHandler = null
       endedHandler = null
@@ -660,6 +711,23 @@ function openClaudeSession(
         return input.push(message)
       }
       if (prompt) submit(prompt as SDKUserMessage)
+      // Claude reads this only between steps of what it is already doing, and
+      // one long command can hold that up for minutes.
+      if (prompt && autonomousRunning)
+        waitingNotice = setTimeout(() => {
+          waitingNotice = null
+          if (active === turn && !turn.interrupted)
+            emit(
+              [
+                {
+                  type: 'notice',
+                  message:
+                    'Still busy with an earlier step. Your message is waiting and gets read next.',
+                },
+              ],
+              turn,
+            )
+        }, WAITING_NOTICE_MS)
       let parked = false
       return {
         ...controls,
@@ -670,6 +738,7 @@ function openClaudeSession(
         start: () => turn.events,
         continuesBackgroundWork: () => continuing,
         keepsBackgroundWork: () => parked,
+        keptWorkersOnStop: () => turn.keptWorkers,
         steer: async (text, attachments = []) => {
           if (active !== turn || turn.interrupted || (!text && attachments.length === 0))
             return false
@@ -680,15 +749,25 @@ function openClaudeSession(
             submit(buildClaudeUserMessage(text + missingImagesNote(missing), loaded))
           )
         },
-        interrupt: () => {
+        interrupt: (stop) => {
           if (active !== turn || turn.interrupted) return
           turn.interrupted = true
-          stoppingSubagents = true
-          denyPending()
-          const subagents = tasks.interruptSubagents()
+          clearWaitingNotice()
+          // A second Stop while the last one is still unanswered means the CLI
+          // hangs; closing it is then the only way to give the chat back.
+          const keepWorkers = stop?.keepWorkers === true && !stoppedReplyOpen
+          turn.keptWorkers = keepWorkers
+          stoppingSubagents = keepWorkers ? 'foreground' : 'all'
+          denyPending(keepWorkers)
+          const subagents = tasks.interruptSubagents(keepWorkers)
           emit(subagents.events, turn)
           for (const taskId of subagents.nativeIds) {
             void runtime.stopTask?.(taskId).catch((error: unknown) => {
+              // The interrupt itself ends a foreground agent, often before this.
+              if (keepWorkers) {
+                log.debug('Claude foreground agent already stopped', { error: String(error) })
+                return
+              }
               log.warn('Claude subagent stop failed; closing its query', { error: String(error) })
               emit([{ type: 'done', stopReason: 'interrupted' }], turn)
               turn.events.end()
@@ -700,6 +779,12 @@ function openClaudeSession(
           interruptFallback = setTimeout(() => {
             interruptFallback = null
             if (active !== turn || turn.completed) return
+            // Killing a slow command can take longer than this. Closing the
+            // query would take every background agent down with it.
+            if (keepWorkers && hasWorkers()) {
+              settleStopped(turn, true)
+              return
+            }
             emit([{ type: 'done', stopReason: 'interrupted' }], turn)
             turn.events.end()
             active = null
@@ -707,12 +792,24 @@ function openClaudeSession(
           }, 2_000)
           void runtime
             .interrupt()
-            .then((receipt) => {
-              const queuedInputSurvived =
-                receipt?.still_queued.some((id) => turn.uuids.has(id)) ?? turn.uuids.size > 1
-              if (!queuedInputSurvived) return
-              // The public SDK interrupt cannot cancel queued input. Closing this
-              // query preserves Ari's Stop behavior for already accepted steering.
+            .then(async (receipt) => {
+              const queued = receipt?.still_queued.filter((id) => turn.uuids.has(id))
+              if (!(queued ? queued.length > 0 : turn.uuids.size > 1)) return
+              if (keepWorkers && hasWorkers() && queued && runtime.cancelAsyncMessage) {
+                try {
+                  const cancelled = await Promise.all(
+                    queued.map((id) => runtime.cancelAsyncMessage!(id)),
+                  )
+                  // The prompt never started, so no result will answer for it.
+                  const prompt = queued.indexOf([...turn.uuids][0]!)
+                  if (cancelled[prompt]) settleStopped(turn, autonomousRunning)
+                  return
+                } catch (error) {
+                  log.warn('Claude queued input could not be cancelled', { error: String(error) })
+                }
+              }
+              // Closing this query is the only other way to keep input it
+              // already accepted from running after Stop.
               emit([{ type: 'done', stopReason: 'interrupted' }], turn)
               turn.events.end()
               void shutdown()

@@ -1574,7 +1574,10 @@ function SessionViewContent({
   )
 
   const handleStop = useCallback(() => {
-    void dispatch({ type: 'turn.interrupt', sessionId }, 'Couldn’t stop the turn')
+    void dispatch(
+      { type: 'turn.interrupt', sessionId, keepWorkers: true },
+      'Couldn’t stop the turn',
+    )
   }, [sessionId, dispatch])
 
   // Queue management. Steering is best-effort by nature — the engine reports a

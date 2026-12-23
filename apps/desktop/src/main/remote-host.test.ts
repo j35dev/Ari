@@ -833,7 +833,7 @@ describe('agent actions', () => {
       { type: 'turn.start', sessionId: 'sess_a', text: 'hello', attachments: [] },
       { type: 'message.enqueue', sessionId: 'sess_a', text: 'later', attachments: [] },
       { type: 'message.steer', sessionId: 'sess_a', text: 'stop', attachments: [] },
-      { type: 'turn.interrupt', sessionId: 'sess_a' },
+      { type: 'turn.interrupt', sessionId: 'sess_a', keepWorkers: true },
       { type: 'session.update', sessionId: 'sess_a', archived: true },
       // The exact option the provider offered, never re-expanded from a kind.
       { type: 'approval.respond', sessionId: 'sess_a', approvalId: 'ap_1', optionId: 'opt_allow' },
