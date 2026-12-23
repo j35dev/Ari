@@ -9,7 +9,7 @@ const params = new URLSearchParams(location.search)
 export const view = params.get('view') ?? 'home'
 /** Home in its busiest state, unless the view asks for another one. */
 const quiet = ['home-plain', 'home-quiet', 'home-one', 'empty'].includes(view)
-const review = { commandCalls: 0, receiptQueries: 0 }
+const review = { commandCalls: 0, outcomeQueries: 0 }
 Object.assign(globalThis, { ariMobileReview: review })
 const now = Date.parse('2026-11-11T09:00:00Z')
 Date.now = () => now
@@ -335,6 +335,12 @@ const allowances: Record<string, RemoteAllowance> = {
     updatedAt: Date.now(),
   },
 }
+/** What waits behind the turn in progress. */
+const waiting = [
+  { text: 'Then check the same screens in light mode', attachments: [] },
+  { text: 'Write down what changed in the README', attachments: [] },
+  { text: 'And run the mobile tests before you stop', attachments: [] },
+].slice(0, view === 'queued-two' ? 2 : 3)
 const capabilities = [
   'project.list',
   'session.list',
@@ -344,6 +350,8 @@ const capabilities = [
   'session.prompt',
   'session.queue',
   'session.steer',
+  'session.steer.attachments',
+  'session.dequeue',
   'session.interrupt',
   'session.update',
   'approval.respond',
@@ -484,6 +492,8 @@ let app = {
   addComputer: () => {},
   renameComputer: () => {},
   refresh: async () => {},
+  noteSent: () => {},
+  showingHome: () => {},
   reconnect: async () => {},
   forget: async () => {},
   pair: async () => {},
@@ -499,8 +509,9 @@ let app = {
     watch: () => () => {},
     query: async (op: string, args: { sessionId?: string; driverKind?: string } = {}) => {
       if (op === 'command.status') {
-        review.receiptQueries++
-        throw new RemoteError('not_found', 'Synthetic host receipt missing', 404)
+        review.outcomeQueries++
+        if (view === 'sending') return new Promise(() => {})
+        throw new RemoteError('not_found', 'No such command', 404)
       }
       if (op === 'usage.allowance') return allowances[args.driverKind ?? ''] ?? null
       if (op === 'accounts.list')
@@ -670,6 +681,7 @@ let app = {
               ],
             },
           ],
+          ...(view.startsWith('queued') ? { queuedMessages: [...waiting] } : {}),
           pendingApprovals:
             attention.find((item) => item.sessionId === args.sessionId)?.pendingApprovals ?? [],
           pendingInputs:
@@ -684,8 +696,14 @@ let app = {
       sessionId?: string
       approvalId?: string
       inputId?: string
+      index?: number
     }) => {
       review.commandCalls++
+      if (command.op === 'session.dequeue') {
+        await new Promise((resolve) => setTimeout(resolve, 180))
+        waiting.splice(command.index ?? 0, 1)
+        return { ok: true }
+      }
       if (command.op !== 'approval.respond' && command.op !== 'input.respond')
         throw new Error('This is a preview, so nothing was sent.')
       await new Promise((resolve) => setTimeout(resolve, Number(params.get('lag') ?? 180)))

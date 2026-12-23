@@ -104,16 +104,21 @@ explicit approval, records the matching public key against a device id.
 
 ## Data on the device
 
-| Kept                                                                              | Not kept                                            |
-| --------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Device key (IndexedDB, non-exportable)                                            | Bearer tokens (memory only)                         |
-| Device id and name                                                                | Transcripts, diffs, tool output                     |
-| The desktop's address                                                             | Provider keys, filesystem contents                  |
-| Drafts and uncertain command receipts (sessionStorage, scoped by computer/device) | Attachment bytes or terminal input                  |
-| Shell identifiers and the chosen theme                                            | Account or managed-access tokens in browser storage |
+| Kept                                                                               | Not kept                                            |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Device key (IndexedDB, non-exportable)                                             | Bearer tokens (memory only)                         |
+| Device id and name                                                                 | Transcripts, diffs, tool output                     |
+| The desktop's address                                                              | Provider keys, filesystem contents                  |
+| Drafts and messages still being confirmed (sessionStorage, by computer and device) | Attachment bytes or terminal input                  |
+| Terminal identifiers and the chosen theme                                          | Account or managed-access tokens in browser storage |
 
-Restored drafts and receipts are never sent automatically. Retrying an
-uncertain prompt, creation, fork or integration uses its original receipt.
+Nothing is ever sent twice by itself. When the answer to a message, a new chat,
+a fork or a terminal is lost, the phone asks the computer what became of it
+under the key it was sent with: at once, again with growing pauses, and again
+when the app or the connection comes back. A message also counts as sent when
+the chat or its queue shows it. Only if a computer that does answer has nothing
+to say for about 20 seconds does the phone say it could not confirm it, and
+leave sending again to the user.
 The service worker caches only public shell assets and bypasses account and
 gateway APIs. New versions wait for an explicit update action.
 

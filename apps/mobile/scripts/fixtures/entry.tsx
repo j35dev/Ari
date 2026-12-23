@@ -24,16 +24,19 @@ sessionStorage.setItem(
   'Keep the draft on Studio while I switch computers.',
 )
 const noAction = () => {}
-if (view === 'session-uncertain')
-  writePending(app.origin, 'fixture-phone', 'review-session', {
-    key: 'original-prompt-receipt',
-    text: 'Run the mobile checks once on Studio.',
-    mode: 'queue',
-    attachmentIds: [],
-  })
+if (view === 'sending' || view === 'unconfirmed')
+  writePending(app.origin, 'fixture-phone', 'review-files', [
+    {
+      key: 'original-prompt',
+      text: 'Then run the mobile checks once more, please.',
+      mode: 'send',
+      attachmentIds: [],
+      after: 'f-a2',
+    },
+  ])
 if (view === 'new-uncertain')
   writeCreation(app.origin, 'fixture-phone', {
-    key: 'original-create-receipt',
+    key: 'original-create',
     projectId: 'ari',
     driverKind: 'codex',
     modelId: '',
@@ -43,13 +46,13 @@ if (view === 'new-uncertain')
   })
 if (view === 'fork-uncertain')
   new ForkRequestStore(app.origin, 'fixture-phone', 'review-session').write({
-    key: 'original-fork-receipt',
+    key: 'original-fork',
     title: 'Check phone recovery',
     driverKind: 'codex',
   })
 if (view === 'integration-uncertain')
   writeIntegration(app.origin, 'fixture-phone', 'review-session', {
-    key: 'original-integration-receipt',
+    key: 'original-integration',
     preview: {
       sessionId: 'review-session',
       parentSessionId: 'parent-session',
@@ -57,7 +60,7 @@ if (view === 'integration-uncertain')
       expectedParentSnapshot: 'b'.repeat(40),
       files: [
         {
-          path: 'apps/mobile/src/lib/command-receipt.ts',
+          path: 'apps/mobile/src/lib/command-outcome.ts',
           status: 'modified',
           additions: 28,
           deletions: 0,
@@ -69,13 +72,16 @@ if (view === 'integration-uncertain')
 if (view === 'terminal-uncertain')
   writeTerminalState(app.origin, 'fixture-phone', 'review-session', {
     terminalId: null,
-    creationKey: 'original-shell-receipt',
+    creationKey: 'original-terminal',
     closed: false,
   })
 // Everything the app routes to is shot inside the real shell, bar and layers included.
 const routes: Record<string, string> = {
   session: '?session=review-session',
-  'session-uncertain': '?session=review-session',
+  queued: '?session=review-session',
+  'queued-two': '?session=review-session',
+  sending: '?session=review-files',
+  unconfirmed: '?session=review-files',
   offline: '?session=review-session',
   approval: '?session=review-approval',
   question: '?session=review-question',

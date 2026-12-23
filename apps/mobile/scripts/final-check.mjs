@@ -22,7 +22,7 @@ if (!process.argv.includes('--skip-tests'))
     'exec',
     'vitest',
     'run',
-    'src/lib/command-receipt.test.ts',
+    'src/lib/command-outcome.test.ts',
     'src/lib/computers.test.ts',
     'src/lib/device-key.test.ts',
     'src/lib/lifecycle-device-store.test.ts',

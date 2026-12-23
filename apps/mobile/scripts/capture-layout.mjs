@@ -20,7 +20,7 @@ const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
 const views =
   stage === 'recovery'
     ? [
-        'session-uncertain',
+        'unconfirmed',
         'new-uncertain',
         'fork-uncertain',
         'integration-uncertain',
@@ -210,24 +210,9 @@ try {
               'Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Add computer")?.click()',
             )
         }
-        if (view.endsWith('-uncertain')) {
-          if (view === 'integration-uncertain') {
-            await evaluate(
-              'Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Continue integration review")?.click()',
-            )
-            await pause(100)
-          }
-          const label = {
-            'session-uncertain': 'Check submission receipt',
-            'new-uncertain': 'Check request receipt',
-            'fork-uncertain': 'Check fork receipt',
-            'integration-uncertain': 'Check integration receipt',
-            'terminal-uncertain': 'Check status',
-          }[view]
-          await evaluate(
-            `Array.from(document.querySelectorAll('button')).find(b => b.getAttribute('aria-label') === ${JSON.stringify(label)} || b.textContent.trim() === ${JSON.stringify(label)})?.click()`,
-          )
-        }
+        // Long enough for the phone to give up looking for the answer by itself.
+        const unanswered = view === 'unconfirmed' || view.endsWith('-uncertain')
+        if (unanswered) await pause(28_000)
         await pause(250)
         const geometry = await evaluate(
           '({width: innerWidth, scrollWidth: document.documentElement.scrollWidth, text: document.querySelector("#root").textContent, review: globalThis.ariMobileReview, sheetOverflow: Array.from(document.querySelectorAll(\'[role="dialog"] .overflow-y-auto\')).reduce((max, node) => Math.max(max, node.scrollWidth - node.clientWidth), 0)})',
@@ -239,11 +224,10 @@ try {
         if (
           stage === 'recovery' &&
           (geometry.review.commandCalls !== 0 ||
-            (view.endsWith('-uncertain') &&
-              (geometry.review.receiptQueries < 1 ||
-                !geometry.text.includes('cannot be confirmed'))))
+            (unanswered &&
+              (geometry.review.outcomeQueries < 1 || !geometry.text.includes('Couldn’t confirm'))))
         )
-          throw new Error(`Recovery fixture did not show a read-only receipt failure: ${view}`)
+          throw new Error(`Recovery fixture did not say what it could not confirm: ${view}`)
         const screenshot = await command('Page.captureScreenshot', { format: 'png' })
         const filename = `${width}-${theme}-${view}.png`
         await writeFile(resolve(output, filename), Buffer.from(screenshot.data, 'base64'))
