@@ -31,7 +31,7 @@ export function SessionActions({
     }
   }
   return (
-    <BottomSheet title="Session" onClose={onClose}>
+    <BottomSheet title="Chat" onClose={onClose}>
       <RenameField
         name={session.title}
         disabled={busy}

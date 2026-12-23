@@ -6,6 +6,7 @@ import { AppProvider, useApp } from '../../lib/app-state'
 import { MemoryDeviceStore } from '../../lib/device-key'
 import { readDraft, readPending, writePending } from '../../lib/draft'
 import { RemoteError } from '../../lib/gateway-client'
+import { resetOutboxes } from '../../lib/outbox'
 import type { ConnectionState } from '../../lib/session'
 import { SessionScreen } from './SessionScreen'
 
@@ -176,6 +177,7 @@ beforeAll(async () => {
   await import('./Conversation')
 })
 beforeEach(() => {
+  resetOutboxes()
   Element.prototype.scrollTo = vi.fn()
   control.sessions = []
   control.result.mockReset().mockResolvedValue('connected')
@@ -466,28 +468,38 @@ describe('active-session reconnect ownership', () => {
     expect(session.send).not.toHaveBeenCalled()
   })
 
-  it('retains an uncertain command identity and payload when checking an absent host receipt', async () => {
+  it('looks for an unconfirmed message by itself, says so when nobody can tell, and lets the user go on', async () => {
     const pending = {
-      key: 'exact-pending-receipt',
+      key: 'exact-original-key',
       text: 'Run the tests',
-      mode: 'queue' as const,
-      attachmentIds: ['att_1'],
+      mode: 'send' as const,
+      attachmentIds: [],
     }
-    writePending('https://first.example', 'phone', 'sess_1', pending)
+    writePending('https://first.example', 'phone', 'sess_1', [pending])
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const { session } = await mount()
+    expect(screen.getByText('Run the tests')).toBeTruthy()
     session.query.mockImplementation(async (op) => {
       if (op === 'command.status') throw new RemoteError('not_found', 'Host history absent')
       return op === 'session.get' ? snapshot : []
     })
-    vi.useFakeTimers()
     act(() => session.streams[0]!.close(1006))
     await advance(2100)
-    expect(session.send).not.toHaveBeenCalled()
-    expect(readPending('https://first.example', 'phone', 'sess_1')).toEqual(pending)
-    fireEvent.click(screen.getByRole('button', { name: 'Check submission receipt' }))
-    await advance(0)
-    expect(session.send).not.toHaveBeenCalled()
     expect(session.query).toHaveBeenCalledWith('command.status', { idempotencyKey: pending.key })
-    expect(readPending('https://first.example', 'phone', 'sess_1')).toEqual(pending)
+    await advance(40_000)
+    expect(screen.getByText('Couldn’t confirm this was sent')).toBeTruthy()
+    expect(session.send).not.toHaveBeenCalled()
+    expect(readPending('https://first.example', 'phone', 'sess_1')).toEqual([pending])
+    // Something else can still be written, and only the user sends the first again.
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' }).disabled,
+    ).toBe(false)
+    session.send.mockResolvedValue({ ok: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Send again' }))
+    await advance(0)
+    expect(session.send).toHaveBeenCalledOnce()
+    expect(session.send.mock.calls[0]?.[0]).toMatchObject({ text: 'Run the tests' })
+    expect(session.send.mock.calls[0]?.[1]).not.toBe(pending.key)
+    expect(readPending('https://first.example', 'phone', 'sess_1')).toEqual([])
   })
 })

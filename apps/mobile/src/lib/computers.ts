@@ -117,7 +117,7 @@ export function takeComputerDirectory(href: string, computers: SavedComputer[]):
   return computers
 }
 
-/** Forget only this origin's local drafts, receipt identifiers and terminal references. */
+/** Forget only this origin's local drafts, unconfirmed requests and terminal references. */
 export function forgetComputerState(origin: string): void {
   const prefixes = ['draft', 'pending', 'creation', 'fork', 'integration', 'terminal', 'new-draft']
   try {
@@ -130,7 +130,7 @@ export function forgetComputerState(origin: string): void {
         try {
           const scope: unknown = JSON.parse(key.slice('ari.fork:'.length))
           if (Array.isArray(scope) && scope[0] === origin) remove.push(key)
-        } catch { /* Not a scoped fork receipt. */ }
+        } catch { /* Not a scoped fork request. */ }
       }
     }
     remove.forEach((key) => sessionStorage.removeItem(key))

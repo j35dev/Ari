@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from './Composer'
 import { ReviewIntegration } from './ReviewIntegration'
 import { RemoteError } from '../../lib/gateway-client'
+import { outboxFor, resetOutboxes } from '../../lib/outbox'
 
 const app = vi.hoisted(() => ({
   origin: 'https://computer.example',
@@ -25,6 +26,7 @@ let host: HTMLDivElement
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   sessionStorage.clear()
+  resetOutboxes()
   app.session.send.mockReset()
   app.session.query.mockReset()
   app.refresh.mockReset().mockResolvedValue(undefined)
@@ -61,87 +63,12 @@ const preview = {
 }
 
 describe('mobile command decisions', () => {
-  it('restores an uncertain queued submission after remount and checks its receipt without resending', async () => {
-    app.session.query.mockResolvedValue({ ok: true, result: { accepted: true } })
-    app.session.send
-      .mockRejectedValueOnce(new RemoteError('unreachable', 'lost acknowledgement'))
-      .mockResolvedValue({ ok: true })
-    const render = async (): Promise<void> => {
-      await act(async () =>
-        root.render(
-          <Composer
-            sessionId="session-1"
-            status="running"
-            controls={null}
-            disabled={false}
-            onSent={vi.fn().mockResolvedValue(undefined)}
-            onError={vi.fn()}
-          />,
-        ),
-      )
-    }
-    await render()
-    await type('Run the tests')
-    await click('Queue message')
-    const first = app.session.send.mock.calls[0]
-    expect(first?.[0]).toMatchObject({ op: 'session.queue', text: 'Run the tests' })
-    await act(async () => root.unmount())
-    root = createRoot(host)
-    await render()
-    expect(app.session.send).toHaveBeenCalledTimes(1)
-    expect(host.textContent).toContain('Unconfirmed submission restored')
-    await click('Check submission receipt')
-    expect(app.session.send).toHaveBeenCalledOnce()
-    expect(app.session.query).toHaveBeenCalledExactlyOnceWith('command.status', {
-      idempotencyKey: first?.[1],
-    })
-    expect(host.textContent).toContain('Queued on your computer')
-    expect(host.querySelector('textarea')?.value).toBe('')
-  })
-  it.each([null, { ok: true, result: {} }, new RemoteError('not_found', 'History absent')])(
-    'keeps a saved prompt and blocks resubmission for missing or corrupt history: %j',
-    async (outcome) => {
-      sessionStorage.setItem(
-        'ari.pending:https://computer.example:phone-1:session-1',
-        JSON.stringify({
-          op: 'session.prompt',
-          sessionId: 'session-1',
-          text: 'Run once',
-          clientCommandId: 'original-receipt',
-          idempotencyKey: 'original-receipt',
-        }),
-      )
-      if (outcome instanceof Error) app.session.query.mockRejectedValue(outcome)
-      else app.session.query.mockResolvedValue(outcome)
-      await act(async () =>
-        root.render(
-          <Composer
-            sessionId="session-1"
-            status="idle"
-            controls={null}
-            disabled={false}
-            onSent={vi.fn()}
-            onError={vi.fn()}
-          />,
-        ),
-      )
-      await click('Check submission receipt')
-      await click('Check submission receipt')
-      expect(app.session.send).not.toHaveBeenCalled()
-      expect(app.session.query).toHaveBeenNthCalledWith(1, 'command.status', {
-        idempotencyKey: 'original-receipt',
-      })
-      expect(host.textContent).toContain('Response uncertain')
-      expect(
-        sessionStorage.getItem('ari.pending:https://computer.example:phone-1:session-1'),
-      ).toContain('original-receipt')
-      expect(host.querySelector('textarea')?.disabled).toBe(true)
-    },
-  )
   it('keeps offline drafts editable without sending them automatically', async () => {
     await act(async () =>
       root.render(
         <Composer
+          outbox={outboxFor(app.origin, 'phone-1', 'session-1')}
+          before={() => ({ messages: [], queued: [] })}
           sessionId="session-1"
           status="idle"
           controls={null}
@@ -158,20 +85,28 @@ describe('mobile command decisions', () => {
     )
     expect(app.session.send).not.toHaveBeenCalled()
   })
-  it('reviews both snapshots and retains the same integration receipt after a lost response', async () => {
+  const stored = (): string | null =>
+    sessionStorage.getItem('ari.integration:https://computer.example:phone-1:child-1')
+  const later = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  }
+  const show = async (onChanged = vi.fn().mockResolvedValue(undefined)): Promise<void> => {
+    await act(async () =>
+      root.render(<ReviewIntegration sessionId="child-1" onChanged={onChanged} />),
+    )
+  }
+  it('adds exactly the two sides that were reviewed, and finds a lost answer by itself', async () => {
     app.session.query
       .mockResolvedValueOnce({ preview, error: null })
       .mockResolvedValue({ ok: true, result: { status: 'integrated' } })
-    app.session.send
-      .mockRejectedValueOnce(new RemoteError('unreachable', 'lost acknowledgement'))
-      .mockResolvedValue({ ok: true, result: { status: 'integrated' } })
+    app.session.send.mockRejectedValue(new RemoteError('unreachable', 'lost'))
     const changed = vi.fn().mockResolvedValue(undefined)
-    await act(async () =>
-      root.render(<ReviewIntegration sessionId="child-1" onChanged={changed} />),
-    )
-    await click('Review integration')
+    await show(changed)
+    await click('Review and add changes')
     expect(document.body.textContent).toContain('src/main.ts')
-    await click('Integrate reviewed changes')
+    await click('Add these changes')
     const first = app.session.send.mock.calls[0]
     expect(first?.[0]).toEqual({
       op: 'changes.integrate',
@@ -179,73 +114,52 @@ describe('mobile command decisions', () => {
       snapshotCommit: preview.snapshotCommit,
       expectedParentSnapshot: preview.expectedParentSnapshot,
     })
-    await click('Check integration receipt')
     expect(app.session.send).toHaveBeenCalledOnce()
     expect(app.session.query).toHaveBeenLastCalledWith('command.status', {
       idempotencyKey: first?.[1],
     })
-    expect(document.body.textContent).toContain('Changes integrated into the parent workspace')
+    expect(document.body.textContent).toContain('The changes were added')
     expect(changed).toHaveBeenCalledOnce()
+    expect(stored()).toBeNull()
   })
-  it.each([null, { ok: true, result: {} }, new RemoteError('not_found', 'History absent')])(
-    'keeps a reviewed integration receipt without resending missing or corrupt history: %j',
-    async (outcome) => {
+  it.each([
+    null,
+    { ok: true, result: {} },
+    new RemoteError('not_found', 'History absent'),
+    // Said even when the files were written and only the note about it failed.
+    new RemoteError('conflict', 'That command already failed.'),
+  ])('never adds twice or claims nothing happened when nobody can say: %j', async (outcome) => {
+    vi.useFakeTimers()
+    try {
       app.session.query.mockResolvedValueOnce({ preview, error: null })
-      app.session.send.mockRejectedValue(new RemoteError('unreachable', 'lost acknowledgement'))
-      await act(async () =>
-        root.render(<ReviewIntegration sessionId="child-1" onChanged={vi.fn()} />),
-      )
-      await click('Review integration')
-      await click('Integrate reviewed changes')
+      app.session.send.mockRejectedValue(new RemoteError('conflict', 'It could not finish.'))
+      await show()
+      await click('Review and add changes')
       if (outcome instanceof Error) app.session.query.mockRejectedValue(outcome)
       else app.session.query.mockResolvedValue(outcome)
-      await click('Check integration receipt')
-      await click('Check integration receipt')
+      await click('Add these changes')
+      const key = app.session.send.mock.calls[0]?.[1]
+      await later(30_000)
+      expect(document.body.textContent).toContain('It could not finish. Couldn’t confirm')
       expect(app.session.send).toHaveBeenCalledOnce()
-      expect(app.session.query).toHaveBeenLastCalledWith('command.status', {
-        idempotencyKey: app.session.send.mock.calls[0]?.[1],
-      })
-      expect(document.body.textContent).toContain('Check integration receipt')
-      expect(
-        sessionStorage.getItem('ari.integration:https://computer.example:phone-1:child-1'),
-      ).not.toBeNull()
-    },
-  )
-  it('retains an integration receipt after a conflict error and only checks status after remount', async () => {
-    app.session.query.mockResolvedValueOnce({ preview, error: null })
-    app.session.send.mockRejectedValue(
-      new RemoteError('conflict', 'Integration failed after its journal write.'),
-    )
-    const render = async (): Promise<void> => {
-      await act(async () =>
-        root.render(<ReviewIntegration sessionId="child-1" onChanged={vi.fn()} />),
-      )
+      expect(stored()).toContain(key)
+      // After a reload it is looked for again, still without sending.
+      await act(async () => root.unmount())
+      root = createRoot(host)
+      app.session.query.mockClear()
+      await show()
+      expect(app.session.query).toHaveBeenCalledWith('command.status', { idempotencyKey: key })
+      await later(30_000)
+      expect(app.session.send).toHaveBeenCalledOnce()
+      // The way on is a new look at both sides, which replaces the old request.
+      app.session.query.mockResolvedValue({ preview, error: null })
+      await click('Review and add changes')
+      expect(stored()).toBeNull()
+      expect(document.body.textContent).toContain('src/main.ts')
+      expect(app.session.send).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
     }
-    await render()
-    await click('Review integration')
-    await click('Integrate reviewed changes')
-    const key = app.session.send.mock.calls[0]?.[1]
-    expect(key).toBeTruthy()
-    expect(document.body.textContent).toContain('The integration outcome is unknown')
-    expect(
-      sessionStorage.getItem('ari.integration:https://computer.example:phone-1:child-1'),
-    ).toContain(key)
-    await act(async () => root.unmount())
-    root = createRoot(host)
-    await render()
-    app.session.query.mockResolvedValue({
-      ok: false,
-      code: 'conflict',
-      message: 'Integration failed after its journal write.',
-    })
-    await click('Continue integration review')
-    await click('Check integration receipt')
-    await click('Check integration receipt')
-    expect(app.session.send).toHaveBeenCalledOnce()
-    expect(app.session.query).toHaveBeenLastCalledWith('command.status', { idempotencyKey: key })
-    expect(
-      sessionStorage.getItem('ari.integration:https://computer.example:phone-1:child-1'),
-    ).toContain(key)
   })
   it('requires a fresh preview after a confirmed non-applied conflict result', async () => {
     app.session.query.mockResolvedValue({ preview, error: null })
@@ -256,22 +170,17 @@ describe('mobile command decisions', () => {
     await act(async () =>
       root.render(<ReviewIntegration sessionId="child-1" onChanged={vi.fn()} />),
     )
-    await click('Review integration')
-    await click('Integrate reviewed changes')
-    expect(document.body.textContent).toContain('No changes were applied')
+    await click('Review and add changes')
+    await click('Add these changes')
+    expect(document.body.textContent).toContain('Nothing was added')
     expect(
       sessionStorage.getItem('ari.integration:https://computer.example:phone-1:child-1'),
     ).toBeNull()
-    expect(
-      Array.from(document.querySelectorAll('button')).some(
-        (button) => button.textContent === 'Check integration receipt',
-      ),
-    ).toBe(false)
-    await click('Refresh preview')
+    await click('Review again')
     expect(app.session.query).toHaveBeenCalledTimes(2)
     expect(app.session.send).toHaveBeenCalledTimes(1)
   })
-  it('refuses to send if the browser cannot preserve the receipt', async () => {
+  it('refuses to send if the browser cannot keep the message', async () => {
     const failure = vi.fn()
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('storage quota')
@@ -280,6 +189,8 @@ describe('mobile command decisions', () => {
     await act(async () =>
       root.render(
         <Composer
+          outbox={outboxFor(app.origin, 'phone-1', 'session-1')}
+          before={() => ({ messages: [], queued: [] })}
           sessionId="session-1"
           status="idle"
           controls={null}
@@ -292,7 +203,7 @@ describe('mobile command decisions', () => {
     await type('Do the task')
     await click('Send message')
     expect(app.session.send).not.toHaveBeenCalled()
-    expect(failure).toHaveBeenCalledWith(expect.stringContaining('has not been sent'))
+    expect(failure).toHaveBeenCalledWith(expect.stringContaining('was not sent'))
     vi.restoreAllMocks()
   })
 })

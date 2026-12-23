@@ -12,11 +12,12 @@ import { BotCard, cardSegments, useBotCards } from '../bots/BotCard'
 import { ChatFilesContext, useChatFiles, type ChatFiles } from '../media/chat-files'
 import { AttachedPicture } from '../media/ChatPicture'
 import { ImageViewer } from '../media/ImageViewer'
-import type { OutboxEntry } from './Composer'
+import type { OutboxEntry } from '../../lib/outbox'
 import { WorkingIndicator } from './WorkingIndicator'
 
 /** A pause this long between messages is worth marking with the time. */
 const PAUSE_MS = 10 * 60 * 1000
+const NOTHING: readonly OutboxEntry[] = []
 
 /** The user's words in bubbles, the agent's unboxed, and its work as one-line steps between. */
 export function Conversation({
@@ -27,7 +28,9 @@ export function Conversation({
   onOpenChanges,
   titleOf,
   onOpenSession,
-  outbox = null,
+  outgoing = NOTHING,
+  onSendAgain,
+  onRemoveOutgoing,
 }: {
   messages: Message[]
   sessionId: string
@@ -40,12 +43,15 @@ export function Conversation({
   /** The current title of another session, for naming who sent a relayed message. */
   titleOf?: (sessionId: string) => string | undefined
   onOpenSession?: (sessionId: string) => void
-  /** A message sent from this phone that the conversation does not show yet. */
-  outbox?: OutboxEntry | null
+  /** Messages sent from this phone that the conversation does not show yet. */
+  outgoing?: readonly OutboxEntry[]
+  /** Sends one nobody could confirm once more, because the user asked. */
+  onSendAgain?: (entry: OutboxEntry) => void
+  onRemoveOutgoing?: (entry: OutboxEntry) => void
 }): ReactNode {
   const changes = useMemo(() => changesByTurn(messages, running), [messages, running])
   const { files, viewer } = usePictures(messages, sessionId)
-  if (messages.length === 0 && outbox === null && !running)
+  if (messages.length === 0 && outgoing.length === 0 && !running)
     return (
       <div className="pt-6">
         <h2 className="text-[24px] font-semibold tracking-[-0.04em] [word-spacing:0.07em]">
@@ -72,7 +78,15 @@ export function Conversation({
             />
           )
         })}
-        {outbox !== null && <Outgoing entry={outbox} />}
+        {outgoing.map((entry) => (
+          <Outgoing
+            key={entry.key}
+            entry={entry}
+            files={files}
+            onAgain={onSendAgain}
+            onRemove={onRemoveOutgoing}
+          />
+        ))}
       </ol>
       {running && (
         <WorkingIndicator {...(workingSince === undefined ? {} : { since: workingSince })} />
@@ -136,7 +150,18 @@ function changesByTurn(messages: readonly Message[], running: boolean): Map<stri
 }
 
 /** The phone's own message, before the computer's copy arrives. */
-function Outgoing({ entry }: { entry: OutboxEntry }): ReactNode {
+function Outgoing({
+  entry,
+  files,
+  onAgain,
+  onRemove,
+}: {
+  entry: OutboxEntry
+  files: ChatFiles
+  onAgain: ((entry: OutboxEntry) => void) | undefined
+  onRemove: ((entry: OutboxEntry) => void) | undefined
+}): ReactNode {
+  const stuck = entry.state === 'unconfirmed' || entry.state === 'refused'
   return (
     <li
       data-role="user"
@@ -146,18 +171,44 @@ function Outgoing({ entry }: { entry: OutboxEntry }): ReactNode {
       <div
         className={`message-bubble max-w-[85%] rounded-[20px] bg-surface-2 px-3.5 py-2.5 transition-opacity ${entry.state === 'sending' ? 'opacity-70' : ''}`}
       >
-        <p className="whitespace-pre-wrap break-words text-[16px] leading-[1.45]">{entry.text}</p>
+        {entry.attachmentIds.map((id) => (
+          <AttachedPicture key={id} files={files} id={id} name="Picture" />
+        ))}
+        {entry.text !== '' && (
+          <p className="whitespace-pre-wrap break-words text-[16px] leading-[1.45]">{entry.text}</p>
+        )}
       </div>
-      <p
-        role="status"
-        className={`mt-1 text-[11px] ${entry.state === 'uncertain' ? 'text-warning' : 'text-fg-subtle'}`}
-      >
-        {entry.state === 'sending'
-          ? 'Sending…'
-          : entry.state === 'accepted'
-            ? 'Sent'
-            : 'Not confirmed. Check its receipt below before sending again.'}
-      </p>
+      {entry.state !== 'accepted' && (
+        <p
+          role="status"
+          className={`mt-1 text-[13px] ${stuck ? 'text-fg-muted' : 'text-fg-subtle'}`}
+        >
+          {entry.state === 'sending'
+            ? 'Sending…'
+            : entry.state === 'refused'
+              ? 'Your computer did not take this'
+              : 'Couldn’t confirm this was sent'}
+        </p>
+      )}
+      {stuck && (
+        <div className="-mr-2 flex">
+          <button
+            type="button"
+            className="min-h-11 px-2 text-[14px] font-medium text-accent disabled:opacity-40"
+            disabled={onAgain === undefined}
+            onClick={() => onAgain?.(entry)}
+          >
+            Send again
+          </button>
+          <button
+            type="button"
+            className="min-h-11 px-2 text-[14px] font-medium text-fg-muted"
+            onClick={() => onRemove?.(entry)}
+          >
+            Remove
+          </button>
+        </div>
+      )}
     </li>
   )
 }

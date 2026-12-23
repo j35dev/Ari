@@ -24,6 +24,14 @@ import { routeUrl } from './routes'
 import { ariaThread } from './aria'
 import { sessionIdOf } from './command-result'
 import {
+  markSent,
+  NO_MARKS,
+  settleMarks,
+  unmarkSent,
+  withMarks,
+  type SentMarks,
+} from './sent-marks'
+import {
   computerAddress,
   computerDestination,
   forgetComputerState,
@@ -40,6 +48,8 @@ const RECONNECT_DELAY_MS = 2000
 /** Ceiling for the retry backoff while the computer cannot be reached. */
 const MAX_RETRY_DELAY_MS = 30_000
 const REFRESH_INTERVAL_MS = 15_000
+/** While Home is on screen; anywhere else its list can wait. */
+const HOME_REFRESH_INTERVAL_MS = 5000
 const navigateToComputer = (href: string): void => location.assign(href)
 
 /**
@@ -108,6 +118,10 @@ export interface AppValue {
   chooseComputer: (computerId: string, origin: string) => void
   changeComputer: () => void
   refresh: () => Promise<void>
+  /** A message left for this chat, which puts it first at once; or it turned out not to have. */
+  noteSent: (sessionId: string, left: boolean) => void
+  /** Says whether Home is on screen, where the list is kept fresher and read again at once. */
+  showingHome: (showing: boolean) => void
   pair: (invitationId: string, displayName: string) => Promise<void>
   reconnect: () => Promise<void>
   forget: () => Promise<void>
@@ -161,6 +175,10 @@ export function AppProvider({
   const [capabilities, setCapabilities] = useState<readonly string[]>([])
   const [projects, setProjects] = useState<RemoteProject[]>([])
   const [sessions, setSessions] = useState<RemoteSessionSummary[]>([])
+  const sessionsNow = useRef(sessions)
+  useEffect(() => {
+    sessionsNow.current = sessions
+  }, [sessions])
   const [aria, setAria] = useState<RemoteSessionSummary | null>(null)
   const [bots, setBots] = useState<RemoteBot[]>([])
   const [wake, setWake] = useState(0)
@@ -171,6 +189,9 @@ export function AppProvider({
   const [pairingCode, setPairingCode] = useState<string | null>(null)
   const [managedComputerId, setManagedComputerId] = useState<string | null>(null)
   const [linked, setLinked] = useState<MobileSession | null>(null)
+  const [sent, setSent] = useState<SentMarks>(NO_MARKS)
+  const homeShowing = useRef(false)
+  const refreshedAt = useRef(0)
   const live = useRef<MobileSession | null>(null)
   const forgetting = useRef<Promise<void> | null>(null)
   const canSelectComputer = useCallback((): void => {
@@ -206,6 +227,7 @@ export function AppProvider({
   const refreshWith = useCallback(async (session: MobileSession): Promise<void> => {
     if (live.current !== session || !session.usable || refreshingSession.current === session) return
     refreshingSession.current = session
+    refreshedAt.current = Date.now()
     setRefreshing(true)
     try {
       const [nextProjects, nextSessions, nextCatalog, nextBots] = await Promise.all([
@@ -222,7 +244,9 @@ export function AppProvider({
       ])
       if (live.current !== session || !session.usable) return
       setProjects((previous) => same(previous, visibleProjects(nextProjects)))
-      setSessions((previous) => same(previous, visibleSessions(nextSessions)))
+      const listed = visibleSessions(nextSessions)
+      setSessions((previous) => same(previous, listed))
+      setSent((marks) => settleMarks(marks, listed))
       setAria((previous) => same(previous, ariaThread(nextSessions)))
       setBots((previous) => same(previous, nextBots))
       if (nextCatalog !== undefined) {
@@ -396,8 +420,10 @@ export function AppProvider({
       void connect()
     }
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') void refreshWith(session)
-    }, REFRESH_INTERVAL_MS)
+      if (document.visibilityState !== 'visible') return
+      const due = homeShowing.current ? 0 : REFRESH_INTERVAL_MS - HOME_REFRESH_INTERVAL_MS / 2
+      if (Date.now() - refreshedAt.current >= due) void refreshWith(session)
+    }, HOME_REFRESH_INTERVAL_MS)
     // The phone knows it lost its network before any socket does: check now
     // rather than showing a live-looking screen until a heartbeat misses.
     const offline = (): void => {
@@ -429,6 +455,19 @@ export function AppProvider({
   const refresh = useCallback(async (): Promise<void> => {
     if (linked !== null) await refreshWith(linked)
   }, [linked, refreshWith])
+  const noteSent = useCallback((sessionId: string, left: boolean): void => {
+    const listed = sessionsNow.current
+    setSent((marks) => (left ? markSent(marks, listed, sessionId) : unmarkSent(marks, sessionId)))
+  }, [])
+  const showingHome = useCallback(
+    (showing: boolean): void => {
+      const arrived = showing && !homeShowing.current
+      homeShowing.current = showing
+      if (arrived && linked !== null) void refreshWith(linked)
+    },
+    [linked, refreshWith],
+  )
+  const ordered = useMemo(() => withMarks(sessions, sent), [sessions, sent])
   const pair = useCallback(
     async (invitationId: string, displayName: string): Promise<void> => {
       if (linked === null) throw new Error('Choose a computer first.')
@@ -637,7 +676,7 @@ export function AppProvider({
         session: linked,
         capabilities,
         projects,
-        sessions,
+        sessions: ordered,
         aria,
         openAria,
         bots,
@@ -653,6 +692,8 @@ export function AppProvider({
         chooseComputer,
         changeComputer,
         refresh,
+        noteSent,
+        showingHome,
         pair,
         reconnect,
         forget,

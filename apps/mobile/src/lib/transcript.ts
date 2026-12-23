@@ -1,4 +1,5 @@
 import { pushMessageParts, type Message, type MessagePart } from '@ari/contracts/message'
+import type { QueuedMessage } from '@ari/contracts/attachments'
 import type { ChildTask } from '@ari/contracts/agent-control'
 import type { ApprovalOption, PermissionMode } from '@ari/contracts/common'
 import type { RemoteApproval, RemoteInput, RemoteSessionSummary } from '@ari/contracts/remote'
@@ -23,6 +24,8 @@ export interface Transcript {
   messages: Message[]
   pendingApprovals: RemoteApproval[]
   pendingInputs: RemoteInput[]
+  /** Messages waiting for the turn in progress; null from desktops that do not say. */
+  queued: QueuedMessage[] | null
   tasks: ChildTask[]
   parent: { id: string; title: string } | null
   /** Messages older than the first one held; 0 when the transcript is complete. */
@@ -37,6 +40,8 @@ export interface TranscriptSnapshot {
   messages: Message[]
   pendingApprovals: RemoteApproval[]
   pendingInputs: RemoteInput[]
+  /** Absent from desktops that do not send the queue. */
+  queuedMessages?: QueuedMessage[]
   tasks?: ChildTask[]
   parent?: { id: string; title: string } | null
   earlier?: number
@@ -69,8 +74,6 @@ const READ_AFTER = new Set([
   'child.session.destroyed',
   'child.session.acknowledged',
   'background.task.updated',
-  'message.enqueued',
-  'message.dequeued',
   'session.provider.switched',
   'session.created',
   'turn.settled',
@@ -110,6 +113,7 @@ export function fromSnapshot(
     messages,
     pendingApprovals: snapshot.pendingApprovals,
     pendingInputs: snapshot.pendingInputs,
+    queued: snapshot.queuedMessages ?? null,
     tasks: snapshot.tasks ?? previous?.tasks ?? [],
     parent: snapshot.parent ?? null,
     earlier,
@@ -268,6 +272,36 @@ function applyOne(state: Transcript, raw: unknown): Fold {
         },
         reconcile,
       }
+    case 'message.enqueued': {
+      if (state.queued === null) return { transcript: state, reconcile }
+      const queued = {
+        text: String(event['text']),
+        attachments: (event['attachments'] as QueuedMessage['attachments'] | undefined) ?? [],
+        ...(event['origin'] ? { origin: event['origin'] as QueuedMessage['origin'] } : {}),
+        ...(event['externalSource']
+          ? { externalSource: event['externalSource'] as QueuedMessage['externalSource'] }
+          : {}),
+        ...(event['held'] === true ? { held: true } : {}),
+      }
+      return { transcript: { ...state, queued: [...state.queued, queued] }, reconcile }
+    }
+    case 'message.dequeued': {
+      if (state.queued === null) return { transcript: state, reconcile }
+      // The oldest with the same words, images and sender, as the desktop's projection takes it.
+      const images = event['attachments'] as QueuedMessage['attachments'] | undefined
+      const ids = (list: QueuedMessage['attachments']): string => list.map(({ id }) => id).join()
+      const source = event['externalSource'] as QueuedMessage['externalSource']
+      const at = state.queued.findIndex(
+        (entry) =>
+          entry.text === event['text'] &&
+          JSON.stringify(entry.origin) === JSON.stringify(event['origin']) &&
+          (source === undefined || entry.externalSource?.requestId === source.requestId) &&
+          (images === undefined || ids(entry.attachments) === ids(images)),
+      )
+      // Something it does not hold left the queue: only a read can say what is there.
+      if (at < 0) return { transcript: state, reconcile: 'soon' }
+      return { transcript: { ...state, queued: state.queued.toSpliced(at, 1) }, reconcile }
+    }
     case 'session.updated': {
       const changes: Partial<Session> = {}
       if (typeof event['title'] === 'string') changes.title = event['title']
@@ -295,22 +329,4 @@ function applyOne(state: Transcript, raw: unknown): Fold {
 
 function sameMessage(a: Message, b: Message): boolean {
   return a.parts.length === b.parts.length && JSON.stringify(a) === JSON.stringify(b)
-}
-
-/**
- * Whether the conversation already shows what an optimistic bubble stands
- * for: a user message with the same words that arrived after it was sent.
- */
-export function delivered(messages: readonly Message[], text: string, afterIndex: number): boolean {
-  const wanted = text.trim()
-  for (let index = messages.length - 1; index >= Math.max(0, afterIndex); index--) {
-    const message = messages[index]!
-    if (message.role !== 'user') continue
-    const words = message.parts
-      .map((part) => (part.type === 'text' ? part.text : ''))
-      .join('')
-      .trim()
-    if (words === wanted) return true
-  }
-  return false
 }

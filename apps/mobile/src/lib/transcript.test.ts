@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import type { Message } from '@ari/contracts/message'
 import {
   applyEvents,
-  delivered,
   fromSnapshot,
   prependPage,
   type StreamedEvent,
@@ -190,11 +189,19 @@ describe('the phone transcript', () => {
     expect(transcript.summary.title).toBe('Renamed')
   })
 
-  it('knows when the conversation shows a message the phone sent', () => {
-    const messages = [message('u1', 'user', 'Ship it'), message('a1', 'assistant', 'ok')]
-    expect(delivered(messages, ' Ship it ', 0)).toBe(true)
-    // Only messages that arrived after it was sent count.
-    expect(delivered(messages, 'Ship it', 1)).toBe(false)
-    expect(delivered(messages, 'Something else', 0)).toBe(false)
+  it('keeps the queue as messages join and leave it', () => {
+    const waiting = { text: 'First', attachments: [] }
+    const start = fromSnapshot(snapshot({ queuedMessages: [waiting] }), null)
+    const joined = applyEvents(start, [event(11, { type: 'message.enqueued', text: 'Second' })])
+    expect(joined.transcript.queued?.map((entry) => entry.text)).toEqual(['First', 'Second'])
+    const left = applyEvents(joined.transcript, [
+      event(12, { type: 'message.dequeued', text: 'First' }),
+    ])
+    expect(left.transcript.queued?.map((entry) => entry.text)).toEqual(['Second'])
+    // An older computer never said what is queued, so nothing is claimed about it.
+    const silent = applyEvents(fromSnapshot(snapshot(), null), [
+      event(11, { type: 'message.enqueued', text: 'Second' }),
+    ])
+    expect(silent.transcript.queued).toBeNull()
   })
 })

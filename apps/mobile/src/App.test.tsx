@@ -53,6 +53,8 @@ beforeEach(() => {
     reconnect: vi.fn(async () => {}),
     forget: vi.fn(async () => {}),
     rememberOrigin: vi.fn(),
+  noteSent: vi.fn(),
+  showingHome: vi.fn(),
   }
   vi.mocked(useApp).mockImplementation(() => app)
 })

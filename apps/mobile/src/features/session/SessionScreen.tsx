@@ -27,10 +27,12 @@ import { BotAvatar } from '@ari/ui/bot-avatar'
 import { moodOf } from '@ari/contracts/bot-format'
 import type { PermissionMode } from '@ari/contracts/common'
 import type { ChildTask } from '@ari/contracts/agent-control'
+import type { QueuedMessage } from '@ari/contracts/attachments'
 import { useApp } from '../../lib/app-state'
-import { delivered } from '../../lib/transcript'
 import { useTranscript } from '../../lib/use-transcript'
-import type { OutboxEntry } from './Composer'
+import type { OutboxEntry } from '../../lib/outbox'
+import { useOutbox } from '../../lib/use-outbox'
+import { QueueTray } from './QueueTray'
 import { ConnectionStrip } from '../../components/ConnectionStrip'
 import { agentState, agentsStatus } from '../../lib/delegation'
 import { Agents } from './Agents'
@@ -170,7 +172,6 @@ function SessionWorkspace({
   const [actionFailure, setFailure] = useState<string | null>(null)
   const failure = actionFailure ?? readFailure
   const [showJump, setShowJump] = useState(false)
-  const [outbox, setOutbox] = useState<OutboxEntry | null>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
@@ -194,7 +195,6 @@ function SessionWorkspace({
       placed(element)
     }
   }, [view, placed])
-  useLayoutEffect(stickToBottom, [snapshot, outbox, stickToBottom])
   /** Where the conversation was left, to find it there again after a look at the files. */
   const leftAt = useRef<number | null>(null)
   useLayoutEffect(() => {
@@ -217,30 +217,12 @@ function SessionWorkspace({
     if (inner !== null) observer.observe(inner)
     return () => observer.disconnect()
   }, [stickToBottom, hasTranscript])
-  // An accepted message leaves the outbox once the conversation shows it.
-  const outboxFrom = useRef(0)
-  const messageCount = useRef(0)
-  useLayoutEffect(() => {
-    messageCount.current = snapshot?.messages.length ?? 0
-  })
-  const changeOutbox = useCallback((entry: OutboxEntry | null): void => {
-    if (entry?.state === 'sending') outboxFrom.current = messageCount.current
-    setOutbox(entry)
-  }, [])
-  useEffect(() => {
-    if (
-      outbox?.state === 'accepted' &&
-      snapshot !== null &&
-      delivered(snapshot.messages, outbox.text, outboxFrom.current)
-    )
-      setOutbox(null)
-  }, [outbox, snapshot])
-  useEffect(() => {
-    if (outbox?.state !== 'accepted') return
-    // A steer, or a desktop that records it differently: do not keep it forever.
-    const expire = setTimeout(() => setOutbox(null), 10_000)
-    return () => clearTimeout(expire)
-  }, [outbox])
+  const { outbox, entries } = useOutbox(sessionId, snapshot)
+  /** Messages for the queue wait beside it; one that got stuck needs its buttons in the chat. */
+  const inTray = (entry: OutboxEntry): boolean =>
+    entry.mode === 'queue' && (entry.state === 'sending' || entry.state === 'accepted')
+  const outgoing = entries.filter((entry) => !inTray(entry))
+  useLayoutEffect(stickToBottom, [snapshot, entries, stickToBottom])
   const waiting =
     snapshot !== null && snapshot.pendingApprovals.length + snapshot.pendingInputs.length > 0
   /** The journal says running, yet nothing executes on the desktop. */
@@ -295,6 +277,43 @@ function SessionWorkspace({
         await app.refresh()
       })
       .catch((error: unknown) => setFailure(messageOf(error)))
+  }
+  /** Sends a waiting message into the turn in progress, or takes it out of the queue. */
+  async function moveQueued(
+    op: 'session.steer.attachments' | 'session.dequeue',
+    { text, attachments }: QueuedMessage,
+  ): Promise<void> {
+    try {
+      await app.session?.send({
+        op,
+        sessionId,
+        text,
+        ...(attachments.length === 0 ? {} : { attachmentIds: attachments.map((item) => item.id) }),
+      })
+    } catch (error) {
+      setFailure(messageOf(error))
+    }
+    // Whatever was answered, the queue itself says what is still in it.
+    await load()
+  }
+  function sendAgain(entry: OutboxEntry): void {
+    const { session } = app
+    if (session === null) return
+    outbox.remove(entry.key)
+    const { text, attachmentIds } = entry
+    const mode = snapshot?.session.status === 'running' && !stalled ? 'queue' : 'send'
+    void outbox
+      .send(
+        session,
+        { text, attachmentIds, mode },
+        { messages: snapshot?.messages ?? [], queued: snapshot?.queued ?? null },
+      )
+      .then((sent) => {
+        if (sent.is === 'accepted') void load()
+        if (sent.is !== 'refused') return
+        setFailure(sent.reason)
+        setPrefill({ text, nonce: Date.now() })
+      })
   }
   async function archive(): Promise<void> {
     try {
@@ -588,7 +607,7 @@ function SessionWorkspace({
                     : `Show ${snapshot.earlier} earlier messages`}
                 </button>
               )}
-              {bot !== undefined && snapshot.messages.length === 0 && outbox === null ? (
+              {bot !== undefined && snapshot.messages.length === 0 && outgoing.length === 0 ? (
                 <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
                   <BotAvatar look={bot.bot.look} size={56} mood="idle" />
                   <h2 className="mt-5 text-[22px] font-semibold tracking-tight">{bot.bot.name}</h2>
@@ -598,7 +617,7 @@ function SessionWorkspace({
                     </p>
                   )}
                 </div>
-              ) : aria && snapshot.messages.length === 0 && outbox === null ? (
+              ) : aria && snapshot.messages.length === 0 && outgoing.length === 0 ? (
                 <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
                   <AriaMark size={48} />
                   <h2 className="mt-5 text-[22px] font-semibold tracking-tight">Ask Aria</h2>
@@ -632,7 +651,9 @@ function SessionWorkspace({
                       : {})}
                     titleOf={titleOf}
                     onOpenSession={onOpenSession}
-                    outbox={outbox}
+                    outgoing={outgoing}
+                    {...(can('session.prompt') ? { onSendAgain: sendAgain } : {})}
+                    onRemoveOutgoing={(entry) => outbox.remove(entry.key)}
                   />
                 </Suspense>
               )}
@@ -769,7 +790,24 @@ function SessionWorkspace({
           }
           onSent={load}
           onError={setFailure}
-          onOutbox={changeOutbox}
+          outbox={outbox}
+          before={() => ({
+            messages: snapshot?.messages ?? [],
+            queued: snapshot?.queued ?? null,
+          })}
+          above={
+            <QueueTray
+              queued={snapshot?.queued ?? []}
+              sending={entries.filter(inTray)}
+              titleOf={titleOf}
+              {...(can('session.steer.attachments') && snapshot?.session.status === 'running'
+                ? { onSendNow: (message) => moveQueued('session.steer.attachments', message) }
+                : {})}
+              {...(can('session.dequeue')
+                ? { onRemove: (message) => moveQueued('session.dequeue', message) }
+                : {})}
+            />
+          }
         />
       )}
       {usage && (

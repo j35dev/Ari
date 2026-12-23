@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@ari/contracts/session'
@@ -65,32 +65,36 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
 describe('ForkSheet', () => {
   it.each([null, { ok: true, result: {} }, new RemoteError('not_found', 'History absent')])(
-    'keeps a saved fork without resending missing or corrupt history: %j',
+    'looks for a fork left behind, and makes another only when the user asks: %j',
     async (outcome) => {
+      vi.useFakeTimers()
       const test = setup()
       const store = new ForkRequestStore(test.value.origin, 'device_test', parent.id)
-      const request = {
-        key: 'original-receipt',
-        title: 'Only one child',
-        driverKind: 'claude' as const,
-      }
+      const request = { key: 'original-key', title: 'Only one', driverKind: 'claude' as const }
       store.write(request)
       if (outcome instanceof Error) test.query.mockRejectedValue(outcome)
       else test.query.mockResolvedValue(outcome)
       render(<ForkSheet {...test.props} />)
-      await test.user.click(screen.getByRole('button', { name: 'Check fork receipt' }))
-      await screen.findByRole('alert')
-      expect(test.send).not.toHaveBeenCalled()
-      expect(test.query).toHaveBeenCalledExactlyOnceWith('command.status', {
-        idempotencyKey: request.key,
+      expect(test.query).toHaveBeenCalledWith('command.status', { idempotencyKey: request.key })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000)
       })
+      expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm this fork')
+      expect(test.send).not.toHaveBeenCalled()
       expect(store.read()).toEqual(request)
-      expect(test.onForked).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Fork again' }))
+      expect(store.read()).toBeNull()
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Create fork' }))
+      })
+      expect(test.send).toHaveBeenCalledOnce()
+      expect(test.send.mock.calls[0]?.[1]).not.toBe(request.key)
     },
   )
   it('defaults to the parent provider and model, sending only fork fields', async () => {
@@ -175,25 +179,32 @@ describe('ForkSheet', () => {
     )
   })
 
-  it('restores an uncertain request and retries the exact same key after leaving the sheet', async () => {
+  it('opens the fork it finds after its answer was lost, without forking twice', async () => {
     const test = setup()
-    test.send.mockRejectedValueOnce(new Error('Response unavailable'))
-    const first = render(<ForkSheet {...test.props} />)
-    await test.user.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Create fork' }))
-    await screen.findByRole('alert')
-    const [, key] = test.send.mock.calls[0]!
-    first.unmount()
+    test.send.mockRejectedValueOnce(new RemoteError('unreachable', 'lost'))
     render(<ForkSheet {...test.props} />)
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Fork name' }).disabled).toBe(true)
-    await test.user.click(
-      screen.getByRole<HTMLButtonElement>('button', { name: 'Check fork receipt' }),
-    )
+    await test.user.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Create fork' }))
+    await waitFor(() => expect(test.onForked).toHaveBeenCalledWith('sess_child'))
     expect(test.send).toHaveBeenCalledOnce()
-    expect(test.query).toHaveBeenCalledExactlyOnceWith('command.status', { idempotencyKey: key })
-    expect(test.onForked).toHaveBeenCalledWith('sess_child')
+    expect(test.query).toHaveBeenCalledExactlyOnceWith('command.status', {
+      idempotencyKey: test.send.mock.calls[0]?.[1],
+    })
   })
 
-  it('retains the receipt if a successful request completes after leaving the sheet', async () => {
+  it('says why the computer refused, and lets the user change it', async () => {
+    const test = setup()
+    test.send.mockRejectedValueOnce(new RemoteError('conflict', 'Forking is turned off.'))
+    test.query.mockRejectedValue(new RemoteError('conflict', 'That command already failed.'))
+    render(<ForkSheet {...test.props} />)
+    await test.user.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Create fork' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Forking is turned off.')
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Fork name' }).disabled).toBe(
+      false,
+    )
+    expect(new ForkRequestStore(test.value.origin, 'device_test', parent.id).read()).toBeNull()
+  })
+
+  it('does not carry the user away when the fork is made after they left the sheet', async () => {
     const test = setup()
     let resolve: (value: unknown) => void = () => {}
     test.send.mockImplementation(
@@ -204,39 +215,24 @@ describe('ForkSheet', () => {
     )
     const view = render(<ForkSheet {...test.props} />)
     await test.user.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Create fork' }))
+    const store = new ForkRequestStore(test.value.origin, 'device_test', parent.id)
+    expect(store.read()).not.toBeNull()
     view.unmount()
     await act(async () => {
       resolve({ ok: true, result: { sessionId: 'sess_child' } })
     })
     expect(test.onForked).not.toHaveBeenCalled()
-    expect(new ForkRequestStore(test.value.origin, 'device_test', parent.id).read()).not.toBeNull()
+    expect(store.read()).toBeNull()
   })
 
-  it('does not mint a replacement key when the child identifier is missing', async () => {
-    const test = setup()
-    test.send.mockResolvedValueOnce({ ok: true, result: {} })
-    render(<ForkSheet {...test.props} />)
-    await test.user.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Create fork' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('did not confirm')
-    await test.user.click(
-      screen.getByRole<HTMLButtonElement>('button', { name: 'Check fork receipt' }),
-    )
-    expect(test.send).toHaveBeenCalledOnce()
-    expect(test.query).toHaveBeenCalledExactlyOnceWith('command.status', {
-      idempotencyKey: test.send.mock.calls[0]?.[1],
-    })
-  })
-
-  it('refuses network creation when a durable receipt cannot be saved', async () => {
+  it('refuses network creation when the request cannot be kept', async () => {
     const test = setup()
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('Storage disabled')
     })
     render(<ForkSheet {...test.props} />)
     await test.user.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Create fork' }))
-    expect((await screen.findByRole('alert')).textContent).toContain(
-      'could not save the fork receipt',
-    )
+    expect((await screen.findByRole('alert')).textContent).toContain('the fork was not made')
     expect(test.send).not.toHaveBeenCalled()
   })
 
@@ -282,7 +278,7 @@ describe('SessionDetails fork entry', () => {
         onForked={test.onForked}
       />,
     )
-    await test.user.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Fork session' }))
+    await test.user.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Fork chat' }))
     await test.user.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Create fork' }))
     expect(test.onForked).toHaveBeenCalledWith('sess_child')
   })
@@ -298,13 +294,13 @@ describe('SessionDetails fork entry', () => {
         onForked={test.onForked}
       />,
     )
-    expect(screen.queryByRole('button', { name: 'Fork session' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fork chat' })).toBeNull()
   })
 
   it('requires a navigation callback to expose a fork', () => {
     const test = setup()
     render(<SessionDetails session={parent} onClose={test.onClose} onChanged={test.refresh} />)
-    expect(screen.queryByRole('button', { name: 'Fork session' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fork chat' })).toBeNull()
   })
 
   it('disables the fork entry while disconnected', () => {
@@ -317,8 +313,6 @@ describe('SessionDetails fork entry', () => {
         onForked={test.onForked}
       />,
     )
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Fork session' }).disabled).toBe(
-      true,
-    )
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Fork chat' }).disabled).toBe(true)
   })
 })
