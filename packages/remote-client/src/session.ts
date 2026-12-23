@@ -84,6 +84,7 @@ export class RemoteSession {
   #allProjects = false
   #allowTerminal = false
   #capabilities: readonly string[] = []
+  #looseChats = false
   #listeners = new Set<() => void>()
   #connectRetryMs: number
   readonly #connectAttempts: number
@@ -126,6 +127,15 @@ export class RemoteSession {
   supports(operation: string): boolean {
     if (operation.startsWith('terminal.') && !this.#allowTerminal) return false
     return this.#capabilities.includes(operation)
+  }
+
+  /**
+   * Whether this device can start a chat without a project: `session.create`
+   * with `LOOSE_PROJECT_ID`. Chats belong to no project, so a device limited
+   * to certain projects cannot, however new the desktop is.
+   */
+  get looseChats(): boolean {
+    return this.#looseChats && this.#allProjects
   }
 
   /** A separate desktop approval is required for a phone-controlled shell. */
@@ -210,6 +220,7 @@ export class RemoteSession {
           ...(info.machinesExtensions?.operations ?? []),
           ...(info.botsExtension?.operations ?? []),
         ]
+        this.#looseChats = info.looseChats === true
         await this.#authorize(deviceId, signal)
         signal?.throwIfAborted()
         return this.#set('connected')
@@ -316,6 +327,7 @@ export class RemoteSession {
       ...(info.machinesExtensions?.operations ?? []),
       ...(info.botsExtension?.operations ?? []),
     ]
+    this.#looseChats = info.looseChats === true
     for (const operation of requiredCapabilities) {
       if (!this.#capabilities.includes(operation)) {
         throw new RemoteError(
@@ -338,6 +350,7 @@ export class RemoteSession {
     this.#projectIds = []
     this.#allProjects = false
     this.#capabilities = []
+    this.#looseChats = false
     this.#set('unpaired')
   }
 
@@ -525,6 +538,7 @@ export class RemoteSession {
       this.#projectIds = []
       this.#allProjects = false
       this.#capabilities = []
+      this.#looseChats = false
     }
     if (this.#state !== state) {
       this.#state = state
