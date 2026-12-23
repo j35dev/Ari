@@ -34,6 +34,7 @@ import { IdempotencyStore } from './idempotency'
 import { isOriginAllowed, requestOrigin } from './origin'
 import { PairingService, type PairedDevice } from './pairing'
 import { acceptUpgrade, isWebSocketUpgrade } from './ws'
+import { PUBLIC_ANONYMOUS_BODY_BYTES, PublicLimits } from './public-limits'
 import {
   routeProofRequestSchema,
   routeChallengeRequestSchema,
@@ -56,6 +57,18 @@ import { ownedRouteAudience, type RouteAuthority } from './route-auth'
 
 /** Commands carry text and attachment ids; a megabyte is far more than one. */
 const MAX_BODY_BYTES = 1024 * 1024
+/**
+ * A public listener gives up on a request that dawdles. The keep-alive is
+ * longer than the 90 seconds a tunnel holds an idle connection to us, so the
+ * tunnel never reuses one we are closing.
+ */
+const PUBLIC_SERVER_OPTIONS = {
+  headersTimeout: 10_000,
+  requestTimeout: 60_000,
+  connectionsCheckingInterval: 5_000,
+  keepAliveTimeout: 120_000,
+}
+const PUBLIC_MAX_CONNECTIONS = 256
 const MAX_IMAGE_BODY_BYTES = Math.ceil(MAX_REMOTE_IMAGE_BYTES / 3) * 4 + 4096
 
 export interface RemoteGatewayOptions {
@@ -82,6 +95,16 @@ export interface RemoteGatewayOptions {
   /** Persisted public host metadata, never project or credential data. */
   identity?: { machineId: string; name: string; ariVersion: string }
   routeAuthority?: RouteAuthority
+  /**
+   * Set on a listener whose address anyone on the internet can open. It keeps
+   * the computer's name, id and version to itself until a device has proved
+   * who it is, and bounds what a stranger can make it do. Decided per listener
+   * and never from a request, because everything a request says about where it
+   * came from is the visitor's to choose.
+   */
+  exposure?: 'public'
+  /** A paired device used this listener. */
+  onDevice?: (deviceId: string) => void
   /**
    * Where command deduplication records go if they are to outlive the
    * process. Absent, they live as long as the gateway does, which is exactly
@@ -174,6 +197,7 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     maxEntries: 10_000,
   })
   const sockets = new Set<Socket>()
+  const limits = options.exposure === 'public' ? new PublicLimits(options.now) : null
   /**
    * The address this gateway is reachable at itself. Added to the allowlist
    * because the PWA it serves is same-origin with it, and a browser sends
@@ -196,7 +220,7 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       : options.allowedOrigins
   }
 
-  const server = createServer((req, res) => {
+  const server = createServer(limits === null ? {} : PUBLIC_SERVER_OPTIONS, (req, res) => {
     handle(req, res).catch(() => {
       // A handler that throws has already lost the request; answering now is
       // better than leaving the client waiting for a socket timeout.
@@ -205,14 +229,19 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     })
   })
 
+  if (limits !== null) server.maxConnections = PUBLIC_MAX_CONNECTIONS
+
   server.on('connection', (socket) => {
     sockets.add(socket)
     socket.on('close', () => sockets.delete(socket))
   })
 
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname !== '/events' || !isWebSocketUpgrade(req)) {
+    // Node hands the socket over without its own listeners, and nothing above
+    // this one catches: an unheard reset, or a path that is not a URL, would
+    // take the whole desktop down for a visitor who never signed in.
+    socket.on('error', () => socket.destroy())
+    if (requestPath(req) !== '/events' || !isWebSocketUpgrade(req)) {
       return refuseUpgrade(socket, 404)
     }
     // Checked here as well as in `handle`, because node routes an upgrade to
@@ -227,6 +256,7 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     const device = pairing.authenticate(token, routeAudience())
     if (device === undefined) return refuseUpgrade(socket, 401)
     pairing.touch(device.deviceId)
+    options.onDevice?.(device.deviceId)
 
     const lease = authorizeManaged(
       protocols.find((value) => value.startsWith('lease.'))?.slice(6),
@@ -534,15 +564,16 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const pathname = requestPath(req)
+    if (pathname === null) return send(res, 400, fail('not_found', 'no such route'))
     const origin = requestOrigin(req.headers)
 
     // Navigation/probes do not carry Origin. This route exposes only public
     // identity, and a supplied cross-origin request still follows exact policy.
-    if (url.pathname === '/api/identity' && req.method === 'GET') {
+    if (pathname === '/api/identity' && req.method === 'GET') {
       if (origin !== undefined && !originAllowed(origin))
         return send(res, 403, fail('origin_not_allowed', 'origin is not allowed'))
-      return send(res, 200, { ok: true, result: publicInfo() }, origin)
+      return send(res, 200, { ok: true, result: publicInfo(req) }, origin)
     }
 
     // The PWA is served before the allowlist check, because a browser sends no
@@ -550,11 +581,11 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     // project name, path, or transcript is reachable through them — but an
     // `Origin` that is present is still checked, so a page on another origin
     // cannot fetch them. API routes are excluded and keep their own handling.
-    if (webRoot !== null && req.method === 'GET' && !isApiPath(url.pathname)) {
+    if (webRoot !== null && req.method === 'GET' && !isApiPath(pathname)) {
       if (origin !== undefined && !originAllowed(origin)) {
         return send(res, 403, fail('origin_not_allowed', 'origin is not allowed'))
       }
-      return serveWeb(webRoot, url.pathname, res)
+      return serveWeb(webRoot, pathname, res)
     }
 
     if (!originAllowed(origin)) {
@@ -574,20 +605,34 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       return preflight(res, origin)
     }
 
-    if (url.pathname === '/info') {
+    if (pathname === '/info') {
       // The same envelope every other route answers with, so a client has one
       // shape to parse rather than a special case for the first request it
       // ever makes.
       return reply(200, {
         ok: true,
-        result: publicInfo(),
+        result: publicInfo(req),
       })
     }
 
-    const body = await readBody(req, reply)
+    // A stranger's body is small and one of few in flight. A command needs a
+    // device whatever it says, so it is refused before its body is read.
+    const stranger = limits !== null && authenticate(req) === undefined
+    if (stranger && pathname === '/command')
+      return reply(401, fail('unauthenticated', 'a device credential is required'))
+    const release = stranger ? limits.receive() : undefined
+    if (release === null) return reply(429, fail('rate_limited', 'too many requests; try again'))
+    let body: unknown
+    try {
+      body = await readBody(req, reply, stranger ? PUBLIC_ANONYMOUS_BODY_BYTES : undefined)
+    } finally {
+      release?.()
+    }
     if (body === undefined) return
+    if (stranger && !limits.allow(namedSubject(body)))
+      return reply(429, fail('rate_limited', 'too many requests; try again'))
 
-    switch (url.pathname) {
+    switch (pathname) {
       case '/routes/manifest':
         return routeManifest(req, reply)
       case '/routes/proof':
@@ -617,8 +662,24 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     }
   }
 
-  function publicInfo(): GatewayInfo {
-    const identity = options.identity
+  /**
+   * The unguessable id a body names, when it is one this desktop issued and
+   * still honours. Anything else is a stranger, and strangers share a budget.
+   */
+  function namedSubject(body: unknown): string | null {
+    if (typeof body !== 'object' || body === null) return null
+    const { deviceId, invitationId } = body as { deviceId?: unknown; invitationId?: unknown }
+    if (typeof deviceId === 'string' && pairing.isDeviceActive(deviceId)) return deviceId
+    if (typeof invitationId === 'string' && pairing.isInvitationOpen(invitationId))
+      return invitationId
+    return null
+  }
+
+  function publicInfo(req: IncomingMessage): GatewayInfo {
+    // On the open internet a computer does not introduce itself: its name, id
+    // and version are for devices it already knows.
+    const identity =
+      limits === null || authenticate(req) !== undefined ? options.identity : undefined
     const operations = host.capabilities().flatMap((operation) => {
       const parsed = machinesExtensionOperationSchema.safeParse(operation); return parsed.success ? [parsed.data] : []
     })
@@ -929,7 +990,7 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     // names, so a client can tell what it is speaking to without learning
     // anything about the machine.
     if (requested.op === 'gateway.info') {
-      return reply(200, { ok: true, result: publicInfo() })
+      return reply(200, { ok: true, result: publicInfo(req) })
     }
     const managed = device === undefined ? undefined : authorizeManaged(headerLease(req), device)
     if (managed === null)
@@ -1045,16 +1106,21 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     const device = pairing.authenticate(token, routeAudience())
     if (device === undefined) return undefined
     pairing.touch(device.deviceId)
+    options.onDevice?.(device.deviceId)
     return device
   }
 
-  async function readBody(req: IncomingMessage, reply: Reply): Promise<unknown> {
+  async function readBody(
+    req: IncomingMessage,
+    reply: Reply,
+    limit = req.url === '/command' ? MAX_IMAGE_BODY_BYTES : MAX_BODY_BYTES,
+  ): Promise<unknown> {
     const chunks: Buffer[] = []
     let size = 0
     for await (const chunk of req) {
       const buffer = chunk as Buffer
       size += buffer.length
-      if (size > (req.url === '/command' ? MAX_IMAGE_BODY_BYTES : MAX_BODY_BYTES)) {
+      if (size > limit) {
         reply(413, fail('unsupported_capability', 'request body is too large'))
         return undefined
       }
@@ -1161,6 +1227,15 @@ function headerLease(req: IncomingMessage): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
 
+/** The path a request names, or null when it is not one; `//` alone is enough to be neither. */
+function requestPath(req: IncomingMessage): string | null {
+  try {
+    return new URL(req.url ?? '/', 'http://127.0.0.1').pathname
+  } catch {
+    return null
+  }
+}
+
 /** Answers an upgrade the gateway will not complete, then drops the socket. */
 function refuseUpgrade(socket: Duplex, status: number): void {
   const reason = status === 401 ? 'Unauthorized' : status === 403 ? 'Forbidden' : 'Not Found'
@@ -1254,11 +1329,25 @@ function send(res: ServerResponse, status: number, body: unknown, origin?: strin
     // allowlist above is the only thing that decides, and it never echoes
     // anything that was not already on it.
     'cache-control': 'no-store',
+    ...SECURITY_HEADERS,
     ...cors,
     ...(compress ? { 'content-encoding': 'gzip' } : {}),
     vary: cors.vary === undefined ? 'accept-encoding' : `${cors.vary}, accept-encoding`,
   })
   res.end(bytes)
+}
+
+/**
+ * No other site may frame the app and have its buttons pressed blind, a file is
+ * only ever the type it says, the address is not handed to sites the app links
+ * to, and search engines leave it out.
+ */
+const SECURITY_HEADERS = {
+  'content-security-policy': "frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+  'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'same-origin',
+  'x-robots-tag': 'noindex, nofollow',
 }
 
 /** Below this a gzip header and the CPU cost outweigh the bytes saved. */
@@ -1411,6 +1500,7 @@ async function sendFile(
     'content-type': type,
     ...(compress ? { 'content-encoding': 'gzip' } : { 'content-length': size }),
     'cache-control': cacheControl,
+    ...SECURITY_HEADERS,
     vary: 'accept-encoding',
   })
   const stream = createReadStream(path)
