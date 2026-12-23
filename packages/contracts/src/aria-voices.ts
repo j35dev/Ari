@@ -16,8 +16,6 @@ interface VoiceCard {
 type PhononVoice = VoiceCard & { engine: 'phonon'; source: string; sha256: string }
 /** `sid` is the voice's place in Kokoro's voice file. */
 type KokoroVoice = VoiceCard & { engine: 'kokoro'; sid: number }
-export type LocalVoice = PhononVoice | KokoroVoice
-
 export const LOCAL_VOICES = [
   {
     id: 'juniper',
@@ -61,9 +59,10 @@ export const LOCAL_VOICES = [
   },
   { id: 'heart', name: 'Heart', description: 'American woman', engine: 'kokoro', sid: 3 },
   { id: 'michael', name: 'Michael', description: 'American man', engine: 'kokoro', sid: 16 },
-] as const satisfies readonly LocalVoice[]
+] as const satisfies readonly (PhononVoice | KokoroVoice)[]
 
-export type LocalVoiceId = (typeof LOCAL_VOICES)[number]['id']
+export type LocalVoice = (typeof LOCAL_VOICES)[number]
+export type LocalVoiceId = LocalVoice['id']
 export const LOCAL_VOICE_IDS = LOCAL_VOICES.map((voice) => voice.id) as [
   LocalVoiceId,
   ...LocalVoiceId[],

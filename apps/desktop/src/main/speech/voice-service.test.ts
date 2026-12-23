@@ -8,7 +8,7 @@ import type { SpeechService } from './service'
 import type { GroqSpeech } from './groq'
 const mock = vi.hoisted(() => ({ fork: vi.fn(), duck: vi.fn() }))
 vi.mock('electron', () => ({
-  app: { isPackaged: false, getAppPath: () => '/ari' },
+  app: { isPackaged: false, getAppPath: () => process.cwd() },
   utilityProcess: { fork: mock.fork },
 }))
 vi.mock('./audio-ducking', () => ({ getAudioDucking: () => ({ setActive: mock.duck }) }))
@@ -272,4 +272,26 @@ it('drops what was queued when speech is stopped', async () => {
   child.emit('message', { id, cancelled: true })
   await Promise.all([first, second])
   expect(contents.send.mock.calls.some((call) => call[1]?.audio)).toBe(false)
+})
+
+it('plays a voice the user tries with that voice, whatever is chosen', async () => {
+  const { service, contents, child } = fixture()
+  const trying = service.preview('miles')
+  const frame = await audioFrame(contents)
+  expect(child.postMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: 'speak', voice: 'miles', path: '/models/phonon-31m-en' }),
+  )
+  service.stop()
+  service.played(frame.id, frame.generation)
+  await trying
+})
+
+it('plays a recording of a voice that is not on this computer', async () => {
+  const { service, contents, child } = fixture(false, [])
+  const trying = service.preview('miles')
+  const frame = await audioFrame(contents)
+  expect(String.fromCharCode(...frame.audio.slice(0, 4))).toBe('OggS')
+  expect(child.postMessage.mock.calls.some(([request]) => request.kind === 'speak')).toBe(false)
+  service.played(frame.id, frame.generation)
+  await trying
 })

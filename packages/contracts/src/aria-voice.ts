@@ -100,7 +100,8 @@ const lastPart = (path: string): string => path.split(/[\\/]/).filter(Boolean).a
 
 /** Inline code as people say it: a name, a file or a short command, or nothing. */
 function sayableCode(code: string): string {
-  const text = code.trim()
+  // "index.ts:142" is the file; nobody says the line.
+  const text = code.trim().replace(/(\.\w+):\d+(?::\d+)?$/, '$1')
   if (/^#?\d+$/.test(text)) return text
   if (isId(text)) return UNSAYABLE
   if (/^@?[\w.-]*(?:[\\/][\w.@-]+)+$/.test(text)) return lastPart(text)
@@ -130,7 +131,15 @@ function sayable(text: string): string {
         (_, lead: string, article: string | undefined, noun: string) =>
           `${lead}${article ?? (!lead || /\S/.test(lead) ? 'The' : 'the')} ${noun.toLowerCase()}`,
       )
+      // "It failed in `<something long>`." still makes sense without the last part.
+      .replace(
+        /\s+(?:in|at|from|via|under|inside|with|using|by running)\s+`+([^`]*)`+(?=\s*(?:[.,;!?]|$))/g,
+        (phrase, code: string) => (sayableCode(code) === UNSAYABLE ? '' : phrase),
+      )
       .replace(/`+([^`]*)`+/g, (_, code: string) => sayableCode(code))
+      // An address after a colon or on its own is there to be clicked.
+      .replace(/\s*(?::|\s[-–—])\s*https?:\/\/[^\s)]*[^\s).,;!?]/g, '')
+      .replace(/^https?:\/\/\S+$/, UNSAYABLE)
       .replace(/\b[A-Za-z]:[\\/][^\s,;)]+/g, lastPart)
       .replace(
         /(?<![\w/.:])(?:(?:\.{1,2}|~)?\/[\w.@-]+(?:\/[\w.@-]+)+|(?:apps|packages|src|docs|scripts|lib|tests?|node_modules)\/[\w./@-]*[\w@-]|[\w.@-]+(?:\/[\w.@-]+){2,})/g,
@@ -185,7 +194,7 @@ function speechBlocks(reply: string): { blocks: Block[]; structured: boolean } {
     const quote = /^>\s*(.*)$/.exec(line)
     if (item || (quote && open === null)) flush()
     const text = item?.[1] ?? quote?.[1] ?? line
-    if (open) (open as Block).text += ` ${text}`
+    if (open) open.text += ` ${text}`
     else open = { kind: item ? 'item' : 'paragraph', text }
   }
   flush()
@@ -203,7 +212,7 @@ function withoutOpening(text: string): string {
 }
 
 const CLOSING =
-  /^(?:just )?(?:let me know|feel free|happy to|hope this|hope that|here (?:is|are)|here['’]s|see (?:below|above)|the following|details (?:are )?(?:below|follow))\b/i
+  /^(?:just )?(?:let me know|feel free|happy to|hope this|hope that|here (?:is|are)|here['’]s|see (?:below|above)|see .* for (?:more|details|the rest)|the following|details (?:are )?(?:below|follow))\b/i
 
 const wordCount = (text: string): number => text.split(/\s+/).length
 

@@ -340,7 +340,7 @@ export function normalizeSpeech(text: string): string {
     .normalize('NFKC')
     .replace(/[‘’‚‛′]/g, "'")
     .replace(/[“”„‟″]/g, '"')
-    .replace(/[\u00ad\u200b-\u200f\u2060\ufe0f]/g, '')
+    .replace(/\u00ad|\u200b|\u200c|\u200d|\u200e|\u200f|\u2060|\ufe0f/gu, '')
     .replace(/\p{Extended_Pictographic}/gu, '')
     .replace(/\s*[—―]\s*|[ \t]+[–-]{1,2}[ \t]+/g, ', ')
     .replace(/…/g, '...')

@@ -13,7 +13,7 @@ import { showsKokoro, VoicePicker } from './VoicePicker'
 import { VoiceNotice } from '../aria/VoiceNotice'
 
 const SPEEDS = [
-  { label: 'Slower', speed: 0.85 },
+  { label: 'Slower', speed: 0.88 },
   { label: 'Normal', speed: 1 },
   { label: 'Faster', speed: 1.15 },
 ] as const
@@ -179,7 +179,7 @@ export function AriaVoiceSettings() {
       )}
       <SettingsRow
         label="Speech input"
-        hint="Applies to Aria hold-to-talk and general dictation. Local setup stays available as fallback."
+        hint="For talking to Aria and for dictation. If the cloud fails, this computer takes over."
       >
         <select
           aria-label="Speech input provider"
@@ -196,8 +196,8 @@ export function AriaVoiceSettings() {
             )
           }
         >
-          <option value="local">Local</option>
-          <option value="groq">Cloud · Groq Whisper</option>
+          <option value="local">On this computer</option>
+          <option value="groq">In the cloud, with Groq</option>
         </select>
       </SettingsRow>
       {settings.speech.provider === 'groq' && (
@@ -225,10 +225,7 @@ export function AriaVoiceSettings() {
         </SettingsRow>
       )}
       {settings.ariaVoice.engine === 'groq' && (
-        <SettingsRow
-          label="Groq voice"
-          hint="Orpheus V1 English · $22 per million characters. Up to 200 characters per clause."
-        >
+        <SettingsRow label="Groq voice" hint="English. Groq charges $22 per million characters.">
           <select
             aria-label="Groq voice"
             className={SETTINGS_FIELD_CLASS}
@@ -255,8 +252,8 @@ export function AriaVoiceSettings() {
         label="Groq API key"
         hint={
           keyStatus?.configured
-            ? 'Saved with this computer’s encrypted key storage.'
-            : 'Paste your own key. It is encrypted with Electron safeStorage and never included in settings.'
+            ? 'Saved on this computer, encrypted.'
+            : 'Paste your own key. It is kept on this computer, encrypted.'
         }
       >
         <input
@@ -293,7 +290,7 @@ export function AriaVoiceSettings() {
       {cloud && (
         <SettingsRow
           label="What leaves this computer"
-          hint="Groq speech input sends only your recording. Speech output sends the spoken reply or the message you choose to read aloud. No other chat history is sent. Groq retains usage metadata; inference content is not retained by default, but reliability and abuse logs may be kept for up to 30 days. Enable Zero Data Retention in your Groq account to opt out. Missing keys or failures fall back locally with a message."
+          hint="When Groq writes down what you say, it gets your recording. When it speaks for Aria, it gets the words she says or the message you have read aloud. Nothing else from the chat is sent. Groq does not normally keep these, but it may hold logs for up to 30 days. Turn on Zero Data Retention in your Groq account to prevent that."
         />
       )}
     </SettingsSection>

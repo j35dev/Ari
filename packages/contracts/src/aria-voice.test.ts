@@ -62,6 +62,13 @@ describe('Aria spoken replies', () => {
       'The build failed because index.ts imports a missing file. The commit fixes it.',
     )
   })
+  it('keeps the answer when only a path, a line number or a link in it cannot be said', () => {
+    expect(
+      condenseReply(
+        'I fixed the crash in `src/main/index.ts:142`. It came back in `{ a: () => b }`. PR #652 is open: https://github.com/j35dev/Ari/pull/652. See docs/release.md for more.',
+      ),
+    ).toBe('I fixed the crash in index.ts. It came back. PR #652 is open.')
+  })
   it('leaves tables charts code and links in the chat', () => {
     const reply =
       'Ari Connect is the only project that needs you.\n\n| Agent | Status |\n| --- | --- |\n| Codex | waiting |\n\n```ari-viz\n{"values":[14,3]}\n```\n```powershell\npnpm --filter @ari/desktop test\n```\nSee [the release notes](https://github.com/j35dev/Ari/releases).\nShould I continue?'

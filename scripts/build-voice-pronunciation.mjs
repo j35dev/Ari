@@ -8,6 +8,7 @@
 //   g2p/g2p_bart_en_us      PeterReid/graphemes_to_phonemes_en_us, letters to phonemes
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { URL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
 const [folder, lexicon] = process.argv.slice(2)

@@ -272,7 +272,7 @@ export class Phonemes {
       throw new Error('This voice reads English only. Choose Groq in Aria’s voice settings.')
     for (const match of plain.replace(/ß/g, 'ss').replace(/ł/g, 'l').matchAll(pattern)) {
       const [, space, letters, word, mark] = match
-      const spaced = Boolean(space) || /[^\s\w]/.test(plain[match.index! - 1] ?? '')
+      const spaced = Boolean(space) || /[^\s\w]/.test(plain[match.index - 1] ?? '')
       if (letters) tokens.push({ text: letters.replace(/ /g, ''), kind: 'letters', spaced })
       else if (word) tokens.push({ text: word.replace(/'$/, ''), kind: 'word', spaced })
       else if (mark) tokens.push({ text: mark, kind: 'mark', spaced: Boolean(space) })
