@@ -1,16 +1,17 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, Copy } from 'lucide-react'
 import type { Message } from '@ari/contracts/message'
 import { parseSlashCommand } from '@ari/contracts/slash-commands'
-import type { z } from 'zod'
-import type { remoteAttachmentSchema } from '@ari/contracts/remote'
 import { Markdown } from '../../components/Markdown'
-import { useApp } from '../../lib/app-state'
+import { chatPictures, PictureShelf, type Picture } from '../../lib/chat-pictures'
 import { changedFiles, changedLine } from '../../lib/changed-files'
 import { formatClock } from '../../lib/format'
 import { conversationBlocks, conversationParts } from '../../lib/conversation-parts'
 import { ActivityRun } from './ActivityRun'
 import { BotCard, cardSegments, useBotCards } from '../bots/BotCard'
+import { ChatFilesContext, useChatFiles, type ChatFiles } from '../media/chat-files'
+import { AttachedPicture } from '../media/ChatPicture'
+import { ImageViewer } from '../media/ImageViewer'
 import type { OutboxEntry } from './Composer'
 import { WorkingIndicator } from './WorkingIndicator'
 
@@ -43,6 +44,7 @@ export function Conversation({
   outbox?: OutboxEntry | null
 }): ReactNode {
   const changes = useMemo(() => changesByTurn(messages, running), [messages, running])
+  const { files, viewer } = usePictures(messages, sessionId)
   if (messages.length === 0 && outbox === null && !running)
     return (
       <div className="pt-6">
@@ -53,7 +55,7 @@ export function Conversation({
       </div>
     )
   return (
-    <>
+    <ChatFilesContext value={files}>
       <ol className="space-y-5">
         {messages.map((message, index) => {
           const previous = messages[index - 1]
@@ -61,7 +63,6 @@ export function Conversation({
             <MessageItem
               key={message.id}
               message={message}
-              sessionId={sessionId}
               showTime={previous === undefined || message.createdAt - previous.createdAt > PAUSE_MS}
               active={running && index === messages.length - 1}
               changed={changes.get(message.id) ?? null}
@@ -76,8 +77,41 @@ export function Conversation({
       {running && (
         <WorkingIndicator {...(workingSince === undefined ? {} : { since: workingSince })} />
       )}
-    </>
+      {viewer}
+    </ChatFilesContext>
   )
+}
+
+/** The chat's pictures, each fetched once, and the viewer over them while one is open. */
+function usePictures(
+  messages: readonly Message[],
+  sessionId: string,
+): { files: ChatFiles; viewer: ReactNode } {
+  const [shelf] = useState(() => new PictureShelf())
+  useEffect(() => () => shelf.clear(), [shelf])
+  const [open, setOpen] = useState<{ pictures: Picture[]; start: number } | null>(null)
+  const latest = useRef(messages)
+  useEffect(() => {
+    latest.current = messages
+  })
+  // Stable while words stream in, so a reply being written redraws only itself.
+  const files = useMemo<ChatFiles>(
+    () => ({
+      sessionId,
+      shelf,
+      openPicture: (picture) => {
+        const pictures = chatPictures(latest.current)
+        const start = pictures.findIndex((entry) => entry.key === picture.key)
+        setOpen(start < 0 ? { pictures: [picture], start: 0 } : { pictures, start })
+      },
+    }),
+    [sessionId, shelf],
+  )
+  const close = useCallback(() => setOpen(null), [])
+  return {
+    files,
+    viewer: open !== null && <ImageViewer files={files} {...open} onClose={close} />,
+  }
 }
 
 /** For the last reply of each finished turn, the files that turn changed, in words. */
@@ -130,7 +164,6 @@ function Outgoing({ entry }: { entry: OutboxEntry }): ReactNode {
 
 const MessageItem = memo(function MessageItem({
   message,
-  sessionId,
   showTime,
   active,
   changed,
@@ -139,7 +172,6 @@ const MessageItem = memo(function MessageItem({
   onOpenSession,
 }: {
   message: Message
-  sessionId: string
   showTime: boolean
   /** The newest message while the agent works: its last block is still streaming. */
   active: boolean
@@ -201,7 +233,6 @@ const MessageItem = memo(function MessageItem({
               key={`${message.id}:${block.sourceIndex}`}
               part={block.part}
               user={user}
-              sessionId={sessionId}
               streaming={active && !user && position === blocks.length - 1}
             />
           ) : (
@@ -239,14 +270,13 @@ const MessageItem = memo(function MessageItem({
 function Part({
   part,
   user = false,
-  sessionId,
   streaming,
 }: {
   part: Extract<Message['parts'][number], { type: 'text' | 'image' }>
   user?: boolean
-  sessionId: string
   streaming: boolean
 }): ReactNode {
+  const files = useChatFiles()
   if (part.type === 'text') {
     const command = user ? parseSlashCommand(part.text) : null
     if (command) return <CommandChip name={command.name} args={command.args} />
@@ -255,7 +285,9 @@ function Part({
     if (!user) return <AgentText text={part.text} streaming={streaming} />
     return <Markdown text={part.text} streaming={streaming} />
   }
-  return <ImageAttachment sessionId={sessionId} id={part.attachmentId} name={part.name} />
+  return files === null ? null : (
+    <AttachedPicture files={files} id={part.attachmentId} name={part.name} />
+  )
 }
 /** An agent's words; in a bot's chat, the work it hands over is drawn as cards. */
 function AgentText({ text, streaming }: { text: string; streaming: boolean }): ReactNode {
@@ -344,65 +376,5 @@ function CopyMessage({ text, aside }: { text: string; aside: boolean }): ReactNo
       {state === 'copied' ? <Check size={15} /> : <Copy size={15} />}
       {state === 'failed' && <span className="sr-only">Clipboard unavailable</span>}
     </button>
-  )
-}
-function ImageAttachment({
-  sessionId,
-  id,
-  name,
-}: {
-  sessionId: string
-  id: string
-  name: string
-}): ReactNode {
-  const app = useApp()
-  const [image, setImage] = useState<string | null>(null)
-  const [failure, setFailure] = useState<string | null>(null)
-  useEffect(() => {
-    const session = app.session
-    if (session === null || !session.supports('attachments.read')) return
-    let cancelled = false
-    void session
-      .query<z.infer<typeof remoteAttachmentSchema>>('attachments.read', {
-        sessionId,
-        attachmentId: id,
-      })
-      .then((result) => {
-        if (cancelled) return
-        if (result.attachment === null) {
-          setFailure(result.error ?? 'Image unavailable')
-          return
-        }
-        if (
-          !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(
-            result.attachment.mimeType,
-          )
-        ) {
-          setFailure('Unsupported image format')
-          return
-        }
-        setImage(`data:${result.attachment.mimeType};base64,${result.attachment.dataBase64}`)
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setFailure(error instanceof Error ? error.message : 'Image unavailable')
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [app.session, sessionId, id])
-  return image === null ? (
-    <p className="py-2 text-xs text-fg-muted">
-      {failure === null ? `Loading ${name}…` : `${name}: ${failure}`}
-    </p>
-  ) : (
-    <figure className="my-2">
-      <img
-        src={image}
-        alt={name}
-        loading="lazy"
-        className="max-h-96 max-w-full rounded-xl border border-border object-contain"
-      />
-      <figcaption className="mt-1 text-[11px] text-fg-subtle">{name}</figcaption>
-    </figure>
   )
 }

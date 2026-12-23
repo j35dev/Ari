@@ -1,4 +1,13 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { AriaScreen } from '../features/aria/AriaScreen'
 import { BotScreen } from '../features/bots/BotScreen'
 import { BotsScreen } from '../features/bots/BotsScreen'
@@ -10,6 +19,7 @@ import { readRoute, routeUrl, type MobileRoute } from '../lib/routes'
 import { UpdateBanner, applyUpdate, registerServiceWorker } from '../lib/service-worker'
 import { useApp } from '../lib/app-state'
 import { ariaStatus } from '../lib/aria'
+import { OpenFileContext, type OpenedFile } from '../features/media/chat-files'
 import { holdKeyboard } from '../lib/keyboard'
 import { syncPush } from '../lib/push'
 import { AttentionProvider, useAttention } from '../lib/use-attention'
@@ -20,6 +30,11 @@ import { follow, isRoot, sameRoute } from './trail'
 const SettingsScreen = lazy(async () => {
   const module = await import('../features/settings/SettingsScreen')
   return { default: module.SettingsScreen }
+})
+
+const FileScreen = lazy(async () => {
+  const module = await import('../features/media/FileScreen')
+  return { default: module.FileScreen }
 })
 
 const HOME: MobileRoute = { destination: 'home', sessionId: null }
@@ -53,9 +68,20 @@ function Shell(): ReactNode {
   })
   const navigate = (next: MobileRoute): void => {
     if (sameRoute(next, trailNow.current.at(-1) ?? HOME)) return
-    history.pushState({ ariMobile: true, scope }, '', routeUrl(next, location.href))
+    history.pushState(
+      { ariMobile: true, scope, ...(next.file === undefined ? {} : { over: true }) },
+      '',
+      routeUrl(next, location.href),
+    )
     setTrail((held) => [...held, next])
   }
+  const settled = useRef(false)
+  useEffect(() => {
+    // Reloaded with a file or a picture open: the address shows only what was under it.
+    if (!settled.current && (history.state as { over?: boolean } | null)?.over === true)
+      history.back()
+    settled.current = true
+  }, [])
   useEffect(() => {
     const pop = (): void => setTrail((held) => follow(held, readRoute(location.href)))
     window.addEventListener('popstate', pop)
@@ -78,6 +104,7 @@ function Shell(): ReactNode {
       void import('../features/settings/SettingsScreen')
       void import('../features/bots/BotPanels')
       void import('../features/usage/UsageSheet')
+      void import('../features/media/FileScreen')
     }, 250)
     return () => {
       clearTimeout(warm)
@@ -93,7 +120,16 @@ function Shell(): ReactNode {
     void syncPush(origin, session).catch(() => undefined)
   }, [origin, session, connection])
 
-  const onOpen = (sessionId: string): void => navigate({ ...route, sessionId })
+  const onOpen = (sessionId: string): void => {
+    const { file: _file, ...place } = route
+    navigate({ ...place, sessionId })
+  }
+  // One function for good, so moving between screens does not redraw a chat.
+  const fileOpener = useRef<(file: OpenedFile) => void>(() => undefined)
+  useEffect(() => {
+    fileOpener.current = (file) => navigate({ ...route, file })
+  })
+  const onOpenFile = useCallback((file: OpenedFile) => fileOpener.current(file), [])
   /** Back to where this screen was opened from, or to home when it was opened by a link. */
   const back = (): void => {
     const state = history.state as { ariMobile?: boolean; scope?: string } | null
@@ -123,6 +159,16 @@ function Shell(): ReactNode {
   })
 
   function screenFor(step: Step): { id: string; entry: Layer['entry']; node: ReactNode } {
+    if (step.file !== undefined)
+      return {
+        id: `file:${step.file.path}`,
+        entry: 'slide',
+        node: (
+          <Suspense fallback={<div className="mobile-shell" />}>
+            <FileScreen opened={step.file} onBack={back} />
+          </Suspense>
+        ),
+      }
     // A bot's chat opens as the bot, whether a notification or a link named its session.
     const botForSession =
       step.sessionId === null ? undefined : app.bots.find((bot) => bot.sessionId === step.sessionId)
@@ -223,39 +269,41 @@ function Shell(): ReactNode {
     />
   )
   return (
-    <Layers
-      layers={layers}
-      onBack={back}
-      root={
-        <div className="mobile-shell relative">
-          <main className="root-screen" hidden={root !== 'home'}>
-            <HomeScreen
-              active={root === 'home' && layers.length === 0}
-              onOpen={onOpen}
-              onNewSession={() => {
-                holdKeyboard()
-                navigate({ destination: 'new', sessionId: null })
-              }}
-              onSearch={() => {
-                holdKeyboard()
-                navigate({ destination: 'search', sessionId: null })
-              }}
-              onSettings={() => navigate({ destination: 'settings', sessionId: null })}
-            />
-          </main>
-          {botsVisited && (
-            <main className="root-screen" hidden={root !== 'bots'}>
-              <BotsScreen
-                onOpen={(id) => navigate({ destination: 'bots', sessionId: null, botId: id })}
+    <OpenFileContext value={onOpenFile}>
+      <Layers
+        layers={layers}
+        onBack={back}
+        root={
+          <div className="mobile-shell relative">
+            <main className="root-screen" hidden={root !== 'home'}>
+              <HomeScreen
+                active={root === 'home' && layers.length === 0}
+                onOpen={onOpen}
+                onNewSession={() => {
+                  holdKeyboard()
+                  navigate({ destination: 'new', sessionId: null })
+                }}
+                onSearch={() => {
+                  holdKeyboard()
+                  navigate({ destination: 'search', sessionId: null })
+                }}
+                onSettings={() => navigate({ destination: 'settings', sessionId: null })}
               />
             </main>
-          )}
-          {bar}
-          {updateReady && !updateDismissed && (
-            <UpdateBanner onApply={applyUpdate} onDismiss={() => setUpdateDismissed(true)} />
-          )}
-        </div>
-      }
-    />
+            {botsVisited && (
+              <main className="root-screen" hidden={root !== 'bots'}>
+                <BotsScreen
+                  onOpen={(id) => navigate({ destination: 'bots', sessionId: null, botId: id })}
+                />
+              </main>
+            )}
+            {bar}
+            {updateReady && !updateDismissed && (
+              <UpdateBanner onApply={applyUpdate} onDismiss={() => setUpdateDismissed(true)} />
+            )}
+          </div>
+        }
+      />
+    </OpenFileContext>
   )
 }

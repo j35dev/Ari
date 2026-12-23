@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react'
 import type { RemoteAllowance } from '@ari/contracts/remote'
 import { RemoteError } from '../../src/lib/gateway-client'
 import { bots, heraldDetails, heraldMessages } from './bots'
+import { mediaMessages, readMedia } from './media'
 const params = new URLSearchParams(location.search)
 export const view = params.get('view') ?? 'home'
 /** Home in its busiest state, unless the view asks for another one. */
@@ -43,6 +44,17 @@ interface Row {
   createdBy?: { kind: string; sessionId: string }
 }
 const summaries: Row[] = [
+  ...(view.startsWith('media')
+    ? [
+        {
+          id: 'review-media',
+          projectId: 'shop',
+          title: 'Give the product grid more room',
+          status: 'idle',
+          updatedAt: now - 400_000,
+        },
+      ]
+    : []),
   {
     id: 'review-approval',
     projectId: 'ari',
@@ -341,6 +353,8 @@ const capabilities = [
   'files.list',
   'files.read',
   'attachments.stage',
+  'attachments.read',
+  ...(view === 'media-old' ? [] : ['sharedFile.read']),
   'push.key',
   'push.subscribe',
   'push.unsubscribe',
@@ -507,6 +521,10 @@ let app = {
             : [...attention],
           nextCursor: null,
         }
+      if (op === 'attachments.read' || op === 'sharedFile.read')
+        return readMedia(op, args)
+      if (op === 'session.get' && args.sessionId === 'review-media')
+        return conversation('review-media', now - 372_000, [], mediaMessages(now))
       if (op === 'changes.files')
         return {
           base: 'session-base',
@@ -699,7 +717,7 @@ export { app }
 function call(name: string, args: object) {
   return { type: 'tool-call', callId: `${name}-live`, name, argsJson: JSON.stringify(args) }
 }
-function conversation(id: string, since: number, parts: object[]) {
+function conversation(id: string, since: number, parts: object[], messages?: object[]) {
   const summary = summaries.find((entry) => entry.id === id)
   return {
     summary,
@@ -712,7 +730,7 @@ function conversation(id: string, since: number, parts: object[]) {
       createdAt: since,
     },
     seq: 2,
-    messages: [
+    messages: messages ?? [
       {
         id: `${id}-u`,
         role: 'user',

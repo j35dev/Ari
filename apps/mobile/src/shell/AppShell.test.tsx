@@ -2,6 +2,8 @@
 // @vitest-environment-options {"url":"https://phone.test/"}
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useContext } from 'react'
+import { OpenFileContext } from '../features/media/chat-files'
 import { AppShell } from './AppShell'
 const app = vi.hoisted(() => ({
   origin: 'https://phone.test',
@@ -60,9 +62,26 @@ vi.mock('../features/new/NewChatScreen', () => ({
 }))
 vi.mock('../features/session/SessionScreen', () => ({
   SessionScreen: (props: { sessionId: string; onBack: () => void }) => (
-    <button onClick={props.onBack}>Leave {props.sessionId}</button>
+    <>
+      <button onClick={props.onBack}>Leave {props.sessionId}</button>
+      <OpensAFile sessionId={props.sessionId} />
+    </>
   ),
 }))
+vi.mock('../features/media/FileScreen', () => ({
+  FileScreen: (props: { opened: { path: string }; onBack: () => void }) => (
+    <button onClick={props.onBack}>Close {props.opened.path}</button>
+  ),
+}))
+// Fetched ahead of time by the shell; what they draw is not looked at here.
+vi.mock('../features/session/Conversation', () => ({}))
+vi.mock('../features/bots/BotPanels', () => ({}))
+vi.mock('../features/usage/UsageSheet', () => ({}))
+
+function OpensAFile({ sessionId }: { sessionId: string }) {
+  const open = useContext(OpenFileContext)
+  return <button onClick={() => open?.({ sessionId, path: 'out/plan.pdf' })}>Plan</button>
+}
 
 beforeEach(() => history.replaceState(null, '', '/'))
 afterEach(cleanup)
@@ -119,6 +138,18 @@ describe('navigation', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Leave sess_found' }))
     await waitFor(() => expect(location.search).toBe('?view=search'))
     expect(screen.getByText('Result')).toBeTruthy()
+  })
+
+  it('opens a shared file over its chat, keeps it out of the address, and comes back', async () => {
+    render(<AppShell />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Plan' }))
+    const close = await screen.findByRole('button', { name: 'Close out/plan.pdf' })
+    expect(location.search).toBe('?session=sess_1')
+    fireEvent.click(close)
+    await waitFor(() => expect(screen.queryByText('Close out/plan.pdf')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Leave sess_1' })).toBeTruthy()
+    expect(location.search).toBe('?session=sess_1')
   })
 
   it('lands on the list from a link to a tab that no longer exists', () => {

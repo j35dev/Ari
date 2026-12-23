@@ -208,22 +208,68 @@ html[data-keyboard='open'] {
     @apply w-9 shrink-0 select-none pr-2 text-right tabular-nums text-fg-subtle;
   }
   .shared-files {
-    @apply my-3 flex flex-col gap-2;
+    @apply my-3 flex flex-col;
   }
   .shared-file {
-    @apply flex items-center gap-3 rounded-xl bg-fg/5 px-3 py-2.5;
+    @apply flex min-h-14 items-center gap-3 py-2;
+  }
+  .shared-file + .shared-file {
+    @apply border-t border-border;
   }
   .shared-file-icon {
-    @apply grid size-9 shrink-0 place-items-center rounded-lg bg-info/12 text-info;
+    @apply grid size-9 shrink-0 place-items-center rounded-[10px] bg-surface-2 text-fg-muted;
   }
   .shared-file-text {
-    @apply flex min-w-0 flex-col;
+    @apply flex min-w-0 flex-1 flex-col;
   }
   .shared-file-title {
     @apply truncate text-[15px] font-medium;
   }
   .shared-file-caption {
     @apply truncate text-[13px] text-fg-subtle;
+  }
+  .shared-file-reason {
+    @apply text-[13px] leading-snug text-fg-muted;
+  }
+  .chat-picture {
+    @apply relative my-2 block w-fit max-w-full overflow-hidden rounded-2xl bg-surface-1;
+  }
+  .chat-picture img {
+    @apply h-auto max-h-[22rem] w-auto max-w-full object-contain;
+  }
+  /* A pale picture on a pale page still has an edge. */
+  .chat-picture::after {
+    content: '';
+    @apply absolute inset-0 rounded-2xl border border-border;
+  }
+  /* The size of an ordinary picture, so little moves when it arrives. */
+  .chat-picture-wait {
+    @apply relative my-2 aspect-[4/3] w-60 max-w-full overflow-hidden rounded-2xl bg-surface-1;
+  }
+  .chat-picture-share {
+    @apply absolute inset-x-0 bottom-0 h-[3px] origin-left bg-accent;
+  }
+  .file-progress {
+    @apply h-[3px] w-full overflow-hidden rounded-full bg-surface-2;
+  }
+  .file-progress span {
+    @apply block h-full origin-left bg-accent;
+    transition: transform 200ms linear;
+  }
+  .file-sheet {
+    @apply flex h-[76px] w-[60px] items-end justify-center rounded-[10px] rounded-tr-[20px] border border-border-strong bg-surface-1 pb-3 text-[13px] font-semibold text-fg-muted;
+  }
+  .file-table {
+    @apply min-w-full border-separate border-spacing-0 text-[14px] tabular-nums;
+  }
+  .file-table th {
+    @apply sticky top-0 whitespace-nowrap border-b border-border-strong bg-bg px-4 py-2.5 text-left font-semibold;
+  }
+  .file-table td {
+    @apply max-w-72 truncate whitespace-nowrap border-b border-border px-4 py-2.5 text-fg-muted;
+  }
+  .file-table td:first-child {
+    @apply text-fg;
   }
   .markdown {
     @apply min-w-0 break-words text-[15px] leading-[1.6];
@@ -298,6 +344,61 @@ html[data-keyboard='open'] {
   .markdown hr {
     @apply my-5 border-border;
   }
+}
+
+/* A picture over everything. The ground is the app's own, so it reads as the same place. */
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  outline: none;
+  overscroll-behavior: contain;
+}
+.viewer-ground {
+  position: absolute;
+  inset: 0;
+  background: var(--ari-bg);
+  animation: layer-in 200ms var(--ari-ease-soft);
+}
+.viewer-stage {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.viewer-strip,
+.viewer-slide {
+  position: absolute;
+  inset: 0;
+}
+.viewer-strip {
+  will-change: transform;
+}
+.viewer-slide {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.viewer-slide img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  -webkit-touch-callout: none;
+}
+.viewer-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding: max(0.25rem, env(safe-area-inset-top)) 0.375rem 0.25rem;
+  background: color-mix(in oklab, var(--ari-bg) 82%, transparent);
+  transition: opacity 180ms var(--ari-ease-soft);
+}
+.viewer[data-plain] .viewer-bar {
+  opacity: 0;
+  pointer-events: none;
 }
 
 #root {

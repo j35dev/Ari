@@ -4,6 +4,8 @@ export interface MobileRoute {
   sessionId: string | null
   /** A bot's own screen, over the Bots list. */
   botId?: string | null
+  /** A file a chat shared, open over it. It never enters the address: a reload shows the chat. */
+  file?: { sessionId: string; path: string; title?: string }
 }
 
 const DESTINATIONS: readonly Destination[] = ['settings', 'new', 'search', 'aria', 'bots']

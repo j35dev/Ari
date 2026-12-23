@@ -174,6 +174,7 @@ function SessionWorkspace({
   const scroll = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
+  const byHand = useRef(false)
   /** Distance from the bottom before an older page was added above. */
   const anchor = useRef<number | null>(null)
   const firstMessageId = snapshot?.messages[0]?.id
@@ -526,11 +527,19 @@ function SessionWorkspace({
         </nav>
         <div
           ref={scroll}
+          onTouchMove={() => (byHand.current = true)}
+          onWheel={() => (byHand.current = true)}
+          onKeyDown={() => (byHand.current = true)}
           onScroll={() => {
             const element = scroll.current
             if (element !== null) {
               if (view === 'conversation') onScrolled(element)
-              follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120
+              // Only a hand on the chat stops following: a picture that arrives
+              // moves it too, without anyone having scrolled.
+              if (element.scrollHeight - element.scrollTop - element.clientHeight < 120) {
+                follow.current = true
+                byHand.current = false
+              } else if (byHand.current) follow.current = false
               if (showJump === follow.current) setShowJump(!follow.current)
             }
           }}
