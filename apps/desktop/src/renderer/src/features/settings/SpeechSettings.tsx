@@ -6,6 +6,7 @@ import {
   speechShortcutError,
   speechBindingsError,
 } from '@ari/contracts/settings'
+import { Badge } from '@ari/ui/badge'
 import { Button } from '@ari/ui/button'
 import { Switch } from '@ari/ui/switch'
 import { rpc } from '../../lib/rpc'
@@ -18,6 +19,41 @@ import { SETTINGS_FIELD_CLASS, SettingsSection } from './SettingsSection'
 import { useEngineSettings } from './useEngineSettings'
 
 export { sizeLabel, progressLabel, inProgress }
+
+const SPEED = { fastest: 'Fastest', fast: 'Fast', steady: 'Slower' }
+const ACCURACY = { good: 'Good accuracy', better: 'Better accuracy', best: 'Best accuracy' }
+
+/** Every language by its name, for the tooltip. */
+function languageNames(codes: string[]): string {
+  const names = new Intl.DisplayNames(['en'], { type: 'language' })
+  return codes.map((code) => names.of(code) ?? code).join(', ')
+}
+
+/** What someone needs to choose: languages, size, speed, accuracy. Then the exact name. */
+function ModelFacts({ model }: { model: SpeechModel }) {
+  const facts = [
+    sizeLabel(model.size),
+    model.wait !== undefined
+      ? `Text ${(model.wait / 1000).toFixed(1)} s after you stop, on this computer`
+      : model.speed && SPEED[model.speed],
+    model.accuracy && ACCURACY[model.accuracy],
+    model.live && 'Live words',
+  ].filter(Boolean)
+  return (
+    <>
+      <span className="block">{model.description}</span>
+      <span className="block">
+        <span title={languageNames(model.languages)}>
+          {model.languages.length === 1 ? 'English only' : `${model.languages.length} languages`}
+        </span>
+        {facts.map((fact) => ` · ${String(fact)}`)}
+      </span>
+      <span className="block text-[12px] text-fg-subtle">
+        {[model.title && model.name, model.license].filter(Boolean).join(' · ')}
+      </span>
+    </>
+  )
+}
 
 export function SpeechSettings() {
   const { settings, update } = useEngineSettings()
@@ -240,7 +276,7 @@ export function SpeechSettings() {
           label="Active model"
           hint={
             status.model ? (
-              <span title={activePath ?? undefined}>{status.model.name}</span>
+              <span title={activePath ?? undefined}>{status.model.title ?? status.model.name}</span>
             ) : (
               'Use a model found below, or download one to set it up automatically.'
             )
@@ -427,19 +463,25 @@ export function SpeechSettings() {
         )}
       </SettingsSection>
       <SettingsSection
-        title="Download a model"
-        description="Downloads can be cancelled and resumed. Each finished model is checked and selected automatically."
+        title="Models to download"
+        description="A finished download is checked and used right away. You can pause one and carry on later."
       >
         {models
           .filter((model) => model.repository)
+          .sort((a, b) => Number(b.recommended ?? false) - Number(a.recommended ?? false))
           .map((model) => {
             const frame = progress[model.id]
             const active = model.installed && model.installed.path === activePath
             return (
               <SettingsRow
                 key={model.id}
-                label={`${model.name}${model.recommended ? ' · Recommended' : ''}`}
-                hint={`${sizeLabel(model.size)} · ${model.languages.length === 1 && model.languages[0] === 'en' ? 'English' : `${model.languages.length} languages`} · ${model.description}`}
+                label={
+                  <span className="flex items-center gap-2">
+                    {model.title ?? model.name}
+                    {model.recommended && <Badge tone="accent">Suggested</Badge>}
+                  </span>
+                }
+                hint={<ModelFacts model={model} />}
               >
                 {model.installed && !inProgress(frame) ? (
                   <>

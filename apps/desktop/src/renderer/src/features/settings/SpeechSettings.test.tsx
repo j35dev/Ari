@@ -282,6 +282,37 @@ it('downloads the chosen model and saves a lowercase hold-to-talk chord', async 
   )
 })
 
+it('says what a model is for, how it does here and what it is called, the suggested one first', async () => {
+  const suggested: SpeechModel = {
+    ...downloadable,
+    id: 'big',
+    name: 'Parakeet Ultra',
+    title: 'European languages',
+    languages: ['en', 'de'],
+    size: 740_000_000,
+    speed: 'fast',
+    accuracy: 'best',
+    live: true,
+    license: 'CC BY 4.0',
+    recommended: true,
+  }
+  mocks.invoke.mockResolvedValue([downloadable, { ...suggested }])
+  const view = render(<SpeechSettings />)
+  const label = await screen.findByText('European languages')
+  expect(label.closest('[data-ari-part="settings-row"]')).toHaveTextContent(
+    '2 languages · 740 MB · Fast · Best accuracy · Live wordsParakeet Ultra · CC BY 4.0',
+  )
+  expect(screen.getByTitle('English, German')).toBeInTheDocument()
+  expect(
+    label.compareDocumentPosition(screen.getByText('Tiny model')) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy()
+  view.unmount()
+  mocks.invoke.mockResolvedValue([{ ...suggested, wait: 240 }])
+  render(<SpeechSettings />)
+  expect(await screen.findByText(/Text 0.2 s after you stop, on this computer/)).toBeVisible()
+})
+
 it('shows a paused model and a failed engine download in their own rows', async () => {
   mocks.progress = {
     tiny: { id: 'tiny', phase: 'paused', received: 25_000_000, total: 100_000_000 },

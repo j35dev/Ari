@@ -371,13 +371,26 @@ export interface SpeechModel {
   id: string
   name: string
   description: string
+  /** What the model is good for, in plain words; `name` is what its makers call it. */
+  title?: string
+  /** Measured by us on the same recordings for every model, not claimed by its makers. */
+  speed?: 'fastest' | 'fast' | 'steady'
+  accuracy?: 'good' | 'better' | 'best'
+  /** Reads sound as it comes, so words keep up with the speaker. */
+  live?: boolean
+  license?: string
+  /** How long text took after the last dictations on this computer, in milliseconds. */
+  wait?: number
   languages: string[]
   filename: string
   size: number
   sha256: string | null
   repository: string | null
   revision: string | null
+  /** The one to take on this computer, for the language it is set to. */
   recommended?: boolean
+  /** Replaced by a better one: only offered to those who have it. */
+  retired?: boolean
   partial?: { size: number; updatedAt: number }
   installed: false | { path: string; source: 'ari' | 'handy' | 'other' }
 }
@@ -1225,6 +1238,8 @@ export const rpcParams = {
     pcm: z
       .instanceof(Float32Array)
       .refine((pcm) => pcm.length <= 30 * 16_000, 'Send up to 30 seconds'),
+    /** False when nobody sees the words so far and reading only saves time at the end. */
+    shown: z.boolean().optional(),
   }),
   'settings.update': settingsUpdateSchema,
   'git.status': gitScopeSchema,

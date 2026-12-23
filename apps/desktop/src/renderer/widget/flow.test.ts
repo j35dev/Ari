@@ -34,6 +34,7 @@ it('records while held and transcribes once on release', async () => {
     listening: 'warm',
     from: 0,
     pcm: new Float32Array(0),
+    shown: false,
   })
   await vi.waitFor(() => expect(flow.level()).toBe(0.1))
   flow.observe(state(1, 'transcribing'))
@@ -159,6 +160,7 @@ it('starts the microphone immediately and shows setup if transcription loses rea
     listening: 'warm',
     from: 0,
     pcm: new Float32Array(0),
+    shown: false,
   })
   flow.observe(state(1, 'transcribing'))
   await vi.waitFor(() =>

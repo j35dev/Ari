@@ -1,10 +1,12 @@
 import { stat, rm, realpath, mkdir, writeFile, rename } from 'node:fs/promises'
+import { availableParallelism, totalmem } from 'node:os'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
-import { utilityProcess, type UtilityProcess } from 'electron'
+import { app, utilityProcess, type UtilityProcess } from 'electron'
 import type { SettingsStore } from '@ari/engine/settings'
 import type { RpcResults, SpeechModel, SpeechProgress, SpeechStatus } from '@ari/contracts/rpc'
+import { WaitTimes } from './wait-times'
 import type { SpeechRequest } from './worker-protocol'
-import { catalog, discoverModels, modelRoots } from './discovery'
+import { catalog, discoverModels, modelRoots, suggestedModel } from './discovery'
 import { downloadFile, prunePartialDownloads, PARTIAL_DOWNLOAD_MAX_AGE } from './download'
 import {
   ENGINE_VERSION,
@@ -94,6 +96,7 @@ export class SpeechService {
   #selecting: Promise<unknown> | null = null
   #worker: UtilityProcess | null = null
   #nextId = 0
+  readonly #waits: WaitTimes
   /** Set until Ari restarts, once an engine using the graphics card has crashed. */
   #cpuOnly = false
   #pending = new Map<
@@ -128,6 +131,7 @@ export class SpeechService {
   constructor(userData: string, settings: SettingsStore) {
     this.#root = join(userData, 'speech')
     this.#settings = settings
+    this.#waits = new WaitTimes(join(this.#root, 'wait-times.json'))
   }
 
   snapshot(): SpeechProgress[] {
@@ -357,8 +361,19 @@ export class SpeechService {
           .map((model) => `${model.filename}.partial`),
       ),
     )
-    const value = await discoverModels(await modelRoots(join(this.#root, 'models')))
+    const value = (await discoverModels(await modelRoots(join(this.#root, 'models')))).filter(
+      (model) => !model.retired || model.installed || model.partial,
+    )
+    const suggested = suggestedModel(app.getPreferredSystemLanguages(), {
+      memoryBytes: totalmem(),
+      cores: availableParallelism(),
+    })
+    for (const model of value) if (model.id === suggested) model.recommended = true
     value.push(await discoverVoiceModel(join(this.#root, 'models')))
+    for (const model of value) {
+      const wait = await this.#waits.median(model.id)
+      if (wait !== null) model.wait = wait
+    }
     this.#models = { at: Date.now(), value }
     return value
   }
@@ -409,13 +424,14 @@ export class SpeechService {
     return this.#currentStatus()
   }
 
+  #usesGroq(): boolean {
+    const { experimental, speech } = this.#settings.current
+    return experimental.ariaEnabled && speech.enabled && speech.provider === 'groq'
+  }
+
   #currentStatus(): SpeechStatus {
     const model = this.#model
-    const cloud =
-      this.#settingsReady &&
-      this.#settings.current.experimental.ariaEnabled &&
-      this.#settings.current.speech.enabled &&
-      this.#settings.current.speech.provider === 'groq'
+    const cloud = this.#settingsReady && this.#usesGroq()
     return {
       engine: this.#engine,
       engineError: this.#engineError,
@@ -852,12 +868,7 @@ export class SpeechService {
     if (!pcm.length || pcm.some((value) => !Number.isFinite(value) || Math.abs(value) > 1))
       throw new Error('Invalid recording.')
     await this.#init()
-    if (
-      this.#settings.current.experimental.ariaEnabled &&
-      this.#settings.current.speech.enabled &&
-      this.#settings.current.speech.provider === 'groq' &&
-      this.groq
-    )
+    if (this.#usesGroq() && this.groq)
       return withLocalFallback(
         () => this.groq!.transcribe(pcm, this.#settings.current.speech.groqModel, language),
         () => this.#transcribeLocal(pcm, language, listening),
@@ -876,12 +887,16 @@ export class SpeechService {
     listening,
     from,
     pcm,
+    shown = true,
   }: {
     listening: string
     from: number
     pcm: Float32Array
+    shown?: boolean
   }): Promise<SpeechListening | null> {
     await this.#init()
+    // Groq writes the text, so a head start here would load a model for nothing.
+    if (!shown && this.#usesGroq()) return null
     if (!this.#settings.current.speech.enabled || this.#error || this.#preparing) return null
     const model = await this.#selected()
     if (!model?.installed) return null
@@ -912,6 +927,7 @@ export class SpeechService {
     language?: string,
     listening?: string,
   ): Promise<{ text: string }> {
+    const asked = Date.now()
     if (this.#selecting) await this.#selecting.catch(() => undefined)
     const model = await this.#selected()
     if (
@@ -943,6 +959,7 @@ export class SpeechService {
     }
     const result = await this.#retryCrash(() => this.#request(ask))
     if (!result.text.trim()) return { text: '' }
+    if (listening) void this.#waits.add(model.id, Date.now() - asked)
     return {
       text: finalizeDictation(result.text, {
         formatText,

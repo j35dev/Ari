@@ -4,7 +4,24 @@ import { join, delimiter } from 'node:path'
 import type { SpeechModel } from '@ari/contracts/rpc'
 import catalogData from './catalog.json'
 
-export const catalog: Omit<SpeechModel, 'installed'>[] = catalogData
+export const catalog = catalogData as Omit<SpeechModel, 'installed'>[]
+
+/** The model to suggest: one that knows the language and that this computer can keep up with. */
+export function suggestedModel(
+  languages: readonly string[],
+  computer: { memoryBytes: number; cores: number },
+): string {
+  // 'zh-Hant-TW' to 'zh'; the first is the one this computer speaks.
+  const language = (languages[0] ?? 'en').split('-')[0]!.toLowerCase()
+  const knows = (id: string): boolean =>
+    catalog.find((model) => model.id === id)?.languages.includes(language) ?? false
+  const modest = computer.memoryBytes < 7 * 1024 ** 3 || computer.cores < 4
+  if (modest) return language === 'en' ? 'parakeet-tdt_ctc-110m' : 'whisper-small'
+  return (
+    ['parakeet-ultra', 'qwen3-asr-0.6b', 'whisper-large-v3-turbo'].find(knows) ??
+    'whisper-large-v3-turbo'
+  )
+}
 export interface ModelRoot {
   path: string
   source: 'ari' | 'handy' | 'other'

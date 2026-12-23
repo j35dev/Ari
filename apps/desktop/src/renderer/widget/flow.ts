@@ -67,7 +67,9 @@ export class RecordingFlow {
       listening: this.name(id),
       peek: (from) => recording.peek!(from),
       listen: (clip) =>
-        this.deps.invoke('speech.listen', clip).catch(() => null) as ReturnType<Listen>,
+        this.deps
+          .invoke('speech.listen', { ...clip, shown: false })
+          .catch(() => null) as ReturnType<Listen>,
     })
   }
 
@@ -78,7 +80,12 @@ export class RecordingFlow {
   private async begin(id: number): Promise<Recording> {
     // Loading the model takes seconds; the key being pressed is the time to start.
     void this.deps
-      .invoke('speech.listen', { listening: 'warm', from: 0, pcm: new Float32Array(0) })
+      .invoke('speech.listen', {
+        listening: 'warm',
+        from: 0,
+        pcm: new Float32Array(0),
+        shown: false,
+      })
       .catch(() => undefined)
     try {
       const recording = await this.deps.record({

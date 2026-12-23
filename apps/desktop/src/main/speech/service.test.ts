@@ -87,7 +87,10 @@ vi.mock('electron', async () => {
       kill: vi.fn(() => child.emit('exit', 0)),
     })
   })
-  return { utilityProcess: { fork: mocks.fork } }
+  return {
+    app: { getPreferredSystemLanguages: () => ['en-US'] },
+    utilityProcess: { fork: mocks.fork },
+  }
 })
 const roots: string[] = []
 const verifyFixture = engineModule.verifyInstalledEngine
@@ -914,10 +917,14 @@ it('answers a dictation on the processor after the engine crashed, and reports a
 
   mocks.manual = true
   const second = mocks.fork.mock.results[1]!.value
-  const sent = second.postMessage.mock.calls.length
+  // The model may be loading again as well, so only the recordings count.
+  const sent = (): number =>
+    second.postMessage.mock.calls.filter(
+      ([request]: [{ kind: string }]) => request.kind === 'transcribe',
+    ).length
+  const before = sent()
   const again = service.transcribe(new Float32Array([0]))
-  while (second.postMessage.mock.calls.length === sent)
-    await new Promise<void>((resolve) => setImmediate(resolve))
+  while (sent() === before) await new Promise<void>((resolve) => setImmediate(resolve))
   const rejected = expect(again).rejects.toThrow('The speech engine stopped. Please retry.')
   second.emit('exit', -1073741819)
   await rejected
