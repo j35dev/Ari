@@ -1,5 +1,5 @@
 /* The fold: Ari's mark drawing itself over and over (FoldMark.tsx). Shared by
-   the sidebar mark and the transcript's working line.
+   the desktop's sidebar and transcript, and by the phone.
 
    Each leg is a window over the finished shape. The window slides along the
    leg while its content slides back by the same amount, so the shape stays put
