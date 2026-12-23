@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RemoteModelCatalog } from '@ari/contracts/remote'
-import { ModelPicker, modelChipLabel, modelSelectionLabel } from './ModelPicker'
+import { ModelPicker, modelChipLabel } from './ModelPicker'
 
 const app = vi.hoisted(() => ({
   catalog: null as RemoteModelCatalog | null,
@@ -97,7 +97,6 @@ describe('desktop model picker', () => {
     fireEvent.click(screen.getByRole('button', { name: /Desktop model/ }))
     expect(select).toHaveBeenCalledWith(kind, 'native-model')
     expect(modelChipLabel(app.catalog, kind, '')).toBe(name)
-    expect(modelSelectionLabel(app.catalog, kind, '')).toBe(`${name}, Default model`)
   })
   it('needs no search for a list read at a glance', () => {
     picker()
@@ -127,7 +126,8 @@ describe('desktop model picker', () => {
     expect(screen.queryByRole('button', { name: /^Sonnet/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /GPT 6.1 via OpenCode/ }))
     expect(select).toHaveBeenCalledWith('opencode', 'openai/gpt-6.1')
-    expect(close).toHaveBeenCalledOnce()
+    // The effort belongs to the model just chosen, so the menu stays for it.
+    expect(close).not.toHaveBeenCalled()
   })
 
   it('resets the search when switching agents and exposes only their models', () => {
@@ -139,35 +139,49 @@ describe('desktop model picker', () => {
     expect(select).toHaveBeenCalledWith('codex', 'gpt-6.1')
   })
 
+  it('chooses an agent by opening it, and finds its last model again on the way back', () => {
+    const { select } = picker()
+    fireEvent.click(screen.getByRole('button', { name: /^Sonnet/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Codex' }))
+    expect(select).toHaveBeenLastCalledWith('codex', '')
+    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }))
+    expect(select).toHaveBeenLastCalledWith('opencode', 'anthropic/claude-sonnet')
+  })
+
+  it('goes back to the computer’s default when nothing else was chosen', () => {
+    const select = vi.fn()
+    render(<ModelPicker driverKind="" modelId="" onSelect={select} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Codex' }))
+    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }))
+    expect(select).toHaveBeenLastCalledWith('', '')
+  })
+
   it('explains an unavailable agent and cannot select its models', () => {
     const { select } = picker()
     fireEvent.click(screen.getByRole('button', { name: 'Claude Code' }))
     expect(screen.getByRole('status').textContent).toContain('Sign in to Claude')
-    expect(screen.queryByRole('button', { name: /own choice/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Sonnet/ })).toBeNull()
     expect(select).not.toHaveBeenCalled()
   })
 
-  it('preserves desktop defaults without baking their current IDs into a request', () => {
-    const { select } = picker()
-    fireEvent.click(screen.getByRole('button', { name: /^Same as your computer/ }))
-    expect(select).toHaveBeenCalledWith('', '')
+  it('offers models only, and ticks the default one until another is picked', () => {
+    const codex = app.catalog!.providers[0]!
+    codex.models.push({ id: 'gpt-mini', label: 'GPT Mini (recommended)', aliases: ['mini'] })
+    codex.defaultModelId = 'mini'
+    app.catalog!.defaults!.driverKind = 'codex'
+    render(<ModelPicker driverKind="" modelId="" onSelect={vi.fn()} onClose={vi.fn()} />)
+    const rows = screen.getAllByRole('listitem').map((row) => row.textContent)
+    expect(rows).toEqual(['GPT 6.1', 'GPT Mini'])
+    const pressed = (name: string): string | null =>
+      screen.getByRole('button', { name }).getAttribute('aria-pressed')
+    expect(pressed('GPT Mini')).toBe('true')
+    expect(pressed('GPT 6.1')).toBe('false')
+    expect(modelChipLabel(app.catalog, 'codex', '')).toBe('GPT Mini')
   })
 
   it('keeps an existing session within its own provider', () => {
     picker(true)
     expect(screen.queryByRole('button', { name: 'Codex' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Same as your computer/ })).toBeNull()
     expect(screen.getByRole('button', { name: /Sonnet/ })).toBeTruthy()
-  })
-
-  it('retains an unknown current native model ID in the displayed label', () => {
-    expect(modelSelectionLabel(app.catalog, 'opencode', 'private/model')).toBe(
-      'OpenCode, private/model',
-    )
-  })
-
-  it('shows the effective desktop agent when no explicit mobile choice is made', () => {
-    expect(modelSelectionLabel(app.catalog, '', '')).toBe('Same as your computer, OpenCode')
   })
 })

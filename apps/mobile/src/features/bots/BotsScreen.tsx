@@ -490,7 +490,8 @@ export function BotForm({
           onClose={() => setPicking(false)}
           onSelect={(driverKind, modelId) => {
             change({ driverKind, modelId })
-            setPicking(false)
+            // Opening another agent is not a choice yet: a bot needs a model of its own.
+            if (modelId !== '') setPicking(false)
           }}
         />
       )}

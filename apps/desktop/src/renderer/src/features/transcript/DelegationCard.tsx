@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { ProviderLogo } from '../composer/provider-logo'
+import { ProviderLogo } from '@ari/ui/provider-logo'
 import { useTickingText } from '../moment'
 import { agentModelLabel } from './agent-label'
 import { delegationPhrases, isLiveChild, splitDelegation } from './delegation-rows'

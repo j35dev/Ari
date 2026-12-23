@@ -33,7 +33,13 @@ const app = vi.hoisted(() => ({
 }))
 vi.mock('../../lib/app-state', () => ({ useApp: () => app }))
 
-const handlers = { onOpen: vi.fn(), onNewSession: vi.fn(), onSearch: vi.fn(), onSettings: vi.fn() }
+const handlers = {
+  onOpen: vi.fn(),
+  onNewSession: vi.fn(),
+  onSearch: vi.fn(),
+  onSettings: vi.fn(),
+  onArchived: vi.fn(),
+}
 beforeEach(() => {
   app.connection = 'connected'
   app.error = null
@@ -175,6 +181,12 @@ describe('home', () => {
     expect(app.reconnect).toHaveBeenCalledOnce()
   })
 
+  it('leads to the archived chats from the end of the list', () => {
+    render(<HomeScreen {...handlers} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Archived chats, 1' }))
+    expect(handlers.onArchived).toHaveBeenCalledOnce()
+  })
+
   it('pins, renames and archives from a press-and-hold menu', async () => {
     render(<HomeScreen {...handlers} />)
     const hold = (): void => {
@@ -236,6 +248,14 @@ describe('home', () => {
     expect(within(shelf('Working')).getByText('Reading the gateway tests')).toBeTruthy()
     expect(within(shelf('Working')).queryByText('Orphaned')).toBeNull()
     expect(within(shelf('Today')).getByText(/Not responding/)).toBeTruthy()
+  })
+
+  it('keeps a chat in the list while its request is on a card', async () => {
+    app.sessions = [summary('Fix pairing', { status: 'waiting-approval' })]
+    render(<HomeScreen {...handlers} />)
+    await screen.findByRole('region', { name: 'Needs you' })
+    expect(within(shelf('Waiting')).getByText('Fix pairing')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /^1 needs you/ })).toBeTruthy()
   })
 
   it('answers a request from its card with the provider’s own option', async () => {

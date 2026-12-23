@@ -15,6 +15,8 @@ import { projectLabel } from '@ari/contracts/project'
 import { FoldMark } from '@ari/ui/fold-mark'
 import { modelChipLabel } from '../../components/ModelPicker'
 import { SessionControls } from '../../components/SessionControls'
+import { AttachButton, AttachedPictures } from '../../components/Attach'
+import { GrowingField } from '../../components/GrowingField'
 import { BottomSheet } from '../../components/ui'
 import { useApp } from '../../lib/app-state'
 import { sessionIdOf } from '../../lib/command-result'
@@ -22,6 +24,8 @@ import { readDraft, writeDraft } from '../../lib/draft'
 import { leftOpen, outcomeOf } from '../../lib/command-outcome'
 import { outboxFor, returnToDraft } from '../../lib/outbox'
 import type { MobileSession } from '../../lib/session'
+import { heldPictures, holdPictures } from '../../lib/new-pictures'
+import { fitPicture, MOST_PICTURES, stagePicture } from '../../lib/stage-picture'
 import { tapFeedback } from '../../lib/attention-signals'
 import { useDictation } from '../../lib/use-dictation'
 import { readCreation, writeCreation, type NewSessionRequest } from '../../lib/new-session'
@@ -55,6 +59,8 @@ export function NewChatScreen({
   const [effort, setEffort] = useState<string | null>(restored?.effort ?? null)
   const [mode, setMode] = useState<PermissionMode | null>(restored?.permissionMode ?? null)
   const [text, setText] = useState(restored?.draft ?? readDraft(app.origin, '$new', deviceId))
+  const [pictures, setPictures] = useState(() => heldPictures(app.origin, deviceId, '$new'))
+  const [fitting, setFitting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   /** A chat whose start nobody has confirmed yet. */
@@ -73,15 +79,30 @@ export function NewChatScreen({
     writeDraft(app.origin, '$new', text, deviceId)
   }, [app.origin, deviceId, text])
   useEffect(() => {
-    if (area.current !== null) {
-      area.current.style.height = 'auto'
-      area.current.style.height = `${Math.min(200, area.current.scrollHeight)}px`
+    holdPictures(app.origin, deviceId, '$new', pictures)
+  }, [app.origin, deviceId, pictures])
+  /** The chat they go to does not exist yet, so they wait on the phone until it does. */
+  async function attach(files: readonly File[]): Promise<void> {
+    setFitting(true)
+    setFailure(null)
+    try {
+      for (const file of files) {
+        const picture = await fitPicture(file)
+        if (!alive.current) return
+        setPictures((held) => [...held, picture].slice(0, MOST_PICTURES))
+      }
+    } catch (error) {
+      if (alive.current)
+        setFailure(error instanceof Error ? error.message : 'Could not read this image.')
+    } finally {
+      if (alive.current) setFitting(false)
     }
-  }, [text])
+  }
+  const hasWords = text.trim() !== '' || pictures.length > 0
 
   async function start(): Promise<void> {
     const { session } = app
-    if (busy || session === null || !project || !text.trim()) return
+    if (busy || fitting || session === null || !project || !hasWords) return
     const command = {
       key: crypto.randomUUID(),
       projectId: project,
@@ -90,6 +111,7 @@ export function NewChatScreen({
       effort,
       permissionMode: mode,
       draft: text.trim(),
+      ...(pictures.length === 0 ? {} : { pictures: pictures.length }),
     }
     if (!writeCreation(app.origin, deviceId, command)) {
       setFailure(
@@ -170,16 +192,35 @@ export function NewChatScreen({
     writeCreation(app.origin, deviceId, null)
     if (readDraft(app.origin, '$new', deviceId).trim() === command.draft)
       writeDraft(app.origin, '$new', '', deviceId)
-    if (command.draft !== '') {
+    const files = heldPictures(app.origin, deviceId, '$new')
+    holdPictures(app.origin, deviceId, '$new', [])
+    const attachmentIds: string[] = []
+    let whole = files.length === (command.pictures ?? 0)
+    try {
+      if (whole)
+        for (const file of files)
+          for (const { id: staged } of await stagePicture(session, id, file))
+            attachmentIds.push(staged)
+    } catch (error) {
+      console.warn('Started a chat; its pictures did not arrive', error)
+      whole = false
+    }
+    if (!whole) {
+      // Words about a picture say little without it: both wait in the chat's composer.
+      returnToDraft(app.origin, deviceId, id, command.draft)
+      holdPictures(app.origin, deviceId, id, files)
+    } else if (command.draft !== '' || attachmentIds.length > 0) {
       const outbox = outboxFor(app.origin, deviceId, id)
       // Whatever happens to the first message, the chat exists, so it opens holding it.
       const sent = await outbox.send(
         session,
-        { text: command.draft, mode: 'send', attachmentIds: [] },
+        { text: command.draft, mode: 'send', attachmentIds },
         { messages: [], queued: [] },
       )
-      if (sent.is === 'refused' || sent.is === 'unkept')
+      if (sent.is === 'refused' || sent.is === 'unkept') {
         returnToDraft(app.origin, deviceId, id, command.draft)
+        holdPictures(app.origin, deviceId, id, files)
+      }
     }
     await app
       .refresh()
@@ -275,18 +316,31 @@ export function NewChatScreen({
         }}
       >
         <div className="dock-card dock-grow shadow-[var(--ari-shadow-2)]">
-          <textarea
+          <AttachedPictures
+            items={pictures.map((file, index) => ({ key: String(index), name: file.name, file }))}
+            disabled={locked}
+            onRemove={(key) =>
+              setPictures((held) => held.filter((_, index) => String(index) !== key))
+            }
+          />
+          <GrowingField
             ref={area}
             value={text}
             onChange={(event) => setText(event.target.value)}
-            rows={2}
             autoFocus
             disabled={locked}
             placeholder={dictation.listening ? 'Listening…' : 'Say what you want done'}
             aria-label="Describe a task"
-            className="block max-h-[200px] min-h-[68px] w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[16px] leading-6 outline-none placeholder:text-fg-subtle"
+            className="max-h-[200px] min-h-[68px]"
           />
           <div className="flex items-center gap-1 px-2 pb-2">
+            {app.session?.supports('attachments.stage') === true && (
+              <AttachButton
+                busy={fitting}
+                disabled={locked || pictures.length >= MOST_PICTURES}
+                onFiles={(files) => void attach(files.slice(0, MOST_PICTURES - pictures.length))}
+              />
+            )}
             <div className="flex min-w-0 flex-1">
               <SessionControls
                 driverKind={driver}
@@ -332,7 +386,7 @@ export function NewChatScreen({
               type="submit"
               className="composer-button composer-send"
               aria-label={busy ? 'Starting this chat' : 'Send'}
-              disabled={busy || app.connection !== 'connected' || !text.trim()}
+              disabled={busy || app.connection !== 'connected' || fitting || !hasWords}
             >
               {busy ? (
                 <LoaderCircle size={18} className="animate-spin" />

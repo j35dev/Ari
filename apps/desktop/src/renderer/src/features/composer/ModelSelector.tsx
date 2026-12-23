@@ -11,8 +11,8 @@ import { cx, textButton } from '../../lib/recipes'
 import { driverLabel } from './agent-mark'
 import { partitionProviders } from './provider-readiness'
 import type { ProviderReadiness } from './provider-readiness'
-import { EffortSteps, effortName, type EffortControl } from './EffortSteps'
-import { ProviderLogo } from './provider-logo'
+import { EffortFooter, effortName, type EffortControl } from './EffortFooter'
+import { ProviderLogo } from '@ari/ui/provider-logo'
 
 export interface SelectorOption {
   id: string
@@ -93,7 +93,8 @@ interface ResultGroup {
  * models on the right — no drill-in step, every model is one click away.
  * Search cuts across ready providers when unlocked, and only the session's
  * provider when locked. Arrows move the selection, Left/Right switch provider,
- * Enter picks, Esc closes.
+ * Enter picks, Esc closes. Where the caller sets effort too, a pick leaves the
+ * menu open on it, so the model and how hard it thinks are one visit.
  *
  * `lockedTo` hides the rail and pins the pane to one provider. Ordinary
  * sessions keep their harness after the first turn; Aria can remain unlocked
@@ -118,7 +119,10 @@ export function ModelSelector({
   hostCatalog?: RemoteModelCatalog | null
   /** Prefocus a project's model when browsing another provider. */
   suggestedModelFor?: (kind: DriverKind) => string | null
-  /** The chosen model's effort levels, set in the same panel. */
+  /**
+   * The chosen model's effort levels, set in the same panel. Null when that
+   * model has none; left out where effort is not set at all.
+   */
   effort?: EffortControl | null
   disabled?: boolean
 }) {
@@ -434,7 +438,13 @@ export function ModelSelector({
     const nextKind: DriverKind = endpoint ? 'ari-core' : (kind as DriverKind)
     if (lockedTo !== null && nextKind !== lockedTo) return
     onChange({ driverKind: nextKind, modelId: endpoint ? opt.id : rest.join(':') || null })
-    close()
+    if (effort === undefined) {
+      close()
+      return
+    }
+    setActiveOptionId(opt.id)
+    // The arrows keep working from the row just picked.
+    searchRef.current?.focus()
   }
 
   const switchProvider = (step: 1 | -1): void => {
@@ -451,9 +461,10 @@ export function ModelSelector({
   }
 
   const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
-    // A focused button owns its own keys — the disclosure toggle would
-    // otherwise both expand and pick the highlighted model on one Enter.
-    if ((e.target as HTMLElement).tagName === 'BUTTON') return
+    // A focused button or the effort slider owns its own keys — the disclosure
+    // toggle would otherwise both expand and pick the highlighted model on one
+    // Enter. Escape still reaches the popover, which closes from anywhere.
+    if ((e.target as HTMLElement).closest('button, [role=slider]')) return
     if (e.key === 'Escape') {
       e.preventDefault()
       close()
@@ -784,7 +795,7 @@ export function ModelSelector({
               {withheldNote}
             </div>
           ) : null}
-          {effort ? <EffortSteps effort={effort} /> : null}
+          {effort === undefined ? null : <EffortFooter effort={effort} />}
         </Popover.Content>
       </Popover>
     </div>

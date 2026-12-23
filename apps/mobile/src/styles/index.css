@@ -100,6 +100,18 @@ html[data-keyboard='open'] {
     outline: 2px solid var(--ari-accent-ring);
     outline-offset: 2px;
   }
+  /* A field shows its caret, and its own edge when it has one; a second ring around it is noise. */
+  :is(input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select):focus {
+    outline: none;
+    border-color: var(--ari-accent);
+  }
+  [type='search'] {
+    appearance: none;
+  }
+  [type='search']::-webkit-search-cancel-button,
+  [type='search']::-webkit-search-decoration {
+    display: none;
+  }
 
   ::selection {
     background: var(--ari-accent-subtle);
@@ -278,6 +290,16 @@ html[data-keyboard='open'] {
     margin-top: 0;
   }
   .markdown > :last-child {
+    margin-bottom: 0;
+  }
+  /* The pieces of a reply being written lie together as one text. */
+  .markdown-piece {
+    display: contents;
+  }
+  .markdown-piece:first-child > :first-child {
+    margin-top: 0;
+  }
+  .markdown-piece:last-child > :last-child {
     margin-bottom: 0;
   }
   .markdown p {
@@ -508,12 +530,31 @@ html[data-keyboard='open'] {
   background: linear-gradient(to top, var(--ari-bg), transparent);
   pointer-events: none;
 }
-/* Anything pinned to the top edge clears the status bar and the notch. */
+/* A sheet fills what the keyboard leaves, so neither its list nor its search is covered. */
+.sheet {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--ari-mobile-top, 0px);
+  height: var(--ari-mobile-height, 100dvh);
+}
+.sheet-foot {
+  flex-shrink: 0;
+  margin-inline: -1.25rem;
+  padding: 0.875rem 1.25rem 0.25rem;
+  border-top: 1px solid var(--ari-border);
+}
+html[data-keyboard='open'] .sheet-foot {
+  display: none;
+}
+
 /* Sheets and the approval dock rise from the edge they are anchored to. */
 .sheet-rise {
   animation: rise 340ms var(--ari-ease-out-expo);
 }
 .sheet-ground {
+  position: absolute;
+  /* On under the keyboard, which slides away faster than the sheet grows. */
+  inset: 0 0 -60vh;
   background: oklch(from var(--ari-bg) calc(l * 0.4) c h / 55%);
   animation: layer-in 200ms var(--ari-ease-soft);
 }
@@ -605,10 +646,12 @@ html[data-keyboard='open'] {
   min-height: 0;
   flex: 1;
   overflow: hidden;
-  animation: layer-in 160ms var(--ari-ease-soft);
 }
-.root-screen[hidden] {
-  display: none;
+/* Kept laid out: shown again from `display: none`, every entrance on it would play over. */
+.root-screen[data-away] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
 }
 
 /* The heading keeps the room; the mark goes first when the keyboard takes it. */
@@ -636,7 +679,8 @@ html[data-keyboard='open'] .new-mark {
   pointer-events: auto;
   box-shadow: var(--ari-shadow-2);
 }
-html[data-keyboard='open'] .tab-bar {
+/* Only for a field on this very screen: back from a chat, the bar is there before the keyboard has gone. */
+html[data-keyboard='open'] :has(> .tab-bar):has(:is(input, textarea):focus) > .tab-bar {
   display: none;
 }
 
@@ -688,6 +732,15 @@ html[data-keyboard='open'] .tab-bar {
 }
 .line-in {
   animation: rise-late 360ms var(--ari-ease-out-expo);
+}
+.step-swap {
+  animation: step-swap 220ms var(--ari-ease-out-expo);
+}
+@keyframes step-swap {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
 }
 .step-in {
   animation: layer-in 320ms var(--ari-ease-soft);

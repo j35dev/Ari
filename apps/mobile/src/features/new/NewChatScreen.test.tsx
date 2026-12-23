@@ -5,6 +5,7 @@ import { LOOSE_PROJECT_ID } from '@ari/contracts/loose'
 import type { RemoteModelCatalog } from '@ari/contracts/remote'
 import { RemoteError } from '../../lib/gateway-client'
 import { resetOutboxes } from '../../lib/outbox'
+import { heldPictures, holdPictures } from '../../lib/new-pictures'
 import { NewChatScreen } from './NewChatScreen'
 
 const app = vi.hoisted(() => ({
@@ -98,7 +99,7 @@ describe('starting a new chat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Permissions: Ask' }))
     fireEvent.click(screen.getByRole('button', { name: /^Full access/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Model: Codex, effort: High' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Low' }))
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Effort' }), { key: 'Home' })
     fireEvent.click(screen.getByRole('button', { name: 'Close panel' }))
     write('Ship it')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
@@ -109,6 +110,60 @@ describe('starting a new chat', () => {
       permissionMode: 'full',
       effort: 'low',
     })
+  })
+
+  const attach = async (...names: string[]): Promise<void> => {
+    fireEvent.change(screen.getByLabelText('Attach image'), {
+      target: { files: names.map((name) => new File(['x'], name, { type: 'image/png' })) },
+    })
+    await screen.findByRole('button', { name: `Remove ${names.at(-1)}` })
+  }
+  const staging = (stage: () => Promise<unknown>): void => {
+    app.session.send.mockImplementation(async (command) =>
+      command.op === 'session.create'
+        ? created
+        : command.op === 'attachments.stage'
+          ? stage()
+          : { ok: true },
+    )
+  }
+
+  it('sends pictures with the first message, once the chat they belong to exists', async () => {
+    let count = 0
+    staging(async () => ({ result: { attachments: [{ id: `pic-${++count}`, name: 'p' }] } }))
+    render(<NewChatScreen {...handlers} />)
+    await attach('one.png', 'two.png', 'three.png')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove two.png' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(handlers.onOpen).toHaveBeenCalledWith('new-1'))
+    expect(sent()).toMatchObject([
+      { op: 'session.create' },
+      { op: 'attachments.stage', sessionId: 'new-1', files: [{ name: 'one.png' }] },
+      { op: 'attachments.stage', sessionId: 'new-1', files: [{ name: 'three.png' }] },
+      { op: 'session.prompt', text: '', attachmentIds: ['pic-1', 'pic-2'] },
+    ])
+    expect(heldPictures(app.origin, 'phone-1', '$new')).toEqual([])
+  })
+
+  it('leaves words and pictures in the chat’s composer when a picture does not arrive', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    staging(async () => {
+      throw new Error('too large')
+    })
+    render(<NewChatScreen {...handlers} />)
+    await attach('one.png')
+    write('What is this?')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(handlers.onOpen).toHaveBeenCalledWith('new-1'))
+    expect(sent()).not.toContainEqual(expect.objectContaining({ op: 'session.prompt' }))
+    expect(sessionStorage.getItem('ari.draft:https://computer.example:phone-1:new-1')).toBe(
+      'What is this?',
+    )
+    expect(heldPictures(app.origin, 'phone-1', 'new-1').map((file) => file.name)).toEqual([
+      'one.png',
+    ])
+    holdPictures(app.origin, 'phone-1', 'new-1', [])
+    warning.mockRestore()
   })
 
   it('opens in the project it was started from', () => {

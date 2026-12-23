@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MessagePart } from '@ari/contracts/message'
-import { activitySteps, activitySummary } from './activity'
+import { activitySteps, activitySummary, failedSteps } from './activity'
 import { conversationParts } from './conversation-parts'
 
 const steps = (parts: MessagePart[], live = false): ReturnType<typeof activitySteps> =>
@@ -91,7 +91,17 @@ describe('agent activity as steps', () => {
       call('2', 'Bash', { command: 'x' }),
       result('2', 'no', true),
     ])
-    expect(activitySummary(run)).toBe('2 steps, 1 failed')
-    expect(activitySummary(run.slice(0, 1))).toBe('1 step')
+    expect(activitySummary(run)).toBe('Ran a command, read a file')
+    expect(failedSteps(run)).toBe('1 failed')
+    expect(failedSteps(run.slice(0, 1))).toBeNull()
+  })
+
+  it('counts a file read twice once', () => {
+    const run = steps([
+      call('1', 'Read', { path: 'a' }),
+      call('2', 'Read', { path: 'a' }),
+      call('3', 'Read', { path: 'b' }),
+    ])
+    expect(activitySummary(run)).toBe('Read 2 files')
   })
 })

@@ -55,10 +55,19 @@ function useReading(enabled: boolean): Attention {
   const [asked, setAsked] = useState(0)
   // Asking the desktop costs it a read of every session, so ask again only
   // when a status changed, not whenever a running session's timestamp moved.
-  const statuses = useMemo(
-    () => app.sessions.map((session) => `${session.id}:${session.status}`).join(','),
-    [app.sessions],
-  )
+  // One that waits is different: answered elsewhere and waiting again, or
+  // still waiting on something newer, its status reads the same.
+  const { items } = state
+  const statuses = useMemo(() => {
+    const listed = new Set(items?.map((item) => item.sessionId))
+    return app.sessions
+      .map(({ id, status, updatedAt }) =>
+        status === 'waiting-approval' || listed.has(id)
+          ? `${id}:${status}:${updatedAt}`
+          : `${id}:${status}`,
+      )
+      .join(',')
+  }, [app.sessions, items])
   useEffect(() => {
     const session = app.session
     if (!enabled || session === null || !session.usable) return
@@ -106,17 +115,24 @@ function useReading(enabled: boolean): Attention {
   const answer = useCallback(
     async (card: DeckCard, value: string): Promise<void> => {
       if (session === null) throw new Error('Reconnect to your computer first.')
-      await session.send(
-        card.request.kind === 'approval'
-          ? {
-              op: 'approval.respond',
-              sessionId: card.sessionId,
-              approvalId: card.id,
-              optionId: value,
-            }
-          : { op: 'input.respond', sessionId: card.sessionId, inputId: card.id, value },
-      )
-      void refresh().catch(() => undefined)
+      try {
+        await session.send(
+          card.request.kind === 'approval'
+            ? {
+                op: 'approval.respond',
+                sessionId: card.sessionId,
+                approvalId: card.id,
+                optionId: value,
+              }
+            : { op: 'input.respond', sessionId: card.sessionId, inputId: card.id, value },
+        )
+      } catch (error) {
+        // Often it was already answered on the computer: read again what still waits.
+        setAsked((count) => count + 1)
+        throw error
+      } finally {
+        void refresh().catch(() => undefined)
+      }
     },
     [session, refresh],
   )

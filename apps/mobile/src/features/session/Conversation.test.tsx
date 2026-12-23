@@ -60,46 +60,79 @@ it('says what each step did, with its detail one tap away', () => {
   expect(screen.getByText('The change is ready.')).toBeTruthy()
 })
 
-it('folds a long finished run into a count, leaving its failures in view', () => {
+it('folds a finished run into one line that says what it did and that a step failed', () => {
   show([
     message('assistant', [
       call('1', 'Read', { path: 'a.ts' }),
       result('1', 'a'),
-      call('2', 'Read', { path: 'b.ts' }),
-      result('2', 'b'),
-      call('3', 'Bash', { command: 'pnpm verify' }),
-      result('3', 'exit 1', true),
-      call('4', 'Edit', { path: 'c.ts' }),
-      result('4', 'ok'),
+      call('2', 'Bash', { command: 'pnpm verify' }),
+      result('2', 'exit 1', true),
+      call('3', 'Edit', { path: 'c.ts' }),
+      result('3', 'ok'),
       text('Fixed.'),
     ]),
   ])
-  const summary = screen.getByRole('button', { name: '4 steps, 1 failed' })
-  expect(screen.queryByRole('button', { name: 'Read a.ts' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Ran pnpm verify, failed' })).toBeTruthy()
-  fireEvent.click(summary)
+  expect(screen.queryByRole('button', { name: 'Ran pnpm verify, failed' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Edited a file, ran a command, 1 failed' }))
   expect(screen.getByRole('button', { name: 'Read a.ts' })).toBeTruthy()
-  expect(screen.getAllByRole('button', { name: 'Ran pnpm verify, failed' })).toHaveLength(1)
+  expect(screen.getByRole('button', { name: 'Ran pnpm verify, failed' })).toBeTruthy()
 })
 
-it('keeps the run the agent is still working on open, worded in the present', () => {
+it('says only what the agent is doing now while it works, with every step one tap away', () => {
   show(
     [
       message('assistant', [
         call('1', 'Read', { path: 'a.ts' }),
         result('1', 'a'),
-        call('2', 'Read', { path: 'b.ts' }),
-        result('2', 'b'),
-        call('3', 'Read', { path: 'c.ts' }),
-        result('3', 'c'),
-        call('4', 'Bash', { command: 'pnpm verify' }),
+        call('2', 'Bash', { command: 'pnpm verify' }),
       ]),
     ],
     true,
   )
-  expect(screen.queryByRole('button', { name: /^4 steps/ })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Running pnpm verify' })).toBeTruthy()
+  const now = screen.getByRole('button', { name: 'Running pnpm verify' })
+  expect(screen.queryByRole('button', { name: 'Read a.ts' })).toBeNull()
+  // The line is the sign of work; there is not a second one.
+  expect(screen.getAllByRole('status', { name: 'Working' })).toHaveLength(1)
+  fireEvent.click(now)
+  expect(screen.getByRole('button', { name: 'Read a.ts' })).toBeTruthy()
 })
+
+const longTurn = (): Message[] => [
+  message('assistant', [
+    text('Looking first.'),
+    call('1', 'Read', { path: 'a.ts' }),
+    result('1', 'a'),
+  ]),
+  message('assistant', [call('2', 'Read', { path: 'b.ts' }), result('2', 'b')]),
+  message('assistant', [text('The answer.')]),
+]
+
+it('opens a finished turn on its answer, with the work behind one line', () => {
+  show(longTurn())
+  expect(screen.getByText('The answer.')).toBeTruthy()
+  expect(screen.queryByText('Looking first.')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Read 2 files' }))
+  expect(screen.getByText('Looking first.')).toBeTruthy()
+})
+
+it.each([true, false])(
+  'folds a turn as it ends only for someone following it (%s)',
+  (following) => {
+    const messages = longTurn()
+    const view = (running: boolean) => (
+      <Conversation
+        messages={messages}
+        sessionId="session-1"
+        running={running}
+        following={() => following}
+      />
+    )
+    const { rerender } = render(view(true))
+    expect(screen.getByText('Looking first.')).toBeTruthy()
+    rerender(view(false))
+    expect(screen.queryByText('Looking first.') === null).toBe(following)
+  },
+)
 
 it('sets the user’s words apart and leaves the agent’s unboxed and unlabelled', () => {
   const { container } = show([

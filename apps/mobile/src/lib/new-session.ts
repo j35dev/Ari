@@ -9,6 +9,8 @@ export interface NewSessionRequest {
   effort: string | null
   permissionMode: PermissionMode | null
   draft: string
+  /** How many pictures go with the words; the pictures themselves do not outlast a reload. */
+  pictures?: number
 }
 
 /** Recover the single unconfirmed creation for this computer and phone. */
@@ -38,6 +40,9 @@ export function readCreation(
       effort: parsed.data.effort ?? null,
       permissionMode: parsed.data.permissionMode ?? null,
       draft: value.draft,
+      ...('pictures' in value && typeof value.pictures === 'number'
+        ? { pictures: value.pictures }
+        : {}),
     }
   } catch (error) {
     console.warn('Could not restore the session creation', error)
@@ -69,6 +74,7 @@ export function writeCreation(
             idempotencyKey: request.key,
           },
           draft: request.draft,
+          ...(request.pictures ? { pictures: request.pictures } : {}),
         }),
       )
     return true

@@ -5,7 +5,7 @@ import { rpc } from '../../lib/rpc'
 import { PersonAvatar, initial } from '../profile/PersonAvatar'
 import { coworkState } from './cowork-store'
 import { kindFromGroup } from '../composer/agent-mark'
-import { ProviderLogo } from '../composer/provider-logo'
+import { ProviderLogo } from '@ari/ui/provider-logo'
 
 export { PERSON_COLOURS as MEMBER_COLOURS } from '../profile/PersonAvatar'
 export { initial }

@@ -20,6 +20,7 @@ import {
   REMOTE_BOT_COMMANDS,
   remoteBotOperationSchema,
   remoteSharedFileOperationSchema,
+  remoteArchiveOperationSchema,
   type RemoteBotCommand,
   type RemoteCommand,
   type RemoteErrorCode,
@@ -175,6 +176,8 @@ function scopeOf(command: RemoteCommand): Omit<RecordedOutcome, 'reply'> {
   if (isBotCommand(command)) return { account: true }
   // A push subscription is the calling device's own, and so is its receipt.
   if (command.op === 'push.subscribe' || command.op === 'push.unsubscribe') return { account: true }
+  // A deleted session is no longer there to be visible; the device that deleted it reads the outcome.
+  if (command.op === 'session.destroy' || command.op === 'session.emptyArchive') return { account: true }
   return { sessionId: command.sessionId }
 }
 
@@ -703,6 +706,10 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       const parsed = remoteSharedFileOperationSchema.safeParse(operation)
       return parsed.success ? [parsed.data] : []
     })
+    const archiveOperations = host.capabilities().flatMap((operation) => {
+      const parsed = remoteArchiveOperationSchema.safeParse(operation)
+      return parsed.success ? [parsed.data] : []
+    })
     return {
       ...(identity === undefined
         ? {}
@@ -715,6 +722,9 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       ...(botOperations.length ? { botsExtension: { version: 1 as const, operations: botOperations } } : {}),
       ...(fileOperations.length
         ? { sharedFilesExtension: { version: 1 as const, operations: fileOperations } }
+        : {}),
+      ...(archiveOperations.length
+        ? { archiveExtension: { version: 1 as const, operations: archiveOperations } }
         : {}),
       ...(host.looseChats ? { looseChats: true } : {}),
     }

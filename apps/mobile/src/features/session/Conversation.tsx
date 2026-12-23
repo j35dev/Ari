@@ -6,8 +6,9 @@ import { Markdown } from '../../components/Markdown'
 import { chatPictures, PictureShelf, type Picture } from '../../lib/chat-pictures'
 import { changedFiles, changedLine } from '../../lib/changed-files'
 import { formatClock } from '../../lib/format'
-import { conversationBlocks, conversationParts } from '../../lib/conversation-parts'
-import { ActivityRun } from './ActivityRun'
+import { activitySteps } from '../../lib/activity'
+import { answerAt, joinReplies, NOTICE_MARKER, presentationOf, type Joined } from '../../lib/turns'
+import { ActivityRun, FoldLine } from './ActivityRun'
 import { BotCard, cardSegments, useBotCards } from '../bots/BotCard'
 import { ChatFilesContext, useChatFiles, type ChatFiles } from '../media/chat-files'
 import { AttachedPicture } from '../media/ChatPicture'
@@ -31,6 +32,7 @@ export function Conversation({
   outgoing = NOTHING,
   onSendAgain,
   onRemoveOutgoing,
+  following,
 }: {
   messages: Message[]
   sessionId: string
@@ -48,8 +50,16 @@ export function Conversation({
   /** Sends one nobody could confirm once more, because the user asked. */
   onSendAgain?: (entry: OutboxEntry) => void
   onRemoveOutgoing?: (entry: OutboxEntry) => void
+  /** Whether the newest words are being followed; someone reading further up keeps their place. */
+  following?: () => boolean
 }): ReactNode {
-  const changes = useMemo(() => changesByTurn(messages, running), [messages, running])
+  const [joined] = useState<Joined>(() => new Map())
+  const replies = useMemo(() => joinReplies(messages, joined), [messages, joined])
+  const changes = useMemo(() => changesByTurn(replies, running), [replies, running])
+  const last = replies.at(-1)
+  // The line of the step in progress is the sign of work; a second one under it says nothing.
+  const stepping =
+    last?.role === 'assistant' && presentationOf(last).blocks.at(-1)?.kind === 'activity'
   const { files, viewer } = usePictures(messages, sessionId)
   if (messages.length === 0 && outgoing.length === 0 && !running)
     return (
@@ -63,14 +73,16 @@ export function Conversation({
   return (
     <ChatFilesContext value={files}>
       <ol className="space-y-5">
-        {messages.map((message, index) => {
-          const previous = messages[index - 1]
+        {replies.map((message, index) => {
+          const previous = replies[index - 1]
           return (
             <MessageItem
               key={message.id}
               message={message}
               showTime={previous === undefined || message.createdAt - previous.createdAt > PAUSE_MS}
-              active={running && index === messages.length - 1}
+              active={running && index === replies.length - 1}
+              since={running && index === replies.length - 1 ? workingSince : undefined}
+              following={following}
               changed={changes.get(message.id) ?? null}
               onOpenChanges={onOpenChanges}
               titleOf={titleOf}
@@ -88,7 +100,7 @@ export function Conversation({
           />
         ))}
       </ol>
-      {running && (
+      {running && !stepping && (
         <WorkingIndicator {...(workingSince === undefined ? {} : { since: workingSince })} />
       )}
       {viewer}
@@ -217,6 +229,8 @@ const MessageItem = memo(function MessageItem({
   message,
   showTime,
   active,
+  since,
+  following,
   changed,
   onOpenChanges,
   titleOf,
@@ -226,15 +240,43 @@ const MessageItem = memo(function MessageItem({
   showTime: boolean
   /** The newest message while the agent works: its last block is still streaming. */
   active: boolean
+  since: number | undefined
+  following: (() => boolean) | undefined
   /** The files the turn this message ends has changed. */
   changed: string | null
   onOpenChanges: (() => void) | undefined
   titleOf: ((sessionId: string) => string | undefined) | undefined
   onOpenSession: ((sessionId: string) => void) | undefined
 }): ReactNode {
-  const presentation = useMemo(() => conversationParts(message.parts), [message.parts])
-  const blocks = useMemo(() => conversationBlocks(presentation.parts), [presentation])
+  const presentation = presentationOf(message)
+  const { blocks } = presentation
   const user = message.role === 'user'
+  // A finished reply opens on its answer, with the work behind one line.
+  const [kept, setKept] = useState(false)
+  const answer = user || active || kept ? 0 : answerAt(blocks)
+  const work = useMemo(
+    () =>
+      blocks
+        .slice(0, answer)
+        .flatMap((block) => (block.kind === 'activity' ? activitySteps(block.parts, false) : [])),
+    [blocks, answer],
+  )
+  const [open, setOpen] = useState(false)
+  const [wasActive, setWasActive] = useState(active)
+  if (wasActive !== active) {
+    setWasActive(active)
+    // Someone reading further up keeps the page as it was.
+    setKept(!active && following?.() === false)
+  }
+  const words =
+    answer === 0
+      ? presentation.copyText
+      : blocks
+          .slice(answer)
+          .map((block) =>
+            block.kind === 'content' && block.part.type === 'text' ? block.part.text : '',
+          )
+          .join('')
   // The parent agent still receives these wakes. They are not part of the chat.
   if (
     user &&
@@ -278,8 +320,13 @@ const MessageItem = memo(function MessageItem({
           user ? 'message-bubble max-w-[85%] rounded-[20px] bg-surface-2 px-3.5 py-2.5' : 'min-w-0'
         }
       >
+        {answer > 0 && (
+          <div className="-mt-2.5">
+            <FoldLine steps={work} open={open} onPress={() => setOpen((shown) => !shown)} />
+          </div>
+        )}
         {blocks.map((block, position) =>
-          block.kind === 'content' ? (
+          position < answer && !open ? null : block.kind === 'content' ? (
             <Part
               key={`${message.id}:${block.sourceIndex}`}
               part={block.part}
@@ -291,6 +338,7 @@ const MessageItem = memo(function MessageItem({
               key={`${message.id}:${block.sourceIndex}`}
               parts={block.parts}
               live={active && position === blocks.length - 1}
+              {...(since === undefined ? {} : { since })}
             />
           ),
         )}
@@ -309,9 +357,7 @@ const MessageItem = memo(function MessageItem({
               <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-subtle" />
             </button>
           )}
-          {presentation.copyText.trim() !== '' && (
-            <CopyMessage text={presentation.copyText} aside={changed !== null} />
-          )}
+          {words.trim() !== '' && <CopyMessage text={words} aside={changed !== null} />}
         </div>
       )}
     </li>
@@ -357,8 +403,6 @@ function AgentText({ text, streaming }: { text: string; streaming: boolean }): R
     ),
   )
 }
-/** What Ari or a command reported, marked by the engine with a leading ℹ. */
-const NOTICE_MARKER = /^\s*ℹ\s?/
 const FOLD_CHARS = 400
 
 /** A slash command the user sent: its name, then its arguments, folded when long. */

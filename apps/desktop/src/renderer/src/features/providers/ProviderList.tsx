@@ -2,7 +2,7 @@ import type { DriverKind } from '@ari/contracts/common'
 import { Switch } from '@ari/ui/switch'
 import { Spinner } from '@ari/ui/spinner'
 import { driverLabel } from '../composer/agent-mark'
-import { ProviderLogo } from '../composer/provider-logo'
+import { ProviderLogo } from '@ari/ui/provider-logo'
 import { StatusDot } from './StatusDot'
 import type { ProviderStatus } from './provider-status'
 

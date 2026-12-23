@@ -30,6 +30,7 @@ import { isBotProjectId } from '@ari/contracts/bots'
 import { isChatProjectId, LOOSE_PROJECT_ID } from '@ari/contracts/loose'
 import { runningBackgroundTasks } from '@ari/contracts/background-task'
 import { withChatFolder, type ChatFolders } from './chat-folders'
+import { descendantIds } from './subtree-ids'
 import { REMOTE_BOT_OPERATIONS } from '@ari/contracts/remote'
 import {
   executeRemoteBot,
@@ -133,6 +134,12 @@ export interface RemoteDesktopDeps {
   resources?: () => RemoteHostResources | Promise<RemoteHostResources>
   version: () => RemoteHostVersion
   stopChildren: (sessionId: string) => Promise<{ stopped: number }>
+  /** Deleting from the archive, as the desktop's sidebar does it. */
+  archive?: {
+    /** One session and everything below it. */
+    destroy: (sessionId: string) => Promise<void>
+    empty: (sessionIds: string[]) => Promise<{ deletedIds: string[] }>
+  }
   resume: {
     get: (sessionId: string) => Promise<{ at: number | null }>
     schedule: (sessionId: string, at: number) => Promise<{ at: number }>
@@ -906,6 +913,10 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
   return {
     capabilities: () => [
       ...OPERATIONS,
+      'session.restore',
+      ...(deps.desktop?.archive === undefined
+        ? []
+        : (['session.destroy', 'session.emptyArchive'] as const)),
       'project.catalog',
       'host.resources',
       'host.permissions',
@@ -1383,11 +1394,63 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     return { ok: true, modelId: model?.id ?? modelId }
   }
 
+  /** Deletes the named archived sessions this device was granted; the rest are not mentioned. */
+  async function emptyArchive(
+    caller: RemoteCaller,
+    sessionIds: readonly string[],
+  ): Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }> {
+    const archive = deps.desktop?.archive
+    if (archive === undefined)
+      return {
+        ok: false,
+        code: 'unsupported_capability',
+        message: 'Deleting is not available on this desktop.',
+      }
+    const named = new Set(sessionIds)
+    const rows = await store.listSessions()
+    const live = currentCaller(caller)
+    const ids = rows
+      .filter((row) => named.has(row.id) && row.archived && live && granted(live, row.projectId))
+      .map((row) => row.id)
+    return { ok: true, result: ids.length === 0 ? { deletedIds: [] } : await archive.empty(ids) }
+  }
+
+  /**
+   * Restores or deletes one archived session. Aria's and the bots' old chats
+   * were replaced by newer ones, so they are not the phone's to bring back.
+   */
+  async function manageArchived(
+    caller: RemoteCaller,
+    op: 'session.restore' | 'session.destroy',
+    session: Session,
+  ): Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }> {
+    const missing = { ok: false as const, code: 'not_found', message: 'no such session' }
+    const live = currentCaller(caller)
+    if (!live || !granted(live, session.projectId)) return missing
+    if (op === 'session.restore')
+      return dispatch({ type: 'session.update', sessionId: session.id, archived: false })
+    const archive = deps.desktop?.archive
+    if (archive === undefined)
+      return {
+        ok: false,
+        code: 'unsupported_capability',
+        message: 'Deleting is not available on this desktop.',
+      }
+    if (session.archived !== true)
+      return { ok: false, code: 'conflict', message: 'Archive this chat before deleting it.' }
+    const rows = await store.listSessions()
+    const below = new Set(descendantIds(rows, session.id))
+    if (rows.some((row) => below.has(row.id) && !granted(live, row.projectId))) return missing
+    await archive.destroy(session.id)
+    return { ok: true, result: { destroyed: true } }
+  }
+
   async function executeLegacy(
     caller: RemoteCaller,
     command: Exclude<RemoteCommand, RemoteDesktopCommand | RemoteBotCommand>,
   ): Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }> {
     if (command.op === 'session.create') return createSession(caller, command)
+    if (command.op === 'session.emptyArchive') return emptyArchive(caller, command.sessionIds)
     if (command.op === 'changes.integrate') {
       if (deps.integration === undefined)
         return {
@@ -1579,6 +1642,8 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           }
         : { ok: true, result: { attachments: refs } }
     }
+    if (command.op === 'session.restore' || command.op === 'session.destroy')
+      return manageArchived(caller, command.op, session)
     if (command.op === 'session.prompt' || command.op === 'session.queue') {
       const ids = command.attachmentIds ?? []
       const refs =
@@ -1742,6 +1807,9 @@ function commandToEngine(
       op:
         | 'session.create'
         | 'session.fork'
+        | 'session.restore'
+        | 'session.destroy'
+        | 'session.emptyArchive'
         | 'changes.integrate'
         | 'usage.redeem'
         | 'accounts.activate'

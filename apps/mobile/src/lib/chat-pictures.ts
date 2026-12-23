@@ -67,6 +67,9 @@ export function keepPicked(id: string, file: File): void {
   if (picked.size > 12) picked.delete(picked.keys().next().value!)
 }
 
+/** The picture itself, while this phone still holds it. */
+export const pickedPicture = (id: string): File | undefined => picked.get(id)
+
 /** The pictures of one open chat, each fetched once and let go when the chat closes. */
 export class PictureShelf {
   readonly #states = new Map<string, PictureState>()

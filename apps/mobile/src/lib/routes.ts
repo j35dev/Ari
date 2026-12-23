@@ -1,4 +1,4 @@
-export type Destination = 'home' | 'settings' | 'new' | 'search' | 'aria' | 'bots'
+export type Destination = 'home' | 'settings' | 'new' | 'search' | 'aria' | 'bots' | 'archived'
 export interface MobileRoute {
   destination: Destination
   sessionId: string | null
@@ -8,7 +8,14 @@ export interface MobileRoute {
   file?: { sessionId: string; path: string; title?: string }
 }
 
-const DESTINATIONS: readonly Destination[] = ['settings', 'new', 'search', 'aria', 'bots']
+const DESTINATIONS: readonly Destination[] = [
+  'settings',
+  'new',
+  'search',
+  'aria',
+  'bots',
+  'archived',
+]
 
 /** Routes use the query string so invitation fragments remain private and disposable. */
 export function readRoute(href: string): MobileRoute {

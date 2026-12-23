@@ -20,6 +20,7 @@ import {
   remoteOperationSchema,
   machinesExtensionOperationSchema,
   remoteSharedFileOperationSchema,
+  remoteArchiveOperationSchema,
   type RemoteCommand,
 } from '@ari/contracts/remote'
 import { LOOSE_PROJECT_ID } from '@ari/contracts/loose'
@@ -452,7 +453,8 @@ function commandOrReadExists(op: string): boolean {
   return (
     remoteOperationSchema.safeParse(op).success ||
     machinesExtensionOperationSchema.safeParse(op).success ||
-    remoteSharedFileOperationSchema.safeParse(op).success
+    remoteSharedFileOperationSchema.safeParse(op).success ||
+    remoteArchiveOperationSchema.safeParse(op).success
   )
 }
 
@@ -863,6 +865,81 @@ describe('agent actions', () => {
       { type: 'approval.respond', sessionId: 'sess_a', approvalId: 'ap_1', optionId: 'opt_allow' },
       { type: 'input.respond', sessionId: 'sess_a', inputId: 'in_1', value: 'yes' },
     ])
+  })
+
+  describe('managing the archive', () => {
+    async function archiveHost() {
+      const store = await tempStore()
+      const put = async (id: string, projectId: string, archived: boolean, parent?: string) => {
+        await store.append(id, {
+          type: 'session.created',
+          session: {
+            ...sessionFixture(id, projectId),
+            ...(parent === undefined ? {} : { parentSessionId: parent }),
+          },
+        })
+        if (archived) await store.append(id, { type: 'session.updated', archived: true })
+      }
+      await put('old', 'proj_1', true)
+      await put('old_agent', 'proj_1', false, 'old')
+      await put('live', 'proj_1', false)
+      await put('theirs', 'proj_ungranted', true)
+      await put('mixed', 'proj_1', true)
+      await put('mixed_agent', 'proj_ungranted', true, 'mixed')
+      await put('old_aria', 'helm', true)
+      const destroy = vi.fn(async () => {})
+      const empty = vi.fn(async (ids: string[]) => ({ deletedIds: ids }))
+      const engine = fakeEngine()
+      const host = hostFor(store, engine, {
+        aria: {
+          enabled: () => true,
+          open: async () => ({ sessionId: 'x' }),
+          newChat: async () => ({ sessionId: 'x' }),
+        },
+        desktop: { archive: { destroy, empty } } as unknown as NonNullable<
+          RemoteHostDeps['desktop']
+        >,
+      })
+      return { host, engine, destroy, empty }
+    }
+
+    it('restores and deletes an archived session', async () => {
+      const { host, engine, destroy } = await archiveHost()
+      expect(
+        await host.execute(CALLER, command('session.restore', { sessionId: 'old' })),
+      ).toMatchObject({ ok: true })
+      expect(engine.dispatched).toEqual([
+        { type: 'session.update', sessionId: 'old', archived: false },
+      ])
+      expect(
+        await host.execute(CALLER, command('session.destroy', { sessionId: 'old' })),
+      ).toMatchObject({ ok: true })
+      expect(destroy).toHaveBeenCalledExactlyOnceWith('old')
+    })
+
+    it('never deletes what is not archived, not granted, or holds something not granted', async () => {
+      const { host, destroy } = await archiveHost()
+      const outcome = async (caller: RemoteCaller, sessionId: string) => {
+        const result = await host.execute(caller, command('session.destroy', { sessionId }))
+        return result.ok ? 'deleted' : result.code
+      }
+      expect(await outcome(CALLER, 'live')).toBe('conflict')
+      expect(await outcome(CALLER, 'theirs')).toBe('not_found')
+      expect(await outcome(CALLER, 'mixed')).toBe('not_found')
+      expect(await outcome({ ...CALLER, allProjects: true }, 'old_aria')).toBe('not_found')
+      expect(destroy).not.toHaveBeenCalled()
+    })
+
+    it('empties only the archived sessions the device was granted', async () => {
+      const { host, empty } = await archiveHost()
+      const all = ['old', 'live', 'theirs', 'old_aria', 'gone']
+      const result = await host.execute(
+        CALLER,
+        command('session.emptyArchive', { sessionIds: all }),
+      )
+      expect(result).toEqual({ ok: true, result: { deletedIds: ['old'] } })
+      expect(empty).toHaveBeenCalledExactlyOnceWith(['old'])
+    })
   })
 
   it('refuses a command naming a session that does not exist', async () => {

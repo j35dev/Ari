@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { freshInk, type FreshInk } from '@ari/ui/fresh-ink'
 import { Visualization } from '@ari/ui/visualization'
 import { splitVisualizations } from '@ari/ui/visualization-markdown'
 import { SharedFiles } from '../shared-files/SharedFileCard'
@@ -220,6 +221,9 @@ const MarkdownText = memo(function MarkdownText({
   const renderedAtRef = useRef(0)
   const renderedTextRef = useRef<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const inkRef = useRef<FreshInk | null>(null)
+  const streamingRef = useRef(streaming)
+  streamingRef.current = streaming
 
   const sync = useCallback((): void => {
     const root = ref.current
@@ -229,6 +233,7 @@ const MarkdownText = memo(function MarkdownText({
     renderedAtRef.current = performance.now()
     renderedTextRef.current = textRef.current
     streamRef.current ??= createMarkdownStream()
+    if (streamingRef.current) inkRef.current ??= freshInk(root)
     const next = streamRef.current.render(textRef.current)
     const shown = shownRef.current
     // The first paint of a block stays plain and colors afterwards, as opening
@@ -250,6 +255,7 @@ const MarkdownText = memo(function MarkdownText({
     })
     while (root.childNodes.length > next.length) root.lastChild?.remove()
     shownRef.current = next
+    inkRef.current?.grew()
     if (onContent && (root.textContent.trim() !== '' || root.querySelector('img, hr'))) {
       onContent()
     }
@@ -277,6 +283,8 @@ const MarkdownText = memo(function MarkdownText({
   useEffect(
     () => () => {
       if (timerRef.current !== null) clearTimeout(timerRef.current)
+      inkRef.current?.stop()
+      inkRef.current = null
     },
     [],
   )

@@ -19,7 +19,7 @@ import {
   type BackgroundTask,
 } from '@ari/contracts/background-task'
 import { delegatedChildren, type SpawnRecord } from './delegation-view'
-import type { EffortControl } from '../composer/EffortSteps'
+import type { EffortControl } from '../composer/EffortFooter'
 import { PICKER, PickerOption, sentenceCase } from './TextPicker'
 import { ModeMark } from './mode-mark'
 import { modeEntries, selectedModeEntry, type DiscoveredModeOption } from './permission-modes'

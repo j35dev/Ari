@@ -20,12 +20,21 @@ function provider(
   return catalog?.providers.find((entry) => entry.driverKind === driverKind)
 }
 
-/** The provider's reasoning levels, or `null` when the desktop is too old to report them. */
+/**
+ * The model's own reasoning levels where the desktop lists them, else its
+ * provider's; `null` when the desktop is too old to report any. Without a
+ * model, the provider's default one stands.
+ */
 export function effortChoices(
   catalog: RemoteModelCatalog | null,
   driverKind: string,
+  modelId = '',
 ): RemoteEffortOption[] | null {
-  return provider(catalog, driverKind)?.efforts ?? null
+  const entry = provider(catalog, driverKind)
+  if (entry?.efforts === undefined) return null
+  const id = modelId || entry.defaultModelId
+  const own = entry.models.find((model) => model.id === id || model.aliases?.includes(id ?? ''))
+  return own?.efforts?.length ? own.efforts : entry.efforts
 }
 
 /** The saved level, else the one the agent is using, else the first, as the desktop shows it. */

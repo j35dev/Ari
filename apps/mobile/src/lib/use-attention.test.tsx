@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAttention } from './use-attention'
 
 const app = vi.hoisted(() => ({
-  sessions: [],
+  sessions: [] as { id: string; status: string; updatedAt: number }[],
   connection: 'connected',
   refresh: vi.fn(async () => {}),
   session: {
@@ -52,6 +52,43 @@ describe('what needs the user', () => {
     app.session.query.mockResolvedValue({ items: [item('a', 1)], nextCursor: 'same' })
     const { result } = renderHook(() => useAttention())
     await waitFor(() => expect(result.current.failure).toMatch(/only part of the list/))
+  })
+
+  const asking = (approvalId: string): object => ({
+    items: [
+      {
+        ...item('a', 1),
+        pendingApprovals: [{ approvalId, toolName: 'Bash', summaryJson: '{}', options: [] }],
+      },
+    ],
+    nextCursor: null,
+  })
+
+  it('reads again when a waiting session moved on without its status changing', async () => {
+    app.sessions = [{ id: 'a', status: 'waiting-approval', updatedAt: 1 }]
+    app.session.query.mockResolvedValue(asking('old'))
+    const { result, rerender } = renderHook(() => useAttention())
+    await waitFor(() => expect(result.current.cards.map((card) => card.id)).toEqual(['old']))
+    // Answered on the computer, and waiting on the next one by the time the phone looks.
+    app.session.query.mockResolvedValue(asking('new'))
+    app.sessions = [{ id: 'a', status: 'waiting-approval', updatedAt: 2 }]
+    rerender()
+    await waitFor(() => expect(result.current.cards.map((card) => card.id)).toEqual(['new']))
+    app.sessions = []
+  })
+
+  it('drops a request the computer refuses because it was already answered', async () => {
+    app.session.query.mockResolvedValue(asking('old'))
+    const { result } = renderHook(() => useAttention())
+    await waitFor(() => expect(result.current.cards).toHaveLength(1))
+    app.session.send.mockRejectedValueOnce(new Error('unknown or already-answered approval'))
+    app.session.query.mockResolvedValue({ items: [], nextCursor: null })
+    await act(() =>
+      expect(result.current.answer(result.current.cards[0]!, 'once')).rejects.toThrow(
+        'already-answered',
+      ),
+    )
+    await waitFor(() => expect(result.current.cards).toHaveLength(0))
   })
 
   it('answers a request with its own id, and lists it until the screen lets it go', async () => {

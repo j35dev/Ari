@@ -4,11 +4,13 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react'
 import {
+  Archive,
   ArrowDown,
   ChevronLeft,
   CornerLeftUp,
@@ -21,6 +23,7 @@ import {
   MoreHorizontal,
   PenLine,
 } from 'lucide-react'
+import { DeleteChat } from '../archived/DeleteChat'
 import { isHelmSession } from '@ari/contracts/helm'
 import { AriaMark } from '@ari/ui/aria-mark'
 import { BotAvatar } from '@ari/ui/bot-avatar'
@@ -90,6 +93,10 @@ const Terminal = lazy(async () => {
 
 const NO_TASKS: ChildTask[] = []
 const NO_WORKERS: RemoteWorker[] = []
+const NO_QUEUE: QueuedMessage[] = []
+/** Messages for the queue wait beside it; one that got stuck needs its buttons in the chat. */
+const inTray = (entry: OutboxEntry): boolean =>
+  entry.mode === 'queue' && (entry.state === 'sending' || entry.state === 'accepted')
 type View =
   'conversation' | 'changes' | 'files' | 'terminal' | 'desk' | 'inbox' | 'routines' | 'memory'
 const BOT_VIEWS = [
@@ -166,6 +173,8 @@ function SessionWorkspace({
   const [toolsOpen, setToolsOpen] = useState(false)
   const [usage, setUsage] = useState(false)
   const [archiveConfirm, setArchiveConfirm] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [restoring, setRestoring] = useState(false)
   const [newChatConfirm, setNewChatConfirm] = useState(false)
   const [replacing, setReplacing] = useState(false)
   const [botSettings, setBotSettings] = useState(false)
@@ -179,6 +188,7 @@ function SessionWorkspace({
   const scroll = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
+  const isFollowing = useCallback(() => follow.current, [])
   const byHand = useRef(false)
   /** Distance from the bottom before an older page was added above. */
   const anchor = useRef<number | null>(null)
@@ -223,9 +233,6 @@ function SessionWorkspace({
   }, [stickToBottom, hasTranscript])
   const { outbox, entries } = useOutbox(sessionId, snapshot)
   useSeen(app.origin, sessionId)
-  /** Messages for the queue wait beside it; one that got stuck needs its buttons in the chat. */
-  const inTray = (entry: OutboxEntry): boolean =>
-    entry.mode === 'queue' && (entry.state === 'sending' || entry.state === 'accepted')
   const outgoing = entries.filter((entry) => !inTray(entry))
   useLayoutEffect(stickToBottom, [snapshot, entries, stickToBottom])
   const waiting =
@@ -292,12 +299,11 @@ function SessionWorkspace({
   /** Model, effort and mode changes are confirmed by re-reading the session, never assumed. */
   function update(
     change: { modelId: string | null } | { effort: string } | { permissionMode: PermissionMode },
-  ): void {
-    void app.session
-      ?.send({ op: 'session.update', sessionId, ...change })
+  ): Promise<void> {
+    return Promise.resolve(app.session?.send({ op: 'session.update', sessionId, ...change }))
       .then(async () => {
         await load()
-        await app.refresh()
+        void app.refresh().catch(() => undefined)
       })
       .catch((error: unknown) => setFailure(messageOf(error)))
   }
@@ -347,12 +353,87 @@ function SessionWorkspace({
       setFailure(messageOf(error))
     }
   }
-  const openLatest = useRef(open)
-  useEffect(() => {
-    openLatest.current = open
+  async function restore(): Promise<void> {
+    setRestoring(true)
+    try {
+      await app.session?.send({ op: 'session.restore', sessionId })
+      await Promise.all([load(), app.refresh()])
+    } catch (error) {
+      setFailure(messageOf(error))
+    } finally {
+      setRestoring(false)
+    }
+  }
+  const latest = useRef({ open, update, moveQueued, snapshot })
+  useLayoutEffect(() => {
+    latest.current = { open, update, moveQueued, snapshot }
   })
-  const openChanges = useCallback(() => openLatest.current('changes'), [])
+  const openChanges = useCallback(() => latest.current.open('changes'), [])
+  // What the composer is given stays the same while a reply is written, so it is not redrawn.
+  const before = useCallback(
+    () => ({
+      messages: latest.current.snapshot?.messages ?? [],
+      queued: latest.current.snapshot?.queued ?? null,
+    }),
+    [],
+  )
+  const driverKind = snapshot?.session.driverKind
+  const modelId = snapshot?.session.modelId ?? ''
+  const effort = snapshot?.session.effort ?? null
+  const permissionMode = snapshot?.session.permissionMode
+  const running = snapshot?.session.status === 'running'
+  const canUpdate = can('session.update')
+  const { catalog } = app
+  const controls = useMemo(
+    () =>
+      // A bot's brain is its own setting, changed from Edit bot.
+      driverKind !== undefined &&
+      permissionMode !== undefined &&
+      bot === undefined && (
+        <SessionControls
+          driverKind={driverKind}
+          modelId={modelId}
+          modelLabel={modelChipLabel(catalog, driverKind, modelId)}
+          effort={effort}
+          permissionMode={permissionMode}
+          running={running}
+          disabled={!canUpdate}
+          fixedProvider
+          onModel={(_driver, next) => {
+            if (!canUpdate || running) return
+            return latest.current.update({ modelId: next || null })
+          }}
+          onEffort={(next) => latest.current.update({ effort: next })}
+          onMode={(next) => void latest.current.update({ permissionMode: next })}
+        />
+      ),
+    [driverKind, modelId, effort, permissionMode, running, canUpdate, catalog, bot],
+  )
+  const queued = snapshot?.queued ?? NO_QUEUE
+  const canSteer = running && can('session.steer.attachments')
+  const canDequeue = can('session.dequeue')
+  const tray = useMemo(
+    () => (
+      <QueueTray
+        queued={queued}
+        sending={entries.filter(inTray)}
+        titleOf={titleOf}
+        {...(canSteer
+          ? {
+              onSendNow: (message) =>
+                latest.current.moveQueued('session.steer.attachments', message),
+            }
+          : {})}
+        {...(canDequeue
+          ? { onRemove: (message) => latest.current.moveQueued('session.dequeue', message) }
+          : {})}
+      />
+    ),
+    [queued, entries, titleOf, canSteer, canDequeue],
+  )
   const place = snapshot === null ? null : placeOf(app.projects, snapshot.summary.projectId)
+  // Aria's and a bot's old chats were replaced; only an ordinary one can come back.
+  const archived = snapshot?.session.archived === true && !aria && bot === undefined
   const offline = app.connection !== 'connected'
   /** A state worth words of its own; the ordinary ones are the dot beside the title. */
   const aside = offline
@@ -691,6 +772,7 @@ function SessionWorkspace({
                     outgoing={outgoing}
                     {...(can('session.prompt') ? { onSendAgain: sendAgain } : {})}
                     onRemoveOutgoing={(entry) => outbox.remove(entry.key)}
+                    following={isFollowing}
                   />
                 </Suspense>
               )}
@@ -793,6 +875,22 @@ function SessionWorkspace({
           }}
         />
       )}
+      {view === 'conversation' && archived && (
+        <div className="relative z-20 flex shrink-0 items-center gap-3 pl-5 pr-3 text-[14px] text-fg-muted">
+          <Archive size={16} strokeWidth={1.8} aria-hidden className="shrink-0 text-fg-subtle" />
+          <span className="min-w-0 flex-1">Archived. Reply to restore it.</span>
+          {can('session.restore') && (
+            <button
+              type="button"
+              className="min-h-11 shrink-0 px-2 font-medium text-fg disabled:opacity-40"
+              disabled={restoring}
+              onClick={() => void restore()}
+            >
+              Restore
+            </button>
+          )}
+        </div>
+      )}
       {view === 'conversation' && !waiting && (
         <Composer
           sessionId={sessionId}
@@ -803,52 +901,12 @@ function SessionWorkspace({
             bot !== undefined ? `Message ${bot.bot.name}` : aria ? 'Ask Aria' : 'Message'
           }
           {...(prefill === null ? {} : { prefill })}
-          controls={
-            // A bot's brain is its own setting, changed from Edit bot.
-            snapshot !== null &&
-            bot === undefined && (
-              <SessionControls
-                driverKind={snapshot.session.driverKind}
-                modelId={snapshot.session.modelId ?? ''}
-                modelLabel={modelChipLabel(
-                  app.catalog,
-                  snapshot.session.driverKind,
-                  snapshot.session.modelId ?? '',
-                )}
-                effort={snapshot.session.effort ?? null}
-                permissionMode={snapshot.session.permissionMode}
-                running={snapshot.session.status === 'running'}
-                disabled={!can('session.update')}
-                fixedProvider
-                onModel={(_driver, modelId) => {
-                  if (!can('session.update') || snapshot.session.status === 'running') return
-                  update({ modelId: modelId || null })
-                }}
-                onEffort={(effort) => update({ effort })}
-                onMode={(permissionMode) => update({ permissionMode })}
-              />
-            )
-          }
+          controls={controls}
           onSent={load}
           onError={setFailure}
           outbox={outbox}
-          before={() => ({
-            messages: snapshot?.messages ?? [],
-            queued: snapshot?.queued ?? null,
-          })}
-          above={
-            <QueueTray
-              queued={snapshot?.queued ?? []}
-              sending={entries.filter(inTray)}
-              titleOf={titleOf}
-              {...(can('session.steer.attachments') && snapshot?.session.status === 'running'
-                ? { onSendNow: (message) => moveQueued('session.steer.attachments', message) }
-                : {})}
-              {...(can('session.dequeue')
-                ? { onRemove: (message) => moveQueued('session.dequeue', message) }
-                : {})}
-            />
-          }
+          before={before}
+          above={tray}
         />
       )}
       {usage && (
@@ -873,7 +931,23 @@ function SessionWorkspace({
                 },
               }
             : {})}
-          {...(can('session.archive')
+          {...(archived && can('session.restore')
+            ? {
+                onRestore: () => {
+                  setDetails(false)
+                  void restore()
+                },
+              }
+            : {})}
+          {...(archived && can('session.destroy')
+            ? {
+                onDelete: () => {
+                  setDetails(false)
+                  setDeleting(true)
+                },
+              }
+            : {})}
+          {...(!archived && can('session.archive')
             ? {
                 onArchive: () => {
                   setDetails(false)
@@ -927,10 +1001,17 @@ function SessionWorkspace({
           <BotSettingsSheet bot={bot} details={bot.details} onClose={() => setBotSettings(false)} />
         </Suspense>
       )}
+      {deleting && snapshot !== null && (
+        <DeleteChat
+          session={snapshot.session}
+          onClose={() => setDeleting(false)}
+          onDeleted={onBack}
+        />
+      )}
       {archiveConfirm && (
-        <BottomSheet title="Archive session?" onClose={() => setArchiveConfirm(false)}>
+        <BottomSheet title="Archive this chat?" onClose={() => setArchiveConfirm(false)}>
           <p className="py-3 text-sm text-fg-muted">
-            The session stays on your computer and can be restored there.
+            It moves to Archived, at the end of your list. You can bring it back whenever you like.
           </p>
           <button type="button" className="primary-button w-full" onClick={() => void archive()}>
             Archive

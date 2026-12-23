@@ -1,7 +1,7 @@
 import { useState, type ReactNode, type Ref } from 'react'
 import { motion } from 'motion/react'
 import { ChevronRight } from 'lucide-react'
-import { ProviderLogo } from '../composer/provider-logo'
+import { ProviderLogo } from '@ari/ui/provider-logo'
 import { ONBOARDING_LEAD_CLASS, ONBOARDING_TITLE_CLASS } from './OnboardingFrame'
 import { listItem } from './onboarding-motion'
 

@@ -83,6 +83,10 @@ if (view === 'terminal-uncertain')
 // Everything the app routes to is shot inside the real shell, bar and layers included.
 const routes: Record<string, string> = {
   session: '?session=review-session',
+  busy: '?session=review-session',
+  'busy-done': '?session=review-session',
+  stream: '?session=review-session',
+  agents: '?session=review-session',
   queued: '?session=review-session',
   'queued-two': '?session=review-session',
   sending: '?session=review-files',

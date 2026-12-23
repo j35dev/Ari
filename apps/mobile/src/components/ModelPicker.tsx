@@ -1,7 +1,10 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, RefreshCw } from 'lucide-react'
 import type { RemoteEffortOption, RemoteModelCatalog } from '@ari/contracts/remote'
+import { EffortSlider } from '@ari/ui/effort-slider'
+import { ProviderLogo } from '@ari/ui/provider-logo'
 import { useApp } from '../lib/app-state'
+import { tapFeedback } from '../lib/attention-signals'
 import { BottomSheet, SearchField } from './ui'
 
 const names: Record<string, string> = {
@@ -22,40 +25,55 @@ export function providerName(driverKind: string): string {
   return names[driverKind] ?? driverKind
 }
 
-/** Human labels come from the desktop catalog; unknown IDs remain visible. */
-export function modelSelectionLabel(
+type CatalogModel = RemoteModelCatalog['providers'][number]['models'][number]
+
+/**
+ * The model that runs: the one picked, else the agent's current default where
+ * the computer reports it. With no agent picked, the computer's default stands.
+ */
+export function modelInEffect(
   catalog: RemoteModelCatalog | null,
   driverKind: string,
   modelId: string,
-): string {
-  if (!driverKind) {
-    const defaults = catalog?.defaults
-    if (!defaults?.driverKind) return 'Same as your computer'
-    const model = catalog?.providers
-      .find((entry) => entry.driverKind === defaults.driverKind)
-      ?.models.find((entry) => entry.id === defaults.modelId)
-    return `Same as your computer, ${model?.label ?? names[defaults.driverKind] ?? defaults.driverKind}`
-  }
-  const provider = catalog?.providers.find((entry) => entry.driverKind === driverKind)
-  const model = provider?.models.find((entry) => entry.id === modelId)
-  return `${names[driverKind] ?? driverKind}, ${model?.label ?? (modelId || 'Default model')}`
+): CatalogModel | undefined {
+  const defaults = catalog?.defaults
+  const provider = catalog?.providers.find(
+    (entry) => entry.driverKind === (driverKind || defaults?.driverKind),
+  )
+  const id =
+    modelId ||
+    (driverKind === '' ? defaults?.modelId : null) ||
+    provider?.defaultModelId ||
+    'default'
+  return provider?.models.find((model) => model.id === id || model.aliases?.includes(id))
 }
 
-/** A session's chip: the model alone, or the provider when the session uses its default. */
+/** Agents mark their suggested model in its name; the mark is not part of it. */
+function plainLabel(label: string): string {
+  return label.replace(/\s*\(recommended\)$/i, '')
+}
+
+/** A composer's chip: the model that runs, or the agent when its default is not known. */
 export function modelChipLabel(
   catalog: RemoteModelCatalog | null,
   driverKind: string,
   modelId: string,
 ): string {
-  if (!modelId) return names[driverKind] ?? driverKind
-  const provider = catalog?.providers.find((entry) => entry.driverKind === driverKind)
-  return provider?.models.find((entry) => entry.id === modelId)?.label ?? modelId
+  const model = modelInEffect(catalog, driverKind, modelId)
+  // An agent's own "Default" row says less than the agent's name does.
+  if (model === undefined || (modelId === '' && model.id === 'default'))
+    return modelId || providerName(driverKind)
+  return plainLabel(model.label)
 }
 
 /** A list shorter than this is read at a glance and needs no search. */
 const SEARCH_FROM = 8
 
-/** One menu for the model and how hard it thinks, for a new session or the current one. */
+/**
+ * One menu for the model and how hard it thinks, for a new session or the
+ * current one. Every choice applies at once and the menu stays, so the agent,
+ * its model and the effort can be set in one visit.
+ */
 export function ModelPicker({
   driverKind,
   modelId,
@@ -68,7 +86,7 @@ export function ModelPicker({
   driverKind: string
   modelId: string
   fixedProvider?: boolean
-  /** The current model's levels; choosing one applies at once and leaves the menu open. */
+  /** The levels of the model in effect, which follow the agent and the model as they change. */
   efforts?: {
     options: readonly RemoteEffortOption[]
     selected: string | null
@@ -91,35 +109,33 @@ export function ModelPicker({
   const models = (provider?.models ?? []).filter((model) =>
     `${model.label} ${model.id} ${(model.aliases ?? []).join(' ')}`.toLowerCase().includes(needle),
   )
+  /** The model each agent was last given here, to find it again when switching back. */
+  const given = useRef(new Map([[driverKind, modelId]]))
   const choose = (nextDriver: string, nextModel: string): void => {
+    given.current.set(nextDriver, nextModel)
     onSelect(nextDriver, nextModel)
-    onClose()
   }
   const all = provider?.models ?? []
-  const level = efforts?.options.find((option) => option.id === efforts.selected)
+  const effective = driverKind || app.catalog?.defaults?.driverKind
+  const inEffect = modelInEffect(app.catalog, driverKind, modelId)
+  // Agents that can be used come first; the rest say why they cannot.
+  const agents = (app.catalog?.providers ?? []).toSorted(
+    (a, b) => Number(a.available === false) - Number(b.available === false),
+  )
+  const tabs = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    tabs.current
+      ?.querySelector('[aria-pressed="true"]')
+      ?.scrollIntoView?.({ inline: 'center', block: 'nearest' })
+  }, [])
   return (
-    <BottomSheet title={fixedProvider ? 'Model' : 'Agent and model'} onClose={onClose}>
-      {efforts !== undefined && efforts.options.length > 0 && (
-        <section aria-label="Effort" className="pb-5">
-          <h3 className="pb-2 text-[13px] text-fg-muted">Effort</h3>
-          <div className="flex rounded-[14px] bg-surface-2 p-1">
-            {efforts.options.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                aria-pressed={option.id === efforts.selected}
-                onClick={() => efforts.onSelect(option.id)}
-                className="min-h-11 min-w-0 flex-1 truncate rounded-[10px] px-1 text-[14px] text-fg-muted aria-pressed:bg-surface-3 aria-pressed:font-medium aria-pressed:text-fg"
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-          {level?.description !== undefined && (
-            <p className="pt-2 text-[13px] text-fg-subtle">{level.description}</p>
-          )}
-        </section>
-      )}
+    <BottomSheet
+      title={fixedProvider ? 'Model' : 'Agent and model'}
+      onClose={onClose}
+      {...(efforts !== undefined && efforts.options.length > 1
+        ? { footer: <EffortSlider {...efforts} onStep={tapFeedback} /> }
+        : {})}
+    >
       {locked !== undefined ? (
         <p role="status" className="pb-5 text-[14px] text-fg-muted">
           {locked}
@@ -128,11 +144,12 @@ export function ModelPicker({
         <>
           {!fixedProvider && (
             <div
+              ref={tabs}
               role="group"
               aria-label="Agents on your computer"
               className="no-scrollbar -mx-5 mb-1 flex gap-1 overflow-x-auto px-5"
             >
-              {app.catalog?.providers.map((entry) => (
+              {agents.map((entry) => (
                 <button
                   key={entry.driverKind}
                   type="button"
@@ -140,10 +157,18 @@ export function ModelPicker({
                   onClick={() => {
                     setProviderId(entry.driverKind)
                     setQuery('')
+                    // Looking at an agent that is ready is choosing it, so its effort shows at once.
+                    if (entry.available === false || entry.driverKind === providerId) return
+                    const last = given.current.get(entry.driverKind)
+                    const isDefault = entry.driverKind === app.catalog?.defaults?.driverKind
+                    // Back to the computer's own agent, untouched here: that is its default again.
+                    if (last === undefined && isDefault && given.current.has('')) choose('', '')
+                    else choose(entry.driverKind, last ?? '')
                   }}
-                  className={`min-h-11 shrink-0 rounded-[12px] px-3.5 text-[14px] ${providerId === entry.driverKind ? 'bg-surface-2 font-medium text-fg' : 'text-fg-muted'} ${entry.available === false ? 'opacity-50' : ''}`}
+                  className={`flex min-h-11 shrink-0 items-center gap-2 rounded-[12px] px-3.5 text-[14px] ${providerId === entry.driverKind ? 'bg-surface-2 font-medium text-fg' : 'text-fg-muted'} ${entry.available === false ? 'opacity-50' : ''}`}
                 >
-                  {names[entry.driverKind] ?? entry.driverKind}
+                  <ProviderLogo kind={entry.driverKind} size={16} />
+                  {providerName(entry.driverKind)}
                 </button>
               ))}
             </div>
@@ -164,32 +189,14 @@ export function ModelPicker({
                 'No agent is ready on your computer. Open Ari there, then Settings, to set one up.'}
             </p>
           ) : (
-            <ul>
-              {!needle && !fixedProvider && app.catalog?.defaults?.driverKind != null && (
-                <Choice
-                  label="Same as your computer"
-                  detail={modelSelectionLabel(
-                    app.catalog,
-                    app.catalog.defaults.driverKind,
-                    app.catalog.defaults.modelId ?? '',
-                  )}
-                  chosen={driverKind === ''}
-                  onPress={() => choose('', '')}
-                />
-              )}
-              {!needle && (
-                <Choice
-                  label={`${providerName(providerId)}’s own choice`}
-                  chosen={driverKind === providerId && modelId === ''}
-                  onPress={() => choose(providerId, '')}
-                />
-              )}
+            // As tall for a short list as for a long one, so the sheet holds still while choosing.
+            <ul className={fixedProvider && all.length < SEARCH_FROM ? '' : 'min-h-[34dvh]'}>
               {models.map((model) => (
                 <Choice
                   key={model.id}
-                  label={model.label}
+                  label={plainLabel(model.label)}
                   {...(sameLabel(all, model) ? { detail: model.id } : {})}
-                  chosen={driverKind === providerId && modelId === model.id}
+                  chosen={effective === providerId && model === inEffect}
                   onPress={() => choose(providerId, model.id)}
                 />
               ))}

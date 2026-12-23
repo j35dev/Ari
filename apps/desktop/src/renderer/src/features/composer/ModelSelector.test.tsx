@@ -1,8 +1,10 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DriverKind } from '@ari/contracts/common'
 import { ModelSelector } from './ModelSelector'
+import type { EffortControl } from './EffortFooter'
 
 const rpcMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -671,6 +673,146 @@ describe('ModelSelector', () => {
     // Picking the still-offered model keeps working and stays on the driver.
     await user.click(within(listbox).getByText('Opus 4'))
     expect(onChange).toHaveBeenCalledWith({ driverKind: 'claude', modelId: 'opus-4' })
+  })
+
+  describe('effort in the same visit', () => {
+    const levels = (...ids: string[]) =>
+      ids.map((id) => ({ id, label: id[0]!.toUpperCase() + id.slice(1) }))
+    const EFFORTS: Record<string, EffortControl['options']> = {
+      one: levels('low', 'medium', 'high'),
+      two: levels('low', 'high', 'xhigh', 'max'),
+      plain: [],
+    }
+    const hostCatalog = {
+      providers: [
+        {
+          driverKind: 'codex' as const,
+          installed: true,
+          available: true,
+          models: [
+            { id: 'one', label: 'Model one' },
+            { id: 'two', label: 'Model two' },
+            { id: 'plain', label: 'Model plain' },
+          ],
+        },
+      ],
+    }
+
+    function Harness({ picked, chosen }: { picked: () => void; chosen: (id: unknown) => void }) {
+      const [modelId, setModelId] = useState<string | null>('one')
+      const [value, setValue] = useState<string | null>('low')
+      const options = EFFORTS[modelId ?? ''] ?? []
+      return (
+        <>
+          <button type="button">Elsewhere</button>
+          <ModelSelector
+            driverKind="codex"
+            modelId={modelId}
+            hostCatalog={hostCatalog}
+            onChange={(next) => {
+              picked()
+              setModelId(next.modelId)
+            }}
+            effort={
+              options.length === 0
+                ? null
+                : {
+                    options,
+                    value,
+                    label: 'Agent default',
+                    resettable: true,
+                    onChange: (id) => {
+                      chosen(id)
+                      setValue(id)
+                    },
+                  }
+            }
+          />
+        </>
+      )
+    }
+
+    async function open() {
+      const user = userEvent.setup()
+      const picked = vi.fn()
+      const chosen = vi.fn()
+      render(<Harness picked={picked} chosen={chosen} />)
+      const trigger = screen.getByRole('button', { name: /^Model:/ })
+      await user.click(trigger)
+      await screen.findByRole('option', { name: /Model one/ })
+      return { user, picked, chosen, trigger }
+    }
+    const slider = () => screen.getByRole('slider', { name: 'Effort' })
+
+    it('stays open after a pick, and the slider follows the new model', async () => {
+      const { user, picked, trigger } = await open()
+      expect(slider()).toHaveAttribute('aria-valuemax', '2')
+      await user.click(screen.getByRole('option', { name: /Model two/ }))
+      expect(trigger).toHaveTextContent('Model two')
+      expect(screen.getByRole('option', { name: /Model two/ })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      )
+      expect(slider()).toHaveAttribute('aria-valuemax', '3')
+      expect(picked).toHaveBeenCalledTimes(1)
+      // The arrows carry on from there.
+      await user.keyboard('{ArrowDown}{Enter}')
+      expect(trigger).toHaveTextContent('Model plain')
+      expect(screen.getByRole('listbox', { name: 'Models' })).toBeInTheDocument()
+      expect(screen.queryByRole('slider')).toBeNull()
+      expect(screen.getByText('No effort levels for this model')).toBeInTheDocument()
+    })
+
+    it('sets effort from the slider with the keyboard, leaving the model alone', async () => {
+      const { user, picked, chosen, trigger } = await open()
+      act(() => slider().focus())
+      await user.keyboard('{ArrowRight}')
+      expect(chosen).toHaveBeenLastCalledWith('medium')
+      await user.keyboard('{End}')
+      expect(chosen).toHaveBeenLastCalledWith('high')
+      expect(trigger).toHaveTextContent('High')
+      await user.keyboard('{Home}{Enter}')
+      expect(chosen).toHaveBeenLastCalledWith('low')
+      expect(picked).not.toHaveBeenCalled()
+      expect(slider()).toHaveFocus()
+    })
+
+    it('gives the level back to the agent', async () => {
+      const { user, chosen } = await open()
+      await user.click(screen.getByRole('button', { name: 'Use default' }))
+      expect(chosen).toHaveBeenLastCalledWith(null)
+      expect(slider()).toHaveAttribute('aria-valuetext', 'Agent default')
+      expect(screen.queryByRole('button', { name: 'Use default' })).toBeNull()
+    })
+
+    it.each(['Escape', 'outside', 'trigger'] as const)('closes with %s', async (way) => {
+      const { user, trigger } = await open()
+      await user.click(screen.getByRole('option', { name: /Model two/ }))
+      act(() => slider().focus())
+      if (way === 'Escape') await user.keyboard('{Escape}')
+      else
+        await user.click(
+          way === 'trigger' ? trigger : screen.getByRole('button', { name: 'Elsewhere' }),
+        )
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await waitFor(() => expect(screen.queryByRole('slider')).toBeNull())
+    })
+
+    it('closes on a pick where effort is not set', async () => {
+      const user = userEvent.setup()
+      render(
+        <ModelSelector
+          driverKind="codex"
+          modelId="one"
+          onChange={() => undefined}
+          hostCatalog={hostCatalog}
+        />,
+      )
+      const trigger = screen.getByRole('button', { name: /^Model:/ })
+      await user.click(trigger)
+      await user.click(await screen.findByRole('option', { name: /Model two/ }))
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    })
   })
 
   describe('provider readiness', () => {

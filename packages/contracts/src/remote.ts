@@ -36,6 +36,12 @@ import {
   type RemoteSharedFileOperation,
 } from './remote-shared-files'
 export * from './remote-shared-files'
+import {
+  remoteArchiveCommandSchema,
+  remoteArchiveOperationSchema,
+  type RemoteArchiveOperation,
+} from './remote-archive'
+export * from './remote-archive'
 
 /**
  * The remote surface is an allowlist, not a filter.
@@ -145,6 +151,7 @@ export type RemoteOperation =
   | MachinesExtensionOperation
   | RemoteBotOperation
   | RemoteSharedFileOperation
+  | RemoteArchiveOperation
 
 export const REMOTE_OPERATIONS = remoteOperationSchema.options
 
@@ -326,6 +333,7 @@ export type RemotePushPayload = z.infer<typeof remotePushPayloadSchema>
 export const remoteCommandEnvelopeSchema = z.discriminatedUnion('op', [
   ...remoteDesktopCommandSchema.options,
   ...remoteBotCommandSchema.options,
+  ...remoteArchiveCommandSchema.options,
   // A paired phone chooses effort and permission mode as the desktop composer
   // does; left out, the session takes the desktop's defaults.
   envelope({
@@ -721,6 +729,11 @@ export const gatewayInfoSchema = z.object({
       version: z.literal(1),
       operations: z.array(remoteSharedFileOperationSchema).max(50),
     })
+    .strict()
+    .optional(),
+  /** Restoring and deleting archived sessions, kept apart for the same reason. */
+  archiveExtension: z
+    .object({ version: z.literal(1), operations: z.array(remoteArchiveOperationSchema).max(50) })
     .strict()
     .optional(),
   /**

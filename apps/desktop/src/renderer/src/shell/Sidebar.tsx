@@ -38,7 +38,7 @@ import {
   type SessionActivity,
 } from '../features/session/session-activity'
 import { driverLabel } from '../features/composer/agent-mark'
-import { ProviderLogo } from '../features/composer/provider-logo'
+import { ProviderLogo } from '@ari/ui/provider-logo'
 import { hasDragType, SESSION_MIME, setDragSession } from '../features/split/drag-split'
 import { moveSession, sessionDrag, useSessionOrder } from '../features/session/session-order'
 import type { PaneEdge } from '../features/split/split-layout'

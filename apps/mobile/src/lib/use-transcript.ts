@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
 import { useApp } from './app-state'
+import { agentsStatus } from './delegation'
 import {
   applyEvents,
   fromSnapshot,
@@ -16,6 +17,8 @@ export const PAGE_SIZE = 40
 const SOON_MS = 1200
 /** A healthy stream is still reconciled now and then, cheaply. */
 const RECONCILE_MS = 30_000
+/** Other agents write to chats of their own, so while any is at work this one is read more often. */
+const AGENTS_MS = 6000
 /** Folded events remembered for re-applying over a read that raced them. */
 const RECENT_LIMIT = 2000
 
@@ -133,7 +136,8 @@ export function useTranscript(sessionId: string): TranscriptView {
       if (held === null) return
       recent.current = [...recent.current, ...batch].slice(-RECENT_LIMIT)
       const result = applyEvents(held, batch)
-      commit(result.transcript)
+      // Typing goes first: a reply being written waits for a letter, never the reverse.
+      startTransition(() => commit(result.transcript))
       follow(result.reconcile)
     }
     const schedule = (): void => {
@@ -162,9 +166,15 @@ export function useTranscript(sessionId: string): TranscriptView {
         // The connected state opens one fresh stream after this effect cleans up.
       },
     })
+    let readAt = Date.now()
     const reconcile = setInterval(() => {
-      if (document.visibilityState === 'visible') void read()
-    }, RECONCILE_MS)
+      if (document.visibilityState !== 'visible') return
+      const held = current.current
+      const agents = held !== null && agentsStatus(held.tasks, held.workers.length) !== null
+      if (!agents && Date.now() - readAt < RECONCILE_MS) return
+      readAt = Date.now()
+      void read()
+    }, AGENTS_MS)
     return () => {
       closed = true
       dispose()

@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { ArchivedScreen } from '../features/archived/ArchivedScreen'
 import { AriaScreen } from '../features/aria/AriaScreen'
 import { BotScreen } from '../features/bots/BotScreen'
 import { BotsScreen } from '../features/bots/BotsScreen'
@@ -36,6 +37,12 @@ const FileScreen = lazy(async () => {
   const module = await import('../features/media/FileScreen')
   return { default: module.FileScreen }
 })
+
+/**
+ * The bar's other screen. Not `hidden`, which takes it out of the layout: every
+ * entrance on it would then play over each time it is shown again.
+ */
+const AWAY = { 'aria-hidden': true, inert: true, 'data-away': '' } as const
 
 const HOME: MobileRoute = { destination: 'home', sessionId: null }
 
@@ -151,6 +158,7 @@ function Shell(): ReactNode {
     else navigate({ destination: next, sessionId: null })
   }
 
+  const openArchived = (): void => navigate({ destination: 'archived', sessionId: null })
   const layers: Layer[] = trail.flatMap((step, index) => {
     if (isRoot(step)) return []
     const screen = screenFor(step)
@@ -215,13 +223,19 @@ function Shell(): ReactNode {
         entry: 'rise',
         node: <SearchScreen onBack={back} onOpen={onOpen} />,
       }
+    if (step.destination === 'archived')
+      return {
+        id: 'archived',
+        entry: 'slide',
+        node: <ArchivedScreen onBack={back} onOpen={onOpen} />,
+      }
     return {
       id: 'settings',
       entry: 'slide',
       node: (
         <div className="mobile-shell">
           <Suspense fallback={null}>
-            <SettingsScreen onBack={back} />
+            <SettingsScreen onBack={back} onArchived={openArchived} />
           </Suspense>
         </div>
       ),
@@ -275,7 +289,7 @@ function Shell(): ReactNode {
         onBack={back}
         root={
           <div className="mobile-shell relative">
-            <main className="root-screen" hidden={root !== 'home'}>
+            <main className="root-screen" {...(root === 'home' ? {} : AWAY)}>
               <HomeScreen
                 active={root === 'home' && layers.length === 0}
                 onOpen={onOpen}
@@ -287,11 +301,12 @@ function Shell(): ReactNode {
                   holdKeyboard()
                   navigate({ destination: 'search', sessionId: null })
                 }}
+                onArchived={openArchived}
                 onSettings={() => navigate({ destination: 'settings', sessionId: null })}
               />
             </main>
             {botsVisited && (
-              <main className="root-screen" hidden={root !== 'bots'}>
+              <main className="root-screen" {...(root === 'bots' ? {} : AWAY)}>
                 <BotsScreen
                   onOpen={(id) => navigate({ destination: 'bots', sessionId: null, botId: id })}
                 />
