@@ -45,6 +45,7 @@ export function wellKnownDirs(env: DetectEnvironment): string[] {
     join(env.homeDir, '.grok', 'bin'),
     join(env.homeDir, '.bun', 'bin'),
     join(env.homeDir, '.pi', 'agent', 'bin'),
+    join(env.homeDir, '.opencode', 'bin'),
   ]
   if (env.platform === 'win32') {
     if (env.localAppData) {
@@ -53,6 +54,8 @@ export function wellKnownDirs(env: DetectEnvironment): string[] {
         join(env.localAppData, 'Programs', 'npm'),
         join(env.localAppData, 'pnpm'),
         join(env.localAppData, 'hermes', 'bin'),
+        // Codex's own installer. Its PATH entry only reaches processes started later.
+        join(env.localAppData, 'Programs', 'OpenAI', 'Codex', 'bin'),
       )
     }
     if (env.appData) dirs.push(join(env.appData, 'npm'))
@@ -60,6 +63,47 @@ export function wellKnownDirs(env: DetectEnvironment): string[] {
     dirs.push(join(env.homeDir, '.local', 'bin'), '/usr/local/bin', '/opt/homebrew/bin', '/usr/bin')
   }
   return dirs.filter((d) => d.length > 0 && existsSync(d))
+}
+
+/**
+ * Where the vendors' desktop apps live or keep their data, per kind. A person
+ * who uses one has the account the matching CLI signs in with, so setup can
+ * offer it. Existence only: nothing in these folders is ever opened.
+ */
+function desktopAppPaths(kind: DriverKind, env: DetectEnvironment): { app: string; path: string }[] {
+  const at = (app: string, base: string | undefined, ...paths: string[][]) =>
+    base ? paths.map((parts) => ({ app, path: join(base, ...parts) })) : []
+  if (kind === 'claude') {
+    if (env.platform === 'win32')
+      return [
+        ...at('Claude', env.localAppData, ['AnthropicClaude'], ['Packages', 'Claude_pzs8sxrjxfjjc']),
+        ...at('Claude', env.appData, ['Claude']),
+      ]
+    if (env.platform === 'darwin')
+      return [
+        ...at('Claude', '/Applications', ['Claude.app']),
+        ...at('Claude', env.homeDir, ['Applications', 'Claude.app']),
+      ]
+    return at('Claude', env.homeDir, ['.config', 'Claude'])
+  }
+  if (kind === 'codex') {
+    if (env.platform === 'win32')
+      return [
+        ...at('Codex', env.localAppData, ['Packages', 'OpenAI.Codex_2p2nqsd0c76g0']),
+        ...at('ChatGPT', env.localAppData, ['Packages', 'OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0']),
+      ]
+    if (env.platform === 'darwin')
+      return ['/Applications', join(env.homeDir, 'Applications')].flatMap((base) => [
+        ...at('Codex', base, ['Codex.app']),
+        ...at('ChatGPT', base, ['ChatGPT.app']),
+      ])
+  }
+  return []
+}
+
+/** The vendor's desktop app for a kind, by the name on its icon; null when there is none. */
+export function findDesktopApp(kind: DriverKind, env: DetectEnvironment): string | null {
+  return desktopAppPaths(kind, env).find(({ path }) => existsSync(path))?.app ?? null
 }
 
 /** True when `path` names a regular file — not a directory, socket, or link to one. */
@@ -425,7 +469,16 @@ export async function detectDriver(
   const candidates = findBinaries(kind, env)
   // Reported as absent rather than merely flagged, so nothing that reads a
   // detection can launch, probe or offer a provider the user turned off.
-  const absent = { kind, installed: false, binaryPath: null, version: null, candidates } as const
+  const desktopApp = findDesktopApp(kind, env)
+  const app = desktopApp === null ? {} : { desktopApp }
+  const absent = {
+    kind,
+    installed: false,
+    binaryPath: null,
+    version: null,
+    candidates,
+    ...app,
+  } as const
   if (options.enabled === false) {
     return {
       ...absent,
@@ -473,6 +526,7 @@ export async function detectDriver(
     version,
     candidates,
     pathSource: custom ? 'custom' : 'auto',
+    ...app,
     ...(custom && version === null
       ? { pathProblem: 'This file did not answer --version, so it may not be the right CLI.' }
       : {}),

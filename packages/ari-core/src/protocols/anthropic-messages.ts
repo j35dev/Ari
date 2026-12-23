@@ -138,7 +138,7 @@ export async function* streamChatAnthropic(
   request: AnthropicChatRequest,
   sseFetch: SseFetch = defaultSseFetch,
 ): AsyncGenerator<AgentEvent, void, undefined> {
-  const url = `${request.baseUrl.replace(/\/$/, '')}/v1/messages`
+  const url = `${request.baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '')}/v1/messages`
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     'anthropic-version': '2023-06-01',

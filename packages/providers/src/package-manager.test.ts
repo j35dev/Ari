@@ -236,8 +236,33 @@ describe('first installs', () => {
       '-c',
       'curl -fsSL https://claude.ai/install.sh | bash',
     ])
-    // Codex has no vendor script, so npm stays its channel.
-    expect(planFor('codex', null)?.installCommand.slice(0, 3)).toEqual(['npm', 'install', '-g'])
+    // Neither asks its own questions nor needs Node.js on the computer.
+    expect(planFor('codex', null, 'win32')?.installCommand.at(-1)).toBe(
+      "$env:CODEX_NON_INTERACTIVE = '1'; $ErrorActionPreference = 'Stop'; Invoke-RestMethod 'https://chatgpt.com/codex/install.ps1' | Invoke-Expression",
+    )
+    expect(planFor('codex', null, 'darwin')?.installCommand).toEqual([
+      'bash',
+      '-c',
+      'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh',
+    ])
+  })
+
+  it('uses OpenCode’s installer where it has one, and npm on Windows', () => {
+    expect(planFor('opencode', null, 'linux')?.installCommand.at(-1)).toContain(
+      'https://opencode.ai/install',
+    )
+    expect(planFor('opencode', null, 'win32')?.installCommand[0]).toBe('npm')
+  })
+
+  it('updates a Codex its own installer made by running it again', () => {
+    for (const path of [
+      'C:/Users/u/AppData/Local/Programs/OpenAI/Codex/bin/codex.exe',
+      'C:/Users/u/.codex/packages/standalone/releases/0.180.0/bin/codex.exe',
+    ]) {
+      const plan = planFor('codex', path, 'win32')
+      expect(plan?.manager).toBe('native')
+      expect(plan?.upgradeCommand).toEqual(plan?.installCommand)
+    }
   })
 })
 

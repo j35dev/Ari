@@ -49,6 +49,7 @@ const defaultDiscoveryFetch: DiscoveryFetch = async (url, init) => {
  * Path appended to the endpoint base URL for each flavor's model listing.
  * OpenRouter's public `/models` answers any key, so with a key the listing
  * comes from `/models/user`, which refuses one that does not work.
+ * Messages requests add `/v1` to an Anthropic base URL, so the listing does too.
  */
 export function modelsPathFor(
   flavor: EndpointFlavor,
@@ -56,6 +57,7 @@ export function modelsPathFor(
   apiKey?: string | null,
 ): string {
   if (flavor === 'ollama') return '/api/tags'
+  if (flavor === 'anthropic-messages' && baseUrl && !/\/v1\/*$/.test(baseUrl)) return '/v1/models'
   if (apiKey && baseUrl && isOpenRouter(baseUrl)) return '/models/user'
   return '/models'
 }

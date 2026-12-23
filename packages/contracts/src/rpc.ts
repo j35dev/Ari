@@ -1508,6 +1508,8 @@ export interface RpcResults
     pathProblem?: string
     /** Every install the PATH search found, the one it would use first. */
     candidates?: string[]
+    /** The vendor's own desktop app found on this computer, e.g. `Claude`. */
+    desktopApp?: string
     /** How turns reach the CLI: over ACP, or as one-shot command line runs. */
     transport?: { mode: 'acp' | 'cli' | 'sdk'; label: string; note?: string; available?: boolean }
   }[]
