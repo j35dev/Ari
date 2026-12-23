@@ -59,6 +59,8 @@ export interface RemoteHost {
    * being refused later.
    */
   capabilities(): readonly RemoteOperation[]
+  /** Whether `session.create` accepts `LOOSE_PROJECT_ID`, a chat without a project. */
+  readonly looseChats?: boolean
 
   listSessions(caller: RemoteCaller): Promise<SessionSummary[]>
 

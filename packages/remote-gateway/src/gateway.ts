@@ -636,6 +636,7 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
         .flatMap((operation) => { const parsed = remoteOperationSchema.safeParse(operation); return parsed.success ? [parsed.data] : [] }),
       ...(operations.length ? { machinesExtensions: { version: 1 as const, operations } } : {}),
       ...(botOperations.length ? { botsExtension: { version: 1 as const, operations: botOperations } } : {}),
+      ...(host.looseChats ? { looseChats: true } : {}),
     }
   }
 
