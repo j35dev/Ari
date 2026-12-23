@@ -156,7 +156,8 @@ export class VoiceService {
   ): Promise<void> {
     if (!this.enabled()) throw new Error('Aria is off.')
     signal?.throwIfAborted()
-    if (!choice) throw new Error('Aria has no voice yet. Download one in Settings, under Aria.')
+    if (!choice)
+      throw new Error('Aria has no voice yet. Download one in Settings, under Experimental.')
     const worker = this.worker ?? this.start()
     const id = ++this.nextId
     return new Promise((resolve, reject) => {

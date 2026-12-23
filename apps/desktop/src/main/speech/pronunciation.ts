@@ -277,7 +277,7 @@ const ABBREVIATIONS: [RegExp, string][] = [
   [/\bi\.e\.,?/gi, 'that is,'],
   [/\betc\.(?=\s+[A-Z]|\s*$)/g, 'and so on.'],
   [/\betc\b\.?/gi, 'and so on'],
-  [/\bvs\b\.?/gi, 'versus'],
+  [/\bvs\b(?!\s+code)\.?/gi, 'versus'],
   [/\bDr\.(?=\s)/g, 'Doctor'],
   [/\bMr\.(?=\s)/g, 'Mister'],
   [/\bMrs\.(?=\s)/g, 'Missus'],

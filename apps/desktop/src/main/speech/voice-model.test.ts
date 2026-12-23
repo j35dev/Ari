@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { LOCAL_VOICES, localVoice } from '@ari/contracts/aria-voices'
 import { discoverVoiceModel, voiceModelFor, voiceStamp } from './voice-model'
 
-const model = voiceModelFor(localVoice('juniper'))
+const model = voiceModelFor(localVoice('zoey'))
 let root = ''
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'ari-voice-'))

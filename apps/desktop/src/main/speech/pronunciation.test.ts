@@ -27,6 +27,7 @@ it.each([
     'PR 652, issue #1204 and port 3000',
     'P R six fifty-two, issue twelve oh four and port three thousand',
   ],
+  ['VS Code opens it.', 'V S Code opens it.'],
   ['Tom et al. vs. Dr. Lee, e.g. today', 'Tom et al. versus Doctor Lee, for example, today'],
   ['“It’s ready…” 3–5 minutes → done.', '"It\'s ready..." three to five minutes to done.'],
   ['See https://github.com/j35dev/Ari/pull/3.', 'See git hub dot com.'],

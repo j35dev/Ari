@@ -15,7 +15,7 @@ const kokoro = new Map([[VOICE_DOWNLOADS.kokoro, { installed: { path: '/k' } } a
 function show(props: Partial<Parameters<typeof VoicePicker>[0]> = {}) {
   const onChoose = vi.fn()
   const onError = vi.fn()
-  const chosen: LocalVoiceId = 'juniper'
+  const chosen: LocalVoiceId = 'zoey'
   render(
     <VoicePicker
       chosen={chosen}
@@ -31,7 +31,7 @@ function show(props: Partial<Parameters<typeof VoicePicker>[0]> = {}) {
 
 it('marks the chosen voice and chooses another', () => {
   const { onChoose } = show()
-  expect(screen.getByRole('radio', { name: /Juniper/ })).toBeChecked()
+  expect(screen.getByRole('radio', { name: /Zoey/ })).toBeChecked()
   fireEvent.click(screen.getByRole('radio', { name: /Miles/ }))
   expect(onChoose).toHaveBeenCalledExactlyOnceWith('miles')
 })
@@ -58,14 +58,12 @@ it('keeps showing the voice that plays now when an earlier one ends', async () =
   mocks.invoke.mockImplementation(() => new Promise<void>((resolve) => ends.push(resolve)))
   show()
   fireEvent.click(screen.getByRole('button', { name: 'Play Harper' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Play Edwin' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Play Hugh' }))
   ends[0]!()
   await Promise.resolve()
-  expect(screen.getByRole('button', { name: 'Stop Edwin' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Stop Hugh' })).toBeInTheDocument()
   ends[1]!()
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Play Edwin' })).toBeInTheDocument(),
-  )
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Play Hugh' })).toBeInTheDocument())
 })
 
 it('says why a voice could not be played', async () => {
@@ -86,5 +84,5 @@ it('offers the earlier voices only to someone who has them', () => {
 
 it('says who speaks until the chosen voice is downloaded', () => {
   show({ speaking: 'heart', installed: kokoro })
-  expect(screen.getByText('She speaks as Heart until Juniper is downloaded.')).toBeInTheDocument()
+  expect(screen.getByText('She speaks as Heart until Zoey is downloaded.')).toBeInTheDocument()
 })
