@@ -7,6 +7,12 @@ const model = vi.hoisted(() => ({
   transcribe: vi.fn(),
   dispose: vi.fn(),
   supports: vi.fn(),
+  accepts: vi.fn(() => false),
+  createSession: vi.fn(),
+  stream: vi.fn(),
+  arch: 'parakeet',
+  capabilities: { supportsStreaming: false, maxAudioMs: 0 },
+  device: { deviceType: 'cpu' },
 }))
 vi.mock('transcribe-cpp', () => ({ TranscribeModel: { load: model.load } }))
 
@@ -17,6 +23,13 @@ beforeEach(async () => {
   model.load.mockReset().mockResolvedValue(model)
   model.transcribe.mockReset().mockResolvedValue({ text: 'Dictation' })
   model.dispose.mockReset()
+  model.createSession.mockReset().mockReturnValue({
+    run: model.transcribe,
+    stream: model.stream,
+    dispose: vi.fn(),
+  })
+  model.capabilities = { supportsStreaming: false, maxAudioMs: 0 }
+  model.device = { deviceType: 'cpu' }
   model.supports.mockReset().mockReturnValue(false)
   parent = Object.assign(new EventEmitter(), { postMessage: vi.fn() })
   vi.stubGlobal('process', { ...process, parentPort: parent })
@@ -128,4 +141,82 @@ it('keeps provider defaults and requested language when text formatting is disab
   await vi.waitFor(() => expect(model.transcribe).toHaveBeenCalledOnce())
   expect(model.transcribe.mock.calls[0]![1]).toEqual({ language: 'zh' })
   expect(model.supports).not.toHaveBeenCalled()
+})
+
+const answers = (id: number): unknown =>
+  parent.postMessage.mock.calls.map(([message]) => message).find((m) => m.id === id && !m.started)
+const speech = (seconds: number, silence = 0): Float32Array =>
+  Float32Array.from({ length: (seconds + silence) * 16_000 }, (_, i) =>
+    i < seconds * 16_000 ? Math.sin(i) * 0.3 : 0,
+  )
+const send = (data: Record<string, unknown>): void => {
+  parent.emit('message', { data: { path: 'custom.gguf', ...data } })
+}
+
+it('answers a finished recording from what it heard while it was running', async () => {
+  send({ id: 1, kind: 'listen', listening: 'a', from: 0, pcm: speech(2, 1) })
+  await vi.waitFor(() =>
+    expect(answers(1)).toEqual({
+      id: 1,
+      result: { received: 48_000, text: { settled: '', fresh: 'Dictation' } },
+    }),
+  )
+  send({ id: 2, kind: 'transcribe', listening: 'a', pcm: speech(2, 2) })
+  await vi.waitFor(() => expect(answers(2)).toEqual({ id: 2, result: { text: 'Dictation' } }))
+  expect(model.transcribe).toHaveBeenCalledOnce()
+  // Another recording starts from nothing, and says so when it is sent only the rest.
+  send({ id: 3, kind: 'listen', listening: 'b', from: 9_000, pcm: speech(1) })
+  await vi.waitFor(() => expect(answers(3)).toEqual({ id: 3, result: { received: 0, text: null } }))
+})
+
+it('gives up a look that would only delay the finished recording', async () => {
+  model.transcribe.mockImplementationOnce(
+    (_pcm: Float32Array, { signal }: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('Aborted')))
+      }),
+  )
+  send({ id: 1, kind: 'listen', listening: 'a', from: 0, pcm: speech(2) })
+  await vi.waitFor(() => expect(model.transcribe).toHaveBeenCalledOnce())
+  send({ id: 2, kind: 'transcribe', listening: 'a', pcm: speech(5) })
+  await vi.waitFor(() => expect(answers(2)).toEqual({ id: 2, result: { text: 'Dictation' } }))
+  expect(answers(1)).toEqual({ id: 1, result: { received: 32_000, text: null } })
+})
+
+it('moves to the processor when the graphics card fails, and stays there', async () => {
+  model.device = { deviceType: 'gpu' }
+  model.transcribe
+    .mockResolvedValueOnce({ text: '' })
+    .mockRejectedValueOnce(new Error('Device lost'))
+  send({ id: 1, kind: 'transcribe', pcm: speech(1) })
+  await vi.waitFor(() => expect(answers(1)).toEqual({ id: 1, result: { text: 'Dictation' } }))
+  expect(model.load.mock.calls).toEqual([['custom.gguf'], ['custom.gguf', { backend: 'cpu' }]])
+})
+
+it('gives a streaming model sound as it comes and leaves the model free after', async () => {
+  model.capabilities = { supportsStreaming: true, maxAudioMs: 0 }
+  const stream = {
+    feed: vi.fn(async () => undefined),
+    finalize: vi.fn(async () => undefined),
+    text: { full: 'So far', committed: 'So', tentative: 'far' },
+    snapshot: { text: 'So far so good.', language: '', words: [] },
+    reset: vi.fn(),
+  }
+  model.stream.mockReset().mockResolvedValue(stream)
+  send({ id: 1, kind: 'listen', listening: 'a', from: 0, pcm: speech(2) })
+  await vi.waitFor(() =>
+    expect(answers(1)).toMatchObject({ result: { text: { settled: 'So', fresh: 'far' } } }),
+  )
+  send({ id: 2, kind: 'transcribe', listening: 'a', pcm: speech(3) })
+  await vi.waitFor(() => expect(answers(2)).toEqual({ id: 2, result: { text: 'So far so good.' } }))
+  expect(stream.feed).toHaveBeenCalledTimes(2)
+  expect(stream.reset).toHaveBeenCalled()
+  expect(model.transcribe).not.toHaveBeenCalled()
+})
+
+it('parts a recording that is longer than the model can take at once', async () => {
+  model.capabilities = { supportsStreaming: false, maxAudioMs: 10_000 }
+  model.transcribe.mockResolvedValueOnce({ text: 'One.' }).mockResolvedValueOnce({ text: 'two.' })
+  send({ id: 1, kind: 'transcribe', pcm: speech(15) })
+  await vi.waitFor(() => expect(answers(1)).toEqual({ id: 1, result: { text: 'One. Two.' } }))
 })

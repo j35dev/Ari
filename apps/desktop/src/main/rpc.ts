@@ -2519,10 +2519,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return speech.remove(modelId)
   })
   r.register('speech.discard', ({ modelId }) => speech.discard(modelId))
-  r.register('speech.transcribe', ({ pcm, language }) =>
-    speech.transcribe(new Float32Array(pcm), language),
+  r.register('speech.transcribe', ({ pcm, language, listening }) =>
+    speech.transcribe(new Float32Array(pcm), language, listening),
   )
-  r.register('speech.preview', ({ pcm }) => speech.preview(pcm))
+  r.register('speech.listen', (clip) => speech.listen(clip))
 
   r.register('settings.update', async (params) => {
     await settingsReady()

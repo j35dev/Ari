@@ -2,7 +2,8 @@ import { stat, rm, realpath, mkdir, writeFile, rename } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import type { SettingsStore } from '@ari/engine/settings'
-import type { SpeechModel, SpeechProgress, SpeechStatus } from '@ari/contracts/rpc'
+import type { RpcResults, SpeechModel, SpeechProgress, SpeechStatus } from '@ari/contracts/rpc'
+import type { SpeechRequest } from './worker-protocol'
 import { catalog, discoverModels, modelRoots } from './discovery'
 import { downloadFile, prunePartialDownloads, PARTIAL_DOWNLOAD_MAX_AGE } from './download'
 import {
@@ -39,7 +40,7 @@ const PAUSE = 'paused'
 const WORKER_IDLE_EXIT_MS = 5 * 60_000
 
 export function speechRequestTimeout(kind: string, samples = 0, modelSize = 0): number {
-  if (kind !== 'transcribe') return 15 * 60_000
+  if (kind !== 'transcribe' && kind !== 'listen') return 15 * 60_000
   // CPU-only machines can take many times the recording length on larger models.
   const factor = modelSize >= 1_000_000_000 ? 60 : 30
   return 10 * 60_000 + (samples / 16_000) * factor * 1000
@@ -56,6 +57,9 @@ export function speechWorkerExitError(
     ? `${message} ${WINDOWS_SPEECH_RUNTIME_HINT}`
     : message
 }
+
+class EngineCrash extends Error {}
+type SpeechListening = NonNullable<RpcResults['speech.listen']>
 
 export class SpeechService {
   readonly #root: string
@@ -90,13 +94,15 @@ export class SpeechService {
   #selecting: Promise<unknown> | null = null
   #worker: UtilityProcess | null = null
   #nextId = 0
+  /** Set until Ari restarts, once an engine using the graphics card has crashed. */
+  #cpuOnly = false
   #pending = new Map<
     number,
     {
-      resolve: (result: SpeechResult) => void
+      resolve: (result: unknown) => void
       reject: (error: Error) => void
       worker: UtilityProcess
-      kind: 'load' | 'transcribe' | 'unload'
+      kind: SpeechRequest['kind']
       budget: number
       timeout?: ReturnType<typeof setTimeout>
     }
@@ -416,6 +422,7 @@ export class SpeechService {
       engineInstallable: this.#canInstall() && !this.#installFailed,
       engineReinstallable: this.#reinstallAllowed,
       model,
+      enabled: this.#settings.current.speech.enabled,
       loading: Boolean(this.#preparing && this.#settings.current.speech.enabled),
       ready:
         cloud ||
@@ -449,7 +456,7 @@ export class SpeechService {
     this.#preparingPath = path
     this.#preparing = (async () => {
       try {
-        await this.#request('load', path)
+        await this.#retryCrash(() => this.#request({ kind: 'load', path }))
         if (
           version === this.#configurationVersion &&
           this.#settings.current.speech.modelPath === path
@@ -824,7 +831,7 @@ export class SpeechService {
       throw new Error('This model belongs to another app and cannot be removed.')
     if (this.#settings.current.speech.modelPath === path) {
       if (this.#preparing) await this.#preparing.catch(() => undefined)
-      if (this.#worker) await this.#request('unload', path)
+      if (this.#worker) await this.#request({ kind: 'unload', path })
       this.#validated = null
       await this.#settings.update({ speech: { modelId: null, modelPath: null, enabled: false } })
       this.#model = null
@@ -837,7 +844,11 @@ export class SpeechService {
     return { removed: true }
   }
 
-  async transcribe(pcm: Float32Array, language?: string): Promise<{ text: string }> {
+  async transcribe(
+    pcm: Float32Array,
+    language?: string,
+    listening?: string,
+  ): Promise<{ text: string }> {
     if (!pcm.length || pcm.some((value) => !Number.isFinite(value) || Math.abs(value) > 1))
       throw new Error('Invalid recording.')
     await this.#init()
@@ -849,46 +860,58 @@ export class SpeechService {
     )
       return withLocalFallback(
         () => this.groq!.transcribe(pcm, this.#settings.current.speech.groqModel, language),
-        () => this.#transcribeLocal(pcm, language),
+        () => this.#transcribeLocal(pcm, language, listening),
         (message) =>
           this.#emit({ id: 'groq', phase: 'error', received: 0, total: 0, error: message }),
       )
-    return this.#transcribeLocal(pcm, language)
+    return this.#transcribeLocal(pcm, language, listening)
   }
 
   /**
-   * What the local model hears in a recording that is still running. It is a
-   * look, not a request: a busy, missing or failing model answers null, and the
-   * finished recording is always transcribed in full by {@link transcribe}.
+   * Hears a recording while it is still running. It is an offer, not a request:
+   * a busy, missing or failing model answers null, and {@link transcribe} is
+   * always given the whole recording.
    */
-  async preview(pcm: Float32Array): Promise<{ text: string; words: DictationWord[] } | null> {
+  async listen({
+    listening,
+    from,
+    pcm,
+  }: {
+    listening: string
+    from: number
+    pcm: Float32Array
+  }): Promise<SpeechListening | null> {
     await this.#init()
     if (!this.#settings.current.speech.enabled || this.#error || this.#preparing) return null
     const model = await this.#selected()
     if (!model?.installed) return null
     if (!this.#worker || this.#validated !== model.installed.path) {
-      // The recording outlasts loading: later looks find the model ready.
+      // The recording outlasts loading: later clips find the model ready.
       void this.#prepare(model).catch(() => undefined)
       return null
     }
     // An empty clip only asks for the model to be loaded.
     if (!pcm.length || this.#engine !== 'ready' || this.#pending.size > 0) return null
     try {
-      const { text, words } = await this.#request(
-        'transcribe',
-        model.installed.path,
+      return await this.#request<SpeechListening>({
+        kind: 'listen',
+        path: model.installed.path,
         pcm,
-        undefined,
-        model.size,
-        this.#settings.current.speech.formatText,
-      )
-      return { text: text.trim(), words: words ?? [] }
+        listening,
+        from,
+        modelSize: model.size,
+        formatText: this.#settings.current.speech.formatText,
+      })
     } catch {
       return null
     }
   }
 
-  async #transcribeLocal(pcm: Float32Array, language?: string): Promise<{ text: string }> {
+  async #transcribeLocal(
+    pcm: Float32Array,
+    language?: string,
+    listening?: string,
+  ): Promise<{ text: string }> {
     if (this.#selecting) await this.#selecting.catch(() => undefined)
     const model = await this.#selected()
     if (
@@ -909,14 +932,16 @@ export class SpeechService {
     )
       throw new Error(this.#error ?? 'Set up speech to text in Settings.')
     const { formatText, spokenFormatting } = this.#settings.current.speech
-    const result = await this.#request(
-      'transcribe',
-      model.installed.path,
+    const ask = {
+      kind: 'transcribe' as const,
+      path: model.installed.path,
       pcm,
       language,
-      model.size,
+      listening,
+      modelSize: model.size,
       formatText,
-    )
+    }
+    const result = await this.#retryCrash(() => this.#request(ask))
     if (!result.text.trim()) return { text: '' }
     return {
       text: finalizeDictation(result.text, {
@@ -928,30 +953,36 @@ export class SpeechService {
     }
   }
 
-  async #request(
-    kind: 'load' | 'transcribe' | 'unload',
-    path: string,
-    pcm?: Float32Array,
-    language?: string,
-    modelSize?: number,
-    formatText?: boolean,
-  ): Promise<SpeechResult> {
+  /** Asks again when the engine went down with the graphics driver; the next one avoids it. */
+  async #retryCrash<T>(ask: () => Promise<T>): Promise<T> {
+    try {
+      return await ask()
+    } catch (error) {
+      if (!(error instanceof EngineCrash) || this.#disposed) throw error
+      return await ask()
+    }
+  }
+
+  async #request<T = SpeechResult>(
+    ask: Omit<SpeechRequest, 'id'> & { modelSize?: number },
+  ): Promise<T> {
+    const { modelSize, ...request } = ask
     let worker = await this.#getWorker()
     while (worker !== this.#worker || this.#workerState.get(worker)?.stopping)
       worker = await this.#getWorker()
     const id = ++this.#nextId
     clearTimeout(this.#idleExit)
-    return new Promise((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       this.#pending.set(id, {
-        resolve,
+        resolve: resolve as (result: unknown) => void,
         reject,
         worker,
-        kind,
-        budget: speechRequestTimeout(kind, pcm?.length, modelSize),
+        kind: request.kind,
+        budget: speechRequestTimeout(request.kind, request.pcm?.length, modelSize),
       })
       this.#watchAcknowledgment(worker)
       try {
-        worker.postMessage({ id, kind, path, pcm, language, formatText })
+        worker.postMessage({ id, ...request })
       } catch {
         this.#stopWorker(worker, 'The speech engine could not receive the request. Please retry.')
       }
@@ -1011,7 +1042,11 @@ export class SpeechService {
           throw new Error(this.#engineError ?? 'Download the speech engine in Settings.')
         const child = utilityProcess.fork(join(import.meta.dirname, 'speech-worker.js'), [], {
           serviceName: 'Speech to text',
-          env: { ...process.env, TRANSCRIBE_LIBRARY: this.#library },
+          env: {
+            ...process.env,
+            TRANSCRIBE_LIBRARY: this.#library,
+            ...(this.#cpuOnly ? { ARI_SPEECH_CPU: '1' } : {}),
+          },
         })
         this.#worker = child
         this.#verifiedForSpawnAt = 0
@@ -1024,7 +1059,7 @@ export class SpeechService {
         this.#workerState.set(child, state)
         child.on(
           'message',
-          (message: { id: number; started?: boolean; result?: SpeechResult; error?: string }) => {
+          (message: { id: number; started?: boolean; result?: unknown; error?: string }) => {
             const pending = this.#pending.get(message.id)
             if (!pending || pending.worker !== child) return
             if (message.started) {
@@ -1060,6 +1095,10 @@ export class SpeechService {
             this.#worker = null
             return
           }
+          // Ended by itself, and most likely by the graphics driver: the next one
+          // does without. Should that end the same way, the reason was another.
+          const crashed = code !== 0 && !state.stopping && !this.#cpuOnly
+          if (crashed) this.#cpuOnly = true
           const message = speechWorkerExitError(
             process.platform,
             code,
@@ -1074,7 +1113,7 @@ export class SpeechService {
           for (const [id, pending] of this.#pending) {
             if (pending.worker !== child) continue
             clearTimeout(pending.timeout)
-            pending.reject(new Error(message))
+            pending.reject(crashed ? new EngineCrash(message) : new Error(message))
             this.#pending.delete(id)
           }
         })

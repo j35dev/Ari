@@ -1,10 +1,12 @@
 import type { WidgetState } from '../../main/aria-widget/model'
 import type { RecordingEvents } from '../src/features/speech/recorder'
+import { followRecording, type Listen } from '../src/features/speech/live-transcript'
 
 export interface Recording {
   stop(): Promise<Float32Array>
   cancel(): void
   level(): number
+  peek?(fromSeconds: number): Float32Array
 }
 
 export interface RecordingDeps {
@@ -24,6 +26,9 @@ export class RecordingFlow {
   private state: WidgetState | null = null
   private recording: Promise<Recording> | null = null
   private meter: Recording | null = null
+  /** Ends handing the running recording to the engine. */
+  private unfollow: (() => void) | null = null
+  private readonly run = crypto.randomUUID()
   private stopped = false
   private disposed = false
 
@@ -56,7 +61,25 @@ export class RecordingFlow {
     )
   }
 
+  /** The engine reads along while the key is held, so letting go is answered sooner. */
+  private follow(id: number, recording: Recording): void {
+    this.unfollow = followRecording({
+      listening: this.name(id),
+      peek: (from) => recording.peek!(from),
+      listen: (clip) =>
+        this.deps.invoke('speech.listen', clip).catch(() => null) as ReturnType<Listen>,
+    })
+  }
+
+  private name(id: number): string {
+    return `${this.run}:${id}`
+  }
+
   private async begin(id: number): Promise<Recording> {
+    // Loading the model takes seconds; the key being pressed is the time to start.
+    void this.deps
+      .invoke('speech.listen', { listening: 'warm', from: 0, pcm: new Float32Array(0) })
+      .catch(() => undefined)
     try {
       const recording = await this.deps.record({
         onReady: () => {
@@ -74,7 +97,10 @@ export class RecordingFlow {
         },
       })
       if (!this.active(id)) recording.cancel()
-      else this.meter = recording
+      else {
+        this.meter = recording
+        if (recording.peek && !this.stopped) this.follow(id, recording)
+      }
       return recording
     } catch (error) {
       if (this.active(id)) {
@@ -97,6 +123,7 @@ export class RecordingFlow {
         await this.deps.invoke('ariaWidget.complete', { id, text: '' })
         return
       }
+      this.unfollow?.()
       const pcm = await recording.stop()
       this.meter = null
       if (!this.active(id)) return
@@ -104,7 +131,10 @@ export class RecordingFlow {
         await this.deps.invoke('ariaWidget.complete', { id, text: '' })
         return
       }
-      const result = (await this.deps.invoke('speech.transcribe', { pcm })) as { text: string }
+      const result = (await this.deps.invoke('speech.transcribe', {
+        pcm,
+        listening: this.name(id),
+      })) as { text: string }
       if (this.active(id)) await this.deps.invoke('ariaWidget.complete', { id, text: result.text })
     } catch (error) {
       if (this.active(id)) {
@@ -129,6 +159,8 @@ export class RecordingFlow {
     const pending = this.recording
     this.recording = null
     this.meter = null
+    this.unfollow?.()
+    this.unfollow = null
     void pending?.then(
       (recording) => recording.cancel(),
       () => undefined,

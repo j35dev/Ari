@@ -389,6 +389,8 @@ export interface SpeechStatus {
   engineInstallable?: boolean
   engineReinstallable?: boolean
   model: SpeechModel | null
+  /** Whether speech to text is switched on, ready or not. */
+  enabled?: boolean
   loading?: boolean
   ready: boolean
   error?: string | null
@@ -1208,9 +1210,18 @@ export const rpcParams = {
       .union([z.instanceof(Float32Array), z.array(z.number().finite().min(-1).max(1))])
       .refine((pcm) => pcm.length > 0, 'Recording is empty'),
     language: z.string().max(20).optional(),
+    /** The running recording this is the whole of, when `speech.listen` followed it. */
+    listening: z.string().max(64).optional(),
   }),
-  /** The words heard so far, while a recording is still running. An empty clip only loads the model. */
-  'speech.preview': z.object({
+  /**
+   * Adds sound to a recording that is still running and answers with the words
+   * so far. What is read here need not be read again at the end. An empty clip
+   * only loads the model.
+   */
+  'speech.listen': z.object({
+    listening: z.string().min(1).max(64),
+    /** Where the clip starts in the recording, in samples at 16 kHz. */
+    from: z.number().int().min(0),
     pcm: z
       .instanceof(Float32Array)
       .refine((pcm) => pcm.length <= 30 * 16_000, 'Send up to 30 seconds'),
@@ -1780,10 +1791,13 @@ export interface RpcResults
   'speech.remove': { removed: boolean }
   'speech.discard': { discarded: boolean }
   'speech.transcribe': { text: string }
-  /** Null when the local model is not loaded or is busy; the next look may succeed. */
-  'speech.preview': {
-    text: string
-    words: Array<{ text: string; t0Ms: number; t1Ms: number }>
+  /**
+   * Null when the local model is not loaded or is busy: nothing was taken, send
+   * it again. Otherwise continue from `received`, whatever was sent.
+   */
+  'speech.listen': {
+    received: number
+    text: { settled: string; fresh: string } | null
   } | null
   'settings.update': Settings
   'scm.summary': SourceControlResult<GitSummary>

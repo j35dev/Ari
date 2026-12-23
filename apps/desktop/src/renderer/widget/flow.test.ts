@@ -12,7 +12,7 @@ const state = (id: number, phase: WidgetState['phase']): WidgetState => ({
 })
 const pcm = new Float32Array(1600).fill(0.02)
 function fake(): RecordingDeps & { recording: Recording } {
-  const recording = { stop: vi.fn(async () => pcm), cancel: vi.fn(), level: () => 0.1 }
+  const recording: Recording = { stop: vi.fn(async () => pcm), cancel: vi.fn(), level: () => 0.1 }
   return {
     recording,
     record: vi.fn(async () => recording),
@@ -29,7 +29,12 @@ it('records while held and transcribes once on release', async () => {
   const flow = new RecordingFlow(deps)
   flow.observe(state(1, 'listening'))
   expect(deps.record).toHaveBeenCalledOnce()
-  expect(deps.invoke).not.toHaveBeenCalled()
+  // Only the model is asked to load while the key goes down.
+  expect(deps.invoke).toHaveBeenCalledExactlyOnceWith('speech.listen', {
+    listening: 'warm',
+    from: 0,
+    pcm: new Float32Array(0),
+  })
   await vi.waitFor(() => expect(flow.level()).toBe(0.1))
   flow.observe(state(1, 'transcribing'))
   flow.observe(state(1, 'transcribing'))
@@ -40,7 +45,27 @@ it('records while held and transcribes once on release', async () => {
     }),
   )
   expect(deps.recording.stop).toHaveBeenCalledOnce()
-  expect(deps.invoke).toHaveBeenCalledWith('speech.transcribe', { pcm })
+  expect(deps.invoke).toHaveBeenCalledWith('speech.transcribe', {
+    pcm,
+    listening: expect.any(String) as string,
+  })
+  flow.dispose()
+})
+
+it('hands the running recording to the engine and names it again at the end', async () => {
+  const deps = fake()
+  deps.recording.peek = () => new Float32Array(8000).fill(0.02)
+  const flow = new RecordingFlow(deps)
+  flow.observe(state(1, 'listening'))
+  const calls = (method: string) =>
+    vi
+      .mocked(deps.invoke)
+      .mock.calls.filter(([name]) => name === method)
+      .map(([, params]) => params as { listening: string; pcm: Float32Array })
+  await vi.waitFor(() => expect(calls('speech.listen').length).toBeGreaterThan(1))
+  flow.observe(state(1, 'transcribing'))
+  await vi.waitFor(() => expect(calls('speech.transcribe')).toHaveLength(1))
+  expect(calls('speech.transcribe')[0]!.listening).toBe(calls('speech.listen')[1]!.listening)
   flow.dispose()
 })
 
@@ -129,7 +154,12 @@ it('starts the microphone immediately and shows setup if transcription loses rea
   const flow = new RecordingFlow(deps)
   flow.observe(state(1, 'listening'))
   expect(deps.record).toHaveBeenCalledOnce()
-  expect(deps.invoke).not.toHaveBeenCalled()
+  // Only the model is asked to load while the key goes down.
+  expect(deps.invoke).toHaveBeenCalledExactlyOnceWith('speech.listen', {
+    listening: 'warm',
+    from: 0,
+    pcm: new Float32Array(0),
+  })
   flow.observe(state(1, 'transcribing'))
   await vi.waitFor(() =>
     expect(deps.invoke).toHaveBeenCalledWith('ariaWidget.error', {
@@ -138,7 +168,10 @@ it('starts the microphone immediately and shows setup if transcription loses rea
       setup: true,
     }),
   )
-  expect(deps.invoke).toHaveBeenCalledWith('speech.transcribe', { pcm })
+  expect(deps.invoke).toHaveBeenCalledWith('speech.transcribe', {
+    pcm,
+    listening: expect.any(String) as string,
+  })
   flow.dispose()
 })
 
