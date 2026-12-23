@@ -374,13 +374,26 @@ export interface SpeechModel {
   id: string
   name: string
   description: string
+  /** What the model is good for, in plain words; `name` is what its makers call it. */
+  title?: string
+  /** Measured by us on the same recordings for every model, not claimed by its makers. */
+  speed?: 'fastest' | 'fast' | 'steady'
+  accuracy?: 'good' | 'better' | 'best'
+  /** Reads sound as it comes, so words keep up with the speaker. */
+  live?: boolean
+  license?: string
+  /** How long text took after the last dictations on this computer, in milliseconds. */
+  wait?: number
   languages: string[]
   filename: string
   size: number
   sha256: string | null
   repository: string | null
   revision: string | null
+  /** The one to take on this computer, for the language it is set to. */
   recommended?: boolean
+  /** Replaced by a better one: only offered to those who have it. */
+  retired?: boolean
   partial?: { size: number; updatedAt: number }
   installed: false | { path: string; source: 'ari' | 'handy' | 'other' }
 }
@@ -392,6 +405,8 @@ export interface SpeechStatus {
   engineInstallable?: boolean
   engineReinstallable?: boolean
   model: SpeechModel | null
+  /** Whether speech to text is switched on, ready or not. */
+  enabled?: boolean
   loading?: boolean
   ready: boolean
   error?: string | null
@@ -399,7 +414,8 @@ export interface SpeechStatus {
 
 export interface SpeechProgress {
   id: string
-  phase: 'downloading' | 'verifying' | 'installing' | 'complete' | 'cancelled' | 'error'
+  /** `paused` keeps what was downloaded, also across restarts; `cancelled` removed it. */
+  phase: 'downloading' | 'verifying' | 'installing' | 'paused' | 'complete' | 'cancelled' | 'error'
   received: number
   total: number
   error?: string
@@ -1203,6 +1219,9 @@ export const rpcParams = {
   'speech.engine.reinstall': z.undefined(),
   'speech.engine.cancel': z.undefined(),
   'speech.download': z.object({ modelId: z.string().min(1) }),
+  /** Stops a download and keeps what arrived. `engine` names the speech engine here and below. */
+  'speech.pause': z.object({ modelId: z.string().min(1) }),
+  /** Stops a download, running or paused, and removes what arrived. */
   'speech.cancel': z.object({ modelId: z.string().min(1) }),
   'speech.select': z
     .object({ modelId: z.string().optional(), path: z.string().optional() })
@@ -1214,12 +1233,23 @@ export const rpcParams = {
       .union([z.instanceof(Float32Array), z.array(z.number().finite().min(-1).max(1))])
       .refine((pcm) => pcm.length > 0, 'Recording is empty'),
     language: z.string().max(20).optional(),
+    /** The running recording this is the whole of, when `speech.listen` followed it. */
+    listening: z.string().max(64).optional(),
   }),
-  /** The words heard so far, while a recording is still running. An empty clip only loads the model. */
-  'speech.preview': z.object({
+  /**
+   * Adds sound to a recording that is still running and answers with the words
+   * so far. What is read here need not be read again at the end. An empty clip
+   * only loads the model.
+   */
+  'speech.listen': z.object({
+    listening: z.string().min(1).max(64),
+    /** Where the clip starts in the recording, in samples at 16 kHz. */
+    from: z.number().int().min(0),
     pcm: z
       .instanceof(Float32Array)
       .refine((pcm) => pcm.length <= 30 * 16_000, 'Send up to 30 seconds'),
+    /** False when nobody sees the words so far and reading only saves time at the end. */
+    shown: z.boolean().optional(),
   }),
   'settings.update': settingsUpdateSchema,
   'git.status': gitScopeSchema,
@@ -1803,15 +1833,19 @@ export interface RpcResults
   'speech.engine.reinstall': { started: boolean }
   'speech.engine.cancel': { cancelled: boolean }
   'speech.download': { started: boolean }
+  'speech.pause': { paused: boolean }
   'speech.cancel': { cancelled: boolean }
   'speech.select': SpeechStatus
   'speech.remove': { removed: boolean }
   'speech.discard': { discarded: boolean }
   'speech.transcribe': { text: string }
-  /** Null when the local model is not loaded or is busy; the next look may succeed. */
-  'speech.preview': {
-    text: string
-    words: Array<{ text: string; t0Ms: number; t1Ms: number }>
+  /**
+   * Null when the local model is not loaded or is busy: nothing was taken, send
+   * it again. Otherwise continue from `received`, whatever was sent.
+   */
+  'speech.listen': {
+    received: number
+    text: { settled: string; fresh: string } | null
   } | null
   'settings.update': Settings
   'scm.summary': SourceControlResult<GitSummary>

@@ -2580,6 +2580,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('speech.engine.reinstall', () => speech.reinstall())
   r.register('speech.engine.cancel', () => speech.cancel('engine'))
   r.register('speech.download', ({ modelId }) => speech.download(modelId))
+  r.register('speech.pause', ({ modelId }) => speech.pause(modelId))
   r.register('speech.cancel', ({ modelId }) => speech.cancel(modelId))
   r.register('speech.select', (choice) => speech.select(choice))
   r.register('speech.remove', ({ modelId }) => {
@@ -2590,10 +2591,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return speech.remove(modelId)
   })
   r.register('speech.discard', ({ modelId }) => speech.discard(modelId))
-  r.register('speech.transcribe', ({ pcm, language }) =>
-    speech.transcribe(new Float32Array(pcm), language),
+  r.register('speech.transcribe', ({ pcm, language, listening }) =>
+    speech.transcribe(new Float32Array(pcm), language, listening),
   )
-  r.register('speech.preview', ({ pcm }) => speech.preview(pcm))
+  r.register('speech.listen', (clip) => speech.listen(clip))
 
   r.register('settings.update', async (params) => {
     await settingsReady()

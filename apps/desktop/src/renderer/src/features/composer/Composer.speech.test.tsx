@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ToastProvider } from '@ari/ui/toast'
 import { DictationRecoveryProvider } from '../speech/DictationRecovery'
 import { Composer } from './Composer'
-import { dropDraftTextMemory } from './use-drafts'
+import { deleteSessionDraftText, dropDraftTextMemory, readSessionDraftText } from './use-drafts'
 import { finalizeDictation } from '../../../../shared/dictation-format'
 
 const mock = vi.hoisted(() => ({
@@ -21,7 +21,7 @@ vi.mock('../../lib/rpc', () => ({
   rpc: {
     // Looks at the running recording are their own thing; `invoke` is the real transcription.
     invoke: (method: string, params?: unknown) =>
-      method === 'speech.preview' ? mock.preview(params) : mock.invoke(method, params),
+      method === 'speech.listen' ? mock.preview(params) : mock.invoke(method, params),
     subscribe: () => () => undefined,
   },
 }))
@@ -80,7 +80,7 @@ it('dictates into the actual controlled session draft and replaces only its save
   )
 })
 it('shows the words where they will land while they are spoken, and changes the draft only at the end', async () => {
-  mock.preview.mockResolvedValue({ text: 'spoken words.', words: [] })
+  mock.preview.mockResolvedValue({ received: 0, text: { settled: '', fresh: 'spoken words' } })
   render(<Composer sessionId="session-one" onSend={vi.fn()} />)
   const input = await begin()
   const live = await screen.findByText('spoken words', {
@@ -94,7 +94,7 @@ it('shows the words where they will land while they are spoken, and changes the 
   expect(document.querySelector('[data-dictation-live]')).toBeNull()
 })
 it('puts the draft back untouched when a live dictation is discarded', async () => {
-  mock.preview.mockResolvedValue({ text: 'spoken words.', words: [] })
+  mock.preview.mockResolvedValue({ received: 0, text: { settled: '', fresh: 'spoken words' } })
   render(<Composer sessionId="session-one" onSend={vi.fn()} />)
   const input = await begin()
   await waitFor(() => expect(document.querySelector('[data-dictation-live]')).not.toBeNull())
@@ -103,7 +103,51 @@ it('puts the draft back untouched when a live dictation is discarded', async () 
   expect(input.value).toBe('before OLD after')
   expect(mock.cancel).toHaveBeenCalled()
 })
-it('keeps a later session and its draft untouched when transcription finishes', async () => {
+it('discards on Esc without stopping the running turn, wherever the click before it landed', async () => {
+  const stopTurn = vi.fn()
+  const passedOn = vi.fn()
+  render(
+    // The chat around the composer stops a turn on Esc as well, unless someone used it.
+    <div onKeyDown={(event) => event.key === 'Escape' && !event.defaultPrevented && passedOn()}>
+      <button type="button">Thought for 3s</button>
+      <Composer sessionId="session-one" onSend={vi.fn()} running onStop={stopTurn} />
+    </div>,
+  )
+  const row = screen.getByRole('button', { name: 'Thought for 3s' })
+  for (const place of ['field', 'row', 'transcribing'] as const) {
+    if (place === 'transcribing') mock.invoke.mockReturnValue(new Promise(() => undefined))
+    const input = await begin()
+    if (place === 'row') act(() => row.focus())
+    if (place === 'transcribing') {
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await screen.findByText('Transcribing')
+    }
+    const at = document.activeElement!
+    fireEvent.keyDown(at, { key: 'Escape' })
+    await screen.findByRole('button', { name: 'Dictate a message' })
+    // A key held a moment too long repeats after the dictation is gone.
+    fireEvent.keyDown(at, { key: 'Escape', repeat: true })
+    expect(input.value).toBe('before OLD after')
+  }
+  expect(mock.cancel).toHaveBeenCalledTimes(2)
+  expect(stopTurn).not.toHaveBeenCalled()
+  expect(passedOn).not.toHaveBeenCalled()
+  // The next press is a new one, and means the turn.
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), { key: 'Escape' })
+  expect(stopTurn).toHaveBeenCalledOnce()
+})
+it('does not send the draft when Enter is held past the end of the dictation', async () => {
+  const send = vi.fn()
+  render(<Composer sessionId="session-one" onSend={send} />)
+  const input = await begin()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(input.value).toBe('before dictated after'))
+  fireEvent.keyDown(input, { key: 'Enter', repeat: true })
+  expect(send).not.toHaveBeenCalled()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(send).toHaveBeenCalledOnce()
+})
+it('puts late words into the draft they were spoken for, never into the chat on screen', async () => {
   let resolve!: (result: { text: string }) => void
   mock.invoke.mockImplementation(
     () =>
@@ -118,8 +162,10 @@ it('keeps a later session and its draft untouched when transcription finishes', 
   view.rerender(<Composer sessionId="session-two" onSend={vi.fn()} />)
   await act(async () => resolve({ text: 'old transcript' }))
   expect(screen.getByLabelText('Message')).toHaveValue('')
-  fireEvent.click(await screen.findByRole('button', { name: 'Copy text' }))
-  expect(mock.copy).toHaveBeenCalledExactlyOnceWith('old transcript')
+  expect(await screen.findByText('Dictation saved')).toBeInTheDocument()
+  expect(readSessionDraftText('session-one')).toBe('before old transcript after')
+  view.rerender(<Composer sessionId="session-one" onSend={vi.fn()} />)
+  expect(screen.getByLabelText('Message')).toHaveValue('before old transcript after')
 })
 it.each(['recording', 'transcribing'] as const)(
   'lets the same composer dictate again after switching away while %s',
@@ -161,13 +207,11 @@ it.each(['recording', 'transcribing'] as const)(
     await screen.findByRole('button', { name: 'Stop dictation' })
     await waitFor(() => expect(mock.invoke).toHaveBeenCalledTimes(1))
     await act(async () => finish({ text: 'earlier transcript' }))
-    expect(input).toHaveValue('before OLD after')
+    expect(input).toHaveValue('before earlier transcript after')
     expect(other).toHaveValue('other draft')
     expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeEnabled()
     fireEvent.keyDown(window, { key: 'Enter' })
-    await waitFor(() => expect(input).toHaveValue('before dictated after'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy text' }))
-    expect(mock.copy).toHaveBeenCalledExactlyOnceWith('earlier transcript')
+    await waitFor(() => expect(input).toHaveValue('before earlier transcript dictated after'))
     expect(onSend).not.toHaveBeenCalled()
   },
 )
@@ -226,17 +270,43 @@ it('says it is transcribing between the last word and the inserted text', async 
   expect(screen.queryByText('Transcribing')).not.toBeInTheDocument()
   expect(shell).not.toHaveAttribute('data-dictation')
 })
-it('keeps a result when the caret changes and accepts a new dictation at that caret', async () => {
+it('goes on listening while the person works elsewhere, then lands in its own chat', async () => {
+  render(
+    <>
+      <Composer sessionId="session-one" onSend={vi.fn()} />
+      <input aria-label="Search" />
+      <p>transcript</p>
+    </>,
+  )
+  const input = await begin()
+  const search = screen.getByRole('textbox', { name: 'Search' })
+  fireEvent.pointerDown(screen.getByText('transcript'))
+  act(() => search.focus())
+  fireEvent.keyDown(search, { key: 'Enter' })
+  fireEvent.keyDown(search, { key: 'Escape' })
+  expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeEnabled()
+  expect(screen.getByText('Listening')).toBeInTheDocument()
+  expect(mock.stop).not.toHaveBeenCalled()
+  expect(mock.cancel).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Stop dictation' }))
+  await waitFor(() => expect(input.value).toBe('before dictated after'))
+  expect(search).toHaveFocus()
+  expect(screen.queryByText('Dictation kept for review')).not.toBeInTheDocument()
+})
+it('shows the plain draft while it is edited, and still lands at the remembered place', async () => {
+  mock.preview.mockResolvedValue({ received: 0, text: { settled: '', fresh: 'spoken words' } })
   render(<Composer sessionId="session-one" onSend={vi.fn()} />)
   const input = await begin()
+  await waitFor(() => expect(document.querySelector('[data-dictation-live]')).not.toBeNull())
   input.setSelectionRange(0, 0)
-  fireEvent.keyDown(window, { key: 'Enter' })
-  await screen.findByText('Dictation kept for review')
-  expect(input.value).toBe('before OLD after')
-  fireEvent.click(screen.getByRole('button', { name: 'Dictate a message' }))
-  await screen.findByRole('button', { name: 'Stop dictation' })
-  fireEvent.keyDown(window, { key: 'Enter' })
-  await waitFor(() => expect(input.value).toBe('dictated before OLD after'))
+  fireEvent.change(input, { target: { value: 'and before OLD after' } })
+  input.setSelectionRange(3, 3)
+  fireEvent.select(input)
+  await waitFor(() => expect(document.querySelector('[data-dictation-live]')).toBeNull())
+  expect(screen.getByText('Listening')).toBeInTheDocument()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(input.value).toBe('and before dictated after'))
+  expect(input.selectionStart).toBe(3)
 })
 
 it('inserts formatted paragraphs into the actual composer, then appends repeated dictation once at the cursor', async () => {
@@ -267,7 +337,7 @@ it('inserts formatted paragraphs into the actual composer, then appends repeated
   )
 })
 
-it('preserves manual edits during transcription and keeps the full formatted result for recovery', async () => {
+it('adds the dictation after what was typed while it was transcribed', async () => {
   let finish!: (result: { text: string }) => void
   mock.invoke.mockImplementation(
     () =>
@@ -280,26 +350,16 @@ it('preserves manual edits during transcription and keeps the full formatted res
   fireEvent.keyDown(window, { key: 'Enter' })
   await waitFor(() => expect(mock.invoke).toHaveBeenCalled())
   fireEvent.change(input, { target: { value: 'my manual edit' } })
-  const text = 'Please keep useSpeech.\n\n1. Check the logs.\n2. Run the tests.'
-  await act(async () => finish({ text }))
-  expect(input.value).toBe('my manual edit')
-  fireEvent.click(await screen.findByRole('button', { name: 'Copy text' }))
-  expect(mock.copy).toHaveBeenCalledExactlyOnceWith(text)
+  await act(async () => finish({ text: 'Run the tests.' }))
+  expect(input.value).toBe('my manual edit Run the tests.')
 })
 
-it('keeps dictation for review when the project checkout changes without replacing the draft', async () => {
-  const send = vi.fn()
-  const view = render(
-    <Composer sessionId="project-draft:one" dictationTargetKey="checkout-a" onSend={send} />,
-  )
-  const input = await begin()
-  view.rerender(
-    <Composer sessionId="project-draft:one" dictationTargetKey="checkout-b" onSend={send} />,
-  )
-  const copy = await screen.findByRole('button', { name: 'Copy text' })
-  expect(screen.getByRole('textbox', { name: 'Message' })).toBe(input)
-  expect(input).toHaveValue('before OLD after')
-  expect(screen.getByRole('button', { name: 'Dictate a message' })).toBeEnabled()
-  fireEvent.click(copy)
+it('tells apart a chat that was deleted and keeps its dictation for copying', async () => {
+  const view = render(<Composer sessionId="session-one" onSend={vi.fn()} />)
+  await begin()
+  deleteSessionDraftText('session-one')
+  view.rerender(<Composer sessionId="session-two" onSend={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Copy text' }))
   expect(mock.copy).toHaveBeenCalledExactlyOnceWith('dictated')
+  expect(screen.getByLabelText('Message')).toHaveValue('')
 })

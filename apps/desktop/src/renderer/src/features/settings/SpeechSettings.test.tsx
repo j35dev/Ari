@@ -90,7 +90,7 @@ it('ends shortcut recording when the Aria experiment is disabled', async () => {
 it('offers existing models in place and a separate engine download', async () => {
   render(<SpeechSettings />)
   await screen.findByText('Found model')
-  expect(screen.getByRole('button', { name: 'Download engine' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Download speech engine' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Use model' }))
   await waitFor(() =>
@@ -210,7 +210,7 @@ it.each(['missing', 'ready'] as const)(
         "Couldn't read the speech engine files. Close apps that may be using them, then Retry.",
     }
     render(<SpeechSettings />)
-    expect(screen.queryByRole('button', { name: 'Download engine' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Download speech engine' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce())
     expect(mocks.invoke).toHaveBeenCalledWith('speech.engine.check')
@@ -235,7 +235,7 @@ it('waits for completed startup inspection and shows a background model load', (
   mocks.status = { engine: 'missing', engineInstallable: false, model: null, ready: false }
   const view = render(<SpeechSettings />)
   expect(screen.getByRole('status')).toHaveTextContent('Checking')
-  expect(screen.queryByRole('button', { name: 'Download engine' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Download speech engine' })).not.toBeInTheDocument()
   mocks.status = {
     engine: 'ready',
     engineInstallable: false,
@@ -267,7 +267,7 @@ it('keeps the engine ready when the active model has a load error', async () => 
 it('downloads the chosen model and saves a lowercase hold-to-talk chord', async () => {
   render(<SpeechSettings />)
   await screen.findByText('Tiny model')
-  fireEvent.click(screen.getByRole('button', { name: /^Download$/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Download Tiny model' }))
   await waitFor(() =>
     expect(mocks.invoke).toHaveBeenCalledWith('speech.download', { modelId: 'tiny' }),
   )
@@ -282,25 +282,51 @@ it('downloads the chosen model and saves a lowercase hold-to-talk chord', async 
   )
 })
 
-it('shows the saved size with Resume and Discard actions', async () => {
-  mocks.invoke.mockImplementation((method: string) =>
-    Promise.resolve(
-      method === 'speech.models'
-        ? [{ ...downloadable, partial: { size: 25_000_000, updatedAt: Date.now() } }]
-        : {},
-    ),
+it('says what a model is for, how it does here and what it is called, the suggested one first', async () => {
+  const suggested: SpeechModel = {
+    ...downloadable,
+    id: 'big',
+    name: 'Parakeet Ultra',
+    title: 'European languages',
+    languages: ['en', 'de'],
+    size: 740_000_000,
+    speed: 'fast',
+    accuracy: 'best',
+    live: true,
+    license: 'CC BY 4.0',
+    recommended: true,
+  }
+  mocks.invoke.mockResolvedValue([downloadable, { ...suggested }])
+  const view = render(<SpeechSettings />)
+  const label = await screen.findByText('European languages')
+  expect(label.closest('[data-ari-part="settings-row"]')).toHaveTextContent(
+    '2 languages · 740 MB · Fast · Most accurate · Live words',
   )
+  expect(screen.getByTitle('English, German')).toBeInTheDocument()
+  expect(screen.getByTitle('CC BY 4.0')).toHaveTextContent('Parakeet Ultra')
+  expect(
+    label.compareDocumentPosition(screen.getByText('Tiny model')) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy()
+  view.unmount()
+  mocks.invoke.mockResolvedValue([{ ...suggested, wait: 240 }])
   render(<SpeechSettings />)
-  expect(await screen.findByText('25 MB saved')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+  expect(await screen.findByText(/Text 0.2 s after you stop, on this computer/)).toBeVisible()
+})
+
+it('shows a paused model and a failed engine download in their own rows', async () => {
+  mocks.progress = {
+    tiny: { id: 'tiny', phase: 'paused', received: 25_000_000, total: 100_000_000 },
+    engine: { id: 'engine', phase: 'error', received: 5, total: 10, error: 'The disk is full.' },
+  }
+  render(<SpeechSettings />)
+  expect(await screen.findByText('Paused · 25 of 100 MB')).toBeInTheDocument()
+  expect(screen.getAllByText('The disk is full.')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Resume Tiny model' }))
   await waitFor(() =>
     expect(mocks.invoke).toHaveBeenCalledWith('speech.download', { modelId: 'tiny' }),
   )
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled())
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
-  await waitFor(() =>
-    expect(mocks.invoke).toHaveBeenCalledWith('speech.discard', { modelId: 'tiny' }),
-  )
+  expect(screen.getByRole('button', { name: 'Resume speech engine' })).toBeEnabled()
 })
 
 it('uses the agreed macOS hold-to-talk chord', () => {

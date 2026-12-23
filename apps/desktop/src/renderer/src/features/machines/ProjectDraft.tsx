@@ -748,7 +748,6 @@ export function ProjectDraft({
         <Composer
           sessionId={`project-draft:${draftId}`}
           seed={idea}
-          dictationTargetKey={JSON.stringify([selection.hostId, projectId, workspaceToken])}
           draftOnly
           remoteInput={selection.hostId !== 'local'}
           centered
