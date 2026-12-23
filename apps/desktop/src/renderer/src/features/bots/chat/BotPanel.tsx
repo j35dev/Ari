@@ -9,6 +9,7 @@ import { BotComputer } from '../computer/BotComputer'
 import type { BotDetails } from '../bot-details'
 import { ModelBadge, PERMISSION_OPTIONS } from '../BotBrain'
 import { BotKnowledgeCard } from '../BotKnowledge'
+import { BotSidePanel } from '../BotSidePanel'
 import { FactList, RoutineDialog, RoutineList } from '../BotRoutines'
 import type { DatedCard } from './chat-items'
 import { InboxTab } from './InboxTab'
@@ -103,11 +104,7 @@ export function BotPanel({
   }
 
   return (
-    <aside
-      data-ari-part="panel"
-      aria-label={`${view.bot.name} details`}
-      className="ari-stage flex w-[380px] min-w-[300px] max-w-[34vw] shrink-0 flex-col"
-    >
+    <BotSidePanel label={`${view.bot.name} details`}>
       <div
         role="tablist"
         aria-label="Bot panel"
@@ -267,6 +264,6 @@ export function BotPanel({
           onClose={() => setEditing(null)}
         />
       ) : null}
-    </aside>
+    </BotSidePanel>
   )
 }
