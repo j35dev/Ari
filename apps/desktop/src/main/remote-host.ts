@@ -183,6 +183,18 @@ function remoteAllowance(kind: DriverKind, allowance: ProviderAllowance): Remote
       ...(window.resetText === undefined ? {} : { resetText: window.resetText }),
     })),
     bankedResets: Math.max(0, allowance.resetCredits?.availableCount ?? 0),
+    ...(allowance.resetCredits?.credits?.length
+      ? {
+          resets: allowance.resetCredits.credits
+            .slice(0, 50)
+            .map(({ expiresAt, kind: refills, title, next }) => ({
+              expiresAt,
+              ...(refills ? { kind: refills } : {}),
+              ...(title ? { title } : {}),
+              ...(next ? { next } : {}),
+            })),
+        }
+      : {}),
     updatedAt: allowance.updatedAt,
   }
 }

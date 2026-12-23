@@ -9,6 +9,7 @@ import {
 import { attachmentRefSchema, MAX_ATTACHMENTS } from './attachments'
 import { delegationRoleSchema, sessionSchema, sessionSummarySchema } from './session'
 import { messageSchema } from './message'
+import { bankedResetSchema } from './usage-reset'
 import {
   remoteDesktopCommandSchema,
   remoteDesktopQuerySchema,
@@ -662,6 +663,8 @@ export const remoteAllowanceSchema = z.object({
     }),
   ),
   bankedResets: z.number().int().nonnegative(),
+  /** What each of them refills and when it expires. Absent from desktops that predate it. */
+  resets: z.array(bankedResetSchema).max(50).optional(),
   /** When the windows were last read successfully. */
   updatedAt: timestampSchema.nullable(),
 })

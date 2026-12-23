@@ -32,6 +32,7 @@
     "./endpoint": "./src/endpoint.ts",
     "./project": "./src/project.ts",
     "./remote": "./src/remote.ts",
+    "./usage-reset": "./src/usage-reset.ts",
     "./machines": "./src/machines.ts",
     "./cowork": "./src/cowork.ts",
     "./profile": "./src/profile.ts",

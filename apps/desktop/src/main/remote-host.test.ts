@@ -1259,7 +1259,7 @@ describe('provider allowance', () => {
         availableCount: 2,
         nextExpiresAt: 50_000,
         nextCreditId: 'grant_secret',
-        credits: [{ expiresAt: 50_000 }, { expiresAt: null }],
+        credits: [{ expiresAt: 50_000, kind: 'weekly', next: true }, { expiresAt: null }],
       },
       updatedAt: 1_000,
       checkedAt: 1_000,
@@ -1281,6 +1281,7 @@ describe('provider allowance', () => {
         { label: 'Weekly', usedPercent: 100, resetsAt: null, resetText: 'Friday' },
       ],
       bankedResets: 2,
+      resets: [{ expiresAt: 50_000, kind: 'weekly', next: true }, { expiresAt: null }],
       updatedAt: 1_000,
     })
     expect(JSON.stringify(result)).not.toContain('grant_secret')
