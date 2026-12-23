@@ -6,6 +6,7 @@ import { ConnectionStrip } from '../../components/ConnectionStrip'
 import { Unreachable } from '../../components/Unreachable'
 import { useApp } from '../../lib/app-state'
 import { useAttentionSignals } from '../../lib/attention-signals'
+import { computerName } from '../../lib/computers'
 import { groupByDay } from '../../lib/days'
 import { useFinished } from '../../lib/finished'
 import { connectionLabel } from '../../lib/format'
@@ -287,12 +288,10 @@ export function HomeScreen({
   )
 }
 
-/** The name the user gave this computer, or the readable part of its address. */
+/** The computer's name, in the middle of a sentence when it has none of its own yet. */
 export function computerLabel(name: string | null, origin: string | null): string {
-  if (name !== null) return name
-  if (origin === null) return 'your computer'
-  const hostname = new URL(origin).hostname
-  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
-    ? 'this computer'
-    : (hostname.split('.')[0] ?? hostname)
+  if (origin === null) return name ?? 'your computer'
+  const plain = computerName(origin)
+  if (name !== null && name !== plain) return name
+  return plain === 'This computer' || plain === 'Your computer' ? plain.toLowerCase() : plain
 }

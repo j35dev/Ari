@@ -94,6 +94,20 @@ describe('private computer origin selection', () => {
   })
 })
 
+describe('the name of the computer', () => {
+  it('is asked for once this phone is let in', async () => {
+    control.query.mockImplementation((op) =>
+      Promise.resolve(op === 'gateway.info' ? { name: 'Office PC' } : []),
+    )
+    function Name(): React.ReactNode {
+      return <p>{useApp().activeComputer?.name}</p>
+    }
+    render(<AppProvider store={new MemoryDeviceStore()}><Name /></AppProvider>)
+    expect(screen.queryByText('Office PC')).toBeNull()
+    await screen.findByText('Office PC')
+  })
+})
+
 describe('the order of the chats', () => {
   function Order(): React.ReactNode {
     const app = useApp()

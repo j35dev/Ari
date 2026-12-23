@@ -9,6 +9,8 @@ const HANDOFF = 'computers'
 export interface SavedComputer {
   origin: string
   name: string
+  /** What the computer last called itself, so a name given on this phone is told apart. */
+  hostName?: string
   managedComputerId?: string
   lastConnectedAt: number | null
   status: ConnectionState
@@ -27,10 +29,30 @@ export function computerAddress(address: string, tailnetOnly = true): URL {
   return url
 }
 
+/** What to call a computer that has not said its own name yet. */
 export function computerName(origin: string): string {
-  const url = computerAddress(origin, false)
-  if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return 'This computer'
-  return url.hostname.split('.')[0] || url.hostname
+  const { hostname } = computerAddress(origin, false)
+  if (['localhost', '127.0.0.1', '[::1]'].includes(hostname)) return 'This computer'
+  // Only a Tailscale address starts with the computer's name. Any other is made up.
+  return hostname.endsWith('.ts.net') ? firstWord(hostname) : 'Your computer'
+}
+
+const firstWord = (hostname: string): string => hostname.split('.')[0] || hostname
+
+/** Whether a name was worked out by this app, rather than typed by the user. */
+function worked({ origin, name, hostName }: Pick<SavedComputer, 'origin' | 'name' | 'hostName'>): boolean {
+  return name === hostName || name === computerName(origin) || name === firstWord(new URL(origin).hostname)
+}
+
+/** Takes up the name a computer gives itself, unless the user gave it one on this phone. */
+export function noteHostName(computers: SavedComputer[], origin: string, said: string | undefined): SavedComputer[] {
+  const hostName = said?.trim().slice(0, 80)
+  if (!hostName) return computers
+  return computers.map((computer) =>
+    computer.origin !== origin || (computer.hostName === hostName && computer.name === hostName)
+      ? computer
+      : { ...computer, hostName, ...(worked(computer) ? { name: hostName } : {}) },
+  )
 }
 
 export function saveComputer(
@@ -58,6 +80,9 @@ function parseComputers(value: unknown): SavedComputer[] {
       const managed = 'managedComputerId' in item && typeof item.managedComputerId === 'string' ? item.managedComputerId : undefined
       computers = saveComputer(computers, item.origin, name, managed)
       const added = computers.at(-1)
+      if (added !== undefined && 'hostName' in item && typeof item.hostName === 'string') added.hostName = item.hostName.slice(0, 80)
+      // Saved before addresses stopped passing for names.
+      if (added !== undefined && added.hostName === undefined && worked(added)) added.name = computerName(added.origin)
       if (added !== undefined && 'lastConnectedAt' in item && typeof item.lastConnectedAt === 'number' && Number.isFinite(item.lastConnectedAt))
         added.lastConnectedAt = item.lastConnectedAt
       // Persisted connectivity is history, never proof of a live authorization.

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import type {
+  GatewayInfo,
   RemoteBot,
   RemoteModelCatalog,
   RemoteProject,
@@ -38,6 +39,7 @@ import {
   forgetComputerState,
   LEGACY_ORIGIN_KEY,
   readComputers,
+  noteHostName,
   saveComputer,
   takeComputerDirectory,
   writeComputers,
@@ -648,6 +650,20 @@ export function AppProvider({
     },
     [computers, origin, reconnect, rememberOrigin, changeComputer, navigateTo, canSelectComputer],
   )
+  // A computer on a public link says its name only to a phone it has let in.
+  useEffect(() => {
+    if (linked === null || origin === null || connection !== 'connected') return
+    let cancelled = false
+    void linked
+      .query<GatewayInfo | null>('gateway.info')
+      .then((info) => {
+        if (!cancelled) setComputers((saved) => noteHostName(saved, origin, info?.name))
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [linked, origin, connection])
   const renameComputer = useCallback((selected: string, name: string): void => {
     if (!name.trim()) throw new Error('Give this computer a name.')
     setComputers((saved) =>

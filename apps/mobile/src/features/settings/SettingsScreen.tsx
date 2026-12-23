@@ -9,7 +9,6 @@ import { connectionLabel, relativeTime } from '../../lib/format'
 import { connectRequest, IS_CONNECT_BUILD, type ConnectAccount } from '../../lib/connect'
 import { OwnerAccess } from '../connect/OwnerAccess'
 import { ComputerSwitcher } from '../computers/ComputerSwitcher'
-import { computerLabel } from '../home/HomeScreen'
 import { NotificationsRow } from './Notifications'
 
 const UsageSheet = lazy(async () => {
@@ -60,7 +59,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }): ReactNode {
   ].filter((item) => app.session?.supports(item.op))
   const connected = app.connection === 'connected'
   const trying = app.connection === 'connecting' || app.connection === 'reconnecting'
-  const host = computerLabel(app.activeComputer?.name ?? null, app.origin)
+  const host = app.activeComputer?.name ?? 'Your computer'
   const theme =
     mode === 'system' ? 'Same as this phone' : themeList.find((entry) => entry.id === mode)?.label
   const reconnect = (): void => {
