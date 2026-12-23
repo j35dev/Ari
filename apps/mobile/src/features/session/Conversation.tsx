@@ -1,17 +1,18 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, ChevronRight, Copy } from 'lucide-react'
 import type { Message } from '@ari/contracts/message'
 import { parseSlashCommand } from '@ari/contracts/slash-commands'
 import type { z } from 'zod'
 import type { remoteAttachmentSchema } from '@ari/contracts/remote'
 import { Markdown } from '../../components/Markdown'
-import { EmptyState } from '../../components/EmptyState'
 import { useApp } from '../../lib/app-state'
+import { changedFiles, changedLine } from '../../lib/changed-files'
 import { formatClock } from '../../lib/format'
 import { conversationBlocks, conversationParts } from '../../lib/conversation-parts'
 import { ActivityRun } from './ActivityRun'
 import { BotCard, cardSegments, useBotCards } from '../bots/BotCard'
 import type { OutboxEntry } from './Composer'
+import { WorkingIndicator } from './WorkingIndicator'
 
 /** A pause this long between messages is worth marking with the time. */
 const PAUSE_MS = 10 * 60 * 1000
@@ -21,6 +22,8 @@ export function Conversation({
   messages,
   sessionId,
   running = false,
+  workingSince,
+  onOpenChanges,
   titleOf,
   onOpenSession,
   outbox = null,
@@ -29,38 +32,73 @@ export function Conversation({
   sessionId: string
   /** Whether the agent is working, which keeps its newest run of steps open. */
   running?: boolean
+  /** When the turn in progress began. */
+  workingSince?: number
+  /** Shows what the session changed; without it a finished turn does not name its files. */
+  onOpenChanges?: () => void
   /** The current title of another session, for naming who sent a relayed message. */
   titleOf?: (sessionId: string) => string | undefined
   onOpenSession?: (sessionId: string) => void
   /** A message sent from this phone that the conversation does not show yet. */
   outbox?: OutboxEntry | null
 }): ReactNode {
-  if (messages.length === 0 && outbox === null)
+  const changes = useMemo(() => changesByTurn(messages, running), [messages, running])
+  if (messages.length === 0 && outbox === null && !running)
     return (
-      <EmptyState
-        title="What should we work on?"
-        detail="Describe a task, ask a question, or attach a reference. The agent works inside this project on your computer."
-      />
+      <div className="pt-6">
+        <h2 className="text-[24px] font-semibold tracking-[-0.04em] [word-spacing:0.07em]">
+          What should we work on?
+        </h2>
+        <p className="mt-1.5 text-[16px] text-fg-muted">It happens on your computer.</p>
+      </div>
     )
   return (
-    <ol className="space-y-5">
-      {messages.map((message, index) => {
-        const previous = messages[index - 1]
-        return (
-          <MessageItem
-            key={message.id}
-            message={message}
-            sessionId={sessionId}
-            showTime={previous === undefined || message.createdAt - previous.createdAt > PAUSE_MS}
-            active={running && index === messages.length - 1}
-            titleOf={titleOf}
-            onOpenSession={onOpenSession}
-          />
-        )
-      })}
-      {outbox !== null && <Outgoing entry={outbox} />}
-    </ol>
+    <>
+      <ol className="space-y-5">
+        {messages.map((message, index) => {
+          const previous = messages[index - 1]
+          return (
+            <MessageItem
+              key={message.id}
+              message={message}
+              sessionId={sessionId}
+              showTime={previous === undefined || message.createdAt - previous.createdAt > PAUSE_MS}
+              active={running && index === messages.length - 1}
+              changed={changes.get(message.id) ?? null}
+              onOpenChanges={onOpenChanges}
+              titleOf={titleOf}
+              onOpenSession={onOpenSession}
+            />
+          )
+        })}
+        {outbox !== null && <Outgoing entry={outbox} />}
+      </ol>
+      {running && (
+        <WorkingIndicator {...(workingSince === undefined ? {} : { since: workingSince })} />
+      )}
+    </>
   )
+}
+
+/** For the last reply of each finished turn, the files that turn changed, in words. */
+function changesByTurn(messages: readonly Message[], running: boolean): Map<string, string> {
+  const lines = new Map<string, string>()
+  let files = new Set<string>()
+  let last: Message | null = null
+  const close = (): void => {
+    const line = changedLine([...files])
+    if (last !== null && line !== null) lines.set(last.id, line)
+    files = new Set()
+    last = null
+  }
+  for (const message of messages) {
+    if (message.role === 'user') close()
+    if (message.role !== 'assistant') continue
+    for (const file of changedFiles(message)) files.add(file)
+    last = message
+  }
+  if (!running) close()
+  return lines
 }
 
 /** The phone's own message, before the computer's copy arrives. */
@@ -72,9 +110,9 @@ function Outgoing({ entry }: { entry: OutboxEntry }): ReactNode {
       className="flex w-full min-w-0 flex-col items-end"
     >
       <div
-        className={`message-bubble max-w-[85%] rounded-[18px] bg-surface-2 px-3 py-2 transition-opacity ${entry.state === 'sending' ? 'opacity-70' : ''}`}
+        className={`message-bubble max-w-[85%] rounded-[20px] bg-surface-2 px-3.5 py-2.5 transition-opacity ${entry.state === 'sending' ? 'opacity-70' : ''}`}
       >
-        <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.5]">{entry.text}</p>
+        <p className="whitespace-pre-wrap break-words text-[16px] leading-[1.45]">{entry.text}</p>
       </div>
       <p
         role="status"
@@ -95,6 +133,8 @@ const MessageItem = memo(function MessageItem({
   sessionId,
   showTime,
   active,
+  changed,
+  onOpenChanges,
   titleOf,
   onOpenSession,
 }: {
@@ -103,6 +143,9 @@ const MessageItem = memo(function MessageItem({
   showTime: boolean
   /** The newest message while the agent works: its last block is still streaming. */
   active: boolean
+  /** The files the turn this message ends has changed. */
+  changed: string | null
+  onOpenChanges: (() => void) | undefined
   titleOf: ((sessionId: string) => string | undefined) | undefined
   onOpenSession: ((sessionId: string) => void) | undefined
 }): ReactNode {
@@ -149,7 +192,7 @@ const MessageItem = memo(function MessageItem({
       {message.role === 'system' && <p className="mb-1 text-[11px] text-fg-subtle">System</p>}
       <div
         className={
-          user ? 'message-bubble max-w-[85%] rounded-[18px] bg-surface-2 px-3 py-2' : 'min-w-0'
+          user ? 'message-bubble max-w-[85%] rounded-[20px] bg-surface-2 px-3.5 py-2.5' : 'min-w-0'
         }
       >
         {blocks.map((block, position) =>
@@ -170,8 +213,24 @@ const MessageItem = memo(function MessageItem({
           ),
         )}
       </div>
-      {message.role === 'assistant' && presentation.copyText.trim() !== '' && !active && (
-        <CopyMessage text={presentation.copyText} />
+      {message.role === 'assistant' && !active && (
+        <div className="-mb-2 flex min-w-0 items-center gap-1">
+          {changed !== null && onOpenChanges !== undefined && (
+            <button
+              type="button"
+              className="flex min-h-11 min-w-0 items-center gap-1 text-left text-[14px] text-fg-muted"
+              onClick={onOpenChanges}
+            >
+              <span className="min-w-0 truncate">
+                Changed <span className="font-medium text-fg">{changed}</span>
+              </span>
+              <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-subtle" />
+            </button>
+          )}
+          {presentation.copyText.trim() !== '' && (
+            <CopyMessage text={presentation.copyText} aside={changed !== null} />
+          )}
+        </div>
       )}
     </li>
   )
@@ -268,13 +327,13 @@ function Notice({ text }: { text: string }): ReactNode {
   )
 }
 
-function CopyMessage({ text }: { text: string }): ReactNode {
+function CopyMessage({ text, aside }: { text: string; aside: boolean }): ReactNode {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   return (
     <button
       type="button"
       aria-label="Copy reply"
-      className="-ml-3 flex size-11 items-center justify-center text-fg-subtle"
+      className={`flex size-11 shrink-0 items-center justify-center text-fg-subtle ${aside ? 'ml-auto -mr-3' : '-ml-3'}`}
       onClick={() => {
         void navigator.clipboard
           .writeText(text)
@@ -333,7 +392,7 @@ function ImageAttachment({
   }, [app.session, sessionId, id])
   return image === null ? (
     <p className="py-2 text-xs text-fg-muted">
-      {name} · {failure ?? 'Loading image…'}
+      {failure === null ? `Loading ${name}…` : `${name}: ${failure}`}
     </p>
   ) : (
     <figure className="my-2">

@@ -7,6 +7,7 @@ import {
   FileSearch,
   FileDiff,
   Folder,
+  FolderPlus,
   Gauge,
   GitBranch,
   Globe,
@@ -14,6 +15,7 @@ import {
   LifeBuoy,
   ListTree,
   Maximize2,
+  MessageCircle,
   MessageSquare,
   MessagesSquare,
   PanelBottom,
@@ -21,6 +23,7 @@ import {
   Plus,
   Settings,
   Sparkles,
+  SquarePen,
   TerminalSquare,
   X,
 } from 'lucide-react'
@@ -97,6 +100,10 @@ export interface CommandsContext {
   onNavigate: (view: NavigableView) => void
   onOpenGallery: () => void
   onOpenSearch: () => void
+  onNewSession?: () => void
+  /** A session with no project. */
+  onNewChat?: () => void
+  onNewProject?: () => void
   onOpenAria?: () => void
   onOpenTriage?: () => void
   /** Opens the active workspace in each installed editor. */
@@ -214,6 +221,37 @@ export function buildAppCommands(ctx: CommandsContext): PaletteCommand[] {
       icon: MessageSquare,
       run: session.open,
     })),
+    ...(ctx.onNewSession
+      ? [
+          {
+            id: 'session.new',
+            label: 'New session',
+            hint: chordLabel('Mod+N'),
+            icon: SquarePen,
+            run: ctx.onNewSession,
+          },
+        ]
+      : []),
+    ...(ctx.onNewChat
+      ? [
+          {
+            id: 'session.newChat',
+            label: 'New chat without a project',
+            icon: MessageCircle,
+            run: ctx.onNewChat,
+          },
+        ]
+      : []),
+    ...(ctx.onNewProject
+      ? [
+          {
+            id: 'project.new',
+            label: 'New project',
+            icon: FolderPlus,
+            run: ctx.onNewProject,
+          },
+        ]
+      : []),
     ...(ctx.onOpenAria
       ? [
           {
@@ -327,6 +365,9 @@ export function useCommands(ctx: CommandsContext): PaletteCommand[] {
     onNavigate,
     onOpenGallery,
     onOpenSearch,
+    onNewSession,
+    onNewChat,
+    onNewProject,
     onOpenAria,
     onOpenTriage,
     editors,
@@ -340,6 +381,9 @@ export function useCommands(ctx: CommandsContext): PaletteCommand[] {
         onNavigate,
         onOpenGallery,
         onOpenSearch,
+        onNewSession,
+        onNewChat,
+        onNewProject,
         onOpenAria,
         onOpenTriage,
         editors,
@@ -351,6 +395,9 @@ export function useCommands(ctx: CommandsContext): PaletteCommand[] {
       onNavigate,
       onOpenGallery,
       onOpenSearch,
+      onNewSession,
+      onNewChat,
+      onNewProject,
       onOpenAria,
       onOpenTriage,
       editors,

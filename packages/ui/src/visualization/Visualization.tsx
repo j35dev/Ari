@@ -5,6 +5,7 @@ import { Dialog } from '../components/Dialog'
 import {
   CartesianChart,
   color,
+  columnsCutNames,
   FunnelChart,
   HeatmapChart,
   PartsChart,
@@ -33,10 +34,12 @@ function MeasuredVisual({
   diagram,
   label,
   render,
+  onWidth,
 }: {
   diagram: boolean
   label: string
   render: (width: number | null) => ReactNode
+  onWidth: (width: number | null) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState<number | null>(null)
@@ -46,13 +49,14 @@ function MeasuredVisual({
     const read = (): void => {
       const next = Math.floor(el.clientWidth)
       setWidth(next > 0 ? next : null)
+      onWidth(next > 0 ? next : null)
     }
     read()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(read)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [onWidth])
   return (
     <div
       ref={ref}
@@ -82,11 +86,16 @@ function Panel({
   const [inspected, inspect] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [copyState, setCopyState] = useState('')
-  const [orientation, setOrientation] = useState<'vertical' | 'horizontal'>(
-    spec.type === 'bar'
-      ? (spec.orientation ?? (barsReadBetterAsRows(spec.labels) ? 'horizontal' : 'vertical'))
-      : 'vertical',
-  )
+  const [chosen, setChosen] = useState<'vertical' | 'horizontal' | null>(null)
+  const [drawnWidth, setDrawnWidth] = useState<number | null>(null)
+  // The agent cannot know it is writing for a phone, so names that would be cut there win.
+  const orientationAt = (width: number | null): 'vertical' | 'horizontal' => {
+    if (spec.type !== 'bar') return 'vertical'
+    if (chosen !== null) return chosen
+    if (columnsCutNames(spec.labels, width)) return 'horizontal'
+    return spec.orientation ?? (barsReadBetterAsRows(spec.labels) ? 'horizontal' : 'vertical')
+  }
+  const orientation = orientationAt(drawnWidth)
   const copy = async (): Promise<void> => {
     try {
       await navigator.clipboard.writeText(source)
@@ -110,7 +119,7 @@ function Panel({
   const renderChart = (width: number | null): ReactNode => {
     switch (spec.type) {
       case 'bar':
-        return orientation === 'horizontal' ? (
+        return orientationAt(width) === 'horizontal' ? (
           <HorizontalBarsChart spec={spec} hidden={hidden} inspect={inspect} width={width} />
         ) : (
           <CartesianChart spec={spec} hidden={hidden} inspect={inspect} width={width} />
@@ -174,6 +183,7 @@ function Panel({
               diagram={spec.type === 'graph'}
               label={`${spec.title} visual`}
               render={renderChart}
+              onWidth={setDrawnWidth}
             />
           </InteractiveSurface>
         )}
@@ -195,9 +205,7 @@ function Panel({
           aria-label="Show bars as rows"
           title={orientation === 'horizontal' ? 'Show bars as columns' : 'Show bars as rows'}
           aria-pressed={orientation === 'horizontal'}
-          onClick={() =>
-            setOrientation((current) => (current === 'horizontal' ? 'vertical' : 'horizontal'))
-          }
+          onClick={() => setChosen(orientation === 'horizontal' ? 'vertical' : 'horizontal')}
         >
           <FlipIcon />
         </button>

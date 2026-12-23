@@ -6,6 +6,7 @@ import {
   grokAllowanceSchema,
 } from '@ari/contracts/rpc'
 import type { ProviderAllowance, ProviderResetCredits } from '@ari/contracts/rpc'
+import type { BankedReset, ResetKind } from '@ari/contracts/usage-reset'
 
 type Windows = ProviderAllowance['windows']
 
@@ -219,11 +220,17 @@ export function parseCodexResetCredits(value: unknown): ProviderResetCredits | n
   if (!parsed.success) return null
   const credits = (parsed.data.credits ?? [])
     .filter((credit) => credit.status === 'available')
-    .map((credit) =>
-      typeof credit.expiresAt === 'number' && credit.expiresAt > 0
-        ? { expiresAt: credit.expiresAt * 1000 }
-        : { expiresAt: null },
-    )
+    .map((credit): BankedReset => {
+      const title = credit.title?.trim().slice(0, 80)
+      return {
+        expiresAt:
+          typeof credit.expiresAt === 'number' && credit.expiresAt > 0
+            ? credit.expiresAt * 1000
+            : null,
+        ...(credit.resetType === 'codexRateLimits' ? { kind: 'provider' as const } : {}),
+        ...(title ? { title } : {}),
+      }
+    })
     .sort(
       (left, right) =>
         (left.expiresAt ?? Number.MAX_SAFE_INTEGER) - (right.expiresAt ?? Number.MAX_SAFE_INTEGER),
@@ -242,6 +249,24 @@ interface ClaudeGrant {
   ends_at?: string | null
   paused?: boolean
   usable_now?: boolean
+  kind?: ResetKind
+}
+
+/**
+ * What a grant refills, read as the Claude CLI reads it: giving back Fable's
+ * share comes first, then the stated type, then the limits it clears.
+ */
+function claudeResetKind(record: Record<string, unknown>): ResetKind | undefined {
+  if (record['gives_back_weekly'] === true) return 'fable'
+  const type = record['type']
+  if (type === 'session' || type === 'weekly' || type === 'full') return type
+  const clears = Array.isArray(record['clears'])
+    ? record['clears'].filter((limit) => typeof limit === 'string')
+    : []
+  if (clears.length === 0) return undefined
+  const session = clears.includes('five_hour')
+  const longer = clears.some((limit) => limit !== 'five_hour')
+  return session && longer ? 'full' : session ? 'session' : 'weekly'
 }
 
 function claudeGrant(raw: unknown): ClaudeGrant | null {
@@ -252,12 +277,14 @@ function claudeGrant(raw: unknown): ClaudeGrant | null {
   if (typeof id !== 'string' || !CLAUDE_GRANT_ID.test(id)) return null
   if (typeof left !== 'number' || !Number.isInteger(left) || left < 0) return null
   const ends = record['ends_at']
+  const kind = claudeResetKind(record)
   return {
     id,
     resets_left: left,
     ...(ends === null || typeof ends === 'string' ? { ends_at: ends } : {}),
     ...(typeof record['paused'] === 'boolean' ? { paused: record['paused'] } : {}),
     ...(typeof record['usable_now'] === 'boolean' ? { usable_now: record['usable_now'] } : {}),
+    ...(kind ? { kind } : {}),
   }
 }
 
@@ -287,9 +314,14 @@ export function parseClaudeResetCredits(
             grant.ends_at && isFutureTimestamp(grant.ends_at, nowMs)
               ? Date.parse(grant.ends_at)
               : null
-          return Array.from({ length: grant.resets_left }, () => ({
-            expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
-          }))
+          return Array.from(
+            { length: grant.resets_left },
+            (): BankedReset => ({
+              expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
+              ...(grant.kind ? { kind: grant.kind } : {}),
+              ...(grant.id === next.id ? { next: true } : {}),
+            }),
+          )
         })
         .sort(
           (left, right) =>

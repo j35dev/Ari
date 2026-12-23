@@ -54,7 +54,7 @@ import {
 } from './features/machines/project-draft-registry'
 import type { ComposerSeed } from './features/composer/Composer'
 import { useSnapshots } from './features/snapshots/useSnapshots'
-import { groupRepositories, type RepositoryGroup } from './features/machines/repository-groups'
+import type { RepositoryGroup } from './features/machines/repository-groups'
 import { SessionKeepAlive } from './features/session/SessionKeepAlive'
 import { loadLastPick, nextLastPick, saveLastPick } from './features/composer/last-pick'
 import type { LastPick } from './features/composer/last-pick'
@@ -111,6 +111,10 @@ import { useCommands } from './features/palette/useCommands'
 import { requestFind } from './features/find/find-requests'
 import { requestTurnStep, toggleEveryStep } from './features/transcript/transcript-requests'
 import { useEditors } from './features/projects/use-editors'
+import { NewProjectPopup } from './features/projects/NewProjectPopup'
+import { RenameProjectPopup, type RenamedProject } from './features/projects/RenameProjectPopup'
+import { LOOSE_GROUP_NAME } from '@ari/contracts/loose'
+import { isLooseGroup, LOOSE_GROUP_ID } from './features/machines/loose-group'
 import { WorktreeSetupDialog } from './features/projects/WorktreeSetupDialog'
 import { ContentSearchOverlay } from './features/search'
 import { endLaunch, launchDrawn, LAUNCH_MAX_MS } from './features/moment'
@@ -173,7 +177,7 @@ import {
 } from './shell/session-patches'
 import { useSessionCollapse } from './shell/use-session-collapse'
 import { useFullLists } from './shell/use-list-fold'
-import { leaveBotsView, setSidebarView, useSidebarView } from './shell/use-sidebar-view'
+import { leaveBotsView, openPlace, setSidebarView, useSidebarView } from './shell/use-sidebar-view'
 import { BotsSpace, botsCrumbs } from './features/bots/BotsSpace'
 import { CoworkSpace, coworkCrumbs } from './features/cowork/CoworkSpace'
 import { CoworkTabs } from './features/cowork/CoworkTabs'
@@ -328,8 +332,12 @@ function Shell({
   const [projectDrafts, setProjectDrafts] = useState<ProjectDraftEntry[]>(draftRegistry.entries)
   const projectDraftsRef = useRef(projectDrafts)
   projectDraftsRef.current = projectDrafts
-  const [onboardingDraft, setOnboardingDraft] = useState<{
+  /** A project just made, opened or chosen in setup: its start page opens once Ari knows it. */
+  const [projectToOpen, setProjectToOpen] = useState<{
     projectId: string
+    lead?: boolean
+    /** The catalog has been read since the project was added, so there is no more to wait for. */
+    read?: boolean
     generation: number
     spaceId: string
     paneId: string
@@ -432,6 +440,14 @@ function Shell({
     overrides?: Partial<SessionDefaults>
     preferredHostId?: string
   } | null>(null)
+  /** The New project popup, with the name typed so far and what its session should use. */
+  const [newProject, setNewProject] = useState<{
+    name?: string
+    overrides?: Partial<SessionDefaults>
+  } | null>(null)
+  /** Projects made here since Ari opened: still empty, so their first prompts make something. */
+  const [madeProjects, setMadeProjects] = useState<ReadonlySet<string>>(new Set())
+  const [renaming, setRenaming] = useState<RenamedProject | null>(null)
   const [galleryOpen, setGalleryOpen] = useState(false)
   // Offer pane commands while the panes are the active surface.
   const panesVisible =
@@ -806,8 +822,12 @@ function Shell({
     setPatches((prev) => dropSettled(prev, generation))
     return next
   }, [])
+  /** The first list has been read, or has failed: nothing should wait for it any longer. */
+  const [sessionsSettled, setSessionsSettled] = useState(false)
   const refreshSessions = useCallback((): void => {
-    void reloadSessions().catch((error: unknown) => log.warn('rpc call failed', error))
+    void reloadSessions()
+      .catch((error: unknown) => log.warn('rpc call failed', error))
+      .finally(() => setSessionsSettled(true))
   }, [reloadSessions])
 
   /**
@@ -926,6 +946,8 @@ function Shell({
   // Late-bound so the global key handler (registered before the session
   // starters exist) can still open the new-session rail.
   const newSessionRef = useRef<(() => void) | null>(null)
+  /** Opens a composer that belongs to no project; the same indirection. */
+  const startChatRef = useRef<() => void>(() => undefined)
 
   useEffect(refreshSessions, [])
 
@@ -1019,6 +1041,7 @@ function Shell({
       const generation = ++navigationGeneration.current
       const origin = spaceStoreSnapshot().activeSpaceId
       const originLayout = splitLayoutSnapshot()
+      const originPlace = openPlace()
       const request = newChat ? rpc.invoke('aria.newChat') : rpc.invoke('aria.open', defaults)
       void request
         .then(async ({ sessionId }) => {
@@ -1031,7 +1054,9 @@ function Shell({
           if (
             generation !== navigationGeneration.current ||
             origin !== spaceStoreSnapshot().activeSpaceId ||
-            originLayout !== layout
+            originLayout !== layout ||
+            // Going to Bots or Team while she loads is a choice too.
+            (openPlace() !== null && openPlace() !== originPlace)
           )
             return
           selectSessionRef.current(sessionId)
@@ -1067,6 +1092,16 @@ function Shell({
     if (activeSessionId !== null && !sessions.some((session) => session.id === activeSessionId))
       return
     landed.current = true
+    // Ari reopened on Bots or Team: that is where the user left off.
+    if (openPlace() !== null) return
+    // Agents can take a while to answer; someone already writing stays where they are.
+    const writing = projectDraftsRef.current.some(
+      (draft) =>
+        draft.spaceId === spaceStoreSnapshot().activeSpaceId &&
+        draft.paneId === activePaneOf(layout) &&
+        readSessionDraftText(`project-draft:${draft.id}`).trim() !== '',
+    )
+    if (writing) return
     if (activeSessionId === null && leaves(layout.root).every(isBlankLeaf)) openAriaRef.current()
   }, [
     sessions,
@@ -1148,6 +1183,9 @@ function Shell({
               setPaletteOpen(false)
             },
           })),
+    onNewSession: () => newSessionRef.current?.(),
+    onNewChat: () => startChatRef.current(),
+    onNewProject: () => setNewProject({}),
     onOpenTriage: () => requestTriage(),
     onOpenAria: ariaEnabled
       ? () => {
@@ -1284,22 +1322,28 @@ function Shell({
     [refreshProjects, reloadSessions],
   )
 
+  /** Opens a project's start page here as soon as the catalog has it, unless the user moves on. */
+  const openWhenKnown = useCallback((projectId: string, lead = false): void => {
+    const owner = splitLayoutSnapshot()
+    setProjectToOpen({
+      projectId,
+      lead,
+      generation: navigationGeneration.current,
+      spaceId: spaceStoreSnapshot().activeSpaceId,
+      paneId: activePaneOf(owner),
+      sessionId: activeSessionOf(owner),
+    })
+  }, [])
+
   useEffect(() => {
     if (onboardingOutcome === null) return
     let cancelled = false
     if (onboardingOutcome.driverKind !== null)
       rememberPick({ driverKind: onboardingOutcome.driverKind, modelId: null, effort: null })
     if (onboardingOutcome.projectId !== null) {
-      const owner = splitLayoutSnapshot()
-      setOnboardingDraft({
-        projectId: onboardingOutcome.projectId,
-        generation: navigationGeneration.current,
-        spaceId: spaceStoreSnapshot().activeSpaceId,
-        paneId: activePaneOf(owner),
-        sessionId: activeSessionOf(owner),
-      })
+      openWhenKnown(onboardingOutcome.projectId)
     } else {
-      setOnboardingDraft(null)
+      setProjectToOpen(null)
       onLanded()
     }
     refreshProjects()
@@ -1344,13 +1388,11 @@ function Shell({
     [refreshProjects],
   )
 
-  // Native picker → open; a cancelled picker resolves to null (silent no-op).
-  // With a project id, the picker starts near that project's folder (Locate).
-  const openProjectViaDialog = useCallback(
-    (projectId?: string): void => {
-      const folder = projectId
-        ? projects.find((p) => p.id === projectId)?.path.replace(/[/\\][^/\\]+$/, '')
-        : undefined
+  // Finds a project whose folder moved. The picker starts where it used to be;
+  // a cancelled picker resolves to null (silent no-op).
+  const locateProject = useCallback(
+    (projectId: string): void => {
+      const folder = projects.find((p) => p.id === projectId)?.path.replace(/[/\\][^/\\]+$/, '')
       void openProjectViaPicker(folder)
         .then((project) => {
           if (project !== null) refreshProjects()
@@ -1621,6 +1663,7 @@ function Shell({
       }
       setProjectDrafts(next)
       if (reveal) {
+        landed.current = true // Asked for, so nothing opens over it.
         leaveBotsView()
         leaveCoworkStage()
         setTriageRequest(null)
@@ -1636,7 +1679,9 @@ function Shell({
   )
   /** Moves a draft to another project in place, so what is typed stays where it is. */
   const switchDraftProject = (draftId: string, groupId: string) => {
-    const group = navigation.groups.find((item) => item.id === groupId)
+    const group = isLooseGroup(groupId)
+      ? navigation.loose
+      : navigation.groups.find((item) => item.id === groupId)
     if (!group) return
     const next = projectDrafts.map((draft) =>
       draft.id === draftId ? { ...draft, group, groupId, initialHostId: undefined } : draft,
@@ -1690,8 +1735,8 @@ function Shell({
       if (recent) return recent.id
       const group =
         navigation.workGroups.find((entry) => entry.checkouts.some((checkout) => checkout.local)) ??
-        navigation.workGroups[0]
-      if (!group) return null
+        navigation.workGroups[0] ??
+        navigation.loose
       const id = openProjectDraft(group, false, local?.identity.machineId, undefined, false)
       return id ? `project-draft:${id}` : null
     },
@@ -1700,6 +1745,7 @@ function Shell({
       openProjectDraft,
       navigation.sessions,
       navigation.workGroups,
+      navigation.loose,
       activeSessionId,
       ariaEnabled,
       local?.identity.machineId,
@@ -1709,36 +1755,37 @@ function Shell({
     toast({ tone: 'warning', title: 'SnapShots', description: message }),
   )
   useEffect(() => {
-    if (onboardingDraft === null) return
+    if (projectToOpen === null) return
     if (
-      onboardingDraft.generation !== navigationGeneration.current ||
-      onboardingDraft.spaceId !== spaceStore.activeSpaceId ||
-      onboardingDraft.paneId !== activePaneOf(layout) ||
-      onboardingDraft.sessionId !== activeSessionOf(layout)
+      projectToOpen.generation !== navigationGeneration.current ||
+      projectToOpen.spaceId !== spaceStore.activeSpaceId ||
+      projectToOpen.paneId !== activePaneOf(layout) ||
+      projectToOpen.sessionId !== activeSessionOf(layout)
     ) {
-      setOnboardingDraft(null)
+      setProjectToOpen(null)
       return
     }
     // project.list can win the parallel refresh before repository identity.
     // Freeze the draft group only after the selected local checkout is catalogued.
     if (
-      !inventoryReady ||
-      !local?.catalog.projects.some((project) => project.id === onboardingDraft.projectId)
+      projectToOpen.read !== true &&
+      (!inventoryReady ||
+        !local?.catalog.projects.some((project) => project.id === projectToOpen.projectId))
     )
       return
     const group = navigation.groups.find((entry) =>
       entry.checkouts.some(
-        (checkout) => checkout.local && checkout.projectId === onboardingDraft.projectId,
+        (checkout) => checkout.local && checkout.projectId === projectToOpen.projectId,
       ),
     )
     if (!group) return
-    setOnboardingDraft(null)
-    openProjectDraft(group, false, 'local')
+    setProjectToOpen(null)
+    openProjectDraft(group, projectToOpen.lead, 'local')
     // Setup promised a ready composer: the caret waits in the new session,
     // and the finished stage zooms away only once it is there.
     focusComposerWhenReady(onLanded)
   }, [
-    onboardingDraft,
+    projectToOpen,
     navigation.groups,
     openProjectDraft,
     spaceStore.activeSpaceId,
@@ -1748,15 +1795,14 @@ function Shell({
     onLanded,
   ])
   /**
-   * Home is a composer. With nothing open and a project to work in, the blank
-   * space opens a draft in the project used last, ready to type into, instead
-   * of a page that only links to one.
+   * Home is a composer. With nothing open, the blank space opens a draft in the
+   * project used last, or in none, ready to type into, instead of a page that
+   * only links to one.
    */
   const homePane =
     !setupCovered &&
-    onboardingDraft === null &&
+    projectToOpen === null &&
     draftRegistry.error === null &&
-    projects.length > 0 &&
     paneCount(layout) === 1 &&
     leaves(layout.root).every(isBlankLeaf) &&
     !projectDrafts.some(
@@ -1768,6 +1814,8 @@ function Shell({
   const homeOpenedRef = useRef<string | null>(null)
   useEffect(() => {
     if (homePane === null || homeOpenedRef.current === homePane) return
+    // Until both lists are read, "no projects" and "not read yet" look the same.
+    if (!projectsLoaded || !sessionsSettled) return
     const latest = [...navigation.sessions]
       .filter((session) => session.projectId !== TRIAGE_GROUP_ID)
       .sort((a, b) => b.updatedAt - a.updatedAt)[0]
@@ -1779,13 +1827,16 @@ function Shell({
           group.checkouts.some((checkout) => checkout.local && checkout.projectId === projectId),
       )
     const group =
-      groupOf(latest?.projectId) ?? groupOf(recentProject?.id) ?? navigation.workGroups[0]
-    if (!group) return
+      (isLooseGroup(latest?.projectId) ? navigation.loose : groupOf(latest?.projectId)) ??
+      groupOf(recentProject?.id) ??
+      navigation.workGroups[0] ??
+      navigation.loose
     // A group's id settles once its local checkout is catalogued. Remote
     // inventories come and go with every poll, so they are not waited for.
     const settled = group.checkouts.every(
       (checkout) =>
         !checkout.local ||
+        isLooseGroup(checkout.projectId) ||
         local?.catalog.projects.some((project) => project.id === checkout.projectId) === true,
     )
     // Read and still not there: open anyway rather than hold the pane empty.
@@ -1797,7 +1848,10 @@ function Shell({
     homePane,
     navigation.sessions,
     navigation.workGroups,
+    navigation.loose,
     projects,
+    projectsLoaded,
+    sessionsSettled,
     local,
     inventoryReady,
     openProjectDraft,
@@ -1809,23 +1863,35 @@ function Shell({
         requestTriage()
         return
       }
-      const group = navigation.groups.find(
-        (entry) =>
-          entry.id === projectId ||
-          entry.checkouts.some((checkout) => checkout.local && checkout.projectId === projectId),
-      )
+      const group = isLooseGroup(projectId)
+        ? navigation.loose
+        : navigation.groups.find(
+            (entry) =>
+              entry.id === projectId ||
+              entry.checkouts.some(
+                (checkout) => checkout.local && checkout.projectId === projectId,
+              ),
+          )
       if (group) openProjectDraft(group, overrides?.lead, newSessionRequest?.preferredHostId)
       else toast({ tone: 'warning', title: 'Refresh projects before opening this draft.' })
     },
-    [navigation.groups, openProjectDraft, newSessionRequest?.preferredHostId, toast],
+    [
+      navigation.groups,
+      navigation.loose,
+      openProjectDraft,
+      newSessionRequest?.preferredHostId,
+      toast,
+    ],
   )
+  startChatRef.current = () => {
+    createSession(LOOSE_GROUP_ID)
+    focusComposerWhenReady()
+  }
 
   /**
-   * Single door for every "new session" affordance. A session always belongs
-   * to a project, so with none registered the folder picker comes first and
-   * the session is created in whatever the user picks. Otherwise the rail
-   * asks which project to run in — the answer is no longer implied, since
-   * every session now has a real one.
+   * Single door for every "new session" affordance. With projects, the popup
+   * asks which one to run in, or none. With none there is nothing to ask: a
+   * composer opens, ready to type into.
    */
   const beginNewSession = useCallback(
     (
@@ -1839,9 +1905,10 @@ function Shell({
       }
       if (overrides) setDefaults((previous) => ({ ...previous, ...overrides }))
       intent?.dispose() // The chooser owns the next explicit pick and its focus.
-      setNewSessionRequest({ anchor, overrides })
+      if (navigation.workGroups.length === 0) startChatRef.current()
+      else setNewSessionRequest({ anchor, overrides })
     },
-    [sessionStart.canStart],
+    [sessionStart.canStart, navigation.workGroups],
   )
 
   /**
@@ -1857,36 +1924,19 @@ function Shell({
   const closeNewSessionMenu = useCallback(() => setNewSessionRequest(null), [])
   newSessionRef.current = beginNewSessionFromKeyboard
 
-  const addProjectAndStart = useCallback(
-    (overrides?: Partial<SessionDefaults>): void => {
+  /** Lands on the start page of a project the popup made or opened. */
+  const startInNewProject = useCallback(
+    (projectId: string, overrides?: Partial<SessionDefaults>): void => {
       setNewSessionRequest(null)
-      void openProjectViaPicker()
-        .then((project) => {
-          if (!project) return
-          refreshProjects()
-          void refreshInventory()
-          const group = groupRepositories([
-            {
-              hostId: 'local',
-              hostName: 'This PC',
-              projectId: project.id,
-              name: project.name,
-              checkoutLabel: project.path,
-              local: true,
-              repository: null,
-            },
-          ])[0]!
-          openProjectDraft(group, overrides?.lead, 'local')
-        })
-        .catch((error) =>
-          toast({
-            tone: 'danger',
-            title: 'Could not open the project',
-            description: String(error),
-          }),
-        )
+      openWhenKnown(projectId, overrides?.lead)
+      refreshProjects()
+      void refreshInventory().finally(() =>
+        setProjectToOpen((waiting) =>
+          waiting?.projectId === projectId ? { ...waiting, read: true } : waiting,
+        ),
+      )
     },
-    [refreshProjects, refreshInventory, openProjectDraft, toast],
+    [openWhenKnown, refreshProjects, refreshInventory],
   )
 
   const selectWorkspaceTool = useCallback(
@@ -1949,7 +1999,9 @@ function Shell({
           <AriaDesk
             items={items}
             projectNameOf={(projectId) =>
-              projects.find((project) => project.id === projectId)?.name ?? null
+              isLooseGroup(projectId)
+                ? LOOSE_GROUP_NAME
+                : (projects.find((project) => project.id === projectId)?.name ?? null)
             }
             onOpen={selectSession}
             onShowAll={() => setInspector('overview')}
@@ -1961,15 +2013,31 @@ function Shell({
   // split is the focused pane's — not the shell's seed for new sessions.
   const activeDriverKind =
     activeSessionId === null ? defaults.driverKind : defaultsFor(activeSessionId).driverKind
-  // The explorer roots at the active session's project, falling back to the
-  // first registered project so the pane is never dead on arrival.
+  // A draft in the active pane names its project where a session's would be.
+  const activeDraftGroup = [...projectDrafts]
+    .reverse()
+    .find(
+      (draft) =>
+        draft.spaceId === spaceStore.activeSpaceId && draft.paneId === activePaneOf(layout),
+    )?.group
+  /** What the tools beside an empty composer act on. A draft with no project has nothing to show. */
+  const homeProject =
+    activeDraftGroup === undefined
+      ? projects[0]
+      : projects.find((project) =>
+          activeDraftGroup.checkouts.some(
+            (checkout) => checkout.local && checkout.projectId === project.id,
+          ),
+        )
+  // The explorer roots at the active session's project, or the draft's, falling
+  // back to the first registered project so the pane is never dead on arrival.
   const activeProjectPath = remoteActive
     ? '.'
     : activeSessionId !== null
       ? sessionWorkspace?.id === activeSessionId
         ? sessionWorkspace.path
         : null
-      : (projects.find((p) => p.id === activeSession?.projectId)?.path ?? projects[0]?.path ?? null)
+      : (homeProject?.path ?? null)
   // Capability scope matching activeProjectPath above: a session workspace
   // resolves by session id, a project folder by project id. The explorer
   // sends this scope plus relative paths only — absolute paths never cross
@@ -1977,7 +2045,7 @@ function Shell({
   // Memoized on its ids: the explorer and content search reload whenever the
   // scope changes identity, so a fresh object per render would reset them on
   // every shell update (the file tree kept re-listing and closed open files).
-  const activeScopeProjectId = activeSession?.projectId ?? projects[0]?.id
+  const activeScopeProjectId = activeSession?.projectId ?? homeProject?.id
   const activeWorkspaceReady = activeSessionId !== null && sessionWorkspace?.id === activeSessionId
   // Keyed on ids, so the file explorer does not reload on every render.
   const remoteSessionId = remoteActive ? activeSessionScope?.sessionId : undefined
@@ -2001,7 +2069,11 @@ function Shell({
       : null
     : activeSessionScope
   const changesWireSessionId = changesClientScope?.sessionId ?? changesSessionId
-  const changesProjectId = changesContext?.projectId ?? activeSession?.projectId ?? null
+  const changesProjectId =
+    changesContext?.projectId ??
+    activeSession?.projectId ??
+    (activeDraftGroup ? homeProject?.id : null) ??
+    null
   const changesScope = changesContext
     ? changesContext.sessionId
       ? changesClientScope
@@ -2079,9 +2151,10 @@ function Shell({
           : undefined
     },
   })
-  const terminalProject =
-    openProjects.find((project) => project.status === 'ok') ??
-    projects.find((project) => project.status === 'ok')
+  const terminalProject = activeDraftGroup
+    ? homeProject
+    : (openProjects.find((project) => project.status === 'ok') ??
+      projects.find((project) => project.status === 'ok'))
   // Wait for the project list before falling back to the local home directory.
   const defaultTerminalRoot = projectsLoaded ? (terminalProject?.path ?? null) : undefined
   const shellRoot =
@@ -2138,7 +2211,10 @@ function Shell({
         // Moving to another project starts its choices over; the text is kept by draft id.
         key={`${entry.id}:${entry.groupId}`}
         entry={entry}
-        projectChoices={navigation.workGroups}
+        projectChoices={[navigation.loose, ...navigation.workGroups]}
+        onNewProject={() => setNewProject({})}
+        onSetUpAgent={onOpenSetup}
+        empty={entry.group.checkouts.some((checkout) => madeProjects.has(checkout.projectId))}
         onSwitchProject={(groupId) => switchDraftProject(entry.id, groupId)}
         recents={navigation.sessions
           .filter((session) => session.projectId === entry.groupId && !session.archived)
@@ -2264,16 +2340,10 @@ function Shell({
   }
 
   const activeTool = workspaceDialog ?? (hubOpen ? 'github' : (fullPage ?? inspector))
-  // A draft in the active pane names its project where a session's would be.
-  const activeDraftGroup = [...projectDrafts]
-    .reverse()
-    .find(
-      (draft) =>
-        draft.spaceId === spaceStore.activeSpaceId && draft.paneId === activePaneOf(layout),
-    )?.group
   const activeDraftLabel =
-    activeDraftGroup &&
-    `${activeDraftGroup.name}${activeDraftGroup.label ? ` · ${activeDraftGroup.label}` : ''}`
+    activeDraftGroup && !isLooseGroup(activeDraftGroup.id)
+      ? `${activeDraftGroup.name}${activeDraftGroup.label ? ` · ${activeDraftGroup.label}` : ''}`
+      : undefined
 
   // Bots and Team take the whole stage; the spaces wait behind them.
   const spaceStripShown =
@@ -2294,7 +2364,8 @@ function Shell({
     const draft = projectDrafts.find(
       (entry) => entry.spaceId === space.id && entry.paneId === activePaneOf(space.layout),
     )
-    return draft ? `New in ${draft.group.name}` : space.name
+    if (!draft) return space.name
+    return isLooseGroup(draft.groupId) ? 'New chat' : `New in ${draft.group.name}`
   }
 
   return (
@@ -2494,8 +2565,13 @@ function Shell({
                 searchQuery={sidebarQuery}
                 onSearchQueryChange={setSidebarQuery}
                 onNewSession={beginNewSession}
-                onOpenProject={openProjectViaDialog}
+                onOpenProject={() => setNewProject({})}
                 onNewSessionInProject={(projectId) => createSession(projectId)}
+                onRenameProject={(groupId) => {
+                  const id = localProjectIdFor(groupId)
+                  const project = projects.find((entry) => entry.id === id)
+                  if (project) setRenaming({ id: project.id, name: project.name })
+                }}
                 onImportSessions={(groupId) => {
                   const id = localProjectIdFor(groupId)
                   if (id) setImportProjectId(id)
@@ -2548,7 +2624,7 @@ function Shell({
                 }}
                 onLocateProject={(groupId) => {
                   const id = localProjectIdFor(groupId)
-                  if (id) openProjectViaDialog(id)
+                  if (id) locateProject(id)
                 }}
                 activeSessionId={teamShown || triageShown ? null : activeSessionId}
                 startedByAria={(id) => ariaStartedIds.has(id)}
@@ -2727,7 +2803,9 @@ function Shell({
             <ErrorBoundary label="Bots">
               <BotsSpace
                 projectNameOf={(projectId) =>
-                  projects.find((project) => project.id === projectId)?.name ?? null
+                  isLooseGroup(projectId)
+                    ? LOOSE_GROUP_NAME
+                    : (projects.find((project) => project.id === projectId)?.name ?? null)
                 }
                 onOpenSession={openStartedSession}
               />
@@ -2794,7 +2872,6 @@ function Shell({
                           <div className="relative h-full" aria-busy="true" />
                         ) : (
                           <WelcomePanel
-                            hasProjects={projects.length > 0}
                             startPending={sessionStart.pending}
                             onStartIntent={() =>
                               sessionStart.canStart() ? captureStartIntent() : null
@@ -3226,13 +3303,45 @@ function Shell({
             createdAt: 0,
           }))}
         sessions={navigation.sessions}
-        preferredProjectId={activeSession?.projectId ?? null}
+        offerNoProject={
+          !newSessionRequest?.preferredHostId ||
+          navigation.loose.checkouts.some(
+            (checkout) => checkout.hostId === newSessionRequest.preferredHostId,
+          )
+        }
+        preferredProjectId={
+          navigation.sessions.find((session) => session.id === activeSessionId)?.projectId ??
+          activeDraftGroup?.id ??
+          null
+        }
         onCreate={(projectId, lead) => {
           const overrides = newSessionRequest?.overrides
           createSession(projectId, lead ? { ...overrides, lead: true } : overrides)
+          focusComposerWhenReady()
         }}
-        onAddProject={() => addProjectAndStart(newSessionRequest?.overrides)}
+        onAddProject={(name) => {
+          setNewProject({ name, overrides: newSessionRequest?.overrides })
+          closeNewSessionMenu()
+        }}
         onClose={closeNewSessionMenu}
+      />
+      <NewProjectPopup
+        open={newProject !== null}
+        initialName={newProject?.name}
+        knownPaths={openProjects.map((project) => project.path)}
+        onClose={() => setNewProject(null)}
+        onReady={(projectId, made) => {
+          if (made) setMadeProjects((ids) => new Set(ids).add(projectId))
+          startInNewProject(projectId, newProject?.overrides)
+        }}
+      />
+      <RenameProjectPopup
+        project={renaming}
+        onClose={() => setRenaming(null)}
+        onRenamed={() => {
+          refreshProjects()
+          void refreshInventory()
+        }}
       />
       {draftHandoff && (
         <DraftHandoff

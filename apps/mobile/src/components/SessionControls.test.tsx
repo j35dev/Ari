@@ -39,14 +39,14 @@ afterEach(() => {
 function controls(overrides: Partial<Parameters<typeof SessionControls>[0]> = {}): {
   onEffort: ReturnType<typeof vi.fn>
   onMode: ReturnType<typeof vi.fn>
-  onPickModel: ReturnType<typeof vi.fn>
+  onModel: ReturnType<typeof vi.fn>
 } {
-  const handlers = { onEffort: vi.fn(), onMode: vi.fn(), onPickModel: vi.fn() }
+  const handlers = { onEffort: vi.fn(), onMode: vi.fn(), onModel: vi.fn() }
   render(
     <SessionControls
       driverKind="codex"
       modelId="gpt"
-      modelLabel="Codex · GPT"
+      modelLabel="GPT"
       effort={null}
       permissionMode="ask"
       {...handlers}
@@ -57,28 +57,30 @@ function controls(overrides: Partial<Parameters<typeof SessionControls>[0]> = {}
 }
 
 describe('session controls', () => {
-  it('shows the model, the effort the agent is using, and the permission mode', () => {
+  it('shows the model with the effort in use as one button, beside the permission mode', () => {
     controls()
-    expect(screen.getByRole('button', { name: 'Model: Codex · GPT' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Effort: High' })).toBeTruthy()
+    expect(screen.getAllByRole('button')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Model: GPT, effort: High' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Permissions: Ask' })).toBeTruthy()
   })
 
-  it('opens the model picker from the model chip', () => {
-    const { onPickModel } = controls()
-    fireEvent.click(screen.getByRole('button', { name: 'Model: Codex · GPT' }))
-    expect(onPickModel).toHaveBeenCalledOnce()
+  it('changes the model from that button', () => {
+    const { onModel } = controls({ modelId: '' })
+    fireEvent.click(screen.getByRole('button', { name: /^Model: GPT/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'GPT' }))
+    expect(onModel).toHaveBeenCalledWith('codex', 'gpt')
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('changes effort from a sheet that explains each level', () => {
+  it('changes effort in the same menu, explaining the level in use', () => {
     const { onEffort } = controls()
-    fireEvent.click(screen.getByRole('button', { name: 'Effort: High' }))
-    const sheet = screen.getByRole('dialog', { name: 'Effort' })
-    expect(sheet.textContent).toContain('Thinks longer')
-    expect(screen.getByRole('button', { name: /^High/ }).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: /^Low/ }))
+    fireEvent.click(screen.getByRole('button', { name: /effort: High$/ }))
+    expect(screen.getByRole('dialog', { name: 'Agent and model' }).textContent).toContain(
+      'Thinks longer',
+    )
+    expect(screen.getByRole('button', { name: 'High' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Low' }))
     expect(onEffort).toHaveBeenCalledWith('low')
-    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('changes permission mode from a sheet that says what each mode allows', () => {
@@ -91,16 +93,16 @@ describe('session controls', () => {
     expect(onMode).toHaveBeenCalledWith('full')
   })
 
-  it('hides the effort chip for a provider with no levels', () => {
+  it('leaves effort out for a provider with no levels', () => {
     controls({ driverKind: 'claude', modelLabel: 'Claude Code' })
-    expect(screen.queryByRole('button', { name: /^Effort/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /effort/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'Permissions: Ask' })).toBeTruthy()
   })
 
   it('offers only the model against a desktop that cannot accept effort or mode', () => {
     controls({ driverKind: 'opencode', modelLabel: 'OpenCode' })
     expect(screen.getByRole('button', { name: 'Model: OpenCode' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /^Effort/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /effort/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Permissions/ })).toBeNull()
   })
 
@@ -108,8 +110,8 @@ describe('session controls', () => {
     app.session.supports.mockImplementation((op) => op === 'models.efforts')
     app.session.query.mockResolvedValue({ efforts: [{ id: 'max', label: 'Max' }] })
     const { onEffort } = controls()
-    fireEvent.click(screen.getByRole('button', { name: 'Effort: High' }))
-    fireEvent.click(await screen.findByRole('button', { name: /^Max/ }))
+    fireEvent.click(screen.getByRole('button', { name: /effort: High$/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Max' }))
     expect(app.session.query).toHaveBeenCalledWith('models.efforts', {
       driverKind: 'codex',
       modelId: 'gpt',
@@ -117,7 +119,16 @@ describe('session controls', () => {
     expect(onEffort).toHaveBeenCalledWith('max')
   })
 
-  it('says a change made mid-turn applies to the next turn', () => {
+  it('keeps the model for this turn, while effort can still change', () => {
+    const { onEffort } = controls({ running: true })
+    fireEvent.click(screen.getByRole('button', { name: /^Model/ }))
+    expect(screen.getByRole('status').textContent).toContain('once this turn is done')
+    expect(screen.queryByRole('button', { name: 'GPT' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Low' }))
+    expect(onEffort).toHaveBeenCalledWith('low')
+  })
+
+  it('says a mode chosen mid-turn applies to the next turn', () => {
     controls({ running: true })
     fireEvent.click(screen.getByRole('button', { name: 'Permissions: Ask' }))
     expect(screen.getByRole('dialog').textContent).toContain('Applies to the next turn')

@@ -57,7 +57,7 @@ export function AccountSwitch({ kind, name, onSwitched }: AccountSwitchProps) {
   }
 
   return (
-    <div className="mb-2">
+    <div className="mt-2">
       <div role="group" aria-label={`${name} account`} className="flex flex-wrap gap-1">
         {accounts.map((account) => (
           <button

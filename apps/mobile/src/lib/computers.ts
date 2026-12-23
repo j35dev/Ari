@@ -16,12 +16,12 @@ export interface SavedComputer {
 export function computerAddress(address: string, tailnetOnly = true): URL {
   const url = new URL(address.trim())
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  if (url.username || url.password) throw new Error('Use a computer address without a username or password.')
+  if (url.username || url.password) throw new Error('That link has a name or password in it. Use the one your computer shows.')
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))
-    throw new Error('Use the HTTPS address shown in desktop Mobile access settings.')
+    throw new Error('That is not a phone link. On your computer, open Ari, then Settings, Phone, and use the link there.')
   if (tailnetOnly && !loopback && !url.hostname.endsWith('.ts.net'))
-    throw new Error('Use your computer’s Tailscale address ending in .ts.net.')
-  if (url.pathname !== '/') throw new Error('Use the root address shown in desktop Mobile access settings.')
+    throw new Error('That link does not belong to a computer running Ari. Use the one in Settings, Phone on your computer.')
+  if (url.pathname !== '/') throw new Error('That link has something extra at the end. Use the one in Settings, Phone on your computer.')
   return url
 }
 

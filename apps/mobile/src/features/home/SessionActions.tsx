@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Archive, Pin, PinOff } from 'lucide-react'
 import type { SessionSummary } from '@ari/contracts/rpc'
+import { RenameField, SheetRow } from '../../components/SheetRow'
 import { BottomSheet } from '../../components/ui'
 import { useApp } from '../../lib/app-state'
 
@@ -13,7 +14,6 @@ export function SessionActions({
   onClose: () => void
 }): ReactNode {
   const app = useApp()
-  const [title, setTitle] = useState(session.title)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const pinned = session.pinned === true
@@ -26,62 +26,32 @@ export function SessionActions({
       await app.refresh()
       onClose()
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : 'The computer refused that.')
+      setFailure(error instanceof Error ? error.message : 'Your computer refused that.')
       setBusy(false)
     }
   }
-  const renamed = title.trim()
   return (
-    <BottomSheet title={session.title || 'Untitled session'} onClose={onClose}>
-      <form
-        className="flex items-end gap-2 pb-3"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void run({ op: 'session.update', title: renamed })
-        }}
-      >
-        <label className="min-w-0 flex-1 text-xs text-fg-muted">
-          Session name
-          <input
-            value={title}
-            maxLength={200}
-            disabled={busy}
-            onChange={(event) => setTitle(event.target.value)}
-            className="mt-2 min-h-12 w-full rounded-xl border border-border bg-surface-1 px-3 text-fg"
-          />
-        </label>
-        <button
-          type="submit"
-          className="secondary-button min-h-12"
-          disabled={busy || renamed.length === 0 || renamed === session.title}
-        >
-          Rename
-        </button>
-      </form>
-      <ul className="border-t border-border py-1">
-        <li>
-          <button
-            type="button"
-            className="flex min-h-14 w-full items-center gap-3 text-left text-[15px]"
-            disabled={busy}
-            onClick={() => void run({ op: 'session.update', pinned: !pinned })}
-          >
-            {pinned ? <PinOff size={18} /> : <Pin size={18} />}
-            {pinned ? 'Unpin' : 'Pin'}
-          </button>
-        </li>
+    <BottomSheet title="Session" onClose={onClose}>
+      <RenameField
+        name={session.title}
+        disabled={busy}
+        onRename={(title) => void run({ op: 'session.update', title })}
+      />
+      <ul className="py-1">
+        <SheetRow
+          icon={pinned ? PinOff : Pin}
+          label={pinned ? 'Unpin' : 'Pin'}
+          disabled={busy}
+          onPress={() => void run({ op: 'session.update', pinned: !pinned })}
+        />
         {session.archived !== true && app.session?.supports('session.archive') === true && (
-          <li>
-            <button
-              type="button"
-              className="flex min-h-14 w-full items-center gap-3 text-left text-[15px] text-danger"
-              disabled={busy}
-              onClick={() => void run({ op: 'session.archive' })}
-            >
-              <Archive size={18} />
-              Archive
-            </button>
-          </li>
+          <SheetRow
+            icon={Archive}
+            label="Archive"
+            danger
+            disabled={busy}
+            onPress={() => void run({ op: 'session.archive' })}
+          />
         )}
       </ul>
       {failure !== null && (

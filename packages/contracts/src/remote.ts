@@ -9,6 +9,7 @@ import {
 import { attachmentRefSchema, MAX_ATTACHMENTS } from './attachments'
 import { delegationRoleSchema, sessionSchema, sessionSummarySchema } from './session'
 import { messageSchema } from './message'
+import { bankedResetSchema } from './usage-reset'
 import {
   remoteDesktopCommandSchema,
   remoteDesktopQuerySchema,
@@ -29,6 +30,12 @@ import {
   type RemoteBotOperation,
 } from './remote-bots'
 export * from './remote-bots'
+import {
+  remoteSharedFileOperationSchema,
+  remoteSharedFileQuerySchema,
+  type RemoteSharedFileOperation,
+} from './remote-shared-files'
+export * from './remote-shared-files'
 
 /**
  * The remote surface is an allowlist, not a filter.
@@ -134,7 +141,10 @@ export const remoteOperationSchema = z.enum([
 ])
 export type LegacyRemoteOperation = z.infer<typeof remoteOperationSchema>
 export type RemoteOperation =
-  LegacyRemoteOperation | MachinesExtensionOperation | RemoteBotOperation
+  | LegacyRemoteOperation
+  | MachinesExtensionOperation
+  | RemoteBotOperation
+  | RemoteSharedFileOperation
 
 export const REMOTE_OPERATIONS = remoteOperationSchema.options
 
@@ -440,6 +450,7 @@ export const remoteForkNativeResultSchema = z.object({ child: z.object({ id: ses
 export const remoteQuerySchema = z.discriminatedUnion('op', [
   ...remoteDesktopQuerySchema.options,
   ...remoteBotQuerySchema.options,
+  remoteSharedFileQuerySchema,
   z.object({ op: z.literal('gateway.info') }),
   z.object({ op: z.literal('session.list') }),
   z.object({
@@ -652,6 +663,8 @@ export const remoteAllowanceSchema = z.object({
     }),
   ),
   bankedResets: z.number().int().nonnegative(),
+  /** What each of them refills and when it expires. Absent from desktops that predate it. */
+  resets: z.array(bankedResetSchema).max(50).optional(),
   /** When the windows were last read successfully. */
   updatedAt: timestampSchema.nullable(),
 })
@@ -702,6 +715,20 @@ export const gatewayInfoSchema = z.object({
     .object({ version: z.literal(1), operations: z.array(remoteBotOperationSchema).max(50) })
     .strict()
     .optional(),
+  /** Opening the files a reply shared, kept apart for the same reason. */
+  sharedFilesExtension: z
+    .object({
+      version: z.literal(1),
+      operations: z.array(remoteSharedFileOperationSchema).max(50),
+    })
+    .strict()
+    .optional(),
+  /**
+   * `session.create` takes `LOOSE_PROJECT_ID` (`@ari/contracts/loose`) to start
+   * a chat without a project. Absent from desktops that predate it, which
+   * refuse that id.
+   */
+  looseChats: z.boolean().optional(),
   routeIdentity: z
     .object({ version: z.literal(1) })
     .strict()

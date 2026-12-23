@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://phone.test/"}
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { useApp, type AppValue } from './lib/app-state'
@@ -70,16 +70,18 @@ describe('Home Screen setup', () => {
       .spyOn(MobileSession.prototype, 'resolvePairingCode')
       .mockResolvedValue('inv_from_code')
     render(<App />)
-    expect(screen.getByRole('heading', { name: 'Connect this app.' })).toBeTruthy()
-    fireEvent.change(screen.getByRole('textbox', { name: 'Pairing code' }), {
+    expect(screen.getByRole('heading', { name: 'Connect to your computer' })).toBeTruthy()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Code' }), {
       target: { value: 'k7qf-2m9x' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(await screen.findByRole('button', { name: 'Pair this phone' })).toBeTruthy()
-    expect(resolve).toHaveBeenCalledWith('K7QF2M9X')
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
     expect(app.pair).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Pair this phone' }))
-    expect(app.pair).toHaveBeenCalledWith('inv_from_code', 'My browser')
+    await waitFor(() =>
+      expect(app.pair).toHaveBeenCalledExactlyOnceWith('inv_from_code', 'My browser'),
+    )
+    expect(resolve).toHaveBeenCalledWith('K7QF2M9X')
+    // Asking is all this phone can do: the workspace waits for the computer's Allow.
+    expect(screen.queryByText('Workspace')).toBeNull()
   })
 
   it('says a wrong or expired code is wrong without leaving the screen', async () => {
@@ -89,36 +91,35 @@ describe('Home Screen setup', () => {
       new RemoteError('not_found', 'unknown code'),
     )
     render(<App />)
-    fireEvent.change(screen.getByRole('textbox', { name: 'Pairing code' }), {
+    fireEvent.change(screen.getByRole('textbox', { name: 'Code' }), {
       target: { value: '0000-0000' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/not right, or it has expired/)
-    expect(screen.getByRole('textbox', { name: 'Pairing code' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/not right, or it has run out/)
+    expect(screen.getByRole('textbox', { name: 'Code' })).toBeTruthy()
   })
 
-  it('accepts a pasted link within the installed app and still waits for explicit pairing', () => {
+  it('accepts a pasted link within the installed app, and waits for the computer to allow it', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
     app.connection = 'unpaired'
     render(<App />)
-    fireEvent.change(screen.getByRole('textbox', { name: 'Pairing code' }), {
+    fireEvent.change(screen.getByRole('textbox', { name: 'Code' }), {
       target: { value: `${location.origin}/#pair=inv_installed` },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
     expect(location.hash).toBe('')
-    expect(app.pair).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Pair this phone' }))
-    expect(app.pair).toHaveBeenCalledWith('inv_installed', 'My browser')
+    expect(app.pair).toHaveBeenCalledExactlyOnceWith('inv_installed', 'My browser')
+    expect(screen.queryByText('Workspace')).toBeNull()
   })
 
   it('explains an address that carries no pairing code', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
     app.connection = 'unpaired'
     render(<App />)
-    fireEvent.change(screen.getByRole('textbox', { name: 'Pairing code' }), {
+    fireEvent.change(screen.getByRole('textbox', { name: 'Code' }), {
       target: { value: 'https://phone.test/' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
     expect(screen.getByRole('alert').textContent).toMatch(/8-character code/)
     expect(app.pair).not.toHaveBeenCalled()
   })
@@ -126,9 +127,10 @@ describe('Home Screen setup', () => {
   it('warns an iPhone in Safari that pairing here does not pair the Home Screen app', () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS)')
     app.connection = 'unpaired'
+    app.pairingCode = '482 913'
     history.replaceState(null, '', '/#pair=inv_safari')
     render(<App />)
-    expect(screen.getByText(/pairs Safari only/)).toBeTruthy()
+    expect(screen.getByText(/connects Safari only/)).toBeTruthy()
     expect(screen.getByText(/Add to Home Screen/)).toBeTruthy()
   })
 
@@ -136,9 +138,12 @@ describe('Home Screen setup', () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS)')
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
     app.connection = 'unpaired'
+    app.pairingCode = '482 913'
     history.replaceState(null, '', '/#pair=inv_app')
     render(<App />)
-    expect(screen.queryByText(/pairs Safari only/)).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Tap Allow on your computer' })).toBeTruthy()
+    expect(screen.getByLabelText('Code 482 913')).toBeTruthy()
+    expect(screen.queryByText(/connects Safari only/)).toBeNull()
   })
 
   it('opens a saved installed-app connection directly into the workspace', () => {
@@ -146,16 +151,16 @@ describe('Home Screen setup', () => {
     app.connection = 'connected'
     render(<App />)
     expect(screen.getByText('Workspace')).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: 'Connect this app.' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Connect to your computer' })).toBeNull()
   })
 })
 
 describe('revoked phone recovery', () => {
   it('replaces Retry with instructions for a fresh desktop approval', () => {
     render(<App />)
-    expect(screen.getByRole('heading', { name: 'Pair this phone again.' })).toBeTruthy()
-    expect(screen.getByText(/Retrying the old connection cannot restore access/)).toBeTruthy()
-    expect(screen.getByText(/enter the new pairing code/)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'This phone was disconnected' })).toBeTruthy()
+    expect(screen.getByText(/access was turned off on your computer/)).toBeTruthy()
+    expect(screen.getByText(/Scan the code with this phone/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(app.pair).not.toHaveBeenCalled()
     expect(app.reconnect).not.toHaveBeenCalled()
@@ -165,21 +170,19 @@ describe('revoked phone recovery', () => {
     history.replaceState(null, '', '/#pair=inv_fresh')
     render(<App />)
     expect(location.hash).toBe('')
-    expect(app.pair).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Pair this phone' }))
-    expect(app.pair).toHaveBeenCalledWith('inv_fresh', 'My browser')
+    expect(app.pair).toHaveBeenCalledExactlyOnceWith('inv_fresh', 'My browser')
   })
 
-  it('accepts a new fragment in an already running app without automatic pairing', () => {
-    render(<App />)
+  it('accepts a new fragment in an already running app, asking once', () => {
+    const view = render(<App />)
+    expect(app.pair).not.toHaveBeenCalled()
     act(() => {
       history.replaceState(null, '', '/#pair=inv_second')
       window.dispatchEvent(new HashChangeEvent('hashchange'))
     })
     expect(location.hash).toBe('')
-    expect(app.pair).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Pair this phone' }))
-    expect(app.pair).toHaveBeenCalledWith('inv_second', 'My browser')
+    view.rerender(<App />)
+    expect(app.pair).toHaveBeenCalledExactlyOnceWith('inv_second', 'My browser')
   })
 
   it('discards a consumed invitation after successful pairing', () => {
@@ -191,13 +194,43 @@ describe('revoked phone recovery', () => {
     app.connection = 'unreachable'
     view.rerender(<App />)
     expect(screen.getByText('Workspace')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Pair this phone' })).toBeNull()
+    expect(screen.queryByText(/Tap Allow/)).toBeNull()
+    expect(app.pair).toHaveBeenCalledOnce()
+  })
+
+  it('never asks again for a phone that already has access', () => {
+    app.connection = 'unreachable'
+    history.replaceState(null, '', '/#pair=inv_replayed')
+    render(<App />)
+    expect(screen.getByRole('heading', { name: 'Can’t reach your computer' })).toBeTruthy()
+    expect(app.pair).not.toHaveBeenCalled()
+  })
+
+  it('says why the computer refused, and leads back to typing a code', async () => {
+    vi.mocked(app.pair).mockRejectedValue(new RemoteError('pairing_denied', 'denied'))
+    history.replaceState(null, '', '/#pair=inv_refused')
+    render(<App />)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/did not allow this phone/)
+    // A refusal is final for this code: there is nothing to try again with.
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Type a code' }))
+    expect(screen.getByRole('textbox', { name: 'Code' })).toBeTruthy()
+    expect(app.pair).toHaveBeenCalledOnce()
+  })
+
+  it('welcomes the phone in once, when it is first let in', () => {
+    app.connection = 'unpaired'
+    const view = render(<App />)
+    app.connection = 'connected'
+    view.rerender(<App />)
+    expect(screen.getByText('Workspace')).toBeTruthy()
+    expect(document.querySelector('.arrival-words, .arrival')).toBeTruthy()
   })
 
   it('also offers pairing when the desktop has lost its device record', () => {
     app.connection = 'unknown-device'
     render(<App />)
-    expect(screen.getByRole('heading', { name: 'Reconnect this phone.' })).toBeTruthy()
-    expect(screen.getByText(/no longer recognizes this phone/)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Connect this phone again' })).toBeTruthy()
+    expect(screen.getByText(/no longer knows this phone/)).toBeTruthy()
   })
 })

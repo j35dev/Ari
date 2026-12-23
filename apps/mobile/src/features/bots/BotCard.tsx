@@ -180,7 +180,7 @@ export function BotCard({
     <article
       aria-label={card.label ? `${kind}: ${card.label}` : kind}
       data-status={status ?? undefined}
-      className={`my-3 rounded-xl border border-border bg-surface-1 ${status !== null ? 'opacity-70' : ''}`}
+      className={`my-3 rounded-xl border border-border bg-surface-1 [--reply-ground:var(--ari-surface-1)] ${status !== null ? 'opacity-70' : ''}`}
     >
       <header className="flex min-h-10 items-center gap-2 px-3.5 pt-1 text-[12px] text-fg-muted">
         {botBadge ? (

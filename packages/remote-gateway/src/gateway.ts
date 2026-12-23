@@ -19,6 +19,7 @@ import {
   requiresAuthentication,
   REMOTE_BOT_COMMANDS,
   remoteBotOperationSchema,
+  remoteSharedFileOperationSchema,
   type RemoteBotCommand,
   type RemoteCommand,
   type RemoteErrorCode,
@@ -694,6 +695,10 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       const parsed = remoteBotOperationSchema.safeParse(operation)
       return parsed.success ? [parsed.data] : []
     })
+    const fileOperations = host.capabilities().flatMap((operation) => {
+      const parsed = remoteSharedFileOperationSchema.safeParse(operation)
+      return parsed.success ? [parsed.data] : []
+    })
     return {
       ...(identity === undefined
         ? {}
@@ -704,6 +709,10 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
         .flatMap((operation) => { const parsed = remoteOperationSchema.safeParse(operation); return parsed.success ? [parsed.data] : [] }),
       ...(operations.length ? { machinesExtensions: { version: 1 as const, operations } } : {}),
       ...(botOperations.length ? { botsExtension: { version: 1 as const, operations: botOperations } } : {}),
+      ...(fileOperations.length
+        ? { sharedFilesExtension: { version: 1 as const, operations: fileOperations } }
+        : {}),
+      ...(host.looseChats ? { looseChats: true } : {}),
     }
   }
 

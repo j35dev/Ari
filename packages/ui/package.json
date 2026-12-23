@@ -8,6 +8,8 @@
     "./visualization": "./src/visualization/Visualization.tsx",
     "./visualization-markdown": "./src/visualization/markdown.ts",
     "./file-kinds": "./src/files/file-kinds.ts",
+    "./usage-limits": "./src/usage/limits.ts",
+    "./usage-gauge": "./src/usage/UsageGauge.tsx",
     "./visualization.css": "./src/visualization/visualization.css",
     "./tokens.css": "./src/tokens.css",
     "./surface-effects.css": "./src/surface-effects.css",
@@ -51,7 +53,8 @@
     "./sheet": "./src/components/Sheet.tsx",
     "./select": "./src/components/Select.tsx",
     "./toast": "./src/components/Toast.tsx",
-    "./brand/ari-mark": "./src/brand/ari-mark.ts"
+    "./brand/ari-mark": "./src/brand/ari-mark.ts",
+    "./fold-mark": "./src/brand/FoldMark.tsx"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -778,8 +778,16 @@
     gap: 10px;
   }
   .ari-viz-action {
-    min-width: 34px;
-    min-height: 34px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+  /* One control on a phone: open it larger. The others are waiting there. */
+  .ari-viz-header .ari-viz-controls,
+  .ari-viz:not(.ari-viz-modal *) .ari-viz-canvas-toolbar {
+    display: none;
+  }
+  .ari-viz-header .ari-viz-action {
+    margin: -6px -2px 0 0;
   }
   .ari-viz-modal {
     padding: 16px;
@@ -1121,8 +1129,29 @@
   max-height: min(64dvh, 640px);
 }
 @media (max-width: 600px) {
+  /* Larger on a phone means the whole screen. */
+  .ari-viz-modal {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 0;
+  }
+  .ari-viz-table :is(th, td) {
+    min-width: 84px;
+    padding-right: 12px;
+    overflow-wrap: break-word;
+  }
+  .ari-viz-table tbody th {
+    min-width: 0;
+  }
+  .ari-viz-table :is(th, td):last-child {
+    padding-right: 0;
+  }
   .ari-viz-viewport {
-    height: min(var(--ari-viz-canvas-height, 310px), 420px);
+    height: min(var(--ari-viz-canvas-height, 310px), 560px);
+    overscroll-behavior: auto;
   }
   .ari-viz-canvas-toolbar {
     padding: 6px;

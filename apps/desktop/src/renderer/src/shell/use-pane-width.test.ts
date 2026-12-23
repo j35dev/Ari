@@ -92,3 +92,21 @@ describe('useDockWidth', () => {
     expect(renderHook(() => useDockWidth()).result.current.width).toBe(DOCK_WIDTH_BOUNDS.min)
   })
 })
+
+describe('panes that share the window with a chat', () => {
+  it('moves at once when narrowed from the widest it can be drawn', () => {
+    const before = window.innerWidth
+    window.innerWidth = 1000
+    try {
+      localStorage.setItem('ari.dock.width', '900')
+      const { result } = renderHook(() => useDockWidth())
+      // 900 is saved, but the pane is drawn at 60% of the window.
+      press(result, 'ArrowRight')
+      expect(result.current.width).toBe(584)
+      for (let i = 0; i < 5; i++) press(result, 'ArrowLeft')
+      expect(result.current.width).toBe(600)
+    } finally {
+      window.innerWidth = before
+    }
+  })
+})

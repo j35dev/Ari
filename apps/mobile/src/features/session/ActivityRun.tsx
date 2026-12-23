@@ -37,13 +37,13 @@ export function ActivityRun({
   const [unfolded, setUnfolded] = useState(false)
   const shown = !foldable || unfolded ? steps : steps.filter((step) => step.failed)
   return (
-    <div className="my-2">
+    <div className="my-1 first:-mt-2.5">
       {foldable && (
         <button
           type="button"
           aria-expanded={unfolded}
           aria-label={activitySummary(steps)}
-          className="flex min-h-10 items-center gap-2 text-[13px] text-fg-muted"
+          className="flex min-h-10 items-center gap-2 text-[14px] text-fg-muted"
           onClick={() => setUnfolded((open) => !open)}
         >
           <ChevronRight
@@ -72,7 +72,7 @@ function Step({ step, live }: { step: ActivityStep; live: boolean }): ReactNode 
         type="button"
         aria-expanded={open}
         aria-label={`${step.label} ${step.target}`.trim() + (step.failed ? ', failed' : '')}
-        className={`flex min-h-10 w-full items-center gap-2 text-left text-[13px] ${step.failed ? 'text-danger' : 'text-fg-muted'}`}
+        className={`flex min-h-10 w-full items-center gap-2 text-left text-[14px] ${step.failed ? 'text-danger' : 'text-fg-muted'}`}
         onClick={() => setOpen((shown) => !shown)}
       >
         <Icon size={14} className="shrink-0" />

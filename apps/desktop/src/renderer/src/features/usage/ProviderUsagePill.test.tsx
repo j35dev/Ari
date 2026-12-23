@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderAllowance } from '@ari/contracts/rpc'
 import { ProviderUsagePill } from './ProviderUsagePill'
@@ -162,7 +162,7 @@ describe('provider allowance pill', () => {
       'aria-valuenow',
       '23',
     )
-    expect(screen.getByText('Usage unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Not reported')).toBeInTheDocument()
     view.rerender(<ProviderUsagePill sessionId="two" kind="grok" />)
     await settle()
     expect(screen.getByRole('button', { name: 'Grok usage: Weekly 23% used' })).toBeInTheDocument()
@@ -267,7 +267,7 @@ describe('provider allowance pill', () => {
     await openPill()
     const refresh = screen.getByRole('button', { name: 'Refresh usage' })
     expect(refresh).toBeEnabled()
-    expect(screen.getByText('Checked just now · refreshes every minute')).toBeInTheDocument()
+    expect(screen.getByText('Checked just now')).toBeInTheDocument()
 
     const reads = holdReads()
     fireEvent.click(refresh)
@@ -280,7 +280,7 @@ describe('provider allowance pill', () => {
     await settle()
     expect(refresh).not.toHaveAttribute('aria-busy')
     expect(refresh.querySelector('.animate-spin')).toBeNull()
-    expect(screen.getByText('Checked just now · refreshes every minute')).toBeInTheDocument()
+    expect(screen.getByText('Checked just now')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'Codex 5h used' })).toHaveAttribute(
       'aria-valuenow',
       '40',
@@ -309,7 +309,7 @@ describe('provider allowance pill', () => {
     reads[1]?.(sample('grok'))
     await settle()
     expect(screen.queryByText('Checking…')).not.toBeInTheDocument()
-    expect(screen.getByText('Checked just now · refreshes every minute')).toBeInTheDocument()
+    expect(screen.getByText('Checked just now')).toBeInTheDocument()
   })
 
   it('names the providers a refresh could not read', async () => {
@@ -320,7 +320,9 @@ describe('provider allowance pill', () => {
       return sample('codex')
     })
     await openPill()
-    expect(screen.getByText('Checked just now · could not read Claude')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('region', { name: 'Claude usage' })).getByText('Could not read'),
+    ).toBeInTheDocument()
   })
 
   it('shows a banked reset and redeems it after confirmation', async () => {
@@ -329,13 +331,15 @@ describe('provider allowance pill', () => {
     expect(
       screen.getByRole('button', { name: 'Codex usage: 5h 12% used, 2 banked resets' }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/^2 resets/)).toBeInTheDocument()
+    const saved = within(screen.getByRole('region', { name: 'Codex saved resets' }))
+    expect(saved.getByText('×2')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Use reset for Codex' }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel Codex reset' }))
     expect(redemptions()).toBe(0)
     await confirmReset()
     expect(screen.getByRole('status')).toHaveTextContent('Applied')
-    expect(screen.getByText(/^1 reset/)).toBeInTheDocument()
+    expect(saved.queryByText('×2')).not.toBeInTheDocument()
+    expect(saved.getByText('1')).toBeInTheDocument()
     expect(invoke).toHaveBeenCalledWith('providers.consumeResetCredit', { kind: 'codex' })
   })
 
@@ -479,7 +483,7 @@ describe('provider allowance pill', () => {
     expect(hook.result.current.rows[0]?.resetCredits?.availableCount).toBe(1)
   })
 
-  it('lists each reset when their expiries differ', async () => {
+  it('says which limit each saved reset refills, and spends the provider’s own next one', async () => {
     const now = Date.now()
     invoke.mockImplementation(async (method: string) => {
       if (method === 'providers.detect') return [{ kind: 'claude', installed: true }]
@@ -489,9 +493,9 @@ describe('provider allowance pill', () => {
           availableCount: 3,
           nextExpiresAt: now + 3 * 86_400_000,
           credits: [
-            { expiresAt: now + 17 * 86_400_000 },
-            { expiresAt: now + 17 * 86_400_000 },
-            { expiresAt: now + 3 * 86_400_000 },
+            { expiresAt: now + 3 * 86_400_000, kind: 'session' },
+            { expiresAt: now + 17 * 86_400_000, kind: 'weekly', next: true },
+            { expiresAt: now + 17 * 86_400_000, kind: 'weekly', next: true },
           ],
         },
       }
@@ -500,13 +504,41 @@ describe('provider allowance pill', () => {
     await settle()
     fireEvent.click(screen.getByRole('button', { name: /Claude usage:/ }))
     await settle()
-    expect(screen.getByText('3d · 1 reset')).toBeInTheDocument()
-    expect(screen.getByText('17d · 2 resets')).toBeInTheDocument()
-    expect(screen.queryByText(/^3 resets/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Use reset for Claude' })).toHaveAttribute(
-      'title',
-      'Uses the soonest reset',
+    const saved = within(screen.getByRole('region', { name: 'Claude saved resets' }))
+    const [weekly, session] = saved.getAllByRole('listitem')
+    expect(weekly).toHaveTextContent('Weekly reset×2')
+    expect(weekly).toHaveTextContent('Refills your weekly limit')
+    expect(session).toHaveTextContent('5-hour reset')
+    expect(session).toHaveTextContent('Refills your 5-hour limit')
+    expect(weekly).toContainElement(screen.getByRole('button', { name: 'Use reset for Claude' }))
+  })
+
+  it('names the reset of each limit, with its day and how long is left', async () => {
+    vi.setSystemTime(new Date(2026, 11, 23, 12, 0))
+    await openPill()
+    const codex = within(screen.getByRole('region', { name: 'Codex usage' }))
+    expect(codex.getByText('5-hour reset').parentElement).toHaveTextContent(/today, 1:00/)
+    expect(codex.getByText('in 1h')).toBeInTheDocument()
+    expect(codex.getByText('Weekly reset').parentElement).toHaveTextContent(/tomorrow, 12:00/)
+    expect(codex.getByText('in 1d')).toBeInTheDocument()
+  })
+
+  it('shows the weekly limit on the pill once that is the one running out', async () => {
+    invoke.mockImplementation(async (method: string) =>
+      method === 'providers.detect'
+        ? [{ kind: 'codex', installed: true }]
+        : {
+            ...sample('codex'),
+            windows: [
+              { label: '5h', usedPercent: 10, resetsAt: Date.now() + 3_600_000 },
+              { label: 'Weekly', usedPercent: 95, resetsAt: Date.now() + 2 * 86_400_000 },
+            ],
+          },
     )
+    render(<ProviderUsagePill sessionId="one" kind="codex" />)
+    await settle()
+    const pill = screen.getByRole('button', { name: 'Codex usage: Weekly 95% used' })
+    expect(pill).toHaveTextContent('Week95%resets in 2d')
   })
 
   it('ignores late discovery from the previous session', async () => {
