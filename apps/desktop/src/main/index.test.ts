@@ -145,7 +145,11 @@ vi.mock('./startup-gate', () => ({ afterFirstPaint: fixture.firstPaint }))
 vi.mock('./store', () => ({
   getSettingsStore: () => ({
     load: fixture.loadSettings,
-    current: { notifications: { discordPresence: false }, sessions: {} },
+    current: {
+      notifications: { discordPresence: false },
+      sessions: {},
+      remote: { enabled: false },
+    },
   }),
 }))
 vi.mock('./tray', () => ({ createTray: fixture.createTray }))
