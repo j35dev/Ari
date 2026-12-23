@@ -80,7 +80,7 @@ describe('project draft with normal Composer', () => {
 
     await act(async () => { resume(); await pending })
     await waitFor(() => expect(props.onCreated).toHaveBeenCalledOnce())
-    expect(props.onCreated).toHaveBeenCalledWith(scope)
+    expect(props.onCreated).toHaveBeenCalledWith(scope, undefined, pick)
     expect(screen.getByText('Opening session…')).toBeInTheDocument()
     expect(screen.queryByText('Check the original submission before continuing.')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Check original submission' })).toBeNull()
@@ -374,7 +374,7 @@ describe('project draft with normal Composer', () => {
     expect(client.checkCreate).not.toHaveBeenCalled(); expect(props.onCreated).not.toHaveBeenCalled()
     vi.mocked(client.checkPrompt).mockResolvedValue(true)
     await user.click(screen.getByRole('button', { name: 'Check original submission' }))
-    await waitFor(() => expect(props.onCreated).toHaveBeenCalledWith({ kind: 'remote', machineId: 'host-a', sessionId: 'sess_created' }))
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalledWith({ kind: 'remote', machineId: 'host-a', sessionId: 'sess_created' }, undefined, pick))
   })
   it('moves original text and image intent to the created session after a staging failure', async () => {
     vi.mocked(client.stage).mockRejectedValue(new Error('Stage acknowledgement lost'))
@@ -390,7 +390,8 @@ describe('project draft with normal Composer', () => {
     expect(client.create).toHaveBeenCalledOnce(); expect(client.stage).toHaveBeenCalledOnce()
     expect(client.prompt).not.toHaveBeenCalled()
     expect(props.onCreated).toHaveBeenCalledWith({ kind: 'remote', machineId: 'host-a', sessionId: 'sess_created' },
-      expect.objectContaining({ text: 'Original with images', images: [expect.objectContaining({ metadata: expect.objectContaining({ name: 'shot.png' }) })] }))
+      expect.objectContaining({ text: 'Original with images', images: [expect.objectContaining({ metadata: expect.objectContaining({ name: 'shot.png' }) })] }),
+      pick)
   })
   it('offers Full access at the start for providers whose native ACP modes omit a full-access mode (e.g. Antigravity)', async () => {
     const catalog = remoteModelCatalogSchema.parse({

@@ -142,7 +142,7 @@ export function ProjectDraft({
   clientFor: (hostId: string) => ProjectDraftClient
   defaultFor: (hostId: string, projectId: string) => ProjectAgent | null
   onRememberHost: (hostId: string) => void
-  onCreated: (scope: SessionScope, seed?: ComposerSeed) => void
+  onCreated: (scope: SessionScope, seed?: ComposerSeed, pick?: ProjectAgent) => void
 }) {
   /** A chat with no project: there is no folder to describe or to choose a copy of. */
   const loose = isLooseGroup(group.id)
@@ -520,7 +520,7 @@ export function ProjectDraft({
         await client.prompt(scope, { draftId, text, attachmentIds })
         rememberProjectModel(group.id, frozenPick, provider, modelSelected, submittedAt)
         localStorage.removeItem(attemptKey(draftId))
-        handOff(scope)
+        handOff(scope, undefined, frozenPick)
       } catch (error) {
         setFailure(
           attemptRef.current
@@ -563,11 +563,15 @@ export function ProjectDraft({
         }
         verifyScope(scope, original.hostId)
         rememberAttempt({ ...original, scope, phase: 'stage' })
-        handOff(scope, {
-          text: original.text,
-          nonce: Date.now(),
-          images: readSessionDraftIntent(`project-draft:${draftId}`).images,
-        })
+        handOff(
+          scope,
+          {
+            text: original.text,
+            nonce: Date.now(),
+            images: readSessionDraftIntent(`project-draft:${draftId}`).images,
+          },
+          original.pick ?? pick ?? undefined,
+        )
       } else if (original.phase === 'prompt' && original.scope) {
         if (await client.checkPrompt(draftId, original.scope)) {
           if (original.pick) {
@@ -583,7 +587,7 @@ export function ProjectDraft({
             )
           }
           localStorage.removeItem(attemptKey(draftId))
-          handOff(original.scope)
+          handOff(original.scope, undefined, original.pick ?? pick ?? undefined)
         } else
           setFailure(
             'The first prompt outcome is still unknown. This draft remains on its original machine.',
@@ -600,12 +604,16 @@ export function ProjectDraft({
       setChecking(false)
     }
   }
-  const openCreated = (scope: SessionScope, text: string) =>
-    handOff(scope, {
-      text,
-      nonce: Date.now(),
-      images: readSessionDraftIntent(`project-draft:${draftId}`).images,
-    })
+  const openCreated = (scope: SessionScope, text: string, createdPick?: ProjectAgent) =>
+    handOff(
+      scope,
+      {
+        text,
+        nonce: Date.now(),
+        images: readSessionDraftIntent(`project-draft:${draftId}`).images,
+      },
+      createdPick ?? pick ?? undefined,
+    )
   return (
     <div
       className="ari-session-canvas relative isolate flex h-full min-h-0 flex-col"
@@ -663,7 +671,7 @@ export function ProjectDraft({
                       type="button"
                       disabled={pending}
                       className={outlineButton}
-                      onClick={() => openCreated(attempt.scope!, attempt.text)}
+                      onClick={() => openCreated(attempt.scope!, attempt.text, attempt.pick)}
                     >
                       Open created session
                     </button>
