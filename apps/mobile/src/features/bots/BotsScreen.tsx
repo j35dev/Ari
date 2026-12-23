@@ -1,32 +1,34 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronLeft, Plus } from 'lucide-react'
-import type { BotCardState, GlobalInboxItem } from '@ari/contracts/bots'
+import { ChevronDown, ChevronRight, Plus } from 'lucide-react'
+import type { BotCardState, BotLook, GlobalInboxItem } from '@ari/contracts/bots'
 import type { RemoteBot } from '@ari/contracts/remote'
 import { moodOf } from '@ari/contracts/bot-format'
-import { BotAvatar } from '@ari/ui/bot-avatar'
+import { BotAvatar, botTint } from '@ari/ui/bot-avatar'
 import { BottomSheet } from '../../components/ui'
-import { EmptyState } from '../../components/EmptyState'
 import { ModelPicker, modelChipLabel } from '../../components/ModelPicker'
 import { ConnectionStrip } from '../../components/ConnectionStrip'
+import { Unreachable } from '../../components/Unreachable'
 import { useApp } from '../../lib/app-state'
 import { answerField, botStatusText, sortBots } from '../../lib/bots'
-import { relativeTime } from '../../lib/format'
+import { shortAge } from '../../lib/days'
+import type { DeckCard } from '../../lib/requests'
+import { useAttention } from '../../lib/use-attention'
+import { RequestCard } from '../home/NeedsYouDeck'
 import { BotCard, type BotCards, type CardChange } from './BotCard'
 
+const BLANK: Partial<BotFields> = {}
+
 /** The user's bots on this computer: who needs them, who is working, and a way to make one. */
-export function BotsScreen({
-  onBack,
-  onOpen,
-}: {
-  onBack: () => void
-  onOpen: (botId: string) => void
-}): ReactNode {
+export function BotsScreen({ onOpen }: { onOpen: (botId: string) => void }): ReactNode {
   const app = useApp()
-  const [creating, setCreating] = useState(false)
+  const { cards, answer, settle } = useAttention()
+  /** What the new bot's form opens with; null while it is shut. */
+  const [creating, setCreating] = useState<Partial<BotFields> | null>(null)
   const [tab, setTab] = useState<'bots' | 'inbox'>('bots')
   const [inbox, setInbox] = useState<GlobalInboxItem[]>([])
   const connected = app.connection === 'connected'
   const canCreate = connected && app.session?.supports('bots.create') === true
+  const canAnswer = connected && app.session?.supports('approval.respond') === true
   const canInbox = connected && app.session?.supports('bots.inbox.list') === true
   const bots = sortBots(app.bots)
 
@@ -75,62 +77,59 @@ export function BotsScreen({
     },
   })
 
+  const views = canInbox && (bots.length > 0 || inbox.length > 0)
   return (
-    <div className="mobile-shell">
-      <header className="flex shrink-0 items-center gap-1 px-2 pb-1 pt-[max(0.5rem,env(safe-area-inset-top))]">
-        <button type="button" className="icon-button" aria-label="Back" onClick={onBack}>
-          <ChevronLeft size={24} />
-        </button>
-        <h1 className="flex-1 text-[16px] font-semibold tracking-tight">Bots</h1>
+    <div className="flex h-full flex-col">
+      <header className="flex shrink-0 items-center gap-5 pl-4 pr-1.5 pt-[max(0.25rem,env(safe-area-inset-top))]">
+        <div
+          className="flex h-12 min-w-0 flex-1 items-center gap-5"
+          {...(views ? { role: 'tablist', 'aria-label': 'Bots view' } : {})}
+        >
+          {views ? (
+            <>
+              <ViewTitle current={tab === 'bots'} onPress={() => setTab('bots')}>
+                Bots
+              </ViewTitle>
+              <ViewTitle
+                current={tab === 'inbox'}
+                onPress={() => {
+                  setTab('inbox')
+                  void loadInbox()
+                }}
+              >
+                Inbox
+                {inbox.length > 0 && (
+                  <span className="ml-1.5 text-[14px] font-medium tabular-nums tracking-normal text-fg-subtle">
+                    {inbox.length}
+                  </span>
+                )}
+              </ViewTitle>
+            </>
+          ) : (
+            <h1 className="text-[22px] font-semibold tracking-[-0.035em]">Bots</h1>
+          )}
+        </div>
         {canCreate && bots.length > 0 && (
           <button
             type="button"
-            className="icon-button"
+            className="icon-button text-fg-muted"
             aria-label="New bot"
-            onClick={() => setCreating(true)}
+            onClick={() => setCreating(BLANK)}
           >
-            <Plus size={21} />
+            <Plus size={22} strokeWidth={1.9} />
           </button>
         )}
       </header>
-      {canInbox && (bots.length > 0 || inbox.length > 0) && (
-        <div className="flex shrink-0 gap-1 px-4 pb-2" role="tablist" aria-label="Bots view">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'bots'}
-            onClick={() => setTab('bots')}
-            className={`rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab === 'bots' ? 'bg-surface-2 text-fg' : 'text-fg-muted'}`}
-          >
-            Bots
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'inbox'}
-            onClick={() => {
-              setTab('inbox')
-              void loadInbox()
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab === 'inbox' ? 'bg-surface-2 text-fg' : 'text-fg-muted'}`}
-          >
-            Inbox
-            {inbox.length > 0 && (
-              <span className="rounded-full bg-accent/15 px-1.5 text-[11px] tabular-nums text-accent">
-                {inbox.length}
-              </span>
-            )}
-          </button>
-        </div>
-      )}
-      <ConnectionStrip detail="Your bots keep working on your computer." />
-      <main className="min-h-0 flex-1 overflow-y-auto">
+      {bots.length > 0 && <ConnectionStrip detail="Your bots keep working" />}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(var(--dock-bottom)+6.5rem)] pt-2">
         {tab === 'inbox' ? (
           inbox.length === 0 ? (
-            <EmptyState
-              title="All caught up"
-              detail="Cards your bots hand over will appear here so you can act on them in one place."
-            />
+            <div className="px-4 pt-3">
+              <h2 className="state-line text-[28px]">All caught up</h2>
+              <p className="mt-2 max-w-[19rem] text-[16px] leading-relaxed text-fg-muted">
+                What your bots make for you lands here.
+              </p>
+            </div>
           ) : (
             <div className="px-4 pb-6">
               {inbox.map((item) => (
@@ -147,40 +146,93 @@ export function BotsScreen({
               ))}
             </div>
           )
-        ) : bots.length === 0 ? (
-          <EmptyState
-            title={connected ? 'No bots yet' : 'Computer unavailable'}
-            detail={
-              connected
-                ? 'A bot has a job, its own memory and a schedule. It works on your computer and hands you what it made.'
-                : 'Reconnect to reach your bots.'
-            }
-            {...(canCreate
-              ? {
-                  action: (
-                    <button
-                      type="button"
-                      className="primary-button"
-                      onClick={() => setCreating(true)}
-                    >
-                      <Plus size={16} aria-hidden />
-                      New bot
-                    </button>
-                  ),
-                }
-              : {})}
-          />
-        ) : (
-          <ul className="border-t border-border">
+        ) : bots.length > 0 ? (
+          <ul aria-label="Your bots">
             {bots.map((bot) => (
-              <li key={bot.id} className="border-b border-border">
-                <BotRow bot={bot} onOpen={() => onOpen(bot.id)} />
+              <li key={bot.id}>
+                <BotEntry
+                  bot={bot}
+                  requests={cards.filter((card) => card.sessionId === bot.sessionId)}
+                  disabled={!canAnswer}
+                  onAnswer={answer}
+                  onSettled={settle}
+                  onOpen={() => onOpen(bot.id)}
+                />
               </li>
             ))}
           </ul>
+        ) : connected ? (
+          <FirstBot canCreate={canCreate} onStart={setCreating} />
+        ) : (
+          <div className="px-4 pt-3">
+            <h2 className="state-line text-[28px]">Can’t reach your computer</h2>
+            <Unreachable className="pt-3" />
+          </div>
         )}
-      </main>
-      {creating && <NewBotSheet onClose={() => setCreating(false)} onCreated={onOpen} />}
+      </div>
+      {creating !== null && (
+        <NewBotSheet start={creating} onClose={() => setCreating(null)} onCreated={onOpen} />
+      )}
+    </div>
+  )
+}
+
+function ViewTitle({
+  current,
+  onPress,
+  children,
+}: {
+  current: boolean
+  onPress: () => void
+  children: ReactNode
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={current}
+      onClick={onPress}
+      className={`flex h-11 items-center text-[22px] font-semibold tracking-[-0.035em] ${current ? 'text-fg' : 'text-fg-subtle'}`}
+    >
+      {children}
+    </button>
+  )
+}
+
+/** A bot in the roster: its request when it is waiting on one, otherwise its row. */
+function BotEntry({
+  bot,
+  requests,
+  disabled,
+  onAnswer,
+  onSettled,
+  onOpen,
+}: {
+  bot: RemoteBot
+  requests: readonly DeckCard[]
+  disabled: boolean
+  onAnswer: (card: DeckCard, value: string) => Promise<void>
+  onSettled: (cardId: string) => void
+  onOpen: () => void
+}): ReactNode {
+  // The answered request stays until it has folded away, even once the bot has moved on.
+  const [held, setHeld] = useState<DeckCard | null>(null)
+  const request = held ?? requests[0]
+  if (request === undefined) return <BotRow bot={bot} onOpen={onOpen} />
+  return (
+    <div className="px-3 pb-3 pt-1">
+      <RequestCard
+        key={request.id}
+        card={request}
+        disabled={disabled}
+        onAnswer={onAnswer}
+        onHold={setHeld}
+        onSettled={() => {
+          onSettled(request.id)
+          setHeld(null)
+        }}
+        onOpen={onOpen}
+      />
     </div>
   )
 }
@@ -193,37 +245,136 @@ function BotRow({ bot, onOpen }: { bot: RemoteBot; onOpen: () => void }): ReactN
       type="button"
       aria-label={`${bot.name}, ${status}`}
       onClick={onOpen}
-      className="flex min-h-16 w-full items-center gap-3 px-5 py-2.5 text-left"
+      className="row min-h-[72px] gap-3.5 py-2.5"
     >
-      <BotAvatar look={bot.look} size={34} mood={moodOf(bot)} className="shrink-0" />
+      <BotAvatar look={bot.look} size={42} mood={moodOf(bot)} className="shrink-0" />
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          <span className="truncate text-[15px] font-medium leading-5 tracking-tight">
-            {bot.name}
+        <span className="flex items-baseline gap-2">
+          <span className="row-title">{bot.name}</span>
+          <span
+            className={`shrink-0 text-[13px] tabular-nums ${bot.status === 'needs-you' ? 'text-warning' : bot.status === 'error' ? 'text-danger' : 'text-fg-subtle'}`}
+          >
+            {bot.status === 'working'
+              ? 'Working'
+              : bot.status === 'needs-you'
+                ? 'Needs you'
+                : bot.status === 'error'
+                  ? 'Stopped'
+                  : bot.lineAt !== null
+                    ? shortAge(bot.lineAt)
+                    : ''}
           </span>
-          {bot.status !== 'idle' && (
+        </span>
+        <span className="mt-0.5 flex items-center gap-2">
+          <span
+            style={botTint(bot.look.colour)}
+            className={`bot-tint min-w-0 flex-1 truncate text-[14px] leading-[19px] ${bot.unread || bot.status === 'working' ? 'bot-line' : 'text-fg-muted'}`}
+          >
+            {line}
+          </span>
+          {bot.unread && (
             <span
-              className={`shrink-0 text-[12px] ${bot.status === 'needs-you' ? 'text-warning' : bot.status === 'error' ? 'text-danger' : 'text-fg-muted'}`}
-            >
-              {status}
-            </span>
+              role="img"
+              aria-label="New"
+              style={botTint(bot.look.colour)}
+              className="bot-tint size-2 shrink-0 rounded-full bg-[var(--bot-tint)]"
+            />
           )}
         </span>
-        <span
-          className={`mt-0.5 block truncate text-[13px] leading-[18px] ${bot.unread ? 'text-fg' : 'text-fg-muted'}`}
-        >
-          {line}
-        </span>
-      </span>
-      <span className="flex shrink-0 flex-col items-end gap-1">
-        {bot.lineAt !== null && (
-          <span className="text-[12px] tabular-nums text-fg-subtle">
-            {relativeTime(bot.lineAt)}
-          </span>
-        )}
-        {bot.unread && <span aria-label="New" className="size-2 rounded-full bg-accent" />}
       </span>
     </button>
+  )
+}
+
+/** A first bot starts from a job, not from an empty form. */
+const STARTERS: readonly (Pick<BotFields, 'name' | 'role' | 'instructions'> & {
+  short: string
+})[] = [
+  {
+    name: 'Watcher',
+    short: 'Keeps an eye on a page or a price',
+    role: 'Monitors pages, prices or CI and speaks up only on change',
+    instructions:
+      'Watch the pages, prices, feeds and checks I give you. Stay quiet when nothing changed.\n\nWhen something moves, show me the new value, how far it moved, and the link.',
+  },
+  {
+    name: 'Researcher',
+    short: 'Digs into a question and shows its sources',
+    role: 'Digs into any question and returns a cited summary',
+    instructions:
+      'Research my questions. Read primary sources first, and say where each claim comes from.\n\nStart with a short answer, then a brief with the findings and the links behind them. Say plainly what you could not find out.',
+  },
+  {
+    name: 'Reviewer',
+    short: 'Reads new pull requests each morning',
+    role: 'Reads every new pull request each morning',
+    instructions:
+      'Review pull requests. Read the diff and the failing checks before you say anything.\n\nBe blunt and short. Lead with what blocks the merge, then what is ready. Never push to a branch I did not ask you to change.',
+  },
+]
+const FACES: readonly BotLook[] = [
+  { shape: 'dome', style: 'flat', colour: 1 },
+  { shape: 'ghost', style: 'flat', colour: 6 },
+  { shape: 'pebble', style: 'flat', colour: 0 },
+]
+
+function FirstBot({
+  canCreate,
+  onStart,
+}: {
+  canCreate: boolean
+  onStart: (fields: Partial<BotFields>) => void
+}): ReactNode {
+  return (
+    <div className="pt-4">
+      <div aria-hidden className="flex gap-2 px-4">
+        {FACES.map((look, index) => (
+          <BotAvatar
+            key={look.shape}
+            look={look}
+            size={52}
+            mood={index === 1 ? 'think' : index === 2 ? 'done' : 'idle'}
+          />
+        ))}
+      </div>
+      <h2 className="state-line mt-5 px-4 text-[28px]">Give a job to a bot</h2>
+      <p className="mt-2 max-w-[21rem] px-4 text-[16px] leading-relaxed text-fg-muted">
+        It remembers, keeps a schedule, and brings you what it made.
+      </p>
+      <ul className="mt-6">
+        {STARTERS.map((starter) => (
+          <li key={starter.name}>
+            <button
+              type="button"
+              disabled={!canCreate}
+              className="row min-h-[62px] py-2 disabled:opacity-40"
+              onClick={() => {
+                const { short: _short, ...fields } = starter
+                onStart(fields)
+              }}
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-[16px] font-medium tracking-[-0.015em]">
+                  {starter.name}
+                </span>
+                <span className="mt-0.5 block truncate text-[14px] text-fg-muted">
+                  {starter.short}
+                </span>
+              </span>
+              <ChevronRight size={17} aria-hidden className="shrink-0 text-fg-subtle" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        disabled={!canCreate}
+        className="answer-button ml-4 mt-5 px-5"
+        onClick={() => onStart(BLANK)}
+      >
+        Start from scratch
+      </button>
+    </div>
   )
 }
 
@@ -341,9 +492,11 @@ export function BotForm({
 }
 
 function NewBotSheet({
+  start,
   onClose,
   onCreated,
 }: {
+  start: Partial<BotFields>
   onClose: () => void
   onCreated: (botId: string) => void
 }): ReactNode {
@@ -359,6 +512,7 @@ function NewBotSheet({
           instructions: '',
           driverKind: defaults?.driverKind ?? '',
           modelId: defaults?.modelId ?? '',
+          ...start,
         }}
         onSubmit={async (fields) => {
           const session = app.session
