@@ -6,6 +6,7 @@ import {
   fitLabel,
   formatNumber,
   MIN_CHART_WIDTH,
+  NARROW,
   textWidth,
   type Inspect,
 } from './charts'
@@ -62,7 +63,10 @@ export function GanttDiagram({
   const unit = spec.unit ? ` ${spec.unit}` : ''
   const width = Math.min(1000, Math.max(MIN_CHART_WIDTH, Math.floor(room ?? 704)))
   const longest = Math.max(...spec.tasks.map((task) => textWidth(task.label)))
-  const left = Math.min(Math.round(width * 0.34), Math.max(64, Math.ceil(longest) + 16))
+  const left = Math.min(
+    Math.round(width * (width < NARROW ? 0.42 : 0.34)),
+    Math.max(64, Math.ceil(longest) + 16),
+  )
   const plot = width - left - 16
   const foot = spec.unit ? 26 : 8
   const height = HEAD + spec.tasks.length * ROW + foot

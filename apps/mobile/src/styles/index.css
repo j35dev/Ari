@@ -288,12 +288,96 @@ html[data-keyboard='open'] {
   .markdown blockquote {
     @apply my-3 border-l-2 border-border-strong pl-3 text-fg-muted;
   }
+  /* Values: hairline rows, words kept whole, and the first column held still
+     while the rest scrolls sideways. */
+  .markdown .table-scroll {
+    @apply my-4 max-w-full overflow-x-auto overscroll-x-contain;
+  }
   .markdown table {
-    @apply my-3 block max-w-full overflow-auto text-xs;
+    @apply w-full border-collapse text-[14px] leading-[1.45];
+    font-variant-numeric: tabular-nums;
   }
   .markdown th,
   .markdown td {
-    @apply border border-border px-3 py-2 text-left;
+    @apply border-b border-border py-2.5 pr-4 text-left align-top;
+    overflow-wrap: break-word;
+  }
+  .markdown :is(th, td)[align='right'] {
+    text-align: right;
+  }
+  .markdown :is(th, td)[align='center'] {
+    text-align: center;
+  }
+  .markdown :is(th, td):last-child {
+    @apply pr-0;
+  }
+  .markdown tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .markdown thead th {
+    @apply pt-0 text-[13px] font-medium text-fg-subtle;
+  }
+  .markdown tbody td:first-child {
+    @apply font-medium;
+  }
+  .markdown .cell-short {
+    white-space: nowrap;
+  }
+  .markdown .cell-breaks {
+    overflow-wrap: anywhere;
+  }
+  .markdown .cell-text {
+    min-width: 6.5rem;
+  }
+  /* A shade at the right edge says there is more; it leaves with the last column. */
+  .markdown .table-wide {
+    background:
+      linear-gradient(to left, var(--reply-ground, var(--ari-bg)) 40%, transparent) right / 2.5rem
+        100% local no-repeat,
+      linear-gradient(to left, color-mix(in oklab, var(--ari-fg) 11%, transparent), transparent)
+        right / 1rem 100% scroll no-repeat;
+  }
+  .markdown .table-wide table {
+    width: max-content;
+    min-width: 100%;
+  }
+  .markdown .table-wide .cell-text {
+    min-width: 9rem;
+    max-width: 14rem;
+  }
+  .markdown .table-wide :is(th, td):first-child {
+    @apply sticky left-0 z-[1];
+    background: var(--reply-ground, var(--ari-bg));
+    max-width: 9rem;
+    white-space: normal;
+  }
+  /* Sentences: a list you read down, one entry per row. */
+  .markdown .table-entries {
+    @apply my-4 border-y border-border;
+  }
+  .markdown .table-entries > section {
+    @apply border-t border-border py-3.5;
+  }
+  .markdown .table-entries > section:first-child {
+    border-top: 0;
+  }
+  .markdown .table-entries p {
+    margin: 0;
+  }
+  .markdown .table-lead {
+    @apply py-2.5 text-[13px] text-fg-subtle;
+  }
+  .markdown .table-name {
+    @apply font-semibold;
+  }
+  .markdown .table-entries dl > div {
+    @apply mt-2;
+  }
+  .markdown .table-entries dt {
+    @apply text-[13px] text-fg-subtle;
+  }
+  .markdown .table-entries :is(.table-lead, .table-name, dt, dd) {
+    overflow-wrap: break-word;
   }
   .markdown hr {
     @apply my-5 border-border;
