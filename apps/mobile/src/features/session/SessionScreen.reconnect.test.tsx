@@ -173,9 +173,10 @@ async function advance(ms: number): Promise<void> {
   })
 }
 // What draws the conversation loads apart from the screen; these tests time the stream, not that.
+// Loading the transcript can outlast the default limit on a busy machine.
 beforeAll(async () => {
   await import('./Conversation')
-})
+}, 60_000)
 beforeEach(() => {
   resetOutboxes()
   Element.prototype.scrollTo = vi.fn()
