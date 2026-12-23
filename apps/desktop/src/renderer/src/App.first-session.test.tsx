@@ -15,6 +15,7 @@ import { keepAliveActions } from './features/session/session-keep-alive'
 import { dropDraftIntentMemory } from './features/composer/draft-recovery-store'
 import { DRAFTS_STORAGE_KEY, dropDraftTextMemory, readSessionDraftText } from './features/composer/use-drafts'
 import { readProjectDrafts } from './features/machines/project-draft-registry'
+import { saveLastPick } from './features/composer/last-pick'
 
 const rpc = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn(() => () => {}) }))
 vi.mock('./lib/rpc', () => ({ rpc }))
@@ -24,8 +25,8 @@ vi.mock('./features/onboarding/OnboardingGate', () => ({
     children({ onOpenSetup: () => {}, setupCovered: false, onboardingOutcome: null, onLanded: () => undefined }),
 }))
 vi.mock('./features/session/SessionView', () => ({ SessionView: ({ sessionId, scope, defaults }: {
-  sessionId: string; scope?: { kind: string }; defaults?: { driverKind: string; modelId: string | null }
-}) => <output data-testid="normal-session" data-model={`${defaults?.driverKind}:${defaults?.modelId}`}>{scope?.kind}:{sessionId}</output> }))
+  sessionId: string; scope?: { kind: string }; defaults?: { driverKind: string; modelId: string | null; effort?: string | null; permissionMode?: string }
+}) => <output data-testid="normal-session" data-model={`${defaults?.driverKind}:${defaults?.modelId}`} data-effort={defaults?.effort ?? ''} data-permission={defaults?.permissionMode ?? ''}>{scope?.kind}:{sessionId}</output> }))
 vi.mock('./features/speech/useSpeech', () => ({ useSpeech: () => ({ status: { ready: false } }) }))
 
 const PROJECT: Project = { id: 'project-first', name: 'First project', path: 'D:/fixture/project',
@@ -272,6 +273,45 @@ describe('first-send shell draft ownership', () => {
     await user.click(await screen.findByRole('option', { name: 'First project' }))
     expect(await screen.findByTitle('Change project')).toHaveTextContent('First project?')
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Half an idea')
+  })
+  it('seeds the new session composer with the draft pick immediately on handoff instead of falling back to lastPick', async () => {
+    saveLastPick({ driverKind: 'codex', modelId: 'gpt-6.2-sol', effort: 'xhigh' })
+    const projectPick = { driverKind: 'antigravity' as const, modelId: 'gemini-4-neon', effort: 'high', permissionMode: 'full' as const }
+    projects = [{ ...PROJECT, defaultAgent: projectPick }]
+    const base = rpc.invoke.getMockImplementation()!
+    let created = false
+    const pendingList = deferred<SessionSummary[]>()
+    rpc.invoke.mockImplementation(async (method, params) => {
+      if (method === 'machines.localSnapshot') {
+        const snapshot = localSnapshotFixture()
+        snapshot.catalog.projects = [{ id: PROJECT.id, name: PROJECT.name, sessionCount: sessions.length,
+          status: 'ok', defaultAgent: projectPick, repositoryIdentity: null }]
+        snapshot.models.providers = [
+          { driverKind: 'codex', available: true, defaultModelId: 'gpt-6.2-sol',
+            models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: [{ id: 'xhigh', label: 'Extra high' }] }],
+            modes: (['ask', 'allow-edits', 'full'] as const).map((ariMode) => ({ id: ariMode, label: ariMode, ariMode })) },
+          { driverKind: 'antigravity', available: true, defaultModelId: 'gemini-4-neon',
+            models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: [{ id: 'high', label: 'High' }] }],
+            modes: (['ask', 'allow-edits', 'full'] as const).map((ariMode) => ({ id: ariMode, label: ariMode, ariMode })) },
+        ]
+        return snapshot
+      }
+      if (method === 'session.create') {
+        created = true
+        return base(method, params)
+      }
+      if (method === 'session.list' && created) return pendingList.promise
+      return base(method, params)
+    })
+    render(<App />)
+    const user = await chooseDraft()
+    await sendDraft(user)
+    const mounted = await screen.findByTestId('normal-session')
+    expect(mounted).toHaveTextContent('local:sess_first')
+    expect(mounted).toHaveAttribute('data-model', 'antigravity:gemini-4-neon')
+    expect(mounted).toHaveAttribute('data-effort', 'high')
+    expect(mounted).toHaveAttribute('data-permission', 'full')
+    await act(async () => pendingList.resolve(sessions.slice()))
   })
 })
 
