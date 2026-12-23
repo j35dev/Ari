@@ -55,7 +55,7 @@ export function Files({ sessionId }: { sessionId: string }): ReactNode {
   if (!app.session?.supports('files.list'))
     return (
       <EmptyState
-        title="Files need a desktop update"
+        title="Update Ari on your computer to see files"
         detail="Update Ari to browse this session's workspace from your phone."
       />
     )
@@ -91,7 +91,7 @@ export function Files({ sessionId }: { sessionId: string }): ReactNode {
           </button>
         )}
         <span className="min-w-0 flex-1 break-all font-mono text-xs text-fg-muted">
-          {selected ?? (path || 'Workspace')}
+          {selected ?? (path || 'All files')}
         </span>
         {file?.content !== null && file?.content !== undefined && (
           <button
@@ -180,11 +180,10 @@ export function Files({ sessionId }: { sessionId: string }): ReactNode {
         />
       )}
       {!loading && listing?.entries.length === 0 && (
-        <p className="py-6 text-sm text-fg-muted">This folder has no files available to preview.</p>
+        <p className="py-6 text-sm text-fg-muted">Nothing to show in this folder.</p>
       )}
-      <p className="mt-5 text-[11px] leading-relaxed text-fg-subtle">
-        Sensitive configuration, private keys, and symlinks are excluded. Files stay on your
-        computer.
+      <p className="mt-5 text-[13px] leading-relaxed text-fg-subtle">
+        Files stay on your computer. Passwords, keys and shortcuts to other folders are left out.
       </p>
     </div>
   )

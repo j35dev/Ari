@@ -80,7 +80,7 @@ export function ForkSheet({
       const id = sessionIdOf(result)
       if (id === null)
         throw new Error(
-          'The desktop did not confirm the child session. Inspect the parent or check its receipt.',
+          'Your computer did not confirm the new session. Check its receipt before trying again.',
         )
       await app
         .refresh()
@@ -212,7 +212,7 @@ export function ForkSheet({
           className="primary-button w-full"
           disabled={busy || !connected || !title.trim() || title.trim().length > 120}
         >
-          {busy ? 'Waiting for desktop…' : pending !== null ? 'Check fork receipt' : 'Create fork'}
+          {busy ? 'Waiting for your computer…' : pending !== null ? 'Check fork receipt' : 'Create fork'}
         </button>
       </form>
     </BottomSheet>

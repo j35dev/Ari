@@ -1,8 +1,9 @@
 import { useMemo, type ReactNode } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { PlaceTag } from '../../components/PlaceTag'
 import { useApp } from '../../lib/app-state'
 import { ariaDesk, type AriaDesk as Desk } from '../../lib/aria'
-import { relativeTime } from '../../lib/format'
+import { shortAge } from '../../lib/days'
+import { placeOf } from '../../lib/places'
 import { useAttention } from '../../lib/use-attention'
 
 const GROUPS: { key: keyof Desk; label: string }[] = [
@@ -10,7 +11,6 @@ const GROUPS: { key: keyof Desk; label: string }[] = [
   { key: 'working', label: 'Working' },
   { key: 'recent', label: 'Recent' },
 ]
-
 
 /**
  * Aria's desk: everything she is leading in one list, so what needs the user
@@ -25,11 +25,11 @@ export function AriaDesk({ onOpen }: { onOpen: (sessionId: string) => void }): R
   )
   if (GROUPS.every((group) => desk[group.key].length === 0))
     return (
-      <div className="flex flex-col items-center px-6 py-14 text-center">
-        <h2 className="text-base font-medium tracking-tight">Nothing running</h2>
-        <p className="mt-2 max-w-64 text-sm leading-relaxed text-fg-muted">
-          Sessions Aria starts for you show up here, with the ones that need you first.
-        </p>
+      <div className="pt-6">
+        <h2 className="text-[24px] font-semibold tracking-[-0.04em] [word-spacing:0.07em]">
+          Nothing running
+        </h2>
+        <p className="mt-1.5 text-[16px] text-fg-muted">What Aria starts for you shows up here.</p>
       </div>
     )
   return (
@@ -39,49 +39,46 @@ export function AriaDesk({ onOpen }: { onOpen: (sessionId: string) => void }): R
         if (items.length === 0) return null
         return (
           <section key={group.key} aria-label={group.label}>
-            <h2 className="shelf-heading">
+            <h2 className="day-heading">
               <span className={group.key === 'needsYou' ? 'text-warning' : ''}>{group.label}</span>
-              <span aria-hidden className="-ml-1 tabular-nums">
-                {items.length}
-              </span>
             </h2>
-            <ul className="flat-list">
+            <ul>
               {items.map((item) => {
-                const project =
-                  app.projects.find((entry) => entry.id === item.session.projectId)?.name ?? null
+                const place = placeOf(app.projects, item.session.projectId)
                 return (
                   <li key={item.session.id}>
                     <button
                       type="button"
                       aria-label={`Open ${item.session.title || 'New session'}: ${item.detail}`}
                       onClick={() => onOpen(item.session.id)}
-                      className="flex w-full items-center gap-3 px-5 py-2.5 text-left"
+                      className="row min-h-[58px] py-2"
                     >
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[15px] font-medium leading-[21px] tracking-tight">
-                          {item.session.title || 'New session'}
+                        <span className="flex items-baseline gap-3">
+                          <span className="row-title font-normal">
+                            {item.session.title || 'New session'}
+                          </span>
+                          <span className="shrink-0 text-[13px] tabular-nums text-fg-subtle">
+                            {shortAge(item.session.updatedAt)}
+                          </span>
                         </span>
-                        <span
-                          className={`mt-0.5 block truncate text-[13px] leading-[18px] ${
-                            item.state === 'needs-you'
-                              ? 'text-warning'
-                              : item.state === 'failed'
-                                ? 'text-danger'
-                                : 'text-fg-muted'
-                          }`}
-                        >
-                          {[
-                            project,
-                            item.session.parentSessionId ? 'Agent' : null,
-                            item.state === 'idle'
-                              ? relativeTime(item.session.updatedAt)
-                              : item.detail,
-                          ]
-                            .filter((part) => part !== null)
-                            .join(' · ')}
+                        <span className="mt-0.5 flex min-w-0 gap-2 text-[13px] leading-[18px] text-fg-subtle">
+                          {place !== null && <PlaceTag place={place} />}
+                          {item.state !== 'idle' && (
+                            <span
+                              className={`truncate ${
+                                item.state === 'needs-you'
+                                  ? 'text-warning'
+                                  : item.state === 'failed'
+                                    ? 'text-danger'
+                                    : ''
+                              }`}
+                            >
+                              {item.detail}
+                            </span>
+                          )}
                         </span>
                       </span>
-                      <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-subtle" />
                     </button>
                   </li>
                 )
