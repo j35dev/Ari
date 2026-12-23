@@ -392,6 +392,21 @@ describe('remote service lifecycle', () => {
     expect(readFileSync(path, 'utf8')).toBe('{broken')
   })
 
+  it('keeps this computer usable without a keyring, and says why phones cannot connect', async () => {
+    const { service, dir } = makeService({
+      routeSigning: { secretBox: () => null, servedOrigins: () => [] },
+    })
+    expect((await service.localSnapshot()).models).toBeDefined()
+    expect(await service.start(0)).toMatchObject({
+      enabled: false,
+      error: expect.stringMatching(/keyring/) as string,
+    })
+    const managed = { port: 0, issuer: 'https://x.test', hostname: 'x.test', computerId: 'c' }
+    expect(await service.startManaged({ ...managed, verifier: () => null })).toBeNull()
+    expect(service.running).toBe(false)
+    expect(fs.readdirSync(dir)).not.toContain('host-signing.json')
+  })
+
   it('refuses to host with an unpersisted first identity after a write failure', async () => {
     const dir = tempDir('ari-identity-write-')
     vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {

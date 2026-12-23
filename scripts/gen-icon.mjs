@@ -21,6 +21,7 @@ import { Resvg } from '@resvg/resvg-js'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const brandDir = join(root, 'brand')
 const buildDir = join(root, 'apps', 'desktop', 'build')
+const linuxDir = join(buildDir, 'icons')
 const mobileDir = join(root, 'apps', 'mobile', 'public')
 
 // ---- Geometry -------------------------------------------------------------
@@ -186,6 +187,7 @@ function ico(entries) {
 }
 
 mkdirSync(brandDir, { recursive: true })
+mkdirSync(linuxDir, { recursive: true })
 for (const [name, body] of Object.entries(masters)) writeFileSync(join(brandDir, name), `${body}\n`)
 
 // The same geometry for the apps' own UI (launch screen, phone), so in-app
@@ -225,6 +227,11 @@ const outputs = [
       })),
     ),
   ],
+  // Linux desktops look icons up by size and stop at 512, so the 1024 one is never found.
+  ...[16, 24, 32, 48, 64, 128, 256, 512].map((size) => [
+    join(linuxDir, `${size}x${size}.png`),
+    render(size <= 32 ? small : icon, size),
+  ]),
   [join(mobileDir, 'icon-512.png'), render(icon, 512)],
   [join(mobileDir, 'icon-192.png'), render(icon, 192)],
   [join(mobileDir, 'icon-maskable.png'), render(maskable, 512)],
