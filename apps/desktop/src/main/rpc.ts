@@ -2970,7 +2970,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   })
   r.register('remote.link.off', async () => {
     await link.off()
-    return remote.state()
+    // A code still on screen would lead to an address that is gone.
+    return remote.cancelInvite()
   })
 
   r.register('remote.tailscale.status', () => refreshTailscale())
