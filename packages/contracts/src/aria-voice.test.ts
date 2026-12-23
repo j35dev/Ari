@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  acknowledgement,
   condenseReply,
   readableReply,
-  speechChunks,
+  sentences,
+  speechPieces,
   spokenLine,
   spokenReply,
   writtenReply,
@@ -17,7 +19,8 @@ describe('Aria spoken replies', () => {
       'A much longer written reply.',
     )
     expect(spokenLine('<!-- aria:speak {broken} -->')).toBeNull()
-    expect(spokenLine('<!-- aria:speak {"text":"`pnpm test`"} -->')).toBeNull()
+    expect(spokenLine('<!-- aria:speak {"text":"<b>done</b>"} -->')).toBeNull()
+    expect(spokenLine('<!-- aria:speak {"text":"`rm -rf $DIR`"} -->')).toBeNull()
   })
   it('accepts an optional supported tone and speaks older replies without it', () => {
     const line = (tone?: string) =>
@@ -29,44 +32,90 @@ describe('Aria spoken replies', () => {
     expect(spokenReply(line('whisper'))).toEqual(spokenReply(line()))
     expect(condenseReply(line('warm'))).toBe('Good news. The build passed.')
   })
-  it('condenses real progress reports without speaking lists paths or IDs', () => {
+  it('condenses a progress report to its answer and question, without lists or paths', () => {
     const reply =
       'Two things finished while you were away.\n\n- **Machines swarm**: Claude Code merged `apps/mobile/Pairing.tsx`.\n- **Watchdog**: Codex needs approval on PR #515.\n\nWant me to hand the mobile polish to Pi, or keep it with Claude Code?'
-    const spoken = condenseReply(reply)
-    expect(spoken).toContain('Two things finished while you were away.')
-    expect(spoken).toContain('Machines swarm: Claude Code merged')
-    expect(spoken).toContain('Watchdog: Codex needs approval')
-    expect(spoken).toContain(
-      'Want me to hand the mobile polish to Pi, or keep it with Claude Code?',
+    expect(condenseReply(reply)).toBe(
+      'Two things finished while you were away. Want me to hand the mobile polish to Pi, or keep it with Claude Code?',
     )
-    expect(spoken).not.toContain('apps/mobile/Pairing.tsx')
+  })
+  it('says a short list as one sentence', () => {
+    expect(
+      condenseReply(
+        'Three things are left:\n\n- Fix the broken link\n- Ask Dana about the new icon\n- Write the release notes',
+      ),
+    ).toBe(
+      'Three things are left: fix the broken link, ask Dana about the new icon, and write the release notes.',
+    )
+  })
+  it('drops filler openings and closings and stops after three sentences', () => {
+    expect(
+      condenseReply(
+        'Great question! Sure, the build failed. A file was missing. I put it back. It works now. Let me know if you need more.',
+      ),
+    ).toBe('The build failed. A file was missing. I put it back.')
+  })
+  it('leaves out what cannot be said instead of inserting a stock phrase', () => {
+    const reply =
+      'The build failed because `apps/desktop/src/main/index.ts` imports a missing file (`src/old/thing.ts`). I ran `pnpm --filter @ari/desktop test -- --run`. Commit `a1b2c3d4` fixes it.'
+    expect(condenseReply(reply)).toBe(
+      'The build failed because index.ts imports a missing file. The commit fixes it.',
+    )
   })
   it('leaves tables charts code and links in the chat', () => {
     const reply =
       'Ari Connect is the only project that needs you.\n\n| Agent | Status |\n| --- | --- |\n| Codex | waiting |\n\n```ari-viz\n{"values":[14,3]}\n```\n```powershell\npnpm --filter @ari/desktop test\n```\nSee [the release notes](https://github.com/j35dev/Ari/releases).\nShould I continue?'
     expect(condenseReply(reply)).toBe(
-      'Ari Connect is the only project that needs you. I put the details in the chat. Should I continue?',
+      'Ari Connect is the only project that needs you. Should I continue?',
     )
   })
   it('handles empty and structure-only replies and unfinished code fences', () => {
     expect(condenseReply('')).toBe('')
-    expect(condenseReply('```ts\nsecret()')).toBe('I put the details in the chat.')
-    expect(condenseReply('| x |\n|---|\n|123|')).toBe('I put the details in the chat.')
+    expect(condenseReply('```ts\nsecret()')).toBe('The details are in the chat.')
+    expect(condenseReply('| x |\n|---|\n|123|')).toBe('The details are in the chat.')
   })
   it.each([
-    'The changes are ready for you to review.',
-    'The checks passed, and the changes are ready for you to review.',
-    'Dr. Perez asked, “Would you like to review the changes?”',
-  ])('keeps the first sentence intact: %s', (sentence) => {
-    expect(speechChunks(`${sentence} I can open the chat for you.`)).toEqual([
-      sentence,
-      'I can open the chat for you.',
+    ['Dr. Perez asked, “Would you like to review it?” I can open it.', 2],
+    ["It's v0.4.9. It cost $4.20 vs. 5 before, e.g. on Mr. Lee's PC.", 2],
+    ['See config.json and github.com/x. Next.js 15.2 is out.', 2],
+    ['It ends at 3 p.m. Monday. We go at 4 p.m. The rest is later.', 3],
+    ['The answer is no. No. 5 is best. J. R. Smith picked Plan B. Then we left.', 4],
+    ['Wait... what? "Yes!" she said.', 2],
+  ])('finds the real sentence ends in: %s', (text, count) => {
+    expect(sentences(text)).toHaveLength(count)
+    expect(sentences(text).join(' ')).toBe(text)
+  })
+  it('starts with the opening sentence and joins short neighbours after it', () => {
+    expect(
+      speechPieces(
+        'The changes are ready for your review. I ran the tests. They passed.\n\nShip it?',
+      ),
+    ).toEqual([
+      { text: 'The changes are ready for your review.', pause: 'sentence' },
+      { text: 'I ran the tests. They passed.', pause: 'paragraph' },
+      { text: 'Ship it?', pause: 'none' },
+    ])
+    expect(speechPieces('Yes. It passed.')).toEqual([{ text: 'Yes. It passed.', pause: 'none' }])
+    expect(speechPieces('Left:\nThe link.\nThe icon.').map((piece) => piece.pause)).toEqual([
+      'item',
+      'item',
+      'none',
     ])
   })
-  it('uses a clause boundary when a long sentence needs to be split', () => {
-    const first = 'The changes are ready to review,'
-    const second = 'and I can open the chat for you.'
-    expect(speechChunks(`${first} ${second}`, 45)).toEqual([first, second])
+  it('never cuts a sentence the voice can take, and otherwise cuts at a clause', () => {
+    const long =
+      'I looked at the three sessions you left running, and the one on the sidebar is finished, and the last one stopped because it needs your permission.'
+    expect(speechPieces(long)).toHaveLength(1)
+    const parts = speechPieces(long, { limit: 110 })
+    expect(parts.map((part) => part.text).join(' ')).toBe(long)
+    expect(parts.slice(0, -1).every((part) => /,$/.test(part.text))).toBe(true)
+    expect(parts[0]!.pause).toBe('clause')
+  })
+  it('acknowledges with one short sentence and never with a question', () => {
+    expect(acknowledgement("I'll check the sessions first. Then the logs.")).toBe(
+      "I'll check the sessions first.",
+    )
+    expect(acknowledgement('Which one do you mean?')).toBe('')
   })
   it('joins soft-wrapped text before adding spoken punctuation to paragraphs and list items', () => {
     expect(
@@ -74,30 +123,34 @@ describe('Aria spoken replies', () => {
         'The changes are ready\nfor your review.\n\n- I can open the chat\n  with the results\n- I can run the checks again',
       ),
     ).toBe(
-      'The changes are ready for your review. I can open the chat with the results. I can run the checks again.',
+      'The changes are ready for your review.\nI can open the chat with the results.\nI can run the checks again.',
     )
   })
   it('keeps decimals and domains in an outcome instead of cutting them into fragments', () => {
     const reply =
       'The checks took 1.234 seconds at 0.67 real time. Should I open https://github.com/j35dev/Ari?'
     expect(condenseReply(reply)).toBe(
-      'The checks took 1.234 seconds at 0.67 real time. Should I open github dot com?',
+      'The checks took 1.234 seconds at 0.67 real time. Should I open https://github.com/j35dev/Ari?',
     )
     const authored =
       '<!-- aria:speak {"text":"The checks took 1.234 seconds. The cost was $0.04. Should I continue?"} -->'
     expect(spokenLine(authored)).toBe(
       'The checks took 1.234 seconds. The cost was $0.04. Should I continue?',
     )
-    expect(speechChunks(spokenLine(authored)!).join(' ')).toBe(spokenLine(authored))
+    expect(
+      speechPieces(spokenLine(authored)!)
+        .map((piece) => piece.text)
+        .join(' '),
+    ).toBe(spokenLine(authored))
   })
   it('bounds the final provider text while retaining every original word', () => {
     const text = 'The checks passed, and '.repeat(6) + 'the changes are ready.'
     const length = (part: string) =>
       part.replace(/checks/g, 'expanded pronunciation of checks').length
-    const chunks = speechChunks(text, 80, length)
+    const chunks = speechPieces(text, { limit: 80, length }).map((piece) => piece.text)
     expect(chunks.join(' ')).toBe(text)
     expect(chunks.every((chunk) => length(chunk) <= 80)).toBe(true)
-    expect(() => speechChunks('x'.repeat(201))).toThrow('too long')
+    expect(() => speechPieces('x'.repeat(201), { limit: 200 })).toThrow('too long')
   })
 
   it('keeps a fuller authored answer instead of clipping it to three sentences or 420 characters', () => {
@@ -132,8 +185,7 @@ describe('Aria spoken replies', () => {
     const question = 'Would you like me to explain the remaining details?'
     const reply = `${'The project has several useful features and choices '.repeat(100)}. ${question}`
     const spoken = condenseReply(reply)
-    expect(spoken.length).toBeLessThanOrEqual(1800)
-    expect(spoken).toContain('More details are in the chat.')
+    expect(sentences(spoken)).toHaveLength(2)
     expect(spoken.endsWith(question)).toBe(true)
   })
 })

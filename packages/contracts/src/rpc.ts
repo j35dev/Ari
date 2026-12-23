@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { LOCAL_VOICE_IDS, type LocalVoiceId } from './aria-voices'
 import { triageRpcParams, type TriageRpcResults } from './triage'
 import { slackConfigureSchema, type SlackSnapshot, type SlackMutationResult } from './slack'
 import { machinesRpcParams, type MachinesRpcResults } from './machines'
@@ -1183,6 +1184,8 @@ export const rpcParams = {
   'aria.voice.status': z.undefined(),
   'aria.voice.warm': z.undefined(),
   'aria.voice.stop': z.undefined(),
+  /** Says one line in a voice, so the user can choose. Settles when it has been heard. */
+  'aria.voice.preview': z.object({ voice: z.enum(LOCAL_VOICE_IDS) }),
   'aria.voice.read': z.object({ sessionId: z.string().min(1), messageId: z.string().min(1) }),
   'aria.voice.arm': z.object({ sessionId: z.string().min(1), text: z.string().min(1).max(100000) }),
   'speech.groq.status': z.undefined(),
@@ -1748,19 +1751,12 @@ export interface RpcResults
   'endpoints.setModels': { models: EndpointModel[]; defaultModel: string } | null
   'settings.get': Settings
   'aria.voice.status': {
-    installed: boolean
+    /** The local voice that would speak now, or null when none is on this computer. */
+    voice: LocalVoiceId | null
     loaded: boolean
     error: string | null
-    hardware: {
-      threads: number
-      ramGB: number
-      logicalCores: number
-      provider: string
-      rtf: number
-      firstAudioMs: number
-      slow: boolean
-    } | null
   }
+  'aria.voice.preview': { played: boolean }
   'aria.voice.warm': { warming: boolean }
   'aria.voice.stop': { stopped: boolean }
   'aria.voice.read': { speaking: boolean }

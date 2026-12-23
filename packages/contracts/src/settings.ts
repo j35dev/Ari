@@ -5,6 +5,7 @@ import {
   themeSelectionSchema,
   type CustomTheme,
 } from './themes'
+import { DEFAULT_LOCAL_VOICE, LOCAL_VOICE_IDS } from './aria-voices'
 import { customWidgetSchema, type CustomWidget } from './widgets'
 import { delegationSettingsPatchSchema, delegationSettingsSchema } from './agent-control'
 import { DEFAULT_PERMISSION_MODE, driverKindSchema, permissionModeSchema } from './common'
@@ -356,14 +357,39 @@ function readableThemes(value: unknown): CustomTheme[] | undefined {
 /** Completion is optional so pre-onboarding installations migrate without losing settings. */
 const onboardingSchema = z.object({ completedAt: z.number().int().nonnegative().nullable() })
 
-export const ariaVoiceSettingsSchema = z.object({
-  mode: z.enum(['voice-replies', 'off']).default('voice-replies'),
-  engine: z.enum(['kokoro', 'groq']).default('kokoro'),
-  kokoroVoice: z.enum(['af_heart', 'am_michael']).default('af_heart'),
-  groqVoice: z.enum(['autumn', 'diana', 'hannah', 'austin', 'daniel', 'troy']).default('troy'),
-  speed: z.number().min(0.75).max(1.3).default(1),
-  volume: z.number().min(0).max(1).default(1),
+/** Without defaults: a default here would come back in every update and undo the other choices. */
+const ariaVoiceFields = {
+  mode: z.enum(['voice-replies', 'off']),
+  engine: z.enum(['local', 'groq']),
+  voice: z.enum(LOCAL_VOICE_IDS),
+  groqVoice: z.enum(['autumn', 'diana', 'hannah', 'austin', 'daniel', 'troy']),
+  speed: z.number().min(0.75).max(1.3),
+  volume: z.number().min(0).max(1),
+  /** Says what she is doing while she works, not only the answer. */
+  progress: z.boolean(),
+}
+const ariaVoiceSettingsObject = z.object({
+  mode: ariaVoiceFields.mode.default('voice-replies'),
+  engine: ariaVoiceFields.engine.default('local'),
+  voice: ariaVoiceFields.voice.default(DEFAULT_LOCAL_VOICE),
+  groqVoice: ariaVoiceFields.groqVoice.default('troy'),
+  speed: ariaVoiceFields.speed.default(1),
+  volume: ariaVoiceFields.volume.default(1),
+  progress: ariaVoiceFields.progress.default(false),
 })
+
+/** Settings saved when Kokoro was the only local voice carry the same choice over. */
+function renamedVoiceSettings(value: unknown): unknown {
+  if (!value || typeof value !== 'object') return value
+  const { kokoroVoice, engine, ...rest } = value as Record<string, unknown>
+  return {
+    // Michael was chosen; Heart was only what everybody had.
+    ...(kokoroVoice === 'am_michael' ? { voice: 'michael' } : {}),
+    ...rest,
+    ...(engine === undefined ? {} : { engine: engine === 'kokoro' ? 'local' : engine }),
+  }
+}
+export const ariaVoiceSettingsSchema = z.preprocess(renamedVoiceSettings, ariaVoiceSettingsObject)
 
 export const speechSettingsSchema = z.object({
   provider: z.enum(['local', 'groq']).default('local'),
@@ -545,7 +571,7 @@ export const settingsUpdateSchema = z.object({
     })
     .partial()
     .optional(),
-  ariaVoice: ariaVoiceSettingsSchema.partial().optional(),
+  ariaVoice: z.object(ariaVoiceFields).partial().optional(),
   ariCore: ariCoreSettingsSchema.partial().optional(),
   experimental: z.object({ ariaEnabled: z.boolean() }).partial().optional(),
   speech: z

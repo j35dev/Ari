@@ -40,7 +40,8 @@
     "./bot-routine-form": "./src/bot-routine-form.ts",
     "./bot-computer": "./src/bot-computer.ts",
     "./route-auth": "./src/route-auth.ts",
-    "./aria-voice": "./src/aria-voice.ts"
+    "./aria-voice": "./src/aria-voice.ts",
+    "./aria-voices": "./src/aria-voices.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
