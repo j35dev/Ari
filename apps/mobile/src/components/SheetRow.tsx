@@ -12,7 +12,7 @@ export function SheetRow({
 }: {
   icon: LucideIcon
   label: string
-  detail?: string
+  detail?: ReactNode
   danger?: boolean
   disabled?: boolean
   onPress: () => void

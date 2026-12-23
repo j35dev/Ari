@@ -1,6 +1,7 @@
 // Capture-only adapter. No production entry imports this module.
 /* eslint-disable @typescript-eslint/require-await -- Local synthetic responses. */
 import { useSyncExternalStore } from 'react'
+import type { RemoteAllowance } from '@ari/contracts/remote'
 import { RemoteError } from '../../src/lib/gateway-client'
 import { bots, heraldDetails, heraldMessages } from './bots'
 const params = new URLSearchParams(location.search)
@@ -290,6 +291,38 @@ const diffFile = {
     },
   ],
 }
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+/** Account limits in the shapes providers report: near the edge, calm, and resets saved up. */
+const allowances: Record<string, RemoteAllowance> = {
+  codex: {
+    driverKind: 'codex',
+    status: 'available',
+    windows: [
+      { label: '5h', usedPercent: 78, resetsAt: Date.now() + 0.7 * HOUR },
+      { label: 'Weekly', usedPercent: 41, resetsAt: Date.now() + 2.1 * DAY },
+    ],
+    bankedResets: 1,
+    resets: [{ expiresAt: Date.now() + 25 * DAY, kind: 'provider' }],
+    updatedAt: Date.now(),
+  },
+  claude: {
+    driverKind: 'claude',
+    status: 'available',
+    windows: [
+      { label: '5h', usedPercent: 32, resetsAt: Date.now() + 2.23 * HOUR },
+      { label: 'Weekly', usedPercent: 64, resetsAt: Date.now() + 4.26 * DAY },
+    ],
+    bankedResets: 4,
+    resets: [
+      { expiresAt: Date.now() + 1.4 * DAY, kind: 'session', next: true },
+      { expiresAt: Date.now() + 12 * DAY, kind: 'weekly' },
+      { expiresAt: Date.now() + 12 * DAY, kind: 'weekly' },
+      { expiresAt: Date.now() + 20 * DAY, kind: 'fable' },
+    ],
+    updatedAt: Date.now(),
+  },
+}
 const capabilities = [
   'project.list',
   'session.list',
@@ -311,6 +344,9 @@ const capabilities = [
   'push.key',
   'push.subscribe',
   'push.unsubscribe',
+  'usage.allowance',
+  'usage.redeem',
+  'accounts.list',
   ...(view === 'home-plain' ? [] : ['aria.open', 'aria.newChat']),
   ...(view === 'home-plain'
     ? []
@@ -447,11 +483,23 @@ let app = {
     allowTerminal: view === 'terminal-uncertain',
     supports: (op: string) => capabilities.includes(op),
     watch: () => () => {},
-    query: async (op: string, args: { sessionId?: string } = {}) => {
+    query: async (op: string, args: { sessionId?: string; driverKind?: string } = {}) => {
       if (op === 'command.status') {
         review.receiptQueries++
         throw new RemoteError('not_found', 'Synthetic host receipt missing', 404)
       }
+      if (op === 'usage.allowance') return allowances[args.driverKind ?? ''] ?? null
+      if (op === 'accounts.list')
+        return {
+          driverKind: args.driverKind,
+          accounts:
+            args.driverKind === 'claude'
+              ? [
+                  { id: 'default', label: 'Personal', active: true, signedIn: true, plan: 'max' },
+                  { id: 'work', label: 'Work', active: false, signedIn: true, plan: 'max' },
+                ]
+              : [],
+        }
       if (op === 'attention.list')
         return {
           items: ['empty', 'home-quiet', 'unreachable', 'new-empty'].includes(view)

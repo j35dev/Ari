@@ -9,6 +9,7 @@
     "./visualization-markdown": "./src/visualization/markdown.ts",
     "./file-kinds": "./src/files/file-kinds.ts",
     "./usage-limits": "./src/usage/limits.ts",
+    "./usage-gauge": "./src/usage/UsageGauge.tsx",
     "./visualization.css": "./src/visualization/visualization.css",
     "./tokens.css": "./src/tokens.css",
     "./surface-effects.css": "./src/surface-effects.css",

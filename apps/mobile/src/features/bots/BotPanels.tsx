@@ -93,7 +93,7 @@ export function BotInbox({
             type="button"
             aria-pressed={view === id}
             onClick={() => setView(id)}
-            className="control-chip aria-pressed:bg-fg aria-pressed:text-bg"
+            className="control-chip rounded-[11px] px-3 aria-pressed:bg-surface-2 aria-pressed:font-medium aria-pressed:text-fg"
           >
             {label} <span className="tabular-nums opacity-70">{count}</span>
           </button>
@@ -325,7 +325,7 @@ function RoutineSheet({
               type="button"
               aria-pressed={form.kind === kind}
               onClick={() => change({ kind })}
-              className="control-chip aria-pressed:bg-fg aria-pressed:text-bg"
+              className="control-chip rounded-[11px] px-3 aria-pressed:bg-surface-2 aria-pressed:font-medium aria-pressed:text-fg"
             >
               {label}
             </button>

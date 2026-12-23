@@ -39,6 +39,7 @@ import { AttentionDock } from './AttentionDock'
 import { Composer } from './Composer'
 import { Files } from './Files'
 import { SessionDetails } from './SessionDetails'
+import { UsageGlance } from '../usage/UsageGlance'
 import { ReviewIntegration } from './ReviewIntegration'
 import { modelChipLabel } from '../../components/ModelPicker'
 import { SessionControls } from '../../components/SessionControls'
@@ -467,6 +468,9 @@ function SessionWorkspace({
               <SheetRow
                 icon={Gauge}
                 label="Usage"
+                {...(snapshot === null
+                  ? {}
+                  : { detail: <UsageGlance kind={snapshot.session.driverKind} /> })}
                 onPress={() => {
                   setToolsOpen(false)
                   setUsage(true)

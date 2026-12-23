@@ -4,14 +4,8 @@ import { Popover } from '@ari/ui/popover'
 import { driverKindSchema } from '@ari/contracts/common'
 import type { DriverKind } from '@ari/contracts/common'
 import type { ProviderAllowance, ResetCreditOutcome } from '@ari/contracts/rpc'
-import {
-  headlineLimit,
-  limitLevel,
-  limitName,
-  resetTime,
-  timeLeft,
-  type LimitLevel,
-} from '@ari/ui/usage-limits'
+import { headlineLimit, limitLevel, limitName, resetTime, timeLeft } from '@ari/ui/usage-limits'
+import { LEVEL_BAR, LEVEL_TEXT, UsageGauge } from '@ari/ui/usage-gauge'
 import { AccountSwitch } from '../providers/AccountSwitch'
 import { SavedResets } from './SavedResets'
 import { useProviderAllowance } from './use-provider-allowance'
@@ -51,44 +45,6 @@ function stale(row: ProviderAllowance | undefined, now: number): boolean {
     (row.status === 'error' ||
       (row.updatedAt !== null && now - row.updatedAt > 90_000) ||
       row.windows.some((window) => window.resetsAt !== null && window.resetsAt <= now))
-  )
-}
-
-const LEVEL_TEXT: Record<LimitLevel, string> = {
-  calm: 'text-fg-muted',
-  near: 'text-warning',
-  critical: 'text-danger',
-}
-const LEVEL_BAR: Record<LimitLevel, string> = {
-  // Not the accent: in a red or amber theme a healthy limit would look like a warning.
-  calm: 'bg-fg/60',
-  near: 'bg-warning',
-  critical: 'bg-danger',
-}
-
-/** One ring of the pill's gauge, filled clockwise from the top. */
-function Ring({ radius, used, tone }: { radius: number; used: number; tone: string }) {
-  const circle = {
-    cx: 8,
-    cy: 8,
-    r: radius,
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.75,
-  }
-  return (
-    <g className={tone}>
-      <circle {...circle} opacity="0.2" />
-      {used > 0 ? (
-        <circle
-          {...circle}
-          pathLength="100"
-          strokeDasharray={`${Math.min(100, used)} 100`}
-          strokeLinecap="round"
-          transform="rotate(-90 8 8)"
-        />
-      ) : null}
-    </g>
   )
 }
 
@@ -212,15 +168,6 @@ export function ProviderUsagePill({
     setConfirm((current) => (current?.kind === row.kind ? null : current))
     setWorkingKind(null)
   }
-  const toneOf = (percent: number): string =>
-    outdated ? 'text-fg-subtle' : LEVEL_TEXT[limitLevel(percent)]
-  // The 5-hour limit inside, the longer one around it, whichever is in words.
-  const everyday = (selected?.windows ?? []).filter((window) => !window.label.includes(' · '))
-  const inner = headlineLimit(everyday.map((window) => ({ ...window, usedPercent: 0 })))?.label
-  const rings = everyday
-    .filter((window) => window.label === inner)
-    .concat(everyday.filter((window) => window.label !== inner))
-    .slice(0, 2)
   const near = !outdated && primary !== undefined && limitLevel(primary.usedPercent) !== 'calm'
   const comesBack =
     near && primary.resetsAt !== null && primary.resetsAt > now
@@ -245,18 +192,7 @@ export function ProviderUsagePill({
           title={outdated ? 'Last known usage; awaiting a fresh reading' : undefined}
           className="flex h-7 min-w-0 max-w-full items-center gap-2 rounded-md px-2 text-[12.5px] text-fg-subtle transition-colors hover:bg-fg/6 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
         >
-          <svg viewBox="0 0 16 16" className="size-4 shrink-0" aria-hidden="true">
-            {(rings.length > 0 ? rings.map((window) => window.usedPercent) : [0]).map(
-              (percent, index, all) => (
-                <Ring
-                  key={index}
-                  radius={all.length === 1 ? 6 : index === 0 ? 3.5 : 6.75}
-                  used={percent}
-                  tone={toneOf(percent)}
-                />
-              ),
-            )}
-          </svg>
+          <UsageGauge windows={selected?.windows ?? []} outdated={outdated} />
           <span className="hidden truncate @[72rem]:inline">{label}</span>
           {primary ? (
             <span
