@@ -2055,7 +2055,11 @@ function Shell({
       : null
     : activeSessionScope
   const changesWireSessionId = changesClientScope?.sessionId ?? changesSessionId
-  const changesProjectId = changesContext?.projectId ?? activeSession?.projectId ?? null
+  const changesProjectId =
+    changesContext?.projectId ??
+    activeSession?.projectId ??
+    (activeDraftGroup ? homeProject?.id : null) ??
+    null
   const changesScope = changesContext
     ? changesContext.sessionId
       ? changesClientScope

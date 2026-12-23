@@ -5,6 +5,7 @@ import type {
   GitReviewManifest,
   GitSummary,
   SourceControlContext,
+  SourceControlError,
 } from '@ari/contracts/rpc'
 import { createLogger } from '@ari/shared/logger'
 import { toolWireScope, useToolSessionClient } from '../terminal/tool-session-client'
@@ -16,6 +17,7 @@ interface State {
   summary: GitSummary | null
   manifest: GitReviewManifest | null
   error: string | null
+  errorCode: SourceControlError['code'] | null
   watchError: string | null
   loading: boolean
 }
@@ -25,6 +27,7 @@ const empty = (key: string): State => ({
   summary: null,
   manifest: null,
   error: null,
+  errorCode: null,
   watchError: null,
   loading: false,
 })
@@ -60,7 +63,7 @@ export function useSourceControl(
         return
       }
       pending = true
-      update({ loading: true, error: null })
+      update({ loading: true, error: null, errorCode: null })
       ids =
         comparison === 'summary'
           ? [crypto.randomUUID()]
@@ -71,6 +74,7 @@ export function useSourceControl(
           update({
             summary: result.ok ? result.value : null,
             error: result.ok ? null : result.error.message,
+            errorCode: result.ok ? null : result.error.code,
             loading: false,
           })
         } else {
@@ -80,14 +84,16 @@ export function useSourceControl(
               ? rpc.invoke('scm.review', { ...wireScope, comparison, requestId: ids[1] })
               : Promise.resolve(null),
           ])
+          const failure = !context.ok
+            ? context.error
+            : manifest && !manifest.ok
+              ? manifest.error
+              : null
           update({
             context: context.ok ? context.value : null,
             manifest: manifest?.ok ? manifest.value : null,
-            error: !context.ok
-              ? context.error.message
-              : manifest && !manifest.ok
-                ? manifest.error.message
-                : null,
+            error: failure?.message ?? null,
+            errorCode: failure?.code ?? null,
             loading: false,
           })
         }

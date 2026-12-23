@@ -31,6 +31,22 @@ beforeEach(() => mocks.spawn.mockReset())
 afterEach(() => vi.useRealTimers())
 
 describe('RepositoryGit', () => {
+  it('tells a folder without Git apart from a failed read, and keeps what Git said to itself', async () => {
+    const plain = processDouble()
+    const missing = new RepositoryGit('/chat').run(['status'])
+    plain.stderr.emit('data', Buffer.from('fatal: not a git repository (or any parent): .git'))
+    plain.emit('close', 128)
+    expect(await missing).toMatchObject({ ok: false, error: { code: 'not-repository' } })
+
+    const broken = processDouble()
+    const failed = new RepositoryGit('/project').run(['status'])
+    broken.stderr.emit('data', Buffer.from('fatal: unable to access https://secret@host'))
+    broken.emit('close', 128)
+    expect(await failed).toEqual({
+      ok: false,
+      error: { code: 'failed', message: expect.not.stringContaining('secret') as string },
+    })
+  })
   it('passes internal argv without a shell and preserves stdin/UTF-8 output', async () => {
     const child = processDouble()
     const input: string[] = []
