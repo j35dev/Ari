@@ -209,6 +209,7 @@ export class RemoteSession {
           ...info.capabilities,
           ...(info.machinesExtensions?.operations ?? []),
           ...(info.botsExtension?.operations ?? []),
+          ...(info.sharedFilesExtension?.operations ?? []),
         ]
         await this.#authorize(deviceId, signal)
         signal?.throwIfAborted()
@@ -315,6 +316,7 @@ export class RemoteSession {
       ...info.capabilities,
       ...(info.machinesExtensions?.operations ?? []),
       ...(info.botsExtension?.operations ?? []),
+      ...(info.sharedFilesExtension?.operations ?? []),
     ]
     for (const operation of requiredCapabilities) {
       if (!this.#capabilities.includes(operation)) {
