@@ -12,7 +12,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, parse } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProjectStore } from '@ari/engine/projects'
 import { GitService, ManagedWorkspaces } from '@ari/engine/git'
 import type { Session } from '@ari/contracts/session'
@@ -25,6 +25,7 @@ import {
 import {
   createProject,
   defaultProjectsFolder,
+  placeProject,
   projectSlug,
   type ProjectCreateDeps,
 } from './project-create'
@@ -461,4 +462,56 @@ it('leaves an existing repository and its HEAD untouched, including new folders 
   expect(await readdir(nested.path)).toEqual([])
   expect(await git.runPlumbing(existing.path, ['rev-parse', 'HEAD'])).toEqual(head)
   expect(await readFile(join(existing.path, '.git', 'config'), 'utf8')).toBe(config)
+})
+
+describe('choosing where a new project goes', () => {
+  it('shows the folder first, then makes that one, in the location asked for', async () => {
+    const parent = join(dir, 'Work')
+    const place = await placeProject(deps, { name: '🚀 Launch site', parent })
+    expect(place).toEqual({
+      parent,
+      path: join(parent, 'launch-site'),
+      folder: 'launch-site',
+      taken: null,
+    })
+    await expect(stat(parent)).rejects.toMatchObject({ code: 'ENOENT' })
+
+    const made = await createProject(deps, { name: '🚀 Launch site', parent })
+    expect(made).toMatchObject({ name: '🚀 Launch site', path: place.path, created: true })
+    expect(await placeProject(deps, { name: 'Launch site', parent })).toMatchObject({
+      folder: 'launch-site-2',
+      taken: 'launch-site',
+    })
+  })
+
+  it('gives a name with no letters in it a usable folder', async () => {
+    expect((await placeProject(deps, { name: '🚀' })).folder).toBe('project')
+  })
+
+  it('keeps the same folders off limits', async () => {
+    await expect(
+      createProject(deps, { name: 'x', parent: join(deps.userData, 'sessions') }),
+    ).rejects.toMatchObject({ code: 'unsafe_project_path' })
+    await expect(createProject(deps, { name: 'x', parent: 'relative' })).rejects.toMatchObject({
+      code: 'invalid_request',
+    })
+  })
+
+  it('says which folder refused it', async () => {
+    await writeFile(join(dir, 'blocked'), '')
+    const parent = join(dir, 'blocked', 'inside')
+    await expect(createProject(deps, { name: 'x', parent })).rejects.toMatchObject({
+      code: 'invalid_request',
+      message: expect.stringContaining(parent) as string,
+    })
+  })
+
+  it('makes a project without a history on a computer that has no Git', async () => {
+    vi.spyOn(GitService.prototype, 'isRepo').mockResolvedValue({
+      ok: false,
+      error: { code: 'git_missing', message: 'git executable not found' },
+    })
+    const made = await createProject(deps, { name: 'Notes' })
+    expect(await deps.projects.load()).toMatchObject([{ id: made.projectId, name: 'Notes' }])
+  })
 })

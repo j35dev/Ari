@@ -1559,6 +1559,13 @@ describe('Starting a session with no project yet', () => {
             : []
         case 'dialog.pickFolder':
           return { path: 'C:\\work\\ari' }
+        case 'project.discover':
+          return { projects: [], truncated: false, warnings: [] }
+        case 'project.place':
+          return { parent: 'C:\\work', path: 'C:\\work\\ari', folder: 'ari', taken: null }
+        case 'project.create':
+          opened = true
+          return { projectId: 'proj-new', name: 'Ari', path: 'C:\\work\\ari', created: true }
         case 'project.open':
           opened = true
           return { id: 'proj-new', name: 'Ari', path: 'C:\\work\\ari' }
@@ -1588,77 +1595,52 @@ describe('Starting a session with no project yet', () => {
     vi.clearAllMocks()
   })
 
-  it('routes New session through the folder picker and creates inside the picked folder', async () => {
+  it('lands on the start page of a folder added from the New project popup', async () => {
     render(<App />)
-    await screen.findByRole('button', { name: 'Add a project to start' }, { timeout: 10_000 })
+    await screen.findByRole('button', { name: 'Execution machine' }, { timeout: 10_000 })
 
-    fireEvent.click(screen.getByRole('button', { name: 'New session' }))
-    const chooser = await screen.findByRole('dialog', { name: 'New session' })
-    fireEvent.click(within(chooser).getByRole('button', { name: /Add project/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    const popup = await screen.findByRole('dialog', { name: 'New project' })
+    fireEvent.click(within(popup).getByRole('option', { name: 'Choose a folder…' }))
+    expect(await screen.findByTitle('Change project', {}, { timeout: 10_000 })).toHaveTextContent(
+      'Ari?',
+    )
     await sendProjectDraft()
 
-    // No projects means no menu to pick from — the folder dialog *is* the
-    // choice, so the button is never a dead end. The session lands in the
-    // picked project rather than the old 'adhoc' bucket, which is what gives
-    // the terminal rail a real workspace to open in.
     await vi.waitFor(
       () => {
-        expect(invokeMock).toHaveBeenCalledWith('dialog.pickFolder', { defaultPath: undefined })
+        expect(invokeMock).toHaveBeenCalledWith('project.open', { path: 'C:\\work\\ari' })
         expect(invokeMock).toHaveBeenCalledWith(
           'session.create',
           expect.objectContaining({ projectId: 'proj-new' }),
         )
-        expect(invokeMock).not.toHaveBeenCalledWith(
-          'session.create',
-          expect.objectContaining({ projectId: 'adhoc' }),
-        )
       },
       { timeout: 10_000 },
     )
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
-  it('does nothing when the folder picker is cancelled', async () => {
-    invokeMock.mockImplementation(async (method) => {
-      switch (method) {
-        case 'ping':
-          return 'pong'
-        case 'app.info':
-          return { homeDir: 'C:\\Users\\tester' }
-        case 'session.list':
-          return []
-        case 'project.list':
-          return []
-        case 'dialog.pickFolder':
-          return { path: null }
-        case 'providers.detect':
-        case 'providers.models':
-        case 'endpoints.list':
-          return []
-        case 'files.index':
-          return { paths: [] }
-        default:
-          throw new Error(`unexpected method: ${String(method)}`)
-      }
-    })
-
+  it('stays in the New project popup when the folder picker is cancelled', async () => {
+    const base = invokeMock.getMockImplementation()!
+    invokeMock.mockImplementation(async (method, params) =>
+      method === 'dialog.pickFolder' ? { path: null } : base(method, params),
+    )
     render(<App />)
-    await screen.findByRole('button', { name: 'Add a project to start' }, { timeout: 10_000 })
+    await screen.findByRole('button', { name: 'Execution machine' }, { timeout: 10_000 })
 
-    fireEvent.click(screen.getByRole('button', { name: 'New session' }))
-    const chooser = await screen.findByRole('dialog', { name: 'New session' })
-    fireEvent.click(within(chooser).getByRole('button', { name: /Add project/ }))
-
-    await vi.waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith('dialog.pickFolder', { defaultPath: undefined })
-    })
-    expect(invokeMock.mock.calls.some(([method]) => method === 'session.create')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    const popup = await screen.findByRole('dialog', { name: 'New project' })
+    fireEvent.click(within(popup).getByRole('option', { name: 'Choose a folder…' }))
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledWith('dialog.pickFolder', {}))
+    expect(popup).toBeInTheDocument()
+    expect(invokeMock.mock.calls.some(([method]) => method === 'project.open')).toBe(false)
   })
 
   it('opens separate terminals from an empty split with no session or project', async () => {
     render(<App />)
-    await screen.findByRole('button', { name: 'Add a project to start' }, { timeout: 10_000 })
+    await screen.findByRole('button', { name: 'Execution machine' }, { timeout: 10_000 })
 
+    // The first pane has the composer; the two beside it are empty.
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
     fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
     const [first, second] = screen.getAllByRole('region', { name: 'Empty pane' })
     const open = within(first!).getByRole('button', { name: 'Open terminal' })
@@ -1741,7 +1723,7 @@ describe('Starting a session with no project yet', () => {
     fireEvent.click(within(restartedPane).getByRole('button', { name: 'Terminal pane actions' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate terminal' }))
     expect(
-      await screen.findByRole('button', { name: 'Add a project to start' }),
+      await screen.findByRole('button', { name: /^(Start a new session|Execution machine)$/ }),
     ).toBeInTheDocument()
     expect(invokeMock).toHaveBeenCalledWith('terminal.kill', { id: replacement })
     expect(terminalDockState().tabs).toHaveLength(0)
@@ -1754,14 +1736,14 @@ describe('Starting a session with no project yet', () => {
     expect(await screen.findByText('This terminal is no longer available.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Clear pane' }))
     expect(
-      await screen.findByRole('button', { name: 'Add a project to start' }),
+      await screen.findByRole('button', { name: /^(Start a new session|Execution machine)$/ }),
     ).toBeInTheDocument()
     expect(invokeMock).not.toHaveBeenCalledWith('terminal.create', expect.anything())
   })
 
   it('opens the terminal dock when no project is registered', async () => {
     render(<App />)
-    await screen.findByRole('button', { name: 'Add a project to start' }, { timeout: 10_000 })
+    await screen.findByRole('button', { name: 'Execution machine' }, { timeout: 10_000 })
 
     fireEvent.keyDown(window, { key: '`', ctrlKey: true })
 
@@ -1820,7 +1802,7 @@ describe('Starting a session with no project yet', () => {
     })
 
     render(<App />)
-    await screen.findByRole('button', { name: 'Add a project to start' }, { timeout: 10_000 })
+    await screen.findByRole('button', { name: 'Execution machine' }, { timeout: 10_000 })
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     await user.click(await screen.findByRole('option', { name: /Go to Settings/ }))
     const sections = await screen.findByRole('navigation', { name: 'Settings sections' })

@@ -9,6 +9,7 @@ import {
   formatNumber,
   GAP,
   MIN_CHART_WIDTH,
+  NARROW,
   textWidth,
 } from './charts'
 import { pointDetail } from './interaction'
@@ -50,7 +51,10 @@ export function HorizontalBarsChart({
   // Drawn 1:1 in the reply's width; the label column gives way on a phone.
   const width = Math.max(MIN_CHART_WIDTH, Math.floor(room ?? 720))
   const longest = Math.max(...spec.labels.map((label) => textWidth(label)))
-  const left = Math.min(Math.round(width * 0.34), Math.max(64, Math.ceil(longest) + 16))
+  const left = Math.min(
+    Math.round(width * (width < NARROW ? 0.42 : 0.34)),
+    Math.max(64, Math.ceil(longest) + 16),
+  )
   // A single series prints its values at the tips, so the plot leaves room for the widest.
   const tipRoom = single
     ? Math.max(...(visible[0]?.values ?? [0]).map((v) => textWidth(formatNumber(v), 11))) + 12

@@ -1,8 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { SessionStore } from '@ari/engine/session-store'
+import { isChatProjectId, LOOSE_PROJECT_ID } from '@ari/contracts/loose'
+import { ChatFolders } from './chat-folders'
 import { createSession, type SessionCreateDeps } from './session-create'
 
 let dir: string
@@ -77,4 +79,30 @@ it('creates a lead session that says so, and only when asked', async () => {
   })
   const { session } = await sessions.load(plain.sessionId)
   expect(session && Object.prototype.hasOwnProperty.call(session, 'lead')).toBe(false)
+})
+
+it('starts a chat without a project in a folder of its own, never a worktree', async () => {
+  const chats = new ChatFolders(() => [join(dir, 'Chats')])
+  const { sessionId } = await createSession(
+    {
+      ...deps,
+      chats,
+      loadProject: async (id) => {
+        if (!chats.resolve(id)) throw new Error('no project')
+      },
+      prepareRootWorkspace: () => Promise.reject(new Error('a chat is never isolated')),
+    },
+    {
+      projectId: LOOSE_PROJECT_ID,
+      title: 'Trip',
+      driverKind: 'claude',
+      modelId: null,
+      permissionMode: 'ask',
+      workspaceMode: 'isolated',
+    },
+  )
+  const { session } = await sessions.load(sessionId)
+  expect(isChatProjectId(session?.projectId)).toBe(true)
+  expect(session?.workspace).toEqual({ kind: 'project' })
+  expect(await readdir(join(dir, 'Chats'))).toHaveLength(1)
 })

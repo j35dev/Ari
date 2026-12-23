@@ -17,6 +17,8 @@ export interface ProjectDiscoveryOptions {
   homeDir?: string
   claudeHome?: string
   codexHome?: string
+  /** Folders whose contents are never projects to suggest. */
+  exclude?: readonly string[]
   signal?: AbortSignal
   maxFiles?: number
   maxDirectories?: number
@@ -62,7 +64,11 @@ export async function discoverAgentProjects(
   options: ProjectDiscoveryOptions = {},
 ): Promise<ProjectDiscovery> {
   const home = options.homeDir ?? homedir()
-  const excludedFolders = [join(home, 'Downloads'), join(home, 'Documents', 'Codex')]
+  const excludedFolders = [
+    join(home, 'Downloads'),
+    join(home, 'Documents', 'Codex'),
+    ...(options.exclude ?? []),
+  ]
   const excludedPaths = new Set(excludedFolders.map(pathKey))
   const signal = options.signal ?? AbortSignal.timeout(8_000)
   const found = new Map<string, DiscoveredProject>()

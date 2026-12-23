@@ -5,6 +5,7 @@ import remarkBreaks from 'remark-breaks'
 import remarkRehype from 'remark-rehype'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import rehypeStringify from 'rehype-stringify'
+import { phoneTables } from './markdown-tables'
 
 interface Node {
   type: string
@@ -62,6 +63,7 @@ const renderer = unified()
     tagNames: defaultSchema.tagNames?.filter((name) => name !== 'img'),
   })
   .use(codeBlocks)
+  .use(phoneTables)
   .use(rehypeStringify)
 
 /** Render agent Markdown without raw HTML, scripts, or remote resource loads. */

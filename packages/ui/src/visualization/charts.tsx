@@ -63,9 +63,19 @@ export const MAX_BAR = 24
 export const GAP = 2
 const W = 640,
   H = 300,
-  L = 52,
+  GUTTER = 52,
   R = 16,
   T = 28
+/** Below this a chart is on a phone, or as narrow as one. */
+export const NARROW = 480
+/** The column of tick labels: on a phone only as wide as its numbers. */
+const gutter = (ticks: number[], width: number): number =>
+  width >= NARROW
+    ? GUTTER
+    : Math.min(
+        GUTTER,
+        Math.ceil(Math.max(...ticks.map((tick) => textWidth(formatNumber(tick))))) + 14,
+      )
 /** The band under the plot: category labels, and the axis title when there is one. */
 const bottom = (xLabel: string | undefined): number => (xLabel ? 52 : 32)
 
@@ -168,6 +178,7 @@ function Axes({
   yLabel,
   width = W,
   plotHeight,
+  left: L,
 }: {
   yDomain: [number, number]
   ticks: number[]
@@ -175,6 +186,7 @@ function Axes({
   yLabel?: string
   width?: number
   plotHeight: number
+  left: number
 }) {
   return (
     <g className="ari-viz-axis">
@@ -210,6 +222,14 @@ function Axes({
 }
 
 type Cartesian = Extract<VisualizationSpec, { labels: string[] }>
+
+/** On a phone, columns that would cut their own names read better as rows. */
+export function columnsCutNames(labels: readonly string[], width: number | null): boolean {
+  if (width === null || width >= NARROW) return false
+  const step = (width - 32 - R) / Math.max(1, labels.length)
+  return labels.some((label) => textWidth(label) > step - 10)
+}
+
 export function CartesianChart({
   spec,
   hidden,
@@ -236,6 +256,7 @@ export function CartesianChart({
   // Many bars scroll sideways rather than thinning to slivers. A line is one shape
   // however many points it has, so it always fits and its labels thin out instead.
   const minStep = bar ? Math.max(44, visible.length * 14 + 16) : 0
+  const L = gutter(ya.ticks, available(width, W))
   const chartWidth = Math.max(available(width, W), L + R + count * minStep)
   const plotWidth = chartWidth - L - R
   const y = (value: number): number => T + PH - scale(value, yd, PH)
@@ -273,6 +294,7 @@ export function CartesianChart({
         ticks={ya.ticks}
         width={chartWidth}
         plotHeight={PH}
+        left={L}
         xLabel={spec.xLabel}
         yLabel={spec.yLabel ?? spec.unit}
       />
@@ -420,6 +442,7 @@ export function ScatterChart({
   const xd = xa.extent,
     yd = ya.extent
   const chartWidth = available(width, W)
+  const L = gutter(ya.ticks, chartWidth)
   const PW = chartWidth - L - R
   const B = bottom(spec.xLabel),
     PH = H - T - B
@@ -436,6 +459,7 @@ export function ScatterChart({
         ticks={ya.ticks}
         width={chartWidth}
         plotHeight={PH}
+        left={L}
         xLabel={spec.xLabel}
         yLabel={spec.yLabel}
       />
