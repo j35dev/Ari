@@ -12,6 +12,7 @@ import { contained } from './contained-page'
 /** More than this many characters is not reading, and stops a phone from scrolling. */
 const MOST_CHARS = 400_000
 const MOST_ROWS = 500
+const NUMBER = /^-?[\d.,]+%?$/
 
 interface Loaded {
   kind: FileKind
@@ -187,7 +188,11 @@ function Table({ text, name }: { text: string; name: string }): ReactNode {
         <thead>
           <tr>
             {head.map((cell, index) => (
-              <th key={index} scope="col">
+              <th
+                key={index}
+                scope="col"
+                className={NUMBER.test(body[0]?.[index] ?? '') ? 'text-right' : ''}
+              >
                 {cell}
               </th>
             ))}
@@ -197,7 +202,7 @@ function Table({ text, name }: { text: string; name: string }): ReactNode {
           {body.slice(0, MOST_ROWS).map((row, index) => (
             <tr key={index}>
               {row.map((cell, column) => (
-                <td key={column} className={/^-?[\d.,]+%?$/.test(cell) ? 'text-right' : ''}>
+                <td key={column} className={NUMBER.test(cell) ? 'text-right' : ''}>
                   {cell}
                 </td>
               ))}
