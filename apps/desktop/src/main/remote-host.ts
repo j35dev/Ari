@@ -396,7 +396,8 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const result = await getSession(caller, sessionId)
     if (!result) return null
     const model = await store.load(sessionId)
-    const { messages: _messages, ...metadata } = result
+    // The queue is for phones; this strict reply, which older computers also read, has no place for it.
+    const { messages: _messages, queuedMessages: _queued, ...metadata } = result
     const session = metadata.session
     return remoteDesktopSessionResultSchema.parse({
       ...metadata,
