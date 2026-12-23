@@ -95,7 +95,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }): ReactNode {
               onClick={() => setOpen('usage')}
             >
               <span className="flex-1">Usage</span>
-              <span className="text-fg-subtle">What is left this week</span>
+              <span className="text-fg-subtle">Limits and resets</span>
               <ChevronRight size={16} aria-hidden className="-ml-1 text-fg-subtle" />
             </button>
           </li>

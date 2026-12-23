@@ -1259,7 +1259,10 @@ describe('provider allowance', () => {
         availableCount: 2,
         nextExpiresAt: 50_000,
         nextCreditId: 'grant_secret',
-        credits: [{ expiresAt: 50_000, kind: 'weekly', next: true }, { expiresAt: null }],
+        credits: [
+          { expiresAt: 50_000, kind: 'weekly' as const, next: true as const },
+          { expiresAt: null },
+        ],
       },
       updatedAt: 1_000,
       checkedAt: 1_000,

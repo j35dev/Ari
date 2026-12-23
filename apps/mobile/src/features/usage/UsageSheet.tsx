@@ -1,10 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 import type { RemoteAllowance } from '@ari/contracts/remote'
+import { LEVEL_BAR, LEVEL_TEXT } from '@ari/ui/usage-gauge'
+import { limitLevel, limitName, resetTime } from '@ari/ui/usage-limits'
 import { providerName } from '../../components/ModelPicker'
 import { BottomSheet } from '../../components/ui'
-import { countdown, relativeTime } from '../../lib/format'
+import { relativeTime } from '../../lib/format'
 import { useAllowance } from '../../lib/use-allowance'
+import { SavedResets } from './SavedResets'
 
 function stale(row: RemoteAllowance, now: number): boolean {
   return (
@@ -17,10 +20,61 @@ function names(kinds: string[]): string {
   return kinds.map(providerName).join(', ')
 }
 
+/** One limit: how much is used, and which reset gives it back, when. */
+function Limit({
+  window,
+  provider,
+  old,
+  now,
+}: {
+  window: RemoteAllowance['windows'][number]
+  provider: string
+  old: boolean
+  now: number
+}): ReactNode {
+  const name = limitName(window.label)
+  const level = limitLevel(window.usedPercent)
+  const reset = resetTime(window, now)
+  return (
+    <div className="mt-4">
+      <div className="flex items-baseline justify-between gap-3 text-[15px]">
+        <span className="min-w-0 truncate">
+          {name.title}
+          {name.scope !== null && <span className="ml-1.5 text-fg-subtle">{name.scope}</span>}
+        </span>
+        <span
+          className={`shrink-0 tabular-nums ${old ? 'text-fg-subtle' : level === 'calm' ? 'text-fg-muted' : LEVEL_TEXT[level]}`}
+        >
+          {Math.round(window.usedPercent)}% used
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={`${provider} ${window.label} used`}
+        aria-valuenow={Math.round(window.usedPercent)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="mt-2 h-2 overflow-hidden rounded-full bg-fg/10"
+      >
+        <div
+          className={`h-full rounded-full ${old ? 'bg-fg-subtle' : LEVEL_BAR[level]}`}
+          style={{ width: `${window.usedPercent}%` }}
+        />
+      </div>
+      <p className="mt-2 flex items-baseline justify-between gap-3 text-[14px] text-fg-subtle">
+        <span className="min-w-0">
+          <span className="mr-1 text-fg-muted">{name.reset}</span> {reset.when}
+        </span>
+        {reset.left !== null && <span className="shrink-0 tabular-nums">{reset.left}</span>}
+      </p>
+    </div>
+  )
+}
+
 /**
  * Every installed provider's account allowance, the open session's provider
  * first, with the two things to do about a limit: run the provider as another
- * of its accounts, and spend a banked reset. Both happen on the computer.
+ * of its accounts, and spend a saved reset. Both happen on the computer.
  */
 export function UsageSheet({
   current,
@@ -82,11 +136,11 @@ export function UsageSheet({
   const unreported = quiet.filter((kind) => rows[kind]?.status !== 'error')
   return (
     <BottomSheet title="Usage" onClose={onClose}>
-      <div className="-mt-2 flex items-center justify-between gap-3 text-xs text-fg-subtle">
-        <span>Plan allowance · refreshes every minute</span>
+      <div className="-mt-2 flex items-center justify-between gap-3 text-[14px] text-fg-subtle">
+        <span>{refreshing ? 'Checking your computer…' : 'Updates every minute'}</span>
         <button
           type="button"
-          className="icon-button text-fg-muted"
+          className="icon-button -mr-1.5 text-fg-muted"
           aria-label="Refresh usage"
           disabled={refreshing}
           onClick={() => void refresh()}
@@ -113,17 +167,19 @@ export function UsageSheet({
           return (
             <section key={row.driverKind} aria-label={`${name} usage`} className="py-4">
               <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-[15px] font-medium">
+                <h3 className="text-[17px] font-semibold tracking-tight">
                   {name}
                   {row.driverKind === current && (
-                    <span className="ml-2 text-xs font-normal text-fg-subtle">This session</span>
+                    <span className="ml-2 text-[14px] font-normal tracking-normal text-fg-subtle">
+                      this chat
+                    </span>
                   )}
                 </h3>
                 {old && (
-                  <span className="shrink-0 text-xs text-fg-subtle">
+                  <span className="shrink-0 text-[14px] text-fg-subtle">
                     {row.updatedAt === null
-                      ? 'Stale'
-                      : `Stale · ${relativeTime(row.updatedAt, now)}`}
+                      ? 'Out of date'
+                      : `Out of date · ${relativeTime(row.updatedAt, now)}`}
                   </span>
                 )}
               </div>
@@ -132,7 +188,7 @@ export function UsageSheet({
                   <div
                     role="group"
                     aria-label={`${name} account`}
-                    className="mt-3 flex flex-wrap gap-2"
+                    className="mt-2.5 flex flex-wrap gap-1"
                   >
                     {list.map((account) => (
                       <button
@@ -143,14 +199,14 @@ export function UsageSheet({
                         onClick={() => {
                           if (!account.active) void use(kind, account.id)
                         }}
-                        className={`control-chip ${account.active ? 'bg-accent-subtle font-medium text-fg ring-1 ring-accent/50' : ''}`}
+                        className={`relative h-9 rounded-xl px-3.5 text-[15px] after:absolute after:-inset-y-1 after:inset-x-0 disabled:opacity-40 ${account.active ? 'bg-fg/[0.09] font-medium text-fg' : 'text-fg-muted'}`}
                       >
                         {account.label}
                       </button>
                     ))}
                   </div>
                   {active?.signedIn === false && (
-                    <p className="mt-2 text-xs text-warning">
+                    <p className="mt-2 text-[14px] text-warning">
                       {active.label} is not signed in. Sign it in on your computer, or use another
                       account.
                     </p>
@@ -158,98 +214,38 @@ export function UsageSheet({
                 </>
               )}
               {row.windows.map((window) => (
-                <div key={window.label} className="mt-3">
-                  <div className="flex justify-between gap-3 text-[13px] text-fg-muted">
-                    <span>{window.label}</span>
-                    <span className="font-mono tabular-nums text-fg">
-                      {Math.round(window.usedPercent)}% used
-                    </span>
-                  </div>
-                  <div
-                    role="progressbar"
-                    aria-label={`${name} ${window.label} used`}
-                    aria-valuenow={Math.round(window.usedPercent)}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-2"
-                  >
-                    <div
-                      className={`h-full rounded-full ${old ? 'bg-fg-subtle' : window.usedPercent >= 90 ? 'bg-danger' : window.usedPercent >= 75 ? 'bg-warning' : 'bg-accent'}`}
-                      style={{ width: `${window.usedPercent}%` }}
-                    />
-                  </div>
-                  <p className="mt-1.5 text-xs text-fg-subtle">
-                    {window.resetsAt !== null
-                      ? window.resetsAt <= now
-                        ? 'Reset due · waiting for a fresh reading'
-                        : `Resets in ${countdown(window.resetsAt - now)}`
-                      : window.resetText
-                        ? `Resets ${window.resetText}`
-                        : 'Reset time unavailable'}
-                  </p>
-                </div>
+                <Limit key={window.label} window={window} provider={name} old={old} now={now} />
               ))}
               {row.windows.length === 0 && working !== kind && (
-                <p className="mt-3 text-xs text-fg-subtle">No usage reported for this account.</p>
+                <p className="mt-3 text-[14px] text-fg-subtle">
+                  No usage reported for this account.
+                </p>
               )}
               {working === kind && (
-                <p role="status" className="mt-3 text-xs text-fg-muted">
+                <p role="status" className="mt-3 text-[14px] text-fg-muted">
                   Working on your computer…
                 </p>
               )}
-              {row.bankedResets > 0 &&
-                (!canRedeem ? (
-                  <p className="mt-3 text-xs text-fg-muted">
-                    {row.bankedResets} {row.bankedResets === 1 ? 'reset' : 'resets'} banked · use{' '}
-                    {row.bankedResets === 1 ? 'it' : 'them'} on your computer
-                  </p>
-                ) : confirming === kind ? (
-                  <div className="mt-3 rounded-xl border border-border bg-surface-1 p-3">
-                    <p className="text-[13px] text-fg">
-                      Use one of your {row.bankedResets} banked{' '}
-                      {row.bankedResets === 1 ? 'reset' : 'resets'} now? It clears the current limit
-                      and cannot be taken back.
-                    </p>
-                    <div className="mt-3 flex gap-2">
-                      <button
-                        type="button"
-                        className="secondary-button flex-1"
-                        onClick={() => setConfirming(null)}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="primary-button min-h-11 flex-1"
-                        onClick={() => void spend(kind)}
-                      >
-                        Use reset
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="mt-3 flex items-center justify-between gap-3">
-                    <span className="text-xs text-fg-muted">
-                      {row.bankedResets} {row.bankedResets === 1 ? 'reset' : 'resets'} banked
-                    </span>
-                    <button
-                      type="button"
-                      className="control-chip"
-                      disabled={busy}
-                      aria-label={`Use a ${name} reset`}
-                      onClick={() => {
-                        note(kind, null)
-                        setConfirming(kind)
-                      }}
-                    >
-                      Use a reset
-                    </button>
-                  </div>
-                ))}
+              {row.bankedResets > 0 && (
+                <SavedResets
+                  row={row}
+                  name={name}
+                  now={now}
+                  canUse={canRedeem}
+                  confirming={confirming === kind}
+                  disabled={busy}
+                  onAsk={() => {
+                    note(kind, null)
+                    setConfirming(kind)
+                  }}
+                  onCancel={() => setConfirming(null)}
+                  onConfirm={() => void spend(kind)}
+                />
+              )}
               {notes[kind] !== undefined && (
                 <p
                   role="status"
-                  className={`mt-3 text-xs ${notes[kind].ok ? 'text-fg-muted' : 'text-danger'}`}
+                  className={`mt-3 text-[14px] ${notes[kind].ok ? 'text-fg-muted' : 'text-danger'}`}
                 >
                   {notes[kind].text}
                 </p>
@@ -262,12 +258,12 @@ export function UsageSheet({
         <p className="py-3 text-sm text-fg-muted">No providers found on your computer.</p>
       )}
       {unread.length > 0 && (
-        <p role="status" className="py-2 text-xs text-fg-subtle">
+        <p role="status" className="py-2 text-[14px] text-fg-subtle">
           Could not read {names(unread)}. Trying again shortly.
         </p>
       )}
       {unreported.length > 0 && (
-        <p className="py-2 text-xs text-fg-subtle">No usage reported by {names(unreported)}.</p>
+        <p className="py-2 text-[14px] text-fg-subtle">No usage reported by {names(unreported)}.</p>
       )}
     </BottomSheet>
   )

@@ -5,6 +5,7 @@ import { providerName } from '../../components/ModelPicker'
 import { RenameField, SheetRow } from '../../components/SheetRow'
 import { BottomSheet } from '../../components/ui'
 import { useApp } from '../../lib/app-state'
+import { UsageGlance } from '../usage/UsageGlance'
 import { ForkSheet } from './ForkSheet'
 
 /** Everything a session offers besides talking to it. Its model and permissions are in the composer. */
@@ -67,7 +68,14 @@ export function SessionDetails({
             onPress={() => setForking(true)}
           />
         )}
-        {onUsage !== undefined && <SheetRow icon={Gauge} label="Usage" onPress={onUsage} />}
+        {onUsage !== undefined && (
+          <SheetRow
+            icon={Gauge}
+            label="Usage"
+            detail={<UsageGlance kind={session.driverKind} />}
+            onPress={onUsage}
+          />
+        )}
         {onArchive !== undefined && (
           <SheetRow icon={Archive} label="Archive" danger disabled={busy} onPress={onArchive} />
         )}
