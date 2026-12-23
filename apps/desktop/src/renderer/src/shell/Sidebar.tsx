@@ -29,7 +29,7 @@ import {
 import { AriaMark } from '@ari/ui/aria-mark'
 import { visibleProjects, visibleSessions } from '../features/aria/visibility'
 import { transitions } from '@ari/ui/motion'
-import type { ProjectStatus } from '@ari/contracts/project'
+import { projectLabel, type ProjectStatus } from '@ari/contracts/project'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import { SessionActivityMark, useTickingText } from '../features/moment'
 import {
@@ -55,6 +55,7 @@ import {
   UNFILED_GROUP_ID,
   type SidebarGroup,
 } from '../features/session/session-nav'
+import { isLooseGroup, LOOSE_GROUP_ID } from '../features/machines/loose-group'
 import { useProjectDrag } from './use-project-drag'
 import { useProjectExpand } from './use-project-expand'
 import { toggleListFull, useFullLists } from './use-list-fold'
@@ -391,6 +392,8 @@ function SessionRow({
   const teamThread = useSessionThread(session.id)
   const compact = variant !== 'card'
   const depth = lastAtDepth.length
+  /** The project a card names; empty for a chat, which has none. */
+  const place = projectName ?? 'Unfiled'
   // Where the title starts: under the project name, one column in per level.
   const indent = compact ? ROW_INDENT_PX + depth * TREE_COL_PX : ROW_INSET_PX
 
@@ -597,9 +600,7 @@ function SessionRow({
         }}
         onContextMenu={(e) => menu.open(session.id, e)}
         title={
-          compact
-            ? (projectName ?? undefined)
-            : [projectName ?? 'Unfiled', session.branch].filter(Boolean).join(' · ')
+          compact ? projectName || undefined : [place, session.branch].filter(Boolean).join(' · ')
         }
         className={cx(
           compact ? COMPACT_ROW : live ? LIVE_CARD_ROW : CARD_ROW,
@@ -665,10 +666,14 @@ function SessionRow({
                   {titleMarks}
                 </span>
                 <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-fg-subtle">
-                  <span className="min-w-0 truncate">{projectName ?? 'Unfiled'}</span>
-                  <span aria-hidden className="opacity-60">
-                    ·
-                  </span>
+                  {place ? (
+                    <>
+                      <span className="min-w-0 truncate">{place}</span>
+                      <span aria-hidden className="opacity-60">
+                        ·
+                      </span>
+                    </>
+                  ) : null}
                   <span
                     className={cx(
                       'shrink-0 tabular-nums',
@@ -708,12 +713,14 @@ function SessionRow({
                 >
                   <span className="flex h-4 min-w-0 flex-[0_99999_auto] flex-wrap justify-end overflow-hidden">
                     <span aria-hidden className="h-4 w-0" />
-                    <span className="max-w-[118px] shrink-0 truncate ps-2.5 leading-4">
-                      {projectName ?? 'Unfiled'}
-                      <span aria-hidden className="ms-1 opacity-60">
-                        ·
+                    {place ? (
+                      <span className="max-w-[118px] shrink-0 truncate ps-2.5 leading-4">
+                        {place}
+                        <span aria-hidden className="ms-1 opacity-60">
+                          ·
+                        </span>
                       </span>
-                    </span>
+                    ) : null}
                   </span>
                   <span className="flex shrink-0 items-center ps-1 leading-4 tabular-nums">
                     {formatRelativeTime(session.updatedAt)}
@@ -1175,6 +1182,8 @@ export interface SidebarProject {
 /** Per-project commands surfaced on group hover / in the degraded state. */
 export interface ProjectActions {
   onNewSessionInProject?: (projectId: string) => void
+  /** Opens the name and emoji field for a project. */
+  onRenameProject?: (projectId: string) => void
   onImportSessions?: (projectId: string) => void
   onRevealProject?: (projectId: string) => void
   /** The editor "Open in" uses; absent when none is installed. */
@@ -1200,8 +1209,9 @@ export interface ProjectActions {
 const NO_FULL_LISTS: ReadonlySet<string> = new Set()
 
 function ProjectGroupSection({
-  name,
+  name: fullName,
   project,
+  chats = false,
   sessions,
   expanded,
   onToggle,
@@ -1215,6 +1225,8 @@ function ProjectGroupSection({
 }: {
   name: string
   project: SidebarProject | null
+  /** The group of sessions started without a project. */
+  chats?: boolean
   sessions: SessionSummary[]
   expanded: boolean
   onToggle: () => void
@@ -1240,7 +1252,12 @@ function ProjectGroupSection({
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false)
   const menu = useContextMenu()
-  const menuId = project?.id ?? UNFILED_GROUP_ID
+  const { emoji, label: name } = project ? projectLabel(fullName) : { emoji: null, label: fullName }
+  const menuId = project?.id ?? (chats ? LOOSE_GROUP_ID : UNFILED_GROUP_ID)
+  /** Where this group's "+" starts a session: a project, or a chat of its own. */
+  const startIn = project?.id ?? (chats ? LOOSE_GROUP_ID : null)
+  const startLabel = project ? 'New session here' : 'New chat'
+  const actionsLabel = project ? `Project actions for ${name}` : `${name} session actions`
   const empty = sessions.length === 0
   // Choosing among sessions needs all of them on screen.
   const { shown, hidden } = bulk?.selecting
@@ -1251,7 +1268,7 @@ function ProjectGroupSection({
     look.full.has(menuId) &&
     visibleRows(menuId, sessions, PROJECT_FOLD, { ...look, full: NO_FULL_LISTS }).hidden > 0
   const allSelected = bulk?.allSelected ?? false
-  const scope = project ? 'this project' : 'Unfiled'
+  const scope = project ? 'this project' : name
   // Distinguishes the click that follows a header release from the drag that
   // started on it: only a press that did not travel toggles the group.
   const pressOrigin = useRef<{ x: number; y: number } | null>(null)
@@ -1305,7 +1322,8 @@ function ProjectGroupSection({
             className={cx(BUCKET_ROW, missing && 'opacity-60')}
           >
             <ContextMark
-              variant={project ? 'project' : 'unfiled'}
+              variant={project ? 'project' : chats ? 'chats' : 'unfiled'}
+              emoji={emoji}
               open={expanded}
               active={isActiveGroup}
             />
@@ -1340,12 +1358,12 @@ function ProjectGroupSection({
             </span>
           </button>
           <div className="absolute right-1.5 flex items-center opacity-0 transition-opacity group-hover/head:opacity-100 focus-within:opacity-100">
-            {project ? (
+            {startIn !== null ? (
               <button
                 type="button"
-                aria-label={`New session in ${name}`}
-                title="New session here"
-                onClick={() => actions.onNewSessionInProject?.(project.id)}
+                aria-label={project ? `New session in ${name}` : startLabel}
+                title={startLabel}
+                onClick={() => actions.onNewSessionInProject?.(startIn)}
                 className={rowAction}
               >
                 <Plus size={14} aria-hidden />
@@ -1353,7 +1371,7 @@ function ProjectGroupSection({
             ) : null}
             <button
               type="button"
-              aria-label={project ? `Project actions for ${name}` : 'Unfiled session actions'}
+              aria-label={actionsLabel}
               onClick={(e) => menu.open(menuId, e)}
               className={rowAction}
             >
@@ -1364,17 +1382,32 @@ function ProjectGroupSection({
         {menu.openFor === menuId ? (
           <ContextMenu
             anchor={menu.anchor}
-            label={project ? `Project actions for ${name}` : 'Unfiled session actions'}
+            label={actionsLabel}
             onClose={menu.close}
             items={[
-              ...(project
-                ? ([
+              ...(startIn !== null
+                ? [
                     {
                       id: 'new',
-                      label: 'New session here',
+                      label: startLabel,
                       icon: Plus,
-                      onSelect: () => actions.onNewSessionInProject?.(project.id),
+                      onSelect: () => actions.onNewSessionInProject?.(startIn),
                     },
+                  ]
+                : []),
+              ...(project
+                ? ([
+                    ...(actions.onRenameProject
+                      ? [
+                          {
+                            id: 'rename',
+                            label: 'Rename…',
+                            icon: Pencil,
+                            disabled: !localActions,
+                            onSelect: () => actions.onRenameProject?.(project.id),
+                          },
+                        ]
+                      : []),
                     {
                       id: 'import',
                       label: 'Import',
@@ -1691,7 +1724,7 @@ type SessionsUnderProjectsProps = SessionRowHandlers &
     projects: SidebarProject[]
     /** Every known project (open or not), so archived/search rows keep their origin chip. */
     knownProjectNames?: { id: string; name: string }[]
-    /** Opens the native folder picker; a cancel is a silent no-op. */
+    /** Opens the New project popup. */
     onOpenProject?: () => void
     /** Anchors the project picker the new session will run in, under the button. */
     onNewSession?: (anchor: MenuAnchor) => void
@@ -1782,19 +1815,26 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
 
   const projectNameOf = useMemo(() => {
     const byId = new Map((knownProjectNames ?? projects).map((p) => [p.id, p.name]))
+    // A chat has no project to name, which is not the same as one that is missing.
     return (projectId: string): string | null =>
-      projectId === UNFILED_GROUP_ID ? null : (byId.get(projectId) ?? null)
+      isLooseGroup(projectId)
+        ? ''
+        : projectId === UNFILED_GROUP_ID
+          ? null
+          : (byId.get(projectId) ?? null)
   }, [projects, knownProjectNames])
 
   // Same grouping the keyboard traversal walks (sidebarOrder flattens it).
   const groups = useMemo(() => sidebarGroups(sessions, projects), [sessions, projects])
   // Projects reorder among themselves; Unfiled stays a derived, trailing group.
-  const projectGroups = useMemo(() => groups.filter((g) => g.id !== UNFILED_GROUP_ID), [groups])
-  const unfiled = groups.find((g) => g.id === UNFILED_GROUP_ID)
+  const projectGroups = useMemo(
+    () => groups.filter((g) => g.id !== UNFILED_GROUP_ID && g.id !== LOOSE_GROUP_ID),
+    [groups],
+  )
+  // Derived groups after the projects: chats without one, then the strays.
+  const trailingGroups = groups.filter((g) => g.id === UNFILED_GROUP_ID || g.id === LOOSE_GROUP_ID)
   const sessionsInGroup = (groupId: string): SessionSummary[] =>
-    groupId === UNFILED_GROUP_ID
-      ? (unfiled?.sessions ?? [])
-      : (groups.find((group) => group.id === groupId)?.sessions ?? [])
+    groups.find((group) => group.id === groupId)?.sessions ?? []
   const visibleGroupIds = (groupId: string): string[] =>
     sessionTree(sessionsInGroup(groupId)).map((row) => row.session.id)
 
@@ -2124,21 +2164,22 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
             )
           })}
         </div>
-        {unfiled ? (
-          <div className="mt-px">
+        {trailingGroups.map((group) => (
+          <div key={group.id} className="mt-px">
             <ProjectGroupSection
-              name={unfiled.name}
+              name={group.name}
               project={null}
-              sessions={unfiled.sessions}
-              expanded={isExpanded(UNFILED_GROUP_ID)}
-              onToggle={() => toggle(UNFILED_GROUP_ID)}
-              handlers={handlersFor(UNFILED_GROUP_ID)}
+              chats={group.id === LOOSE_GROUP_ID}
+              sessions={group.sessions}
+              expanded={isExpanded(group.id)}
+              onToggle={() => toggle(group.id)}
+              handlers={handlersFor(group.id)}
               actions={actions}
-              bulk={bulkFor(UNFILED_GROUP_ID)}
+              bulk={bulkFor(group.id)}
               look={look}
             />
           </div>
-        ) : null}
+        ))}
         {archivedShelf}
       </>
     )
@@ -2232,8 +2273,8 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
             )}
             <button
               type="button"
-              aria-label="Add project"
-              title="Add a folder as a project"
+              aria-label="New project"
+              title="New project"
               onClick={() => onOpenProject?.()}
               className={iconButton}
             >

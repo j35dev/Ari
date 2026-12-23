@@ -472,6 +472,25 @@ describe('detectDriver', () => {
     expect(existsSync(ran)).toBe(true)
   })
 
+  it('starts nothing when versions are not asked for', async () => {
+    const binDir = join(dir, 'brief')
+    await mkdir(binDir, { recursive: true })
+    const mark = join(binDir, 'ran.txt')
+    const script =
+      process.platform === 'win32'
+        ? `@echo off\r\necho ran>"${mark}"\r\necho codex-cli 9.9.9\r\n`
+        : `#!/bin/sh\necho ran > "${mark}"\necho codex-cli 9.9.9\n`
+    const binaryPath = join(binDir, cliName('codex'))
+    await writeExecutable(binaryPath, script)
+    const detection = await detectDriver('codex', makeEnv({ pathEnv: binDir }), {
+      binaryPath,
+      readVersion: false,
+    })
+    expect(detection).toMatchObject({ installed: true, binaryPath, version: null })
+    expect(detection.pathProblem).toBeUndefined()
+    expect(existsSync(mark)).toBe(false)
+  })
+
   it('reads a version once per binary and again only when it changes or is forgotten', async () => {
     const binDir = join(dir, 'versioned')
     await mkdir(binDir, { recursive: true })

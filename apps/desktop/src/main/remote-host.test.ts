@@ -21,6 +21,7 @@ import {
   machinesExtensionOperationSchema,
   type RemoteCommand,
 } from '@ari/contracts/remote'
+import { LOOSE_PROJECT_ID } from '@ari/contracts/loose'
 import type { Session } from '@ari/contracts/session'
 import type { UnstampedEvent } from '@ari/engine/projection'
 import type { RemoteCaller } from '@ari/remote-gateway/host'
@@ -1893,5 +1894,63 @@ describe('push notifications from a phone', () => {
       ok: false,
       code: 'conflict',
     })
+  })
+})
+
+describe('chats without a project', () => {
+  const everything: RemoteCaller = { deviceId: 'phone', projectIds: [], allProjects: true }
+  const some: RemoteCaller = {
+    deviceId: 'tablet',
+    projectIds: ['proj_1', LOOSE_PROJECT_ID, 'chat_2026-12-23-aaaa'],
+  }
+  const chats = () => {
+    const discard = vi.fn(async () => undefined)
+    const create = vi.fn(async () => ({
+      projectId: 'chat_2026-12-23-aaaa',
+      path: '/chats/2026-12-23-aaaa',
+      discard,
+    }))
+    return { create, discard }
+  }
+  const start = command('session.create', { projectId: LOOSE_PROJECT_ID })
+
+  it('starts one in a folder made for it, and lists it like any session', async () => {
+    const store = await tempStore()
+    const engine = fakeEngine()
+    const folders = chats()
+    const host = hostFor(store, engine, { chats: folders, hasProject: async () => false })
+    expect(host.looseChats).toBe(true)
+    expect(await host.execute(everything, start)).toMatchObject({ ok: true })
+    expect(engine.created).toMatchObject([{ projectId: 'chat_2026-12-23-aaaa' }])
+
+    await store.append('chat', sessionCreated('chat', 'chat_2026-12-23-aaaa'))
+    expect((await host.listSessions(everything)).map((row) => row.id)).toEqual(['chat'])
+    expect(await host.getSession(everything, 'chat')).toBeDefined()
+  })
+
+  it('stays closed to a device limited to certain projects, whatever ids it holds', async () => {
+    const store = await tempStore()
+    await store.append('chat', sessionCreated('chat', 'chat_2026-12-23-aaaa'))
+    const engine = fakeEngine()
+    const folders = chats()
+    const host = hostFor(store, engine, { chats: folders })
+    expect(await host.execute(some, start)).toMatchObject({ ok: false, code: 'not_found' })
+    expect(folders.create).not.toHaveBeenCalled()
+    expect(await host.listSessions(some)).toEqual([])
+    expect(await host.getSession(some, 'chat')).toBeUndefined()
+  })
+
+  it('never starts a session in the folder of an existing chat by naming it', async () => {
+    const engine = fakeEngine()
+    const host = hostFor(await tempStore(), engine, { chats: chats() })
+    const create = command('session.create', { projectId: 'chat_2026-12-23-aaaa' })
+    expect(await host.execute(everything, create)).toMatchObject({ ok: false, code: 'not_found' })
+    expect(engine.created).toHaveLength(0)
+  })
+
+  it('is not offered by a desktop that cannot make the folder', async () => {
+    const host = hostFor(await tempStore(), fakeEngine(), { hasProject: async () => false })
+    expect(host.looseChats).toBe(false)
+    expect(await host.execute(everything, start)).toMatchObject({ ok: false, code: 'not_found' })
   })
 })

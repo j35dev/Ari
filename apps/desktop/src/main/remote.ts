@@ -107,6 +107,8 @@ export interface RemoteServiceDeps {
    */
   push?: RemoteHostDeps['push'] & { retain: (deviceIds: Iterable<string>) => void }
   mintSessionId: () => string
+  /** Makes the folder of a chat started without a project. */
+  chats?: RemoteHostDeps['chats']
   /**
    * The address a phone should open, or null when none is configured yet.
    * Read on every state build, so enabling Tailscale changes the QR code
@@ -242,6 +244,7 @@ export class RemoteService {
       listModels: this.#deps.listModels,
       pairing: this.#pairing,
       mintSessionId: this.#deps.mintSessionId,
+      ...(this.#deps.chats ? { chats: this.#deps.chats } : {}),
       ...(this.#deps.desktop ? { desktop: this.#deps.desktop } : {}),
     })
   }
@@ -322,6 +325,7 @@ export class RemoteService {
           listModels: this.#deps.listModels,
           pairing: this.#pairing,
           mintSessionId: this.#deps.mintSessionId,
+          ...(this.#deps.chats ? { chats: this.#deps.chats } : {}),
           ...(this.#deps.desktop ? { desktop: this.#deps.desktop } : {}),
           attachments: new AttachmentStore(join(dirname(this.#deps.dir), 'attachments')),
           integration: this.#integration,
@@ -436,6 +440,7 @@ export class RemoteService {
           listModels: this.#deps.listModels,
           pairing: this.#pairing,
           mintSessionId: this.#deps.mintSessionId,
+          ...(this.#deps.chats ? { chats: this.#deps.chats } : {}),
           ...(this.#deps.desktop ? { desktop: this.#deps.desktop } : {}),
           attachments: new AttachmentStore(join(dirname(this.#deps.dir), 'attachments')),
           integration: this.#integration,

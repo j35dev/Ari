@@ -5,6 +5,7 @@ import type { AttachmentRef } from '@ari/contracts/attachments'
 import type { RemoteModelCatalog, RemoteProjectWorkspaces } from '@ari/contracts/remote'
 import type { ProjectAgent } from '@ari/contracts/project'
 import { rpc } from '../../lib/rpc'
+import { isLooseGroup } from './loose-group'
 
 /** Translate shell presentation into the session owner's fixed host facade. */
 export function remoteProjectDraftClient(machineId: string, draftId: string): ProjectDraftClient {
@@ -30,7 +31,7 @@ export function localProjectDraftClient(options: {
   return {
     catalog: options.catalog,
     workspaces: (projectId) => Promise.resolve<RemoteProjectWorkspaces>({ projectId, truncated: false, options: [
-      { token: 'isolated', label: 'New isolated worktree', kind: 'worktree', branch: null, workspaceMode: 'isolated' },
+      { token: 'isolated', label: 'A copy of the project', kind: 'worktree', branch: null, workspaceMode: 'isolated' },
     ] }),
     create: async ({ projectId, pick, workspaceMode }) => ({ kind: 'local',
       sessionId: await options.create(projectId, pick, workspaceMode ?? 'auto') }),
@@ -53,7 +54,8 @@ export function localProjectDraftClient(options: {
     // empty session in the project (reused, as a fresh start would) or made none.
     checkCreate: async (_draftId, projectId) => {
       const empty = (await rpc.invoke('session.list'))
-        .filter((session) => session.projectId === projectId && session.messageCount === 0 && !session.archived)
+        .filter((session) => isLooseGroup(projectId) ? isLooseGroup(session.projectId) : session.projectId === projectId)
+        .filter((session) => session.messageCount === 0 && !session.archived)
         .sort((a, b) => b.updatedAt - a.updatedAt)[0]
       return empty ? { kind: 'local', sessionId: empty.id } : 'not-created'
     },

@@ -242,6 +242,8 @@ describe('setup with nothing installed', () => {
       ),
     )
     expect(calls('terminal.kill')).toHaveLength(1)
+    // Everything else that lists agents hears about the new sign-in.
+    expect(calls('providers.rescan')).toHaveLength(1)
   })
 
   it('says what stopped a download, and one press tries again', async () => {

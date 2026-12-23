@@ -9,6 +9,7 @@ import {
   HELM_RECENT_SESSIONS,
   type HelmProjectContext,
 } from '@ari/contracts/helm'
+import { isChatProjectId } from '@ari/contracts/loose'
 import type { SessionListEntry } from '@ari/engine/session-store'
 
 const execFileP = promisify(execFile)
@@ -234,7 +235,8 @@ export class ProjectSelection {
   #at = 0
 
   record(projectId: string, at: number): void {
-    if (isHiddenProjectId(projectId) || at < this.#at) return
+    // A chat without a project says nothing about which project they work in.
+    if (isHiddenProjectId(projectId) || isChatProjectId(projectId) || at < this.#at) return
     this.#projectId = projectId
     this.#at = at
   }

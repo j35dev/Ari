@@ -4,6 +4,7 @@ import type { Project } from '@ari/contracts/project'
 import { sessionViewKey, type SessionScope } from '../session/session-client'
 import { groupRepositories, projectSessionSummary, type ProjectCheckout } from './repository-groups'
 import { useMachines } from './use-machines'
+import { isLooseGroup, LOOSE_GROUP_ID, looseGroup } from './loose-group'
 import { isTriagePath, TRIAGE_GROUP_ID, TRIAGE_GROUP_KEY } from '../triage/triage-group'
 
 export function useMachineProjects(projects: Project[], localSessions: SessionSummary[]) {
@@ -86,11 +87,12 @@ export function useMachineProjects(projects: Project[], localSessions: SessionSu
           readOnly: machine?.status !== 'connected' || machine.versionReady === false,
           administrationReason: 'Session archive and deletion are unavailable on this host.',
         })
-      const groupId =
-        groupByCheckout.get(JSON.stringify([hostId, summary.projectId])) ??
-        (scope.kind === 'local'
-          ? summary.projectId
-          : `checkout:${JSON.stringify([hostId, summary.projectId])}`)
+      const groupId = isLooseGroup(summary.projectId)
+        ? LOOSE_GROUP_ID
+        : (groupByCheckout.get(JSON.stringify([hostId, summary.projectId])) ??
+          (scope.kind === 'local'
+            ? summary.projectId
+            : `checkout:${JSON.stringify([hostId, summary.projectId])}`))
       return projectSessionSummary(
         summary,
         (id) =>
@@ -131,6 +133,14 @@ export function useMachineProjects(projects: Project[], localSessions: SessionSu
       })
     // Folders the user added: a new session can go in any of these, not in a triage.
     const workGroups = groups.filter((group) => group.id !== TRIAGE_GROUP_ID)
-    return { groups, workGroups, sessions, scopes, hosts, sidebarProjects }
+    // A machine takes chats only from someone it trusts with every project.
+    const loose = looseGroup(
+      machines.filter(
+        (machine) =>
+          machine.identity?.looseChats === true &&
+          inventories.get(machine.id)?.permissions?.projectScope.kind === 'all',
+      ),
+    )
+    return { groups, workGroups, loose, sessions, scopes, hosts, sidebarProjects }
   }, [projects, localSessions, machines, local, inventories])
 }

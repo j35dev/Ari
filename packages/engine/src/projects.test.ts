@@ -709,3 +709,15 @@ it('moves saved project agents to full auto once, then keeps a later choice', as
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+it('renames a project, icon and all, and keeps its folder and id', async () => {
+  const store = new ProjectStore({ dir })
+  const project = await store.open(existingFolder)
+  expect(await store.rename(project.id, '🚀 Launch')).toMatchObject({
+    id: project.id,
+    name: '🚀 Launch',
+    path: project.path,
+  })
+  expect((await new ProjectStore({ dir }).load())[0]?.name).toBe('🚀 Launch')
+  expect(await store.rename('proj_unknown', 'x')).toBeNull()
+})

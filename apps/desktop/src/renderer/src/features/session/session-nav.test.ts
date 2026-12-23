@@ -177,6 +177,23 @@ describe('sidebarGroups', () => {
     expect(groups.at(-1)?.sessions.map((s) => s.id)).toEqual(['loose'])
   })
 
+  it('gathers chats after the projects and before Unfiled, and walks them in that order', () => {
+    const sessions = [
+      row('stray', 9),
+      row('older', 1, { projectId: 'loose' }),
+      row('newer', 2, { projectId: 'chat_2026-12-23-ab12' }),
+      row('filed', 3, { projectId: 'p1' }),
+    ]
+    const groups = sidebarGroups(sessions, projects)
+    expect(groups.map((group) => group.name)).toEqual(['Ari', 'Sketch', 'Chats', 'Unfiled'])
+    expect(sidebarOrder(sessions, projects).map((session) => session.id)).toEqual([
+      'filed',
+      'newer',
+      'older',
+      'stray',
+    ])
+  })
+
   it('omits Unfiled when every session is filed', () => {
     const groups = sidebarGroups([row('filed', 2, { projectId: 'p1' })], projects)
     expect(groups.map((g) => g.id)).toEqual(['p1', 'p2'])

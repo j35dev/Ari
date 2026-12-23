@@ -21,6 +21,7 @@ import { AgentNeeded, useAgentNeeded } from '../onboarding/AgentNeeded'
 import { onOnboardingShownChange } from '../onboarding/onboarding-presence'
 import { MachinePicker, type DraftMachineSelection } from './MachinePicker'
 import { HeadingProject } from './HeadingProject'
+import { isLooseGroup } from './loose-group'
 import { outlineButton } from '../../lib/recipes'
 import { TextPicker, sentenceCase } from '../session/TextPicker'
 import { ModeMark } from '../session/mode-mark'
@@ -111,6 +112,9 @@ export function ProjectDraft({
   onCreated,
   projectChoices = [],
   onSwitchProject,
+  onNewProject,
+  empty = false,
+  onSetUpAgent,
   recents = [],
   onOpenRecent,
 }: {
@@ -120,6 +124,12 @@ export function ProjectDraft({
   projectChoices?: readonly { id: string; name: string }[]
   /** Moves the draft, with what is typed in it, to another project. */
   onSwitchProject?: (groupId: string) => void
+  /** Makes a project from the heading's picker. */
+  onNewProject?: () => void
+  /** The project was just made: there is no code in it to explain or fix. */
+  empty?: boolean
+  /** Opens setup, offered when no agent on this PC can take a prompt. */
+  onSetUpAgent?: () => void
   /** The project's latest sessions, offered under the composer. */
   recents?: readonly SessionSummary[]
   onOpenRecent?: (sessionId: string) => void
@@ -134,6 +144,8 @@ export function ProjectDraft({
   onRememberHost: (hostId: string) => void
   onCreated: (scope: SessionScope, seed?: ComposerSeed) => void
 }) {
+  /** A chat with no project: there is no folder to describe or to choose a copy of. */
+  const loose = isLooseGroup(group.id)
   const [restored] = useState(() => {
     try {
       const raw = localStorage.getItem(attemptKey(draftId))
@@ -380,7 +392,7 @@ export function ProjectDraft({
     let alive = true
     setWorkspaces(null)
     if (!workspaceLocked) setWorkspaceToken(undefined)
-    if (!client || !projectId || attemptRef.current) return
+    if (!client || !projectId || loose || attemptRef.current) return
     void client
       .workspaces(projectId)
       .then((next) => {
@@ -392,7 +404,7 @@ export function ProjectDraft({
     return () => {
       alive = false
     }
-  }, [client, projectId])
+  }, [client, projectId, loose])
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -604,16 +616,20 @@ export function ProjectDraft({
         centered
         heading={
           <>
-            <span className="ari-heading-ask">What should we build in</span>{' '}
-            {onSwitchProject && projectChoices.length > 1 ? (
+            <span className="ari-heading-ask">
+              {loose ? 'What should we' : 'What should we build in'}
+            </span>{' '}
+            {onSwitchProject ? (
               <HeadingProject
-                current={group}
+                // The list has the name as it is now; the draft kept the one it began with.
+                current={projectChoices.find((choice) => choice.id === group.id) ?? group}
                 choices={projectChoices}
                 disabled={locked || pending}
                 onSwitch={onSwitchProject}
+                onNewProject={onNewProject}
               />
             ) : (
-              <span>{group.name}?</span>
+              <span>{loose ? 'build?' : `${group.name}?`}</span>
             )}
           </>
         }
@@ -621,6 +637,7 @@ export function ProjectDraft({
         reducedMotion={false}
         onStart={(text) => setIdea({ text, nonce: Date.now() })}
         instead={agentNeeded ? <AgentNeeded /> : undefined}
+        blank={loose || empty}
         recents={pending || handingOff || attempt ? [] : recents}
         onOpenRecent={onOpenRecent}
       >
@@ -668,7 +685,11 @@ export function ProjectDraft({
           }
           sendPending={pending || handingOff}
           onSend={send}
-          placeholder="Describe what you want to do in this project…"
+          placeholder={
+            loose
+              ? 'Ask anything, or describe what you want to make…'
+              : 'Describe what you want to do in this project…'
+          }
           leading={
             <div className="ari-picker-group">
               <ModelSelector
@@ -802,15 +823,15 @@ export function ProjectDraft({
                     options={[
                       {
                         value: '',
-                        label: 'Automatic isolation',
-                        hint: 'Ari picks a checkout or a fresh worktree',
+                        label: 'Automatic folder',
+                        hint: 'Works in the project folder, or in a copy when that is busy',
                       },
                       ...workspaces.options.map((option) => ({
                         value: option.token,
                         label: option.label,
                         hint:
                           option.kind === 'worktree'
-                            ? 'A new worktree; the checkout stays as it is'
+                            ? 'Your folder stays as it is'
                             : option.branch
                               ? `Works on ${option.branch}`
                               : undefined,
@@ -819,9 +840,23 @@ export function ProjectDraft({
                   />
                 )}
               </MachinePicker>
-              {!attempt && pickReason && (
+              {/* Until the agents have been read there is nothing to choose from yet. */}
+              {!attempt && catalog && pickReason && (
                 <p className="mt-1 text-xs text-fg-subtle" role="status">
-                  {pickReason}
+                  {available.length === 0 && selection.hostId === 'local' && onSetUpAgent ? (
+                    <>
+                      No agent is ready on this PC yet.{' '}
+                      <button
+                        type="button"
+                        onClick={onSetUpAgent}
+                        className="rounded-sm font-medium text-fg underline decoration-border-strong underline-offset-2 hover:decoration-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                      >
+                        Set one up
+                      </button>
+                    </>
+                  ) : (
+                    pickReason
+                  )}
                 </p>
               )}
             </>

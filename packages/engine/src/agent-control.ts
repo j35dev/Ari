@@ -28,6 +28,7 @@ import {
   isHelmProjectLead,
   isHelmProjectSession,
 } from '@ari/contracts/helm'
+import { isChatProjectId, isLooseSession, LOOSE_GROUP_NAME } from '@ari/contracts/loose'
 import { isBotSession } from '@ari/contracts/bots'
 import { sessionWorkspaceSchema, type Session, type SessionWorkspace } from '@ari/contracts/session'
 import type { Message } from '@ari/contracts/message'
@@ -681,7 +682,7 @@ export class AgentControlService {
     return {
       rows,
       load: (id) => this.host.store.load(id),
-      projectName: (id) => names.get(id) ?? null,
+      projectName: (id) => names.get(id) ?? (isChatProjectId(id) ? LOOSE_GROUP_NAME : null),
     }
   }
 
@@ -1715,7 +1716,13 @@ export class AgentControlService {
       p.prompt ?? p.title,
       'inherited',
     )
-    const mode = p.workspaceMode ?? policy.defaultWorkspaceMode
+    // A chat without a project has a plain folder, which has no isolated copy
+    // to give a child; the two share it unless the caller asks otherwise.
+    const mode =
+      p.workspaceMode ??
+      (isLooseSession(caller) && policy.allowSharedWorkspace
+        ? 'shared'
+        : policy.defaultWorkspaceMode)
     if (mode === 'shared' && !policy.allowSharedWorkspace)
       throw new ControlFailure('scope_denied', 'Shared workspaces are disabled.')
     await this.#approveDelegation(root, policy, signal)
@@ -1821,6 +1828,17 @@ export class AgentControlService {
         initialTurn,
       }
     } catch (error) {
+      if (
+        isLooseSession(caller) &&
+        error instanceof ControlFailure &&
+        error.code === 'workspace_not_git'
+      )
+        throw new ControlFailure(
+          'workspace_not_git',
+          policy.allowSharedWorkspace
+            ? 'This chat has no project, so there is no Git repository to copy for a child. Use --workspace shared to run it in this chat’s folder.'
+            : 'This chat has no project, so a child would share its folder, and shared workspaces are turned off in Settings. Do the work here instead.',
+        )
       // Once session creation is attempted, preserve the worktree and journal
       // for explicit inspection. Provider submission may already have happened.
       if (

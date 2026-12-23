@@ -75,11 +75,12 @@ export function useAgentSetup() {
   }, [])
   const { installs, start, cancel } = useProviderInstalls(receive)
 
-  const scan = useCallback(async (fresh = false): Promise<Detection[] | null> => {
+  // Files alone answer this, at once: setup never needs a version.
+  const scan = useCallback(async (): Promise<Detection[] | null> => {
     const mine = ++generation.current
     setScanFailed(false)
     try {
-      const rows = await rpc.invoke(fresh ? 'providers.rescan' : 'providers.detect')
+      const rows = await rpc.invoke('providers.detect', { brief: true })
       if (alive.current && mine === generation.current) setDetections(rows)
       detectionsRef.current = rows
       return rows
@@ -140,7 +141,7 @@ export function useAgentSetup() {
         const account = await ask(kind, true)
         if (account !== null) return account.signedIn
       }
-      const row = (await scan(true))?.find((entry) => entry.kind === kind)
+      const row = (await scan())?.find((entry) => entry.kind === kind)
       if (signedIn(row, undefined)) return true
       if (canSayAccount(kind)) return undefined
       try {
@@ -209,8 +210,13 @@ export function useAgentSetup() {
     move({ kind, step: 'signing-in', terminal, confirming: true })
     const ok = await verify(kind)
     if (!alive.current || mine !== turn.current) return
-    if (ok === true) move({ kind, step: 'ready' })
-    else
+    if (ok === true) {
+      // The rest of Ari still has the answer from before the sign-in.
+      void rpc
+        .invoke('providers.rescan')
+        .catch((error: unknown) => log.warn('agents were not looked for again', error))
+      move({ kind, step: 'ready' })
+    } else
       move({
         kind,
         step: 'failed',

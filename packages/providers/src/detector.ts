@@ -405,6 +405,8 @@ export function readAuthStatus(kind: DriverKind, env: DetectEnvironment): AuthPr
 export interface DetectOptions {
   enabled?: boolean
   binaryPath?: string
+  /** False to go by files alone: no program is started, and the version stays unread. */
+  readVersion?: boolean
 }
 
 /**
@@ -515,7 +517,8 @@ export async function detectDriver(
       authReason: 'Not installed - Ari cannot check credentials until the CLI is present.',
     }
   }
-  const version = await versionOf(kind, binaryPath)
+  const readVersion = options.readVersion !== false
+  const version = readVersion ? await versionOf(kind, binaryPath) : null
   const probe = readAuthStatus(kind, env)
   const custom = configured.length > 0
   return {
@@ -527,7 +530,7 @@ export async function detectDriver(
     candidates,
     pathSource: custom ? 'custom' : 'auto',
     ...app,
-    ...(custom && version === null
+    ...(custom && readVersion && version === null
       ? { pathProblem: 'This file did not answer --version, so it may not be the right CLI.' }
       : {}),
     authStatus: probe.status,
