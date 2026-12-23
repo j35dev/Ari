@@ -8,6 +8,7 @@ import type { SelectionHost } from './machine-policy'
 import { catalogFixture } from './fixtures.test-support'
 import { remoteModelCatalogSchema } from '@ari/contracts/remote'
 import { dropDraftIntentMemory } from '../composer/draft-recovery-store'
+import { setOnboardingShown } from '../onboarding/onboarding-presence'
 import { dropDraftTextMemory } from '../composer/use-drafts'
 import { readProjectModels, rememberProjectModel } from '../composer/project-models'
 
@@ -97,6 +98,31 @@ describe('project draft with normal Composer', () => {
     expect(client.create).not.toHaveBeenCalled()
     expect(rpc.invoke).not.toHaveBeenCalledWith('providers.detect')
     expect(rpc.invoke.mock.calls.some(([method]) => String(method).startsWith('endpoints.'))).toBe(false)
+  })
+  it('puts a first idea in the composer to read, without sending it', async () => {
+    const user = userEvent.setup()
+    render(<ProjectDraft {...props} initialHostId="host-a" />)
+    await screen.findByRole('button', { name: 'Project workspace' })
+    await user.click(screen.getByRole('button', { name: 'Find something to fix' }))
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
+    expect(input.value).toMatch(/^Find one real bug/)
+    expect(input).toHaveFocus()
+    expect(client.create).not.toHaveBeenCalled()
+  })
+  it('offers setup instead of a composer when this PC has nothing to answer, until setup changes that', async () => {
+    const ready = remoteModelCatalogSchema.parse(catalogFixture)
+    client.catalog = vi.fn(async () => ({
+      ...ready,
+      providers: ready.providers.map((row) => ({ ...row, installed: false, available: false })),
+    }))
+    render(<ProjectDraft {...props} hosts={[host('local')]} />)
+    expect(await screen.findByRole('button', { name: 'Set up' })).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Find something to fix' })).toBeNull()
+    client.catalog = vi.fn(async () => ready)
+    rpc.invoke.mockResolvedValue({ accounts: [] })
+    act(() => { setOnboardingShown(true); setOnboardingShown(false) })
+    expect(await screen.findByRole('textbox', { name: 'Message' })).toBeInTheDocument()
   })
   it('keeps an abandoned draft choice out of the project preference', async () => {
     const user = userEvent.setup()
