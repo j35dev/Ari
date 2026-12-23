@@ -142,6 +142,8 @@ describe('a public listener', () => {
     try {
       const socket = connect(gateway.port, '127.0.0.1')
       socket.on('error', () => undefined)
+      // Off Windows a socket nobody reads from never notices that the other end closed.
+      socket.resume()
       const closed = once(socket, 'close')
       await once(socket, 'connect')
       socket.write(
