@@ -8,6 +8,7 @@ import {
   detectDriver,
   findBinaries,
   findBinary,
+  findDesktopApp,
   forgetVersions,
   readAuthStatus,
   wellKnownDirs,
@@ -33,7 +34,40 @@ function makeEnv(overrides: Partial<DetectEnvironment> = {}): DetectEnvironment 
   }
 }
 
+describe('findDesktopApp', () => {
+  it('names the vendor app whose folder is on this computer, and nothing else', async () => {
+    const localAppData = join(dir, 'localappdata')
+    const env = makeEnv({ platform: 'win32', localAppData, appData: join(dir, 'roaming') })
+    expect(findDesktopApp('claude', env)).toBeNull()
+    expect(findDesktopApp('codex', env)).toBeNull()
+    await mkdir(join(localAppData, 'AnthropicClaude'), { recursive: true })
+    await mkdir(join(localAppData, 'Packages', 'OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0'), {
+      recursive: true,
+    })
+    expect(findDesktopApp('claude', env)).toBe('Claude')
+    expect(findDesktopApp('codex', env)).toBe('ChatGPT')
+    expect(findDesktopApp('grok', env)).toBeNull()
+  })
+
+  it('travels with a detection whose CLI is missing', async () => {
+    const localAppData = join(dir, 'localappdata')
+    await mkdir(join(localAppData, 'AnthropicClaude'), { recursive: true })
+    const row = await detectDriver('claude', makeEnv({ platform: 'win32', localAppData }))
+    expect(row).toMatchObject({ installed: false, desktopApp: 'Claude' })
+  })
+})
+
 describe('findBinary', () => {
+  it('finds Codex where its own Windows installer puts it, before PATH is updated', async () => {
+    const localAppData = join(dir, 'localappdata')
+    const binDir = join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin')
+    await mkdir(binDir, { recursive: true })
+    await writeFileSafe(join(binDir, 'codex.exe'), '')
+    expect(findBinary('codex', makeEnv({ platform: 'win32', localAppData }))).toBe(
+      join(binDir, 'codex.exe'),
+    )
+  })
+
   it('finds Antigravity in its Windows installer directory without confusing it with the IDE', async () => {
     const localAppData = join(dir, 'localappdata')
     const binDir = join(localAppData, 'agy', 'bin')
@@ -436,6 +470,25 @@ describe('detectDriver', () => {
     // The same file does run once the provider is on, so the check above means something.
     await detectDriver('codex', { ...makeEnv(), pathEnv: binDir })
     expect(existsSync(ran)).toBe(true)
+  })
+
+  it('starts nothing when versions are not asked for', async () => {
+    const binDir = join(dir, 'brief')
+    await mkdir(binDir, { recursive: true })
+    const mark = join(binDir, 'ran.txt')
+    const script =
+      process.platform === 'win32'
+        ? `@echo off\r\necho ran>"${mark}"\r\necho codex-cli 9.9.9\r\n`
+        : `#!/bin/sh\necho ran > "${mark}"\necho codex-cli 9.9.9\n`
+    const binaryPath = join(binDir, cliName('codex'))
+    await writeExecutable(binaryPath, script)
+    const detection = await detectDriver('codex', makeEnv({ pathEnv: binDir }), {
+      binaryPath,
+      readVersion: false,
+    })
+    expect(detection).toMatchObject({ installed: true, binaryPath, version: null })
+    expect(detection.pathProblem).toBeUndefined()
+    expect(existsSync(mark)).toBe(false)
   })
 
   it('reads a version once per binary and again only when it changes or is forgotten', async () => {

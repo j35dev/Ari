@@ -56,7 +56,7 @@ import type { ComposerSeed } from './features/composer/Composer'
 import { useSnapshots } from './features/snapshots/useSnapshots'
 import type { RepositoryGroup } from './features/machines/repository-groups'
 import { SessionKeepAlive } from './features/session/SessionKeepAlive'
-import { loadLastPick, nextLastPick, saveLastPick } from './features/composer/last-pick'
+import { loadLastPick, saveLastPick } from './features/composer/last-pick'
 import type { LastPick } from './features/composer/last-pick'
 import { keepAliveActions } from './features/session/session-keep-alive'
 import {
@@ -225,6 +225,9 @@ const PREVIEW_TAB: PanelTab<InspectorId> = { id: 'preview', label: 'Preview' }
 /** The overview is a list, not a terminal: it never needs the dock's full width. */
 const OVERVIEW_MAX_WIDTH = 400
 
+/** Frames setup waits for the start page before it goes away on its own. */
+const LANDING_FRAMES = 180
+
 /** What a docked panel can show, in tab order. */
 const PANEL_TABS: readonly PanelTab<InspectorId>[] = [
   { id: 'changes', label: 'Changes' },
@@ -335,7 +338,6 @@ function Shell({
   /** A project just made, opened or chosen in setup: its start page opens once Ari knows it. */
   const [projectToOpen, setProjectToOpen] = useState<{
     projectId: string
-    lead?: boolean
     /** The catalog has been read since the project was added, so there is no more to wait for. */
     read?: boolean
     generation: number
@@ -431,20 +433,15 @@ function Shell({
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   /**
-   * The pending "start a session" request, plus any overrides the entry point
-   * wants applied to the session it creates. (Entry points still pass an
+   * The pending "start a session" request. (Entry points still pass an
    * anchor — the launcher now opens centered, so it is carried but unused.)
    */
   const [newSessionRequest, setNewSessionRequest] = useState<{
     anchor: MenuAnchor
-    overrides?: Partial<SessionDefaults>
     preferredHostId?: string
   } | null>(null)
-  /** The New project popup, with the name typed so far and what its session should use. */
-  const [newProject, setNewProject] = useState<{
-    name?: string
-    overrides?: Partial<SessionDefaults>
-  } | null>(null)
+  /** The New project popup, with the name typed so far. */
+  const [newProject, setNewProject] = useState<{ name?: string } | null>(null)
   /** Projects made here since Ari opened: still empty, so their first prompts make something. */
   const [madeProjects, setMadeProjects] = useState<ReadonlySet<string>>(new Set())
   const [renaming, setRenaming] = useState<RenamedProject | null>(null)
@@ -530,23 +527,22 @@ function Shell({
     }
   }, [activeSessionId])
   // The onboarding pick seeds the shell until a project or session supplies
-  // its own model. Detection can replace the bare Ari Core seed with a CLI.
-  const [lastPickAtBoot] = useState(loadLastPick)
+  // its own model. Null means nobody has chosen, and `defaults` only holds a
+  // place that detection fills; a draft must not read that as a choice.
+  const [remembered, setRemembered] = useState(loadLastPick)
   const [providersReady, setProvidersReady] = useState(false)
   const [defaults, setDefaults] = useState<SessionDefaults>(() => ({
-    driverKind: lastPickAtBoot?.driverKind ?? 'ari-core',
-    modelId: lastPickAtBoot?.modelId ?? null,
+    driverKind: remembered?.driverKind ?? 'ari-core',
+    modelId: remembered?.modelId ?? null,
     permissionMode: DEFAULT_PERMISSION_MODE,
-    effort: lastPickAtBoot?.effort ?? null,
+    effort: remembered?.effort ?? null,
   }))
 
   /** Keep the provider chosen in onboarding as the shell's starting point. */
-  const rememberPick = useCallback((change: Partial<LastPick>): void => {
-    setDefaults((prev) => {
-      const pick = nextLastPick(prev, change)
-      saveLastPick(pick)
-      return { ...prev, ...pick }
-    })
+  const rememberPick = useCallback((pick: LastPick): void => {
+    saveLastPick(pick)
+    setRemembered(pick)
+    setDefaults((prev) => ({ ...prev, ...pick }))
   }, [])
 
   /**
@@ -1123,7 +1119,8 @@ function Shell({
   }, [defaultPermissionMode])
 
   // First available CLI becomes the default driver at boot; when none is
-  // installed, sessions fall back to Ari Core (endpoint-powered).
+  // installed, sessions fall back to Ari Core (endpoint-powered). Open drafts
+  // do not follow: this lands seconds after launch, over a message in progress.
   useEffect(() => {
     void rpc
       .invoke('providers.detect')
@@ -1135,7 +1132,7 @@ function Shell({
             // uninstalled since, or the bare Ari Core seed, gives way.
             const usable =
               prev.driverKind === 'ari-core'
-                ? lastPickAtBoot?.driverKind === 'ari-core'
+                ? remembered?.driverKind === 'ari-core'
                 : detections.some((d) => d.kind === prev.driverKind && d.binaryPath !== null)
             return usable
               ? prev
@@ -1323,11 +1320,10 @@ function Shell({
   )
 
   /** Opens a project's start page here as soon as the catalog has it, unless the user moves on. */
-  const openWhenKnown = useCallback((projectId: string, lead = false): void => {
+  const openWhenKnown = useCallback((projectId: string): void => {
     const owner = splitLayoutSnapshot()
     setProjectToOpen({
       projectId,
-      lead,
       generation: navigationGeneration.current,
       spaceId: spaceStoreSnapshot().activeSpaceId,
       paneId: activePaneOf(owner),
@@ -1338,13 +1334,16 @@ function Shell({
   useEffect(() => {
     if (onboardingOutcome === null) return
     let cancelled = false
+    let stopWaiting = (): void => undefined
     if (onboardingOutcome.driverKind !== null)
       rememberPick({ driverKind: onboardingOutcome.driverKind, modelId: null, effort: null })
     if (onboardingOutcome.projectId !== null) {
       openWhenKnown(onboardingOutcome.projectId)
     } else {
       setProjectToOpen(null)
-      onLanded()
+      // Home opens a composer by itself: the caret waits there, as with a project.
+      if (settingsOpen) onLanded()
+      else stopWaiting = focusComposerWhenReady(onLanded, LANDING_FRAMES)
     }
     refreshProjects()
     void refreshInventory()
@@ -1363,6 +1362,7 @@ function Shell({
       })
     return () => {
       cancelled = true
+      stopWaiting()
     }
   }, [
     onboardingOutcome,
@@ -1780,7 +1780,7 @@ function Shell({
     )
     if (!group) return
     setProjectToOpen(null)
-    openProjectDraft(group, projectToOpen.lead, 'local')
+    openProjectDraft(group, false, 'local')
     // Setup promised a ready composer: the caret waits in the new session,
     // and the finished stage zooms away only once it is there.
     focusComposerWhenReady(onLanded)
@@ -1894,19 +1894,10 @@ function Shell({
    * composer opens, ready to type into.
    */
   const beginNewSession = useCallback(
-    (
-      anchor: MenuAnchor,
-      overrides?: Partial<SessionDefaults>,
-      intent?: SessionStartIntent,
-    ): void => {
-      if (!sessionStart.canStart() || (intent && !intent.isCurrent())) {
-        intent?.dispose()
-        return
-      }
-      if (overrides) setDefaults((previous) => ({ ...previous, ...overrides }))
-      intent?.dispose() // The chooser owns the next explicit pick and its focus.
+    (anchor: MenuAnchor): void => {
+      if (!sessionStart.canStart()) return
       if (navigation.workGroups.length === 0) startChatRef.current()
-      else setNewSessionRequest({ anchor, overrides })
+      else setNewSessionRequest({ anchor })
     },
     [sessionStart.canStart, navigation.workGroups],
   )
@@ -1926,9 +1917,9 @@ function Shell({
 
   /** Lands on the start page of a project the popup made or opened. */
   const startInNewProject = useCallback(
-    (projectId: string, overrides?: Partial<SessionDefaults>): void => {
+    (projectId: string): void => {
       setNewSessionRequest(null)
-      openWhenKnown(projectId, overrides?.lead)
+      openWhenKnown(projectId)
       refreshProjects()
       void refreshInventory().finally(() =>
         setProjectToOpen((waiting) =>
@@ -2222,6 +2213,8 @@ function Shell({
           .sort((a, b) => b.updatedAt - a.updatedAt)
           .slice(0, 3)}
         onOpenRecent={selectSession}
+        remembered={remembered}
+        setup={onboardingOutcome}
         projects={projects}
         defaults={defaults}
         createLocal={sessionStart.createDraft}
@@ -2388,7 +2381,8 @@ function Shell({
             ? changesClientScope
             : activeSessionScope
         }
-        gitScope={sourceControlScope}
+        // With nothing open the tools fall back to a project; the header must not offer to commit it.
+        gitScope={activeSessionId === null && !activeDraftGroup ? null : sourceControlScope}
         hideGit={workspaceToolOpen || placeShown}
         onReview={() => openSourceControl('changes')}
         onRequests={() => openSourceControl('requests')}
@@ -2874,20 +2868,7 @@ function Shell({
                         ) : (
                           <WelcomePanel
                             startPending={sessionStart.pending}
-                            onStartIntent={() =>
-                              sessionStart.canStart() ? captureStartIntent() : null
-                            }
                             onCreateSession={beginNewSession}
-                            onConnect={(endpointId, anchor, intent) =>
-                              beginNewSession(
-                                anchor,
-                                {
-                                  driverKind: 'ari-core',
-                                  modelId: `ep:${endpointId}`,
-                                },
-                                intent,
-                              )
-                            }
                           />
                         )}
                       </ErrorBoundary>
@@ -3316,12 +3297,11 @@ function Shell({
           null
         }
         onCreate={(projectId, lead) => {
-          const overrides = newSessionRequest?.overrides
-          createSession(projectId, lead ? { ...overrides, lead: true } : overrides)
+          createSession(projectId, lead ? { lead: true } : undefined)
           focusComposerWhenReady()
         }}
         onAddProject={(name) => {
-          setNewProject({ name, overrides: newSessionRequest?.overrides })
+          setNewProject({ name })
           closeNewSessionMenu()
         }}
         onClose={closeNewSessionMenu}
@@ -3333,7 +3313,7 @@ function Shell({
         onClose={() => setNewProject(null)}
         onReady={(projectId, made) => {
           if (made) setMadeProjects((ids) => new Set(ids).add(projectId))
-          startInNewProject(projectId, newProject?.overrides)
+          startInNewProject(projectId)
         }}
       />
       <RenameProjectPopup

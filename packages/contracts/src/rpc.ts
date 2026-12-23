@@ -959,7 +959,8 @@ export const rpcParams = {
   }),
   /** Reads staged bytes back as base64 for transcript thumbnails. */
   'attachments.read': z.object({ id: z.string().min(1).max(128) }),
-  'providers.detect': z.undefined(),
+  /** `brief` goes by files alone, in milliseconds: no versions and no update info. */
+  'providers.detect': z.object({ brief: z.boolean().optional() }).optional(),
   'providers.rescan': z.undefined(),
   'providers.accounts': z.object({
     kind: driverKindSchema,
@@ -1517,6 +1518,8 @@ export interface RpcResults
     pathProblem?: string
     /** Every install the PATH search found, the one it would use first. */
     candidates?: string[]
+    /** The vendor's own desktop app found on this computer, e.g. `Claude`. */
+    desktopApp?: string
     /** How turns reach the CLI: over ACP, or as one-shot command line runs. */
     transport?: { mode: 'acp' | 'cli' | 'sdk'; label: string; note?: string; available?: boolean }
   }[]

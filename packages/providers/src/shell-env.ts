@@ -30,6 +30,8 @@ export function versionManagerDirs(env: DetectEnvironment): string[] {
       if (env.appData) add(join(env.appData, 'nvm'))
     }
     add(join(env.homeDir, '.bun', 'bin'))
+    // Node.js installed while Ari runs is on PATH only for processes started later.
+    if (env.vars?.['ProgramFiles']) add(join(env.vars['ProgramFiles'], 'nodejs'))
   } else {
     add(join(env.homeDir, '.volta', 'bin'))
     add(join(env.homeDir, '.bun', 'bin'))

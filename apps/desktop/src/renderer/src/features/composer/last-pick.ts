@@ -32,20 +32,6 @@ export function loadLastPick(storage: Storage | null = safeLocalStorage()): Last
   }
 }
 
-/**
- * Folds one composer change into the remembered pick. A different agent
- * starts its level over: one agent's `xhigh` means nothing to another.
- */
-export function nextLastPick(current: LastPick, change: Partial<LastPick>): LastPick {
-  const driverKind = change.driverKind ?? current.driverKind
-  const switched = driverKind !== current.driverKind
-  return {
-    driverKind,
-    modelId: change.modelId !== undefined ? change.modelId : current.modelId,
-    effort: change.effort !== undefined ? change.effort : switched ? null : current.effort,
-  }
-}
-
 export function saveLastPick(pick: LastPick, storage: Storage | null = safeLocalStorage()): void {
   if (storage === null) return
   try {

@@ -124,6 +124,8 @@ export interface ComposerProps {
   onTriage?: (description: string) => boolean | void
   /** Waiting for preparation/dispatch; typing and Stop remain available. */
   sendPending?: boolean
+  /** What a pending send is waiting for; null when something else already says it. */
+  sendNote?: string | null
   recoveries?: ComposerRecovery[]
   onRecover?: (message: ComposerRecovery, current: ComposerDraft, focus: boolean) => boolean
   /** Called when the user presses stop during an active turn. */
@@ -256,6 +258,7 @@ export function Composer({
   history,
   onReady,
   sendPending = false,
+  sendNote = 'Sending message…',
   recoveries = NO_RECOVERIES,
   onRecover,
 }: ComposerProps) {
@@ -1220,9 +1223,9 @@ export function Composer({
           </div>
           {/* The microphone draws "Listening", the meter and the timer here. */}
           <span ref={setDictationSlot} className="contents" />
-          {sendPending ? (
+          {sendPending && sendNote !== null ? (
             <span role="status" className="shrink-0 px-2 text-xs text-fg-subtle">
-              Sending message…
+              {sendNote}
             </span>
           ) : null}
           <button

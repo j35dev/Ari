@@ -1,310 +1,328 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { providerEnabledByDefault } from '@ari/contracts/settings'
-import type { RpcResults } from '@ari/contracts/rpc'
+import type { ProvidersUpdateFrame, RpcResults } from '@ari/contracts/rpc'
 import { createLogger } from '@ari/shared/logger'
 import { rpc } from '../../lib/rpc'
-import { useProviderAuth } from '../providers/use-provider-auth'
 import { useProviderInstalls, type InstallState } from '../providers/use-provider-installs'
-import { usable, type CliAgent, type Detection } from './agent-catalog'
+import { askAccount, canSayAccount, signedIn, type AgentAccount } from './agent-account'
+import { agentName, productName, usable, type CliAgent, type Detection } from './agent-catalog'
+import { installProblem } from './setup-problems'
 
 const log = createLogger('onboarding:agents')
 
+/** The longest a new try waits for a stopped install to let go. */
+const STOP_TIMEOUT_MS = 10_000
+
 export type InstallPlan = NonNullable<RpcResults['providers.plan']>
 
-/** Where one agent stands in setup, in the order the user meets each state. */
-export type AgentStage =
-  | { kind: 'checking' }
-  | { kind: 'missing' }
-  | { kind: 'installing'; install: InstallState }
-  | { kind: 'failed'; reason: string; details: string }
-  | { kind: 'signing-in' }
-  | { kind: 'needs-sign-in'; note: string | null }
-  | { kind: 'ready' }
+/** The one agent being set up, and where it stands. */
+export type AgentTask = { kind: CliAgent } & (
+  | { step: 'checking' }
+  | { step: 'installing'; install: InstallState | null }
+  /** This computer lacks something the install needs. */
+  | { step: 'needs-tool'; tool: NonNullable<InstallPlan['prerequisite']> }
+  | { step: 'signing-in'; terminal: { id: string; cwd: string }; confirming: boolean }
+  | {
+      step: 'failed'
+      during: 'install' | 'sign-in'
+      reason: string
+      details: string
+      /** Nothing says it will not work: the user may go on and see. */
+      usable: boolean
+    }
+  | { step: 'ready' }
+)
 
-export interface SetupTerminal {
-  id: string
-  cwd: string
-  kind: CliAgent
-}
+type Outcome = NonNullable<InstallState['outcome']>
 
 /**
- * Detection, installs and sign-in for setup, owned by the wizard so an install
- * keeps its progress when the user steps back and forth. Installs run through
- * the shared provider update queue and only ever start from {@link install}.
+ * Detection, install and sign-in as one action: {@link run} takes an agent
+ * from wherever it is to ready, and stops only for something the user must do.
+ * Nothing is downloaded or signed in to before it is called.
  */
 export function useAgentSetup() {
   const [detections, setDetections] = useState<Detection[] | null>(null)
-  const [scanning, setScanning] = useState(false)
-  const [scanError, setScanError] = useState<string | null>(null)
-  const [plans, setPlans] = useState<Partial<Record<CliAgent, InstallPlan | null>>>({})
-  const [terminal, setTerminal] = useState<SetupTerminal | null>(null)
-  const [confirmed, setConfirmed] = useState<ReadonlySet<string>>(new Set())
-  const [notes, setNotes] = useState<Partial<Record<CliAgent, string>>>({})
-  const [actionError, setActionError] = useState<string | null>(null)
-  /** Installs the user cancelled: their settle is a return to the start, not a failure. */
-  const [cancelled, setCancelled] = useState<ReadonlySet<string>>(new Set())
+  const [accounts, setAccounts] = useState<Partial<Record<string, AgentAccount | null>>>({})
+  const [scanFailed, setScanFailed] = useState(false)
+  const [task, setTask] = useState<AgentTask | null>(null)
   const alive = useRef(true)
   const generation = useRef(0)
-  /** Kinds installed from setup: success moves them straight on to sign-in. */
-  const continueAfterInstall = useRef(new Set<CliAgent>())
+  /** Each run or stop takes a new turn; work from an earlier one is dropped. */
+  const turn = useRef(0)
+  const taskRef = useRef(task)
   const detectionsRef = useRef(detections)
   detectionsRef.current = detections
+  const settled = useRef(new Map<CliAgent, (result: { outcome: Outcome; details: string }) => void>())
+  const stopping = useRef<Promise<unknown>>(Promise.resolve())
+
+  const move = useCallback((next: AgentTask | null) => {
+    const before = taskRef.current
+    // Leaving a sign-in, by any road, ends the program that was running it.
+    if (
+      before?.step === 'signing-in' &&
+      !(next?.step === 'signing-in' && next.terminal.id === before.terminal.id)
+    )
+      void rpc
+        .invoke('terminal.kill', { id: before.terminal.id })
+        .catch((error: unknown) => log.warn('sign-in cleanup failed', error))
+    taskRef.current = next
+    if (alive.current) setTask(next)
+  }, [])
 
   const receive = useCallback((rows: Detection[]) => {
     generation.current++
-    setScanning(false)
     setDetections(rows)
   }, [])
   const { installs, start, cancel } = useProviderInstalls(receive)
-  const { auth, check, loginsFor, dismiss } = useProviderAuth()
 
-  const scan = useCallback(async (fresh = false): Promise<Detection[] | null> => {
+  // Files alone answer this, at once: setup never needs a version.
+  const scan = useCallback(async (): Promise<Detection[] | null> => {
     const mine = ++generation.current
-    setScanning(true)
-    setScanError(null)
+    setScanFailed(false)
     try {
-      const rows = await rpc.invoke(fresh ? 'providers.rescan' : 'providers.detect')
+      const rows = await rpc.invoke('providers.detect', { brief: true })
       if (alive.current && mine === generation.current) setDetections(rows)
+      detectionsRef.current = rows
       return rows
     } catch (error) {
       log.warn('agent detection failed', error)
-      if (alive.current && mine === generation.current)
-        setScanError('Ari could not check for agents. Try again, or set one up later in Settings.')
+      if (alive.current && mine === generation.current) {
+        setScanFailed(true)
+        // An empty round, so the question can still be answered by hand.
+        setDetections((prev) => prev ?? [])
+      }
       return null
-    } finally {
-      if (alive.current && mine === generation.current) setScanning(false)
     }
+  }, [])
+
+  const ask = useCallback(async (kind: CliAgent, fresh: boolean): Promise<AgentAccount | null> => {
+    const account = await askAccount(kind, fresh)
+    if (alive.current) setAccounts((prev) => ({ ...prev, [kind]: account }))
+    return account
   }, [])
 
   useEffect(() => {
     alive.current = true
-    void scan()
+    void scan().then((rows) => {
+      for (const row of rows ?? [])
+        if (usable(row) && canSayAccount(row.kind)) void ask(row.kind as CliAgent, false)
+    })
     return () => {
       alive.current = false
       generation.current++
+      turn.current++
+      move(null)
     }
-  }, [scan])
-
-  useEffect(
-    () => () => {
-      if (terminal)
-        void rpc
-          .invoke('terminal.kill', { id: terminal.id })
-          .catch((error: unknown) => log.warn('setup terminal cleanup failed', error))
-    },
-    [terminal],
-  )
+  }, [ask, move, scan])
 
   const isReady = useCallback(
-    (kind: string, rows: readonly Detection[] | null = detectionsRef.current): boolean => {
-      const detection = rows?.find((d) => d.kind === kind)
-      if (!usable(detection)) return false
-      return (
-        detection.authStatus === 'authenticated' ||
-        confirmed.has(kind) ||
-        auth[kind as CliAgent]?.result.status === 'ready'
-      )
-    },
-    [auth, confirmed],
+    (kind: string): boolean =>
+      (task?.kind === kind && task.step === 'ready') ||
+      signedIn(
+        detections?.find((row) => row.kind === kind),
+        accounts[kind],
+      ),
+    [accounts, detections, task],
   )
 
-  const markReady = useCallback((kind: CliAgent) => {
-    setConfirmed((prev) => new Set(prev).add(kind))
-    setNotes((prev) => ({ ...prev, [kind]: undefined }))
-  }, [])
+  /** Still finding out whether an installed agent is signed in. */
+  const isChecking = useCallback(
+    (kind: string): boolean =>
+      canSayAccount(kind) &&
+      accounts[kind] === undefined &&
+      usable(detections?.find((row) => row.kind === kind)),
+    [accounts, detections],
+  )
 
-  /** Loads the exact install command and whether this computer can run it. */
-  const plan = useCallback(async (kind: CliAgent): Promise<InstallPlan | null> => {
-    try {
-      const next = await rpc.invoke('providers.plan', { kind })
-      if (alive.current) setPlans((prev) => ({ ...prev, [kind]: next }))
-      return next
-    } catch (error) {
-      log.warn('install plan failed', { kind, error })
-      if (alive.current) setPlans((prev) => ({ ...prev, [kind]: null }))
-      return null
-    }
-  }, [])
-
-  const openTerminal = useCallback(
-    async (kind: CliAgent, methodId?: string): Promise<void> => {
-      const result = await rpc.invoke(
-        'providers.setupTerminal',
-        methodId === undefined ? { kind } : { kind, methodId },
-      )
-      if (!result.ok) throw new Error(result.error)
-      if (!alive.current) {
-        await rpc.invoke('terminal.kill', { id: result.id })
-        return
+  /** Asks the agent itself. Undefined when it cannot tell either way. */
+  const verify = useCallback(
+    async (kind: CliAgent): Promise<boolean | undefined> => {
+      if (canSayAccount(kind)) {
+        const account = await ask(kind, true)
+        if (account !== null) return account.signedIn
       }
-      dismiss(kind)
-      setTerminal({ id: result.id, cwd: result.cwd, kind })
-    },
-    [dismiss],
-  )
-
-  /** The agent's own sign-in, in the setup terminal; skipped when it is already signed in. */
-  const signIn = useCallback(
-    async (kind: CliAgent): Promise<void> => {
-      setActionError(null)
+      const row = (await scan())?.find((entry) => entry.kind === kind)
+      if (signedIn(row, undefined)) return true
+      if (canSayAccount(kind)) return undefined
       try {
-        if (kind === 'claude' || kind === 'codex') {
-          await openTerminal(kind)
-          return
-        }
-        const logins = await loginsFor(kind)
-        if (logins[0]) {
-          await openTerminal(kind, logins[0].methodId)
-          return
-        }
-        await check(kind)
-      } catch (error) {
-        log.warn('agent sign-in failed', { kind, error })
-        if (alive.current)
-          setActionError(error instanceof Error ? error.message : 'Could not open sign-in.')
-      }
-    },
-    [check, loginsFor, openTerminal],
-  )
-
-  /** Asks the agent itself before offering a sign-in it may not need. */
-  const verifyThenSignIn = useCallback(
-    async (kind: CliAgent): Promise<void> => {
-      setActionError(null)
-      try {
-        const result = await rpc.invoke('providers.authProbe', { kind })
-        if (result.status === 'ready') {
-          markReady(kind)
-          return
-        }
+        const probe = await rpc.invoke('providers.authProbe', { kind })
+        return probe.status === 'unknown' ? undefined : probe.status === 'ready'
       } catch (error) {
         log.warn('sign-in check failed', { kind, error })
-      }
-      await signIn(kind)
-    },
-    [markReady, signIn],
-  )
-
-  /** After the terminal: look again, and only call it ready when the agent agrees. */
-  const finishSignIn = useCallback(
-    async (kind: CliAgent): Promise<void> => {
-      setTerminal(null)
-      const rows = await scan(true)
-      if (rows?.find((d) => d.kind === kind)?.authStatus === 'authenticated') {
-        markReady(kind)
-        return
-      }
-      try {
-        const result = await rpc.invoke('providers.authProbe', { kind })
-        if (result.status === 'ready') markReady(kind)
-        else
-          setNotes((prev) => ({
-            ...prev,
-            [kind]:
-              result.status === 'auth-required'
-                ? 'Not signed in yet. Sign in again to finish.'
-                : result.reason,
-          }))
-      } catch {
-        setNotes((prev) => ({ ...prev, [kind]: 'Ari could not confirm the sign-in. Try again.' }))
+        return undefined
       }
     },
-    [markReady, scan],
+    [ask, scan],
   )
 
-  const install = useCallback(
-    async (kind: CliAgent): Promise<void> => {
-      setActionError(null)
+  const signIn = useCallback(
+    async (kind: CliAgent, mine: number): Promise<void> => {
+      const current = () => alive.current && mine === turn.current
+      const fail = (reason: string, details = '', usable = false): void =>
+        move({ kind, step: 'failed', during: 'sign-in', reason, details, usable })
+      const known = await verify(kind)
+      if (!current()) return
+      if (known === true) return move({ kind, step: 'ready' })
       try {
-        const current = detectionsRef.current?.find((d) => d.kind === kind)
-        // Off-by-default agents detect as absent until switched on, so an
-        // install would never verify. Turning one on is what installing it means.
-        if (current?.enabled === false || !providerEnabledByDefault(kind))
-          await rpc.invoke('settings.update', { providers: { [kind]: { enabled: true } } })
-        const next = await plan(kind)
-        if (next === null) throw new Error('Ari has no installer for this agent on this computer.')
-        if (next.prerequisite) return
-        setCancelled((prev) => {
-          const rest = new Set(prev)
-          rest.delete(kind)
-          return rest
+        let methodId: string | undefined
+        if (!canSayAccount(kind)) {
+          methodId = (await rpc.invoke('providers.login', { kind })).logins[0]?.methodId
+          if (!current()) return
+          if (methodId === undefined)
+            return fail(
+              `Ari can’t check the sign-in for ${agentName(kind)}. It may already work.`,
+              '',
+              true,
+            )
+        }
+        const opened = await rpc.invoke(
+          'providers.setupTerminal',
+          methodId === undefined ? { kind } : { kind, methodId },
+        )
+        if (!opened.ok) {
+          if (current()) fail('The sign-in page didn’t open.', opened.error)
+          return
+        }
+        if (!current()) {
+          await rpc.invoke('terminal.kill', { id: opened.id })
+          return
+        }
+        move({
+          kind,
+          step: 'signing-in',
+          terminal: { id: opened.id, cwd: opened.cwd },
+          confirming: false,
         })
-        continueAfterInstall.current.add(kind)
-        await start(kind, 'install')
       } catch (error) {
-        continueAfterInstall.current.delete(kind)
-        log.warn('agent install failed to start', { kind, error })
-        if (alive.current)
-          setActionError(error instanceof Error ? error.message : 'Could not start the install.')
+        log.warn('agent sign-in failed', { kind, error })
+        if (current()) fail('The sign-in page didn’t open.', String(error))
       }
     },
-    [plan, start],
+    [move, verify],
   )
 
-  // A verified install moves straight on to the agent's own sign-in.
-  useEffect(() => {
-    for (const kind of continueAfterInstall.current) {
-      const outcome = installs[kind]?.outcome
-      if (outcome == null) continue
-      continueAfterInstall.current.delete(kind)
-      if (!outcome.ok) continue
-      void scan().then((rows) => {
-        if (!alive.current) return
-        if (rows !== null && isReady(kind, rows)) markReady(kind)
-        else void signIn(kind)
+  /** The sign-in ended, or the user says it did: only the agent's own word makes it ready. */
+  const confirmSignIn = useCallback(async (): Promise<void> => {
+    const now = taskRef.current
+    if (now?.step !== 'signing-in' || now.confirming) return
+    const { kind, terminal } = now
+    const mine = turn.current
+    move({ kind, step: 'signing-in', terminal, confirming: true })
+    const ok = await verify(kind)
+    if (!alive.current || mine !== turn.current) return
+    if (ok === true) {
+      // The rest of Ari still has the answer from before the sign-in.
+      void rpc
+        .invoke('providers.rescan')
+        .catch((error: unknown) => log.warn('agents were not looked for again', error))
+      move({ kind, step: 'ready' })
+    } else
+      move({
+        kind,
+        step: 'failed',
+        during: 'sign-in',
+        reason:
+          ok === false
+            ? `You’re not signed in to ${productName(kind, true)} yet.`
+            : 'Ari couldn’t check the sign-in.',
+        details: '',
+        usable: ok === undefined,
       })
-    }
-  }, [installs, isReady, markReady, scan, signIn])
+  }, [move, verify])
 
-  const stageOf = (kind: CliAgent): AgentStage => {
-    const install = installs[kind]
-    if (install && install.outcome === null) return { kind: 'installing', install }
-    if (install?.outcome?.ok === false && !cancelled.has(kind))
-      return {
-        kind: 'failed',
-        reason: install.outcome.reason ?? 'The installer stopped before the agent was ready.',
-        details: install.details ?? '',
-      }
-    if (terminal?.kind === kind) return { kind: 'signing-in' }
-    if (detections === null) return { kind: 'checking' }
-    const detection = detections.find((d) => d.kind === kind)
-    if (!usable(detection)) return { kind: 'missing' }
-    if (isReady(kind)) return { kind: 'ready' }
-    const probe = auth[kind]?.result
-    return {
-      kind: 'needs-sign-in',
-      note: notes[kind] ?? (probe?.status === 'unknown' ? probe.reason : null),
+  // The host watches Claude and Codex while they sign in and says when it worked.
+  useEffect(
+    () =>
+      rpc.subscribe('providers.updates', {}, (payload) => {
+        const frame = payload as ProvidersUpdateFrame
+        if (frame.type === 'accounts' && frame.active && frame.kind === taskRef.current?.kind)
+          void confirmSignIn()
+      }),
+    [confirmSignIn],
+  )
+
+  useEffect(() => {
+    for (const [kind, resolve] of [...settled.current]) {
+      const install = installs[kind]
+      if (install?.outcome == null) continue
+      settled.current.delete(kind)
+      resolve({ outcome: install.outcome, details: install.details ?? '' })
     }
-  }
+  }, [installs])
+
+  const run = useCallback(
+    async (kind: CliAgent): Promise<void> => {
+      const mine = ++turn.current
+      const current = () => alive.current && mine === turn.current
+      move({ kind, step: 'checking' })
+      await stopping.current
+      const fail = (reason: string, details = ''): void =>
+        move({ kind, step: 'failed', during: 'install', reason, details, usable: false })
+      try {
+        const rows = detectionsRef.current ?? (await scan())
+        if (!current()) return
+        const found = rows?.find((row) => row.kind === kind)
+        if (!usable(found)) {
+          // Off-by-default agents detect as absent until switched on, so an
+          // install would never verify. Setting one up is what turns it on.
+          if (found?.enabled === false || !providerEnabledByDefault(kind))
+            await rpc.invoke('settings.update', { providers: { [kind]: { enabled: true } } })
+          const plan = await rpc.invoke('providers.plan', { kind })
+          if (!current()) return
+          if (plan === null) return fail(`Ari can’t install ${agentName(kind)} on this computer.`)
+          if (plan.prerequisite) return move({ kind, step: 'needs-tool', tool: plan.prerequisite })
+          move({ kind, step: 'installing', install: null })
+          const done = new Promise<{ outcome: Outcome; details: string }>((resolve) =>
+            settled.current.set(kind, resolve),
+          )
+          await start(kind, 'install')
+          const { outcome, details } = await done
+          if (!current()) return
+          if (!outcome.ok) return fail(installProblem(outcome.reason, details), details)
+          move({ kind, step: 'checking' })
+          await scan()
+          if (!current()) return
+        }
+        await signIn(kind, mine)
+      } catch (error) {
+        settled.current.delete(kind)
+        log.warn('agent setup failed', { kind, error })
+        if (current()) fail('The download didn’t start.', String(error))
+      }
+    },
+    [move, scan, signIn, start],
+  )
+
+  /** Leaves the agent as it is now: an install stops, an open sign-in closes. */
+  const stop = useCallback((): void => {
+    turn.current++
+    const now = taskRef.current
+    if (now?.step === 'installing') {
+      // The queue takes the same agent again only once this install has settled.
+      stopping.current = Promise.race([
+        new Promise((resolve) => settled.current.set(now.kind, resolve)),
+        new Promise((resolve) => setTimeout(resolve, STOP_TIMEOUT_MS)),
+      ])
+      void cancel(now.kind).catch((error: unknown) =>
+        log.warn('install cancel failed', { kind: now.kind, error }),
+      )
+    }
+    move(null)
+  }, [cancel, move])
 
   return {
     detections,
-    scanning,
-    scanError,
+    /** Who Claude and Codex say they run as; undefined until they have answered. */
+    accounts,
+    scanFailed,
     scan,
-    plans,
-    plan,
-    install,
-    cancel: async (kind: CliAgent) => {
-      continueAfterInstall.current.delete(kind)
-      setCancelled((prev) => new Set(prev).add(kind))
-      try {
-        await cancel(kind)
-      } catch (error) {
-        log.warn('install cancel failed', { kind, error })
-      }
-    },
-    terminal,
-    closeTerminal: () => setTerminal(null),
-    signIn: verifyThenSignIn,
-    finishSignIn,
-    stageOf,
     isReady,
-    /** Agents that became ready during this setup; their check draws itself. */
-    justReady: (kind: string) => confirmed.has(kind),
-    markReady,
-    actionError,
-    busy: terminal !== null || Object.values(installs).some((state) => state?.outcome === null),
+    isChecking,
+    task:
+      task?.step === 'installing' ? { ...task, install: installs[task.kind] ?? null } : task,
+    run,
+    stop,
+    confirmSignIn,
   }
 }
 
