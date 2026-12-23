@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { NotificationsCard } from './Notifications'
+import { NotificationsRow } from './Notifications'
 
 const app = vi.hoisted(() => ({
   origin: 'https://desk.tailnet.example',
@@ -33,7 +33,7 @@ const toggle = (): HTMLButtonElement => screen.getByRole('switch', { name: 'Noti
 
 describe('notifications card', () => {
   it('is off until the person turns it on, and then says so', async () => {
-    render(<NotificationsCard />)
+    render(<NotificationsRow />)
     expect(screen.getByText('Notifications')).toBeTruthy()
     await waitFor(() => expect(push.pushEnabled).toHaveBeenCalled())
     expect(toggle().getAttribute('aria-checked')).toBe('false')
@@ -47,7 +47,7 @@ describe('notifications card', () => {
 
   it('reads on for a phone that already opted in, after re-filing its subscription', async () => {
     push.pushEnabled.mockResolvedValue(true)
-    render(<NotificationsCard />)
+    render(<NotificationsRow />)
     await waitFor(() => expect(toggle().getAttribute('aria-checked')).toBe('true'))
     expect(push.syncPush.mock.invocationCallOrder[0]).toBeLessThan(
       push.pushEnabled.mock.invocationCallOrder[0]!,
@@ -60,7 +60,7 @@ describe('notifications card', () => {
     'This connection does not support notifications',
   ])('says "%s" and keeps the switch locked', async (reason) => {
     push.pushUnavailableReason.mockReturnValue(reason)
-    render(<NotificationsCard />)
+    render(<NotificationsRow />)
     expect(screen.getByText(reason)).toBeTruthy()
     await waitFor(() => expect(push.pushEnabled).toHaveBeenCalled())
     expect(toggle().disabled).toBe(true)
@@ -71,7 +71,7 @@ describe('notifications card', () => {
   it('can still be turned off after it became unavailable', async () => {
     push.pushUnavailableReason.mockReturnValue('This connection does not support notifications')
     push.pushEnabled.mockResolvedValue(true)
-    render(<NotificationsCard />)
+    render(<NotificationsRow />)
     await waitFor(() => expect(toggle().getAttribute('aria-checked')).toBe('true'))
     expect(toggle().disabled).toBe(false)
     fireEvent.click(toggle())
@@ -80,7 +80,7 @@ describe('notifications card', () => {
 
   it('shows why turning it on failed and stays off', async () => {
     push.enablePush.mockRejectedValue(new Error('Notifications were not allowed'))
-    render(<NotificationsCard />)
+    render(<NotificationsRow />)
     await waitFor(() => expect(push.pushEnabled).toHaveBeenCalled())
     fireEvent.click(toggle())
     expect((await screen.findByRole('alert')).textContent).toBe('Notifications were not allowed')
