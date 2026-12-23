@@ -56,7 +56,7 @@ import type { ComposerSeed } from './features/composer/Composer'
 import { useSnapshots } from './features/snapshots/useSnapshots'
 import type { RepositoryGroup } from './features/machines/repository-groups'
 import { SessionKeepAlive } from './features/session/SessionKeepAlive'
-import { loadLastPick, nextLastPick, saveLastPick } from './features/composer/last-pick'
+import { loadLastPick, saveLastPick } from './features/composer/last-pick'
 import type { LastPick } from './features/composer/last-pick'
 import { keepAliveActions } from './features/session/session-keep-alive'
 import {
@@ -527,23 +527,22 @@ function Shell({
     }
   }, [activeSessionId])
   // The onboarding pick seeds the shell until a project or session supplies
-  // its own model. Detection can replace the bare Ari Core seed with a CLI.
-  const [lastPickAtBoot] = useState(loadLastPick)
+  // its own model. Null means nobody has chosen, and `defaults` only holds a
+  // place that detection fills; a draft must not read that as a choice.
+  const [remembered, setRemembered] = useState(loadLastPick)
   const [providersReady, setProvidersReady] = useState(false)
   const [defaults, setDefaults] = useState<SessionDefaults>(() => ({
-    driverKind: lastPickAtBoot?.driverKind ?? 'ari-core',
-    modelId: lastPickAtBoot?.modelId ?? null,
+    driverKind: remembered?.driverKind ?? 'ari-core',
+    modelId: remembered?.modelId ?? null,
     permissionMode: DEFAULT_PERMISSION_MODE,
-    effort: lastPickAtBoot?.effort ?? null,
+    effort: remembered?.effort ?? null,
   }))
 
   /** Keep the provider chosen in onboarding as the shell's starting point. */
-  const rememberPick = useCallback((change: Partial<LastPick>): void => {
-    setDefaults((prev) => {
-      const pick = nextLastPick(prev, change)
-      saveLastPick(pick)
-      return { ...prev, ...pick }
-    })
+  const rememberPick = useCallback((pick: LastPick): void => {
+    saveLastPick(pick)
+    setRemembered(pick)
+    setDefaults((prev) => ({ ...prev, ...pick }))
   }, [])
 
   /**
@@ -1115,7 +1114,8 @@ function Shell({
   }, [defaultPermissionMode])
 
   // First available CLI becomes the default driver at boot; when none is
-  // installed, sessions fall back to Ari Core (endpoint-powered).
+  // installed, sessions fall back to Ari Core (endpoint-powered). Open drafts
+  // do not follow: this lands seconds after launch, over a message in progress.
   useEffect(() => {
     void rpc
       .invoke('providers.detect')
@@ -1127,7 +1127,7 @@ function Shell({
             // uninstalled since, or the bare Ari Core seed, gives way.
             const usable =
               prev.driverKind === 'ari-core'
-                ? lastPickAtBoot?.driverKind === 'ari-core'
+                ? remembered?.driverKind === 'ari-core'
                 : detections.some((d) => d.kind === prev.driverKind && d.binaryPath !== null)
             return usable
               ? prev
@@ -2208,6 +2208,8 @@ function Shell({
           .sort((a, b) => b.updatedAt - a.updatedAt)
           .slice(0, 3)}
         onOpenRecent={selectSession}
+        remembered={remembered}
+        setup={onboardingOutcome}
         projects={projects}
         defaults={defaults}
         createLocal={sessionStart.createDraft}
@@ -2374,7 +2376,8 @@ function Shell({
             ? changesClientScope
             : activeSessionScope
         }
-        gitScope={sourceControlScope}
+        // With nothing open the tools fall back to a project; the header must not offer to commit it.
+        gitScope={activeSessionId === null && !activeDraftGroup ? null : sourceControlScope}
         hideGit={workspaceToolOpen || placeShown}
         onReview={() => openSourceControl('changes')}
         onRequests={() => openSourceControl('requests')}

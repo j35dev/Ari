@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { loadLastPick, nextLastPick, saveLastPick } from './last-pick'
+import { loadLastPick, saveLastPick } from './last-pick'
 
 describe('last pick', () => {
   beforeEach(() => {
@@ -17,20 +17,5 @@ describe('last pick', () => {
     expect(loadLastPick()).toBeNull()
     localStorage.setItem('ari.composer.last-pick', JSON.stringify({ driverKind: 'gone' }))
     expect(loadLastPick()).toBeNull()
-  })
-
-  it('keeps the level across a model change but not across an agent change', () => {
-    const current = { driverKind: 'claude' as const, modelId: 'opus', effort: 'max' }
-    expect(nextLastPick(current, { driverKind: 'claude', modelId: 'sonnet' })).toEqual({
-      driverKind: 'claude',
-      modelId: 'sonnet',
-      effort: 'max',
-    })
-    expect(nextLastPick(current, { driverKind: 'codex', modelId: 'gpt-6-astra' })).toEqual({
-      driverKind: 'codex',
-      modelId: 'gpt-6-astra',
-      effort: null,
-    })
-    expect(nextLastPick(current, { effort: null })).toEqual({ ...current, effort: null })
   })
 })

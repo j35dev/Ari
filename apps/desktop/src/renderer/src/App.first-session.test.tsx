@@ -249,6 +249,53 @@ describe('first-send shell draft ownership', () => {
     await waitFor(() => expect(calls('command.dispatch')).toHaveLength(1))
     expect(activeSessionOf(splitLayoutSnapshot())).toBe(before)
   })
+  it('keeps the agent of an open draft when the installed ones are found after it', async () => {
+    const detected = deferred<unknown[]>()
+    const base = rpc.invoke.getMockImplementation()!
+    rpc.invoke.mockImplementation(async (method, params) => {
+      if (method === 'providers.detect') return detected.promise
+      if (method !== 'machines.localSnapshot') return base(method, params)
+      const snapshot = await base(method, params)
+      const modes = snapshot.models.providers[0].modes
+      snapshot.models.providers = [
+        { driverKind: 'codex', available: true, defaultModelId: 'gpt', models: [{ id: 'gpt', label: 'GPT' }], modes },
+        { driverKind: 'claude', available: true, defaultModelId: 'opus', models: [{ id: 'opus', label: 'Opus' }], modes },
+        snapshot.models.providers[0],
+      ]
+      return snapshot
+    })
+    render(<App />)
+    const user = await chooseDraft()
+    const chip = () => screen.getByRole('button', { name: /^Model: / })
+    await waitFor(() => expect(chip()).toHaveAccessibleName(/^Model: Codex/))
+    await act(async () => detected.resolve([
+      { kind: 'claude', installed: true, binaryPath: 'C:/claude.exe', authStatus: 'authenticated', enabled: true },
+      { kind: 'codex', installed: true, binaryPath: 'C:/codex.exe', authStatus: 'authenticated', enabled: true },
+    ]))
+    expect(chip()).toHaveAccessibleName(/^Model: Codex/)
+    await sendDraft(user)
+    await screen.findByTestId('normal-session')
+    expect(calls('session.create')[0]?.[1]).toMatchObject({ driverKind: 'codex' })
+  })
+  it('offers no Git actions until something is open', async () => {
+    const base = rpc.invoke.getMockImplementation()!
+    const summary = { branch: 'main', defaultBranch: 'main', changedFiles: 2, ahead: 0, behind: 0, hasRemote: true, files: [] }
+    const snapshot = deferred<void>()
+    rpc.invoke.mockImplementation(async (method, params) => {
+      if (method.startsWith('scm.')) return { ok: true, value: summary }
+      // Until this PC has answered, no draft can open for its project.
+      if (method === 'machines.localSnapshot') await snapshot.promise
+      return base(method, params)
+    })
+    render(<App />)
+    // The sidebar lists the project, so the header could have reached for it.
+    await screen.findByText('First project')
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)))
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+    expect(calls('scm.summary')).toHaveLength(0)
+    await act(async () => snapshot.resolve())
+    expect(await screen.findByRole('button', { name: 'Git actions' })).toBeInTheDocument()
+  })
   it('has a composer ready without any project, and Send starts a chat of its own', async () => {
     projects = []
     render(<App />)
