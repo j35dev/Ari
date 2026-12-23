@@ -1,18 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { DriverKind } from '@ari/contracts/common'
 import type { DiscoveredProject } from '@ari/contracts/project'
 import type { Settings } from '@ari/contracts/settings'
-import { useTheme } from '@ari/ui/theme-provider'
+import { createLogger } from '@ari/shared/logger'
+import { rpc } from '../../lib/rpc'
 import { useEngineSettings } from '../settings/useEngineSettings'
-import { agentName, usableAgents } from './agent-catalog'
-import { OnboardingAgents, type AgentsView } from './OnboardingAgents'
-import { OnboardingAriCore, type AriCoreConnection } from './OnboardingAriCore'
+import { MAIN_AGENTS, productName, usable, usableAgents, type CliAgent } from './agent-catalog'
 import { OnboardingFrame } from './OnboardingFrame'
-import { LAUNCH_BEAT_S, OnboardingLaunch } from './OnboardingLaunch'
-import { OnboardingProjects } from './OnboardingProjects'
-import { OnboardingTheme, themeLabel } from './OnboardingTheme'
-import { OnboardingWelcome } from './OnboardingWelcome'
+import { SetupKey } from './SetupKey'
+import { LAUNCH_HOLD_MS, SetupLaunch } from './SetupLaunch'
+import { QuietAction } from './SetupParts'
+import { SetupOthers, SetupQuestion, SetupStart, type StartPick } from './SetupChoice'
+import { SetupProgress } from './SetupProgress'
 import {
   createOnboardingCompletion,
   type OnboardingChoice,
@@ -20,23 +20,36 @@ import {
   type OnboardingOutcome,
 } from './onboarding-completion'
 import { stepVariants, useCalm } from './onboarding-motion'
+import { OLLAMA, connectCompany, localModels } from './setup-key'
 import { useAgentSetup } from './use-agent-setup'
 
-export type OnboardingStep = 'welcome' | 'agents' | 'core' | 'projects' | 'theme' | 'launch'
+const log = createLogger('onboarding:wizard')
 
-const ORDER: readonly OnboardingStep[] = ['welcome', 'agents', 'projects', 'theme', 'launch']
-const PROGRESS: Partial<Record<OnboardingStep, number>> = {
-  agents: 0,
-  core: 0,
-  projects: 1,
-  theme: 2,
+/**
+ * `question` is the only step most people see. `others` and `start` answer it
+ * further, `progress` and `key` make the answer work, and `launch` opens Ari.
+ */
+export type OnboardingStep = 'question' | 'others' | 'start' | 'key' | 'progress' | 'launch'
+
+const DEPTH: Record<OnboardingStep, number> = {
+  question: 0,
+  others: 1,
+  start: 1,
+  key: 2,
+  progress: 3,
+  launch: 4,
 }
+
+/** Offered folders: the ones used last, enough to recognise and few enough to say yes to. */
+const FOLDER_LIMIT = 3
 
 /** Keys typed here belong to the control, not to the wizard's Enter/Esc. */
 function ownsKey(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return false
   if (target.closest('.xterm')) return true
   if (target.isContentEditable || target instanceof HTMLTextAreaElement) return true
+  // Enter on an answer goes on with it, so a choice made by keyboard takes one press.
+  if (target.getAttribute('role') === 'radio') return false
   if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement)
     return key === 'Enter'
   return key === 'Enter' && (target instanceof HTMLButtonElement || target.closest('a') !== null)
@@ -48,9 +61,9 @@ export interface OnboardingFinish {
 }
 
 /**
- * Welcome, agent, projects, look, launch. Every step is optional, saves are
- * retryable, Skip never discards existing work, and Enter/Esc move forward
- * and back.
+ * First launch to first message: one question, answered in advance from what
+ * is on this computer, and one button that does whatever the answer needs.
+ * Skip works from every step, and nothing is saved before the end.
  */
 export function OnboardingWizard({
   settings,
@@ -58,7 +71,6 @@ export function OnboardingWizard({
   createFirstSession = !returning,
   onFinished,
   onLeave,
-  initialStep = 'welcome',
 }: {
   settings: Settings
   returning: boolean
@@ -66,145 +78,201 @@ export function OnboardingWizard({
   createFirstSession?: boolean
   onFinished: (outcome: OnboardingOutcome, finish: OnboardingFinish) => void
   onLeave: () => void
-  /** For tests and previews. */
-  initialStep?: OnboardingStep
 }) {
   const { update } = useEngineSettings()
-  const { mode } = useTheme()
   const calm = useCalm()
   const setup = useAgentSetup()
   const [finish] = useState(() => createOnboardingCompletion(update))
-  const [step, setStep] = useState<OnboardingStep>(initialStep)
+  const [step, setStep] = useState<OnboardingStep>('question')
   const [direction, setDirection] = useState(1)
-  const [agentsView, setAgentsView] = useState<AgentsView | null>(null)
-  const [core, setCore] = useState<AriCoreConnection | null>(null)
-  const [choice, setChoice] = useState<OnboardingChoice>(() => ({
-    projects: [],
-    driverKind: null,
-    permissionMode: settings.sessions.defaultPermissionMode,
-    createSession: createFirstSession,
-  }))
+  const [chosen, setChosen] = useState<CliAgent | null>(null)
+  const [startPick, setStartPick] = useState<StartPick>('codex')
+  const [downloads, setDownloads] = useState(false)
+  /** Where "Choose something else" leads back to. */
+  const [origin, setOrigin] = useState<OnboardingStep>('question')
+  const [folders, setFolders] = useState<DiscoveredProject[]>([])
+  const [addFolders, setAddFolders] = useState(false)
+  const [ollama, setOllama] = useState(0)
+  const [connecting, setConnecting] = useState(false)
+  const [startError, setStartError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<OnboardingFailure | null>(null)
-  const [attempted, setAttempted] = useState(false)
-  const [skipped, setSkipped] = useState(false)
+  const [launchTitle, setLaunchTitle] = useState('You’re ready')
+  const attempted = useRef<OnboardingChoice | null>(null)
   const controller = useRef<AbortController | null>(null)
-  const lastAttempt = useRef(choice)
-  const userChose = useRef(false)
   const primary = useRef<HTMLButtonElement | null>(null)
   const handoff = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const alive = useRef(true)
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    alive.current = true
+    void rpc
+      .invoke('project.discover')
+      .then((found) => {
+        // Repositories only: agent history also remembers scratch and temp folders.
+        if (alive.current)
+          setFolders(found.projects.filter((p) => p.branch !== null).slice(0, FOLDER_LIMIT))
+      })
+      .catch((error: unknown) => log.warn('folder discovery failed', error))
+    return () => {
+      alive.current = false
       controller.current?.abort()
       if (handoff.current) clearTimeout(handoff.current)
-    },
-    [],
-  )
-
-  // The agent view is decided once, from the first detection: a list when
-  // something is installed, "get an agent" when nothing is.
-  useEffect(() => {
-    if (agentsView !== null || setup.detections === null) return
-    setAgentsView(usableAgents(setup.detections).length > 0 ? 'list' : 'get')
-  }, [agentsView, setup.detections])
-
-  // The best ready agent is chosen for the user until they choose themselves.
-  const { detections, isReady } = setup
-  useEffect(() => {
-    if (userChose.current || detections === null) return
-    const agents = usableAgents(detections)
-    const ready = agents.filter((d) => isReady(d.kind))
-    const saved = settings.sessions.defaultDriverKind
-    const pick =
-      ready.find((d) => d.kind === saved)?.kind ??
-      ready[0]?.kind ??
-      (agentsView === 'list' ? agents[0]?.kind : undefined)
-    if (pick !== undefined)
-      setChoice((prev) =>
-        prev.driverKind === pick ? prev : { ...prev, driverKind: pick as DriverKind },
-      )
-  }, [detections, isReady, agentsView, settings.sessions.defaultDriverKind])
-
-  const go = useCallback(
-    (next: OnboardingStep) => {
-      const rank = (value: OnboardingStep) => ORDER.indexOf(value === 'core' ? 'agents' : value)
-      setDirection(rank(next) > rank(step) || (next === 'core' && step === 'agents') ? 1 : -1)
-      setStep(next)
-    },
-    [step],
-  )
-
-  const items = (): string[] => {
-    const lines: string[] = []
-    if (choice.driverKind === 'ari-core' && core) lines.push(`Ari Core connected to ${core.name}`)
-    else if (choice.driverKind !== null)
-      lines.push(
-        isReady(choice.driverKind)
-          ? `${agentName(choice.driverKind)} is ready`
-          : `${agentName(choice.driverKind)} is your agent`,
-      )
-    const count = choice.projects.length
-    if (count > 0) lines.push(`${count} project${count === 1 ? '' : 's'} added`)
-    lines.push(`${themeLabel(mode)} theme`)
-    return lines
-  }
-
-  const complete = async (next: OnboardingChoice, animate: boolean): Promise<void> => {
-    if (controller.current && !controller.current.signal.aborted) return
-    const operation = new AbortController()
-    controller.current = operation
-    lastAttempt.current = next
-    setSaving(true)
-    setAttempted(true)
-    setFailure(null)
-    const startedAt = Date.now()
-    const result = await finish(next, operation.signal)
-    if (operation.signal.aborted) return
-    controller.current = null
-    setSaving(false)
-    if (!result.ok) {
-      setFailure(result.error)
-      return
     }
-    const outcome = result.value
-    const somethingSetUp = next.driverKind !== null || next.projects.length > 0
-    if (!animate || calm || !somethingSetUp) {
-      onFinished(outcome, { animate: false })
-      return
-    }
-    // Let the checklist land, then zoom into the workspace. Saving is already done.
-    const beats = (items().length * LAUNCH_BEAT_S + 0.9) * 1000
-    handoff.current = setTimeout(
-      () => onFinished(outcome, { animate: true }),
-      Math.max(0, beats - (Date.now() - startedAt)),
+  }, [])
+
+  const go = useCallback((next: OnboardingStep) => {
+    setStep((prev) => {
+      setDirection(DEPTH[next] >= DEPTH[prev] ? 1 : -1)
+      return next
+    })
+  }, [])
+
+  // The best answer this computer suggests: something ready, then something
+  // installed, then an app whose account would work.
+  const { detections, isReady, task } = setup
+  const suggested = useMemo((): CliAgent | null => {
+    const found = usableAgents(detections).map((row) => row.kind as CliAgent)
+    const ready = found.filter((kind) => isReady(kind))
+    const saved = settings.sessions.defaultDriverKind as CliAgent
+    return (
+      (ready.includes(saved) ? saved : undefined) ??
+      ready[0] ??
+      found.find((kind) => MAIN_AGENTS.includes(kind)) ??
+      MAIN_AGENTS.find(
+        (kind) => detections?.find((row) => row.kind === kind)?.desktopApp !== undefined,
+      ) ??
+      null
     )
+  }, [detections, isReady, settings.sessions.defaultDriverKind])
+  const pick = chosen ?? suggested
+
+  const complete = useCallback(
+    async (choice: OnboardingChoice, animate: boolean): Promise<void> => {
+      if (controller.current && !controller.current.signal.aborted) return
+      const operation = new AbortController()
+      controller.current = operation
+      attempted.current = choice
+      setSaving(true)
+      setFailure(null)
+      const startedAt = Date.now()
+      const result = await finish(choice, operation.signal)
+      if (operation.signal.aborted) return
+      controller.current = null
+      setSaving(false)
+      if (!result.ok) {
+        go('launch')
+        setFailure(result.error)
+        return
+      }
+      const outcome = result.value
+      if (!animate || calm) {
+        onFinished(outcome, { animate: false })
+        return
+      }
+      // Saving is already done; the hold only lets the mark land.
+      handoff.current = setTimeout(
+        () => onFinished(outcome, { animate: true }),
+        Math.max(0, LAUNCH_HOLD_MS - (Date.now() - startedAt)),
+      )
+    },
+    [calm, finish, go, onFinished],
+  )
+
+  const launch = useCallback(
+    (driverKind: DriverKind): void => {
+      setLaunchTitle(
+        driverKind === 'ari-core' ? 'You’re ready' : `${productName(driverKind, true)} is ready`,
+      )
+      go('launch')
+      void complete(
+        {
+          projects: addFolders ? folders : [],
+          driverKind,
+          permissionMode: settings.sessions.defaultPermissionMode,
+          createSession: createFirstSession,
+        },
+        true,
+      )
+    },
+    [
+      addFolders,
+      complete,
+      createFirstSession,
+      folders,
+      go,
+      settings.sessions.defaultPermissionMode,
+    ],
+  )
+
+  // An agent that has become ready needs nothing more from anyone.
+  const readyKind = step === 'progress' && task?.step === 'ready' ? task.kind : null
+  const launchRef = useRef(launch)
+  launchRef.current = launch
+  useEffect(() => {
+    if (readyKind !== null) launchRef.current(readyKind)
+  }, [readyKind])
+
+  const begin = (kind: CliAgent, from: OnboardingStep): void => {
+    if (isReady(kind)) {
+      launch(kind)
+      return
+    }
+    setOrigin(from)
+    setDownloads(!usable(detections?.find((row) => row.kind === kind)))
+    go('progress')
+    void setup.run(kind)
   }
 
-  const launch = (): void => {
-    go('launch')
-    void complete(choice, true)
+  const openStart = (): void => {
+    go('start')
+    void localModels().then((count) => {
+      if (!alive.current || count === 0) return
+      setOllama(count)
+      // Already on this computer and free: nothing is quicker.
+      setStartPick((prev) => (prev === 'codex' ? 'local' : prev))
+    })
+  }
+
+  const start = async (): Promise<void> => {
+    if (startPick === 'key') return go('key')
+    if (startPick !== 'local') return begin(startPick, 'start')
+    setConnecting(true)
+    setStartError(null)
+    const problem = await connectCompany(OLLAMA, null).catch((error: unknown) => {
+      log.warn('local models could not be connected', error)
+      return 'Ari couldn’t save this. Try again.'
+    })
+    if (!alive.current) return
+    setConnecting(false)
+    if (problem === null) launch('ari-core')
+    else setStartError(problem)
   }
 
   const skip = (): void => {
-    if (returning || attempted) {
+    setup.stop()
+    if (returning || attempted.current !== null) {
       onLeave()
       return
     }
-    const nothing = { ...choice, projects: [], driverKind: null, createSession: false }
-    setChoice(nothing)
-    setSkipped(true)
-    go('launch')
-    void complete(nothing, false)
+    void complete(
+      {
+        projects: [],
+        driverKind: null,
+        permissionMode: settings.sessions.defaultPermissionMode,
+        createSession: false,
+      },
+      false,
+    )
   }
 
   const back = useCallback((): void => {
-    if (attempted) return
-    if (step === 'core') go('agents')
-    else if (step === 'agents') go('welcome')
-    else if (step === 'projects') go('agents')
-    else if (step === 'theme') go('projects')
-  }, [attempted, go, step])
+    if (step === 'progress') {
+      setup.stop()
+      go(origin)
+    } else if (step === 'key') go('start')
+    else if (step === 'others' || step === 'start') go('question')
+  }, [go, origin, setup, step])
 
   // Enter continues and Esc goes back, unless the focused control wants the key.
   useEffect(() => {
@@ -220,7 +288,7 @@ export function OnboardingWizard({
       if (event.key !== 'Enter' && event.key !== 'Escape') return
       if (ownsKey(event.target, event.key)) return
       if (event.key === 'Escape') {
-        if (step === 'welcome' || step === 'launch' || setup.busy) return
+        if (step === 'question' || step === 'launch') return
         event.preventDefault()
         back()
         return
@@ -233,7 +301,7 @@ export function OnboardingWizard({
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [back, step, setup.busy])
+  }, [back, step])
 
   // Each step's heading takes focus as it arrives, so screen readers announce it.
   const headingRef = useCallback((node: HTMLHeadingElement | null) => {
@@ -243,124 +311,126 @@ export function OnboardingWizard({
     if (node) primary.current = node
   }, [])
 
-  const select = useCallback((driverKind: DriverKind) => {
-    userChose.current = true
-    setChoice((prev) => ({ ...prev, driverKind }))
-  }, [])
-  const setProjects = useCallback((projects: DiscoveredProject[]) => {
-    setChoice((prev) => ({ ...prev, projects }))
-  }, [])
-
-  const view = agentsView ?? 'list'
-  const locked = saving || setup.busy
+  const progress = step === 'progress' && task !== null && task.step !== 'ready' ? task : null
+  // Within progress, a stop that needs the user arrives as a step of its own.
+  const viewKey =
+    step === 'progress' ? `progress-${progress?.step === 'failed' ? 'failed' : progress?.step === 'needs-tool' ? 'tool' : 'run'}` : step
+  const working =
+    progress !== null && (progress.step === 'checking' || progress.step === 'installing')
   return (
     <OnboardingFrame
-      progress={PROGRESS[step] ?? null}
-      brand={step !== 'welcome'}
-      busy={locked}
-      {...(step === 'launch' && !failure
-        ? {}
-        : {
-            onDismiss: skip,
-            dismissLabel: returning || attempted ? 'Back to workspace' : 'Skip',
-          })}
+      mark={
+        // Amber says "waiting for you", so a question that is simply open stays drawn.
+        working || connecting
+          ? 'steady'
+          : step === 'progress' || failure !== null
+            ? 'still'
+            : 'once'
+      }
+      footer={
+        step === 'launch' ? null : (
+          <div className="mt-1 flex items-center justify-center gap-1">
+            {/* A stop within progress has its own way to something else. */}
+            {step !== 'question' && (step !== 'progress' || working || progress?.step === 'signing-in') && (
+              <QuietAction onClick={back}>{step === 'progress' ? 'Cancel' : 'Back'}</QuietAction>
+            )}
+            <QuietAction onClick={skip}>
+              {returning ? 'Back to Ari' : 'Skip for now'}
+            </QuietAction>
+          </div>
+        )
+      }
     >
       <AnimatePresence initial={false} mode="popLayout" custom={direction}>
         <motion.div
-          key={step === 'agents' ? `agents-${view}` : step}
+          key={viewKey}
           custom={direction}
           variants={stepVariants}
           initial="enter"
           animate="center"
           exit="exit"
-          className="w-full"
+          className="flex w-full flex-col items-center"
         >
-          {step === 'welcome' && (
-            <div>
-              <OnboardingWelcome
-                detections={setup.detections}
-                scanning={setup.scanning}
-                headingRef={headingRef}
-              />
-              <div className="mt-6 flex justify-center">
-                <button
-                  ref={primaryRef}
-                  type="button"
-                  data-onboarding-primary=""
-                  onClick={() => go('agents')}
-                  className="ari-onboarding-start inline-flex h-9 items-center rounded-lg bg-fg px-5 text-[13.5px] font-medium text-bg transition-[background-color,transform] duration-150 hover:bg-fg/90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
-                >
-                  Get started
-                </button>
-              </div>
-            </div>
-          )}
-          {step === 'agents' && (
-            <OnboardingAgents
-              view={view}
+          {step === 'question' && (
+            <SetupQuestion
               setup={setup}
-              selected={choice.driverKind}
-              core={core}
-              onSelect={select}
-              onUseCore={() => go('core')}
-              onBack={() => go('welcome')}
-              onContinue={() => go('projects')}
-              headingRef={headingRef}
-              primaryRef={primaryRef}
-            />
-          )}
-          {step === 'core' && (
-            <OnboardingAriCore
-              connection={core}
-              onConnected={(connection) => {
-                setCore(connection)
-                setAgentsView('list')
-                select('ari-core')
+              pick={pick}
+              onPick={setChosen}
+              onGo={() => {
+                if (pick !== null) begin(pick, 'question')
               }}
-              onBack={() => go('agents')}
-              onContinue={() => go('projects')}
+              onOthers={() => go('others')}
+              onNone={openStart}
+              folders={folders.map((folder) => folder.name)}
+              addFolders={addFolders}
+              onAddFolders={setAddFolders}
               headingRef={headingRef}
               primaryRef={primaryRef}
             />
           )}
-          {step === 'projects' && (
-            <OnboardingProjects
-              selected={choice.projects}
-              onChange={setProjects}
-              onBack={() => go('agents')}
-              onContinue={() => go('theme')}
+          {step === 'others' && (
+            <SetupOthers
+              setup={setup}
+              pick={pick}
+              onPick={setChosen}
+              onGo={() => {
+                if (pick !== null) begin(pick, 'others')
+              }}
               headingRef={headingRef}
               primaryRef={primaryRef}
             />
           )}
-          {step === 'theme' && (
-            <OnboardingTheme
-              onBack={() => go('projects')}
-              onContinue={launch}
+          {step === 'start' && (
+            <SetupStart
+              pick={startPick}
+              onPick={(next) => {
+                setStartPick(next)
+                setStartError(null)
+              }}
+              onGo={() => void start()}
+              localModels={ollama}
+              busy={connecting}
+              error={startError}
+              headingRef={headingRef}
+              primaryRef={primaryRef}
+            />
+          )}
+          {step === 'key' && (
+            <SetupKey
+              onConnected={() => launch('ari-core')}
+              headingRef={headingRef}
+              primaryRef={primaryRef}
+            />
+          )}
+          {progress !== null && (
+            <SetupProgress
+              task={progress}
+              downloads={downloads}
+              setup={setup}
+              onOther={back}
+              onUseAnyway={() => launch(progress.kind)}
               headingRef={headingRef}
               primaryRef={primaryRef}
             />
           )}
           {step === 'launch' && (
-            <OnboardingLaunch
-              items={skipped ? [] : items()}
+            <SetupLaunch
+              title={launchTitle}
               saving={saving}
               failure={failure}
-              onRetry={() => void complete(lastAttempt.current, !skipped)}
-              onWithoutFolders={() => {
-                const next = {
-                  ...lastAttempt.current,
-                  projects: lastAttempt.current.projects.filter(
-                    (p) => !failure?.failedPaths.includes(p.path),
-                  ),
-                }
-                setChoice(next)
-                void complete(next, !skipped)
+              onRetry={() => {
+                if (attempted.current) void complete(attempted.current, true)
               }}
-              onWithoutSession={() => {
-                const next = { ...lastAttempt.current, createSession: false }
-                setChoice(next)
-                void complete(next, !skipped)
+              onWithoutFolders={() => {
+                const last = attempted.current
+                if (!last) return
+                void complete(
+                  {
+                    ...last,
+                    projects: last.projects.filter((p) => !failure?.failedPaths.includes(p.path)),
+                  },
+                  true,
+                )
               }}
               onLeave={onLeave}
               headingRef={headingRef}

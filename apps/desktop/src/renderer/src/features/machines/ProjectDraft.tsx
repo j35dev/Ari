@@ -17,6 +17,8 @@ import {
   rememberProjectModel,
 } from '../composer/project-models'
 import { ComposerDock } from '../session/ComposerDock'
+import { AgentNeeded, useAgentNeeded } from '../onboarding/AgentNeeded'
+import { onOnboardingShownChange } from '../onboarding/onboarding-presence'
 import { MachinePicker, type DraftMachineSelection } from './MachinePicker'
 import { HeadingProject } from './HeadingProject'
 import { outlineButton } from '../../lib/recipes'
@@ -199,6 +201,16 @@ export function ProjectDraft({
         ? choices[0]!.projectId
         : null
   const [catalog, setCatalog] = useState<RemoteModelCatalog | null>(null)
+  // Setup may have connected an agent since the catalog was read.
+  const [setupRuns, setSetupRuns] = useState(0)
+  useEffect(() => onOnboardingShownChange((shown) => !shown && setSetupRuns((n) => n + 1)), [])
+  // With another machine to choose, the picker below the composer has to stay.
+  const agentNeeded =
+    useAgentNeeded(selection.hostId === 'local' ? catalog : null) &&
+    selection.hostId === 'local' &&
+    hosts.length === 1
+  /** A first prompt goes into the composer, to be read and changed before it is sent. */
+  const [idea, setIdea] = useState<ComposerSeed>()
   const [workspaces, setWorkspaces] = useState<RemoteProjectWorkspaces | null>(null)
   const [workspaceToken, setWorkspaceToken] = useState<string | undefined>(
     savedChoice?.workspaceToken,
@@ -363,7 +375,7 @@ export function ProjectDraft({
     return () => {
       alive = false
     }
-  }, [client, selectedHost?.connected, selectedHost?.compatible])
+  }, [client, selectedHost?.connected, selectedHost?.compatible, setupRuns])
   useEffect(() => {
     let alive = true
     setWorkspaces(null)
@@ -607,7 +619,8 @@ export function ProjectDraft({
         }
         canvasRef={canvasRef}
         reducedMotion={false}
-        onStart={(prompt) => send(prompt, [])}
+        onStart={(text) => setIdea({ text, nonce: Date.now() })}
+        instead={agentNeeded ? <AgentNeeded /> : undefined}
         recents={pending || handingOff || attempt ? [] : recents}
         onOpenRecent={onOpenRecent}
       >
@@ -645,6 +658,7 @@ export function ProjectDraft({
         )}
         <Composer
           sessionId={`project-draft:${draftId}`}
+          seed={idea}
           dictationTargetKey={JSON.stringify([selection.hostId, projectId, workspaceToken])}
           draftOnly
           remoteInput={selection.hostId !== 'local'}

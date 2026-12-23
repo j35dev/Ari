@@ -49,6 +49,7 @@ export const ComposerDock = memo(function ComposerDock({
   canvasRef,
   reducedMotion,
   onStart,
+  instead,
   heading = 'What should we build?',
   recents = [],
   onOpenRecent,
@@ -61,6 +62,8 @@ export const ComposerDock = memo(function ComposerDock({
   canvasRef: RefObject<HTMLDivElement | null>
   reducedMotion: boolean
   onStart: (prompt: string) => void
+  /** Stands where the composer would while a message has nowhere to go. */
+  instead?: ReactNode
   /** What the empty stage says above the composer. */
   heading?: ReactNode
   /** Sessions to pick up again. With none, first prompts stand in their place. */
@@ -129,7 +132,7 @@ export const ComposerDock = memo(function ComposerDock({
         </span>
         <h2 className="ari-session-heading text-fg">{heading}</h2>
       </motion.div>
-      {children}
+      {instead ?? children}
       <motion.div
         className={`ari-session-starters absolute inset-x-0 top-full ${
           resumable || desk ? 'pt-4' : 'flex flex-wrap justify-center gap-2 pt-4'
@@ -161,7 +164,7 @@ export const ComposerDock = memo(function ComposerDock({
             ))}
           </section>
         ) : null}
-        {resumable || desk
+        {resumable || desk || instead
           ? null
           : (aria ? ariaStarters : starters).map((starter) => (
               <button

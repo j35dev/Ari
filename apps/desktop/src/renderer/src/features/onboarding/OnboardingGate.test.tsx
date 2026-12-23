@@ -8,13 +8,15 @@ import {
   OnboardingGate,
   type OnboardingWorkspaceProps,
 } from './OnboardingGate'
-import { isOnboardingShown } from './onboarding-presence'
+import { isOnboardingShown, openSetup } from './onboarding-presence'
 
 const { invoke } = vi.hoisted(() => ({
   invoke: vi.fn<(method: string, params?: unknown) => Promise<unknown>>(),
 }))
 vi.mock('../../lib/rpc', () => ({ rpc: { invoke } }))
-// The frame's scene art reads the theme and paints a canvas; neither is under test here.
+vi.mock('@ari/ui/theme-provider', () => ({
+  useTheme: () => ({ resolvedScheme: 'dark', setMode: vi.fn() }),
+}))
 vi.mock('./OnboardingWizard', () => ({
   OnboardingWizard: ({
     returning,
@@ -79,7 +81,7 @@ describe('first-run gate', () => {
       return []
     })
     mount()
-    expect(screen.getByRole('status')).toHaveTextContent('Checking saved settings')
+    expect(screen.getByRole('status')).toHaveTextContent('Checking your saved settings')
     expect(screen.queryByText('First setup')).not.toBeInTheDocument()
     await act(async () => {
       resolve([])
@@ -105,9 +107,9 @@ describe('first-run gate', () => {
       method === 'settings.update' ? Promise.reject(new Error('read only')) : base(method, params),
     )
     mount()
-    expect(await screen.findByRole('alert')).toHaveTextContent('could not read or save')
+    expect(await screen.findByRole('alert')).toHaveTextContent('couldn’t read its saved settings')
     expect(screen.queryByText('First setup')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Open workspace for now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open Ari for now' }))
     expect(screen.getByRole('main', { name: 'Workspace' })).toBeInTheDocument()
   })
 
@@ -149,11 +151,11 @@ describe('first-run gate', () => {
         method === failing ? Promise.reject(new Error('unreadable')) : base(method, params),
       )
       mount()
-      expect(await screen.findByRole('alert')).toHaveTextContent('could not read')
+      expect(await screen.findByRole('alert')).toHaveTextContent('couldn’t read its saved settings')
       expect(screen.queryByText('First setup')).not.toBeInTheDocument()
       expect(invoke.mock.calls.some(([method]) => method === 'settings.update')).toBe(false)
       invoke.mockImplementation(base)
-      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
       expect(await screen.findByText('First setup')).toBeInTheDocument()
     },
   )
@@ -172,7 +174,7 @@ describe('first-run gate', () => {
       await vi.advanceTimersByTimeAsync(15_001)
     })
     expect(screen.getByRole('alert')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Open workspace for now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open Ari for now' }))
     await act(async () => {
       resolve(defaultSettings)
     })
@@ -212,6 +214,18 @@ describe('first-run gate', () => {
         ['settings.get', 'project.list', 'session.list'].includes(method),
       ),
     ).toBe(true)
+  })
+
+  it('opens setup for any surface that finds nothing is set up', async () => {
+    invoke.mockImplementation(async (method) =>
+      method === 'settings.get' ? { ...defaultSettings, onboarding: { completedAt: 1 } } : [],
+    )
+    const { unmount } = mount()
+    await screen.findByRole('main', { name: 'Workspace' })
+    act(() => openSetup())
+    expect(await screen.findByText('Run setup again')).toBeInTheDocument()
+    unmount()
+    expect(() => openSetup()).not.toThrow()
   })
 
   it('marks setup as shown, then zooms it away over the live workspace', async () => {

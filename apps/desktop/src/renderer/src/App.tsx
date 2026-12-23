@@ -221,6 +221,9 @@ const PREVIEW_TAB: PanelTab<InspectorId> = { id: 'preview', label: 'Preview' }
 /** The overview is a list, not a terminal: it never needs the dock's full width. */
 const OVERVIEW_MAX_WIDTH = 400
 
+/** Frames setup waits for the start page before it goes away on its own. */
+const LANDING_FRAMES = 180
+
 /** What a docked panel can show, in tab order. */
 const PANEL_TABS: readonly PanelTab<InspectorId>[] = [
   { id: 'changes', label: 'Changes' },
@@ -1287,6 +1290,7 @@ function Shell({
   useEffect(() => {
     if (onboardingOutcome === null) return
     let cancelled = false
+    let stopWaiting = (): void => undefined
     if (onboardingOutcome.driverKind !== null)
       rememberPick({ driverKind: onboardingOutcome.driverKind, modelId: null, effort: null })
     if (onboardingOutcome.projectId !== null) {
@@ -1300,7 +1304,9 @@ function Shell({
       })
     } else {
       setOnboardingDraft(null)
-      onLanded()
+      // Home opens a composer by itself: the caret waits there, as with a project.
+      if (settingsOpen) onLanded()
+      else stopWaiting = focusComposerWhenReady(onLanded, LANDING_FRAMES)
     }
     refreshProjects()
     void refreshInventory()
@@ -1319,6 +1325,7 @@ function Shell({
       })
     return () => {
       cancelled = true
+      stopWaiting()
     }
   }, [
     onboardingOutcome,
