@@ -166,6 +166,36 @@ describe('account allowance windows', () => {
     expect(parseCodexResetCredits({ rateLimitResetCredits: { availableCount: -1 } })).toBeNull()
     expect(parseCodexResetCredits({})).toBeNull()
   })
+  it('keeps what each banked reset refills', () => {
+    const grant = (extra: object) => ({ id: 'a', resets_left: 1, usable_now: true, ...extra })
+    const kindOf = (extra: object) =>
+      parseClaudeResetCredits(
+        { eligible: true, next_grant_id: 'a', grants: [grant(extra)] },
+        Date.now(),
+      )?.credits?.[0]?.kind
+    expect(kindOf({ type: 'session' })).toBe('session')
+    expect(kindOf({ type: 'full', gives_back_weekly: true })).toBe('fable')
+    expect(kindOf({ clears: ['five_hour'] })).toBe('session')
+    expect(kindOf({ clears: ['seven_day', 'seven_day_opus'] })).toBe('weekly')
+    expect(kindOf({ clears: ['five_hour', 'seven_day'] })).toBe('full')
+    expect(kindOf({ type: 'something new' })).toBeUndefined()
+
+    const credit = { status: 'available', expiresAt: null }
+    expect(
+      parseCodexResetCredits({
+        rateLimitResetCredits: {
+          availableCount: 2,
+          credits: [
+            { ...credit, resetType: 'codexRateLimits', title: 'Thanks for waiting' },
+            { ...credit, resetType: 'unknown', title: null },
+          ],
+        },
+      })?.credits,
+    ).toEqual([
+      { expiresAt: null, kind: 'provider', title: 'Thanks for waiting' },
+      { expiresAt: null },
+    ])
+  })
   it('counts only usable Claude reset grants', () => {
     const now = Date.parse('2026-09-01T00:00:00Z')
     expect(
@@ -174,7 +204,13 @@ describe('account allowance windows', () => {
           eligible: true,
           next_grant_id: 'grant_a',
           grants: [
-            { id: 'grant_a', resets_left: 1, usable_now: true, ends_at: '2026-10-01T00:00:00Z' },
+            {
+              id: 'grant_a',
+              resets_left: 1,
+              usable_now: true,
+              ends_at: '2026-10-01T00:00:00Z',
+              type: 'weekly',
+            },
             { id: 'grant_c', resets_left: 1, usable_now: true, ends_at: '2026-11-15T00:00:00Z' },
             {
               id: 'grant_b',
@@ -193,7 +229,7 @@ describe('account allowance windows', () => {
       nextExpiresAt: Date.parse('2026-10-01T00:00:00Z'),
       nextCreditId: 'grant_a',
       credits: [
-        { expiresAt: Date.parse('2026-10-01T00:00:00Z') },
+        { expiresAt: Date.parse('2026-10-01T00:00:00Z'), kind: 'weekly', next: true },
         { expiresAt: Date.parse('2026-11-15T00:00:00Z') },
       ],
     })

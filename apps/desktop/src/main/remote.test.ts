@@ -592,7 +592,7 @@ describe('remote service lifecycle', () => {
     const second = makeService({}, port)
     const state = await second.service.start()
     expect(state.enabled).toBe(false)
-    expect(state.error).toBeTruthy()
+    expect(state.error).toMatch(/another copy of Ari, is using the port/)
   })
 
   it('closes the listener when remote access is turned off', async () => {
@@ -827,9 +827,7 @@ describe('remote service pairing decisions', () => {
     const info = await fetch(`${origin}/info`, { headers: { origin: ALLOWED } })
     expect(
       ((await info.json()) as { result: { capabilities: string[] } }).result.capabilities,
-    ).toEqual(
-      expect.arrayContaining(['push.key', 'push.subscribe', 'push.unsubscribe']),
-    )
+    ).toEqual(expect.arrayContaining(['push.key', 'push.subscribe', 'push.unsubscribe']))
     const key = await call(origin, '/query', { op: 'push.key' }, auth)
     expect(key.body).toMatchObject({ ok: true, result: { publicKey: push.publicKey() } })
     expect((await call(origin, '/query', { op: 'push.key' })).status).toBe(401)
@@ -987,6 +985,90 @@ describe('remote service addressing', () => {
       { origin: 'https://ari.tailnet.ts.net', authorization: `Bearer ${token}` },
     )
     expect(after.status).toBe(200)
+  })
+})
+
+describe('remote service internet link', () => {
+  const LINK = 'https://one.trycloudflare.com'
+
+  async function linked(origin: string | null = LINK) {
+    const old = new Set<string>()
+    const onDevice = vi.fn()
+    const harness = makeService({
+      link: {
+        state: () => ({
+          current: null,
+          next: null,
+          port: 8790,
+          custom: { address: null, hasToken: false },
+        }),
+        origin: () => origin,
+        isOld: (deviceId) => old.has(deviceId),
+      },
+    })
+    await harness.service.start()
+    const port = await harness.service.startLink({
+      port: 0,
+      allowedOrigins: () => [LINK],
+      onDevice,
+    })
+    return { ...harness, old, onDevice, port, base: `http://127.0.0.1:${port}` }
+  }
+
+  it('pairs a phone that comes in by the link, and by nothing else', async () => {
+    const { service, base, onDevice, old } = await linked()
+    const key = deviceKey()
+    const invitationId = service.invite('link').invitation?.invitationId ?? ''
+    expect(service.state().invitation?.url).toBe(`${LINK}/#pair=${invitationId}`)
+    const body = { invitationId, displayName: 'Pixel', publicKey: key.jwk }
+    // The private listener's own origins mean nothing on the public one.
+    expect((await call(base, '/pair/request', body)).status).toBe(403)
+
+    const asked = await call(base, '/pair/request', body, { origin: LINK })
+    const nonce = (asked.body['result'] as Record<string, unknown>)['nonce'] as string
+    const redeem = { invitationId, nonce, signature: key.sign(nonce) }
+    const early = await call(base, '/pair/redeem', redeem, { origin: LINK })
+    expect(early.body['result']).toBeUndefined()
+    service.approve(invitationId, service.state().pending?.confirmationCode ?? '', ['proj_1'])
+    const redeemed = await call(base, '/pair/redeem', redeem, { origin: LINK })
+    const token = (redeemed.body['result'] as Record<string, unknown>)['token'] as string
+    const info = await call(base, '/info', {}, { origin: LINK, authorization: `Bearer ${token}` })
+    expect(info.status).toBe(200)
+
+    const deviceId = service.state().devices[0]?.deviceId ?? ''
+    expect(onDevice).toHaveBeenCalledWith(deviceId, LINK)
+    expect(service.state().devices[0]?.oldLink).toBeUndefined()
+    old.add(deviceId)
+    expect(service.state().devices[0]?.oldLink).toBe(true)
+  })
+
+  it('makes a code useless once it is no longer on screen', async () => {
+    const { service, base } = await linked()
+    const ask = (invitationId: string) =>
+      call(
+        base,
+        '/pair/request',
+        { invitationId, displayName: 'Pixel', publicKey: deviceKey().jwk },
+        { origin: LINK },
+      )
+    const cancelled = service.invite('link').invitation?.invitationId ?? ''
+    service.cancelInvite()
+    expect((await ask(cancelled)).body['result']).toBeUndefined()
+    const replaced = service.invite('link').invitation?.invitationId ?? ''
+    const shown = service.invite('link').invitation?.invitationId ?? ''
+    expect((await ask(replaced)).body['result']).toBeUndefined()
+    expect(service.state().pending).toBeNull()
+    expect((await ask(shown)).body['result']).toBeDefined()
+  })
+
+  it('shows no code before the link answers, and closes with phone access', async () => {
+    const { service, base } = await linked(null)
+    expect(service.invite('link').invitation).toBeNull()
+    await service.stop()
+    await expect(fetch(`${base}/api/identity`)).rejects.toThrow()
+    await expect(
+      service.startLink({ port: 0, allowedOrigins: () => [LINK], onDevice: vi.fn() }),
+    ).rejects.toThrow('Phone access is off.')
   })
 })
 

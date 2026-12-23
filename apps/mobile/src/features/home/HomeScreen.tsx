@@ -1,517 +1,297 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight, Gauge, LoaderCircle, Search, Settings, SquarePen } from 'lucide-react'
-import { isHelmSession } from '@ari/contracts/helm'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { LoaderCircle, Search, Settings } from 'lucide-react'
 import type { SessionSummary } from '@ari/contracts/rpc'
-import type { RemoteApproval } from '@ari/contracts/remote'
-import { AriaMark } from '@ari/ui/aria-mark'
-import { BotAvatar } from '@ari/ui/bot-avatar'
-import { moodOf } from '@ari/contracts/bot-format'
-import { parseToolArgs, stringArg } from '@ari/ui/tool-labels'
-import { AriWordmark } from '../../components/AriMark'
+import { FoldMark } from '@ari/ui/fold-mark'
 import { ConnectionStrip } from '../../components/ConnectionStrip'
-import { EmptyState } from '../../components/EmptyState'
+import { Unreachable } from '../../components/Unreachable'
 import { useApp } from '../../lib/app-state'
-import { ariaLine, ariaStatus } from '../../lib/aria'
-import { botsLine, sortBots } from '../../lib/bots'
-import { tapFeedback, useAttentionSignals } from '../../lib/attention-signals'
-import { connectionLabel, relativeTime } from '../../lib/format'
+import { useAttentionSignals } from '../../lib/attention-signals'
+import { computerName } from '../../lib/computers'
+import { groupByDay } from '../../lib/days'
+import { useFinished } from '../../lib/finished'
+import { connectionLabel } from '../../lib/format'
+import { placeOf } from '../../lib/places'
 import { usePullToRefresh } from '../../lib/pull-to-refresh'
-import { isRunning, shelve, type ShelfRow } from '../../lib/shelves'
+import { shelve, type Shelf, type ShelfRow } from '../../lib/shelves'
 import { useAttention } from '../../lib/use-attention'
-import { UsageSheet } from '../usage/UsageSheet'
-import { SessionActions } from './SessionActions'
+import { useReorder } from '../../lib/use-reorder'
+import { useSteps } from '../../lib/use-steps'
 import { ComputerButton } from '../computers/ComputerSwitcher'
+import { headline } from './headline'
+import { NeedsYouDeck } from './NeedsYouDeck'
+import { QuietRow, WorkingRow } from './SessionRow'
+import { SessionActions } from './SessionActions'
 
-const HOLD_MS = 480
-const SUBJECT_KEYS = ['command', 'cmd', 'script', 'file_path', 'filePath', 'target_file', 'path']
+/** Rows drawn before "Show older"; a long history costs nothing until it is asked for. */
+const FIRST_ROWS = 30
+const NO_ROWS: ShelfRow[] = []
 
-/** Every session on the paired computer, the ones waiting on the user first. */
+/** The desk: what needs the user, what is going on, then everything else by day. */
 export function HomeScreen({
+  active = true,
   onOpen,
   onNewSession,
+  onSearch,
   onSettings,
-  onAria,
-  onBots,
 }: {
+  /** False while another screen covers this one, which stays mounted beneath it. */
+  active?: boolean
   onOpen: (sessionId: string) => void
   onNewSession: () => void
+  onSearch: () => void
   onSettings: () => void
-  /** Opens Aria's chat. Her row is absent when this computer does not offer her. */
-  onAria?: () => void
-  /** Opens the user's bots, when this computer lets this phone reach them. */
-  onBots?: () => void
 }): ReactNode {
   const app = useApp()
   const attention = useAttention()
-  const [projectId, setProjectId] = useState<string | null>(null)
-  const [query, setQuery] = useState('')
-  const [archived, setArchived] = useState(false)
   const [acting, setActing] = useState<SessionSummary | null>(null)
-  const [usage, setUsage] = useState(false)
-  const [answerFailure, setAnswerFailure] = useState<string | null>(null)
+  const [shown, setShown] = useState(FIRST_ROWS)
+  const [scrolled, setScrolled] = useState(false)
+  const scroll = useRef<HTMLDivElement>(null)
+  const title = useRef<HTMLHeadingElement>(null)
+  const rest = useRef<HTMLDivElement>(null)
   const { pull, ready, handlers } = usePullToRefresh(() => void app.refresh())
-  // Coming back from a session shows what changed while it was open, not the
-  // list as it was up to fifteen seconds ago.
-  const { refresh } = app
+  // Coming back from a chat shows what changed while it was open, and the list
+  // is kept fresher for as long as it is looked at.
+  const { showingHome, projects } = app
   useEffect(() => {
-    void refresh()
-  }, [refresh])
-  // Aria's own questions belong to her row, not to a shelf of project sessions.
-  const projectAttention = useMemo(
-    () => attention.items?.filter((item) => !isHelmSession(item)) ?? null,
-    [attention.items],
-  )
+    showingHome(active)
+    return () => showingHome(false)
+  }, [active, showingHome])
+  const finished = useFinished(app.origin)
+  // The state line leaves with the list; the header then says it instead.
+  useEffect(() => {
+    if (title.current === null || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      ([entry]) => setScrolled(entry !== undefined && !entry.isIntersecting),
+      { root: scroll.current, threshold: 0.2 },
+    )
+    observer.observe(title.current)
+    return () => observer.disconnect()
+  }, [])
   const shelves = useMemo(
     () =>
-      shelve(app.sessions, projectAttention, {
-        projectId,
-        query,
-        projects: app.projects,
-        archived,
+      shelve(app.sessions, attention.items, {
+        projectId: null,
+        query: '',
+        projects,
+        archived: false,
       }),
-    [app.sessions, app.projects, projectAttention, projectId, query, archived],
+    [app.sessions, projects, attention.items],
   )
-  // Most recently active first, so the project in hand is the nearest chip.
-  const projects = useMemo(() => {
-    const latest = (id: string): number =>
-      Math.max(0, ...app.sessions.filter((s) => s.projectId === id).map((s) => s.updatedAt))
-    return [...app.projects].sort((a, b) => latest(b.id) - latest(a.id))
-  }, [app.projects, app.sessions])
+  const rowsOf = (id: Shelf['id']): ShelfRow[] =>
+    shelves.find((shelf) => shelf.id === id)?.rows ?? NO_ROWS
+  const working = rowsOf('working')
+  const pinned = rowsOf('pinned')
+  const recent = rowsOf('recent')
+  // An older desktop says which sessions wait but not what for: those are read in the chat.
+  const unread = useMemo(
+    () =>
+      (shelves.find((shelf) => shelf.id === 'needs-you')?.rows ?? NO_ROWS).filter(
+        (row) => row.pending === undefined,
+      ),
+    [shelves],
+  )
+  const steps = useSteps(
+    working.map((row) => row.session.id),
+    active,
+  )
+  const days = useMemo(
+    () => groupByDay(recent.slice(0, shown), (row) => row.session.updatedAt),
+    [recent, shown],
+  )
+  useReorder(
+    rest,
+    [unread, working, pinned, recent.slice(0, shown)]
+      .map((rows) => rows.map((row) => row.session.id).join())
+      .join('|'),
+  )
   const connected = app.connection === 'connected'
-  const hostname = app.origin === null ? null : new URL(app.origin).hostname
-  const host =
-    app.activeComputer?.name ??
-    (hostname === null
-      ? 'No computer'
-      : ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
-        ? 'This computer'
-        : (hostname.split('.')[0] ?? hostname))
+  const host = computerLabel(app.activeComputer?.name ?? null, app.origin)
+  const needsYou = attention.cards.length + unread.length
+  const line = headline(
+    { needsYou, working: working.length, sessions: app.sessions.length },
+    app.connection,
+    host,
+  )
+  const spoken = [line.loud, line.quiet].filter((part) => part !== null).join(', ')
   const canCreate = connected && app.session?.supports('session.create') === true
   const canAnswer = connected && app.session?.supports('approval.respond') === true
-  const hasArchived = app.sessions.some((session) => session.archived === true)
-  const filtered = projectId !== null || query.trim() !== ''
-  const ariaOffered = onAria !== undefined && app.session?.supports('aria.open') === true
-  const botsOffered = onBots !== undefined && app.botsOffered
-  const faces = sortBots(app.bots).slice(0, 3)
-  const botsAttention = app.bots.some((bot) => bot.status === 'needs-you')
-  const aria = useMemo(
-    () => ariaStatus(app.aria ?? null, app.sessions, attention.items),
-    [app.aria, app.sessions, attention.items],
+  useAttentionSignals(attention.loading ? null : needsYou)
+  const place = (row: ShelfRow) => placeOf(projects, row.session.projectId)
+  const quiet = (row: ShelfRow): ReactNode => (
+    <QuietRow
+      key={row.session.id}
+      row={row}
+      place={place(row)}
+      fresh={finished.includes(row.session.id)}
+      onOpen={onOpen}
+      onHold={setActing}
+    />
   )
-  useAttentionSignals(attention.loading ? null : (attention.items?.length ?? 0))
-  /** One tap on the list answers a lone approval with the provider's own option. */
-  async function answer(sessionId: string, approvalId: string, optionId: string): Promise<void> {
-    setAnswerFailure(null)
-    try {
-      await app.session?.send({ op: 'approval.respond', sessionId, approvalId, optionId })
-      tapFeedback()
-      await app.refresh()
-    } catch (error) {
-      setAnswerFailure(error instanceof Error ? error.message : 'The computer refused that.')
-    }
-  }
+  const failure = attention.failure ?? app.error
   return (
-    <div className="relative flex h-full flex-col">
-      <header className="flex shrink-0 items-center gap-2 pl-5 pr-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-        <AriWordmark />
-        <div className="ml-auto flex min-w-0 items-center">
-          <ComputerButton compact />
-          {connected && app.session?.supports('usage.allowance') === true && (
-            <button
-              type="button"
-              className="icon-button -mr-2 text-fg-muted"
-              aria-label="Usage"
-              onClick={() => setUsage(true)}
-            >
-              <Gauge size={18} />
-            </button>
-          )}
+    <div className="flex h-full flex-col">
+      <header
+        className={`home-header relative z-10 flex shrink-0 items-center pl-2.5 pr-1.5 pt-[max(0.25rem,env(safe-area-inset-top))] ${scrolled ? 'is-scrolled' : ''}`}
+      >
+        <div className="relative flex h-12 min-w-0 flex-1 items-center">
+          <div className="home-header-place">
+            <ComputerButton compact />
+          </div>
           <button
             type="button"
-            className="icon-button text-fg-muted"
-            aria-label="Settings"
-            onClick={onSettings}
+            tabIndex={scrolled ? 0 : -1}
+            aria-hidden={!scrolled}
+            aria-label="Back to the top"
+            className="home-header-line"
+            onClick={() => scroll.current?.scrollTo({ top: 0, behavior: 'smooth' })}
           >
-            <Settings size={18} />
+            <span className={needsYou > 0 ? 'text-warning' : ''}>{line.loud}</span>
+            {line.quiet !== null && <span className="text-fg-subtle">, {line.quiet}</span>}
           </button>
         </div>
+        <button
+          type="button"
+          className="icon-button text-fg-muted"
+          aria-label="Search"
+          onClick={onSearch}
+        >
+          <Search size={20} strokeWidth={1.9} />
+        </button>
+        <button
+          type="button"
+          className="icon-button text-fg-muted"
+          aria-label="Settings"
+          onClick={onSettings}
+        >
+          <Settings size={20} strokeWidth={1.9} />
+        </button>
       </header>
-      <ConnectionStrip detail="Agents keep working on the computer" />
+      {app.sessions.length > 0 && <ConnectionStrip detail="Your agents keep working" />}
       <div
+        ref={scroll}
         data-testid="home-scroll"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(6rem+env(safe-area-inset-bottom))]"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(var(--dock-bottom)+6.5rem)]"
         {...handlers}
       >
         <div
           aria-hidden
           className="flex items-center justify-center overflow-hidden text-fg-subtle"
-          style={{ height: app.refreshing ? 36 : pull }}
+          style={{ height: pull }}
         >
           <LoaderCircle
             size={18}
-            className={app.refreshing ? 'animate-spin' : ''}
-            style={{
-              transform: `rotate(${pull * 4}deg)`,
-              opacity: ready || app.refreshing ? 1 : 0.5,
-            }}
+            style={{ transform: `rotate(${pull * 4}deg)`, opacity: ready ? 1 : 0.5 }}
           />
         </div>
+        <h1 ref={title} className="state-line px-4 pt-3" aria-label={spoken}>
+          <span
+            key={line.loud}
+            className={`line-in block ${needsYou > 0 ? 'text-warning' : 'text-fg'}`}
+          >
+            {line.loud}
+          </span>
+          {line.quiet !== null && <span className="block text-fg-subtle">{line.quiet}</span>}
+        </h1>
         <span
           role="status"
           aria-label={`${host}, ${connectionLabel(app.connection)}`}
           className="sr-only"
         >
-          {summaryLine(shelves) ?? connectionLabel(app.connection)}
+          {spoken}
         </span>
-        <div className="flex items-center gap-2 px-4 pt-2">
-          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-[10px] bg-surface-1 px-3">
-            <Search size={15} className="shrink-0 text-fg-subtle" />
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search sessions"
-              aria-label="Search sessions"
-              className="h-9 min-w-0 flex-1 bg-transparent placeholder:text-fg-subtle"
-            />
-          </label>
-        </div>
-        {projects.length > 1 && (
-          <div
-            role="group"
-            aria-label="Project"
-            className="no-scrollbar mt-2.5 flex gap-1.5 overflow-x-auto px-4"
-          >
-            {[{ id: null, name: 'All' }, ...projects].map((project) => (
-              <button
-                key={project.id ?? 'all'}
-                type="button"
-                aria-pressed={projectId === project.id}
-                onClick={() => setProjectId(project.id)}
-                className="control-chip shrink-0 aria-pressed:bg-fg aria-pressed:text-bg"
-              >
-                {project.name}
-              </button>
-            ))}
-          </div>
-        )}
-        {ariaOffered && (
-          <button
-            type="button"
-            aria-label={`Open Aria: ${ariaLine(aria)}`}
-            onClick={onAria}
-            className="mt-3 flex min-h-14 w-full items-center gap-3 border-y border-border px-5 py-2.5 text-left"
-          >
-            <AriaMark size={24} state={aria.state} className="shrink-0" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-[15px] font-medium leading-5 tracking-tight">Aria</span>
-              <span
-                className={`mt-0.5 block truncate text-[13px] leading-[18px] ${aria.attention > 0 ? 'text-warning' : 'text-fg-muted'}`}
-              >
-                {ariaLine(aria)}
-              </span>
-            </span>
-            <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-subtle" />
-          </button>
-        )}
-        {botsOffered && (
-          <button
-            type="button"
-            aria-label={`Open Bots: ${botsLine(app.bots)}`}
-            onClick={onBots}
-            className={`flex min-h-14 w-full items-center gap-3 border-b border-border px-5 py-2.5 text-left ${ariaOffered ? '' : 'mt-3 border-t'}`}
-          >
-            <span aria-hidden className="flex w-6 shrink-0 justify-center">
-              {faces.length === 0 ? (
-                <span className="size-5 rounded-md border border-dashed border-fg-subtle" />
-              ) : (
-                <span className="flex -space-x-2.5">
-                  {faces.map((bot) => (
-                    <BotAvatar
-                      key={bot.id}
-                      look={bot.look}
-                      size={faces.length > 1 ? 18 : 24}
-                      mood={moodOf(bot)}
-                    />
-                  ))}
-                </span>
-              )}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[15px] font-medium leading-5 tracking-tight">Bots</span>
-              <span
-                className={`mt-0.5 block truncate text-[13px] leading-[18px] ${botsAttention ? 'text-warning' : 'text-fg-muted'}`}
-              >
-                {botsLine(app.bots)}
-              </span>
-            </span>
-            <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-subtle" />
-          </button>
-        )}
-        {(attention.failure ?? answerFailure ?? app.error) !== null && (
-          <p role="alert" className="error-banner mx-4">
-            {attention.failure ?? answerFailure ?? app.error}
+        {failure !== null && (
+          <p role="alert" className="error-banner mx-4 mt-4">
+            {failure}
           </p>
         )}
-        {shelves.length === 0 && (
-          <EmptyState
-            title={
-              filtered ? 'Nothing matches' : !connected ? 'Computer unavailable' : 'No sessions yet'
-            }
-            detail={
-              filtered
-                ? 'Try another project or a different search.'
-                : !connected
-                  ? 'Reconnect to load sessions. Your agents and workspace stay on this computer.'
-                  : 'Start one here. The agent works on your computer while you keep an eye on it from your phone.'
-            }
-            action={
-              !filtered && (
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={onNewSession}
-                  disabled={!canCreate}
-                >
-                  Start a session
-                </button>
-              )
-            }
-          />
-        )}
-        {shelves.map((shelf) => (
-          <section key={shelf.id} aria-labelledby={`shelf-${shelf.id}`}>
-            <h2 id={`shelf-${shelf.id}`} className="shelf-heading">
-              <span className={shelf.id === 'needs-you' ? 'text-warning' : ''}>{shelf.title}</span>
-              <span aria-hidden className="-ml-1 tabular-nums">
-                {shelf.rows.length}
-              </span>
-            </h2>
-            <ul className="flat-list">
-              {shelf.rows.map((row) => (
-                <Row
-                  key={row.session.id}
-                  row={row}
-                  stale={!connected}
-                  project={
-                    projectId === null
-                      ? (app.projects.find((entry) => entry.id === row.session.projectId)?.name ??
-                        null)
-                      : null
-                  }
-                  onOpen={onOpen}
-                  onHold={setActing}
-                  {...(canAnswer ? { onAnswer: answer } : {})}
-                />
-              ))}
-            </ul>
-          </section>
-        ))}
-        {hasArchived && (
-          <button
-            type="button"
-            className="mt-4 min-h-11 px-5 text-xs text-fg-subtle"
-            onClick={() => setArchived((shown) => !shown)}
-          >
-            {archived ? 'Hide archived' : 'Show archived'}
-          </button>
-        )}
+        <NeedsYouDeck
+          cards={attention.cards}
+          disabled={!canAnswer}
+          below={rest}
+          onAnswer={attention.answer}
+          onSettled={attention.settle}
+          onOpen={onOpen}
+        />
+        <div ref={rest}>
+          {unread.length > 0 && (
+            <section aria-label="Waiting">
+              <ul className="pt-3">{unread.map(quiet)}</ul>
+            </section>
+          )}
+          {working.length > 0 && (
+            <section aria-label="Working" className={needsYou > 0 ? '' : 'pt-4'}>
+              {needsYou > 0 && <h2 className="day-heading">Working</h2>}
+              <ul>
+                {working.map((row) => (
+                  <WorkingRow
+                    key={row.session.id}
+                    row={row}
+                    place={place(row)}
+                    step={steps.get(row.session.id)}
+                    stale={!connected}
+                    onOpen={onOpen}
+                    onHold={setActing}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
+          {pinned.length > 0 && (
+            <section aria-label="Pinned">
+              <h2 className="day-heading">Pinned</h2>
+              <ul>{pinned.map(quiet)}</ul>
+            </section>
+          )}
+          {days.map((day) => (
+            <section key={day.label} aria-label={day.label}>
+              <h2 className="day-heading">{day.label}</h2>
+              <ul>{day.rows.map(quiet)}</ul>
+            </section>
+          ))}
+          {recent.length > shown && (
+            <button
+              type="button"
+              className="ml-2 mt-2 min-h-12 px-3 text-[14px] text-fg-muted"
+              onClick={() => setShown((count) => count + 60)}
+            >
+              Show older
+            </button>
+          )}
+        </div>
+        {app.sessions.length === 0 &&
+          attention.cards.length === 0 &&
+          (connected ? (
+            <div className="px-4 pt-3">
+              <p className="max-w-[19rem] text-[16px] leading-relaxed text-fg-muted">
+                Say what you want done. It happens on {host}, and you can follow along from here.
+              </p>
+              <button
+                type="button"
+                className="answer-button answer-primary mt-6 px-6"
+                onClick={onNewSession}
+                disabled={!canCreate}
+              >
+                Start something
+              </button>
+            </div>
+          ) : app.connection === 'connecting' || app.connection === 'reconnecting' ? (
+            <div className="px-4 pt-8">
+              <FoldMark width={44} />
+            </div>
+          ) : (
+            <Unreachable className="px-4 pt-3" />
+          ))}
       </div>
-      <button
-        type="button"
-        aria-label="New chat"
-        onClick={onNewSession}
-        disabled={!canCreate}
-        className="absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 flex size-13 items-center justify-center rounded-full bg-accent text-fg-on-accent shadow-[var(--ari-shadow-2)] disabled:opacity-40"
-      >
-        <SquarePen size={20} />
-      </button>
       {acting !== null && <SessionActions session={acting} onClose={() => setActing(null)} />}
-      {usage && <UsageSheet onClose={() => setUsage(false)} />}
     </div>
   )
 }
 
-/** "2 need you · 3 running", or nothing when the list is quiet. */
-function summaryLine(shelves: ReturnType<typeof shelve>): string | null {
-  const count = (id: string): number => shelves.find((shelf) => shelf.id === id)?.rows.length ?? 0
-  const waiting = count('needs-you')
-  const running = count('working')
-  const parts = [
-    waiting > 0 ? `${waiting} need${waiting === 1 ? 's' : ''} you` : null,
-    running > 0 ? `${running} running` : null,
-  ].filter((part) => part !== null)
-  return parts.length > 0 ? parts.join(' · ') : null
+/** The computer's name, in the middle of a sentence when it has none of its own yet. */
+export function computerLabel(name: string | null, origin: string | null): string {
+  if (origin === null) return name ?? 'your computer'
+  const plain = computerName(origin)
+  if (name !== null && name !== plain) return name
+  return plain === 'This computer' || plain === 'Your computer' ? plain.toLowerCase() : plain
 }
-
-/** What a lone approval is about, in the agent's own argument: the command or the file. */
-function subjectOf(approval: RemoteApproval): string | null {
-  const payload = parseToolArgs(approval.summaryJson)?.payload
-  return payload === undefined ? null : stringArg(payload, SUBJECT_KEYS)
-}
-
-const Row = memo(function Row({
-  row,
-  project,
-  stale,
-  onOpen,
-  onHold,
-  onAnswer,
-}: {
-  row: ShelfRow
-  project: string | null
-  /** The computer is out of reach: this is the last state it reported. */
-  stale: boolean
-  onOpen: (sessionId: string) => void
-  onHold: (session: ShelfRow['session']) => void
-  /** Answers an approval from the list. Absent when the computer cannot take one now. */
-  onAnswer?: (sessionId: string, approvalId: string, optionId: string) => Promise<void>
-}): ReactNode {
-  const { session, ask, agents, parentTitle, state, pending } = row
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const held = useRef(false)
-  const [answering, setAnswering] = useState(false)
-  const cancel = (): void => {
-    if (timer.current !== null) clearTimeout(timer.current)
-    timer.current = null
-  }
-  const delegating = agents !== undefined && agents.working > 0
-  /** The session's own turn is executing, as opposed to only its agents'. */
-  const selfRunning = state === 'running' && isRunning(session)
-  const plural = (count: number): string => `${count} agent${count === 1 ? '' : 's'}`
-  // The state is a word where the time would be; the line beneath says where and who.
-  const word =
-    state === 'stalled'
-      ? 'Not responding'
-      : state === 'failed'
-        ? 'Failed'
-        : selfRunning
-          ? stale
-            ? 'Was working'
-            : 'Working'
-          : null
-  const wordTone =
-    stale || word === null
-      ? 'text-fg-subtle'
-      : state === 'failed'
-        ? 'text-danger'
-        : state === 'running'
-          ? 'text-success'
-          : 'text-warning'
-  const detail = [
-    project,
-    parentTitle === undefined || ask !== null ? null : `Agent of ${parentTitle || 'a session'}`,
-    delegating && !selfRunning ? `${agents.working} of ${plural(agents.total)} working` : null,
-    agents === undefined
-      ? null
-      : selfRunning && delegating
-        ? `${plural(agents.working)} working`
-        : delegating
-          ? null
-          : plural(agents.total),
-    word !== null ? relativeTime(session.updatedAt) : null,
-  ]
-    .filter((part) => part !== null)
-    .join(' · ')
-  // What a running agent is doing, in its own latest words.
-  const doing =
-    selfRunning && session.lastMessagePreview
-      ? session.lastMessagePreview.replace(/\s+/g, ' ').trim()
-      : null
-  // Only a single approval is safe to answer blind; anything more is read in the session.
-  const approval =
-    onAnswer !== undefined &&
-    pending !== undefined &&
-    pending.pendingApprovals.length === 1 &&
-    pending.pendingInputs.length === 0
-      ? pending.pendingApprovals[0]
-      : undefined
-  const subject = approval === undefined ? null : subjectOf(approval)
-  const allow = approval?.options.find((option) => option.kind === 'allow_once')
-  const deny = approval?.options.find((option) => option.kind === 'reject_once')
-  const title = session.title || 'Untitled session'
-  return (
-    <li className="[contain-intrinsic-size:auto_60px] [content-visibility:auto]">
-      <button
-        type="button"
-        aria-label={`Open ${title}`}
-        aria-haspopup="menu"
-        className="block w-full select-none px-5 py-2.5 text-left [-webkit-touch-callout:none]"
-        onClick={() => {
-          // A hold has already opened the menu; the release must not also open the session.
-          if (held.current) held.current = false
-          else onOpen(session.id)
-        }}
-        onContextMenu={(event) => {
-          event.preventDefault()
-          cancel()
-          onHold(session)
-        }}
-        onTouchStart={() => {
-          held.current = false
-          timer.current = setTimeout(() => {
-            held.current = true
-            onHold(session)
-          }, HOLD_MS)
-        }}
-        onTouchMove={cancel}
-        onTouchEnd={cancel}
-        onTouchCancel={cancel}
-      >
-        <span className="flex items-baseline gap-3">
-          <span className="min-w-0 flex-1 truncate text-[15px] font-medium leading-[21px] tracking-tight">
-            {title}
-          </span>
-          <span className={`shrink-0 text-xs tabular-nums ${wordTone}`}>
-            {word ?? relativeTime(session.updatedAt)}
-          </span>
-        </span>
-        {ask !== null ? (
-          <>
-            <span className="mt-0.5 line-clamp-2 block text-[13px] leading-[18px] text-fg-muted">
-              {parentTitle === undefined ? ask : `Agent of ${parentTitle || 'a session'} · ${ask}`}
-            </span>
-            {subject !== null && (
-              <span className="mt-1 block truncate font-mono text-xs leading-[18px] text-fg-subtle">
-                {subject}
-              </span>
-            )}
-          </>
-        ) : (
-          <span className="mt-0.5 block truncate text-[13px] leading-[18px] text-fg-muted">
-            {doing ?? (detail || ' ')}
-          </span>
-        )}
-      </button>
-      {approval !== undefined && (allow !== undefined || deny !== undefined) && (
-        <div className="flex gap-2 px-5 pb-3">
-          {[allow, deny].map(
-            (option) =>
-              option !== undefined && (
-                <button
-                  key={option.optionId}
-                  type="button"
-                  aria-label={`${option.name}: ${title}`}
-                  disabled={answering || stale}
-                  onClick={() => {
-                    if (onAnswer === undefined) return
-                    setAnswering(true)
-                    void onAnswer(session.id, approval.approvalId, option.optionId).finally(() =>
-                      setAnswering(false),
-                    )
-                  }}
-                  className={
-                    option === allow
-                      ? 'h-8 rounded-lg bg-accent px-3.5 text-[13px] font-medium text-fg-on-accent disabled:opacity-40'
-                      : 'h-8 rounded-lg bg-surface-2 px-3.5 text-[13px] font-medium text-fg-muted disabled:opacity-40'
-                  }
-                >
-                  {option.name}
-                </button>
-              ),
-          )}
-        </div>
-      )}
-    </li>
-  )
-})

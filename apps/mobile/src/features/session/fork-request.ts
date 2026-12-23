@@ -3,7 +3,7 @@ import { remoteCommandEnvelopeSchema, type RemoteCommand } from '@ari/contracts/
 type ForkCommand = Extract<RemoteCommand, { op: 'session.fork' }>
 export type ForkRequest = Pick<ForkCommand, 'title' | 'driverKind' | 'modelId'> & { key: string }
 
-/** Retain a fork receipt in this tab, scoped to its computer, paired device, and parent. */
+/** Keeps an unconfirmed fork in this tab, scoped to its computer, paired device, and parent. */
 export class ForkRequestStore {
   readonly #key: string | null
   readonly #parentId: string
@@ -55,9 +55,9 @@ export class ForkRequestStore {
     try {
       sessionStorage.setItem(this.#key, JSON.stringify(command))
     } catch (error) {
-      console.warn('Could not preserve the fork receipt', error)
+      console.warn('Could not keep the fork request', error)
       throw new Error(
-        'This phone could not save the fork receipt. Enable browser storage before creating it.',
+        'This phone is out of space, so the fork was not made. Free some, then try again.',
         { cause: error },
       )
     }
@@ -68,7 +68,7 @@ export class ForkRequestStore {
     try {
       sessionStorage.removeItem(this.#key)
     } catch (error) {
-      console.warn('Could not clear the completed fork receipt', error)
+      console.warn('Could not clear the finished fork request', error)
     }
   }
 }

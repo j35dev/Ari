@@ -64,6 +64,15 @@ describe('versionManagerDirs', () => {
     expect(dirs).toContain(join(localAppData, 'Volta', 'bin'))
   })
 
+  it('finds Node.js installed on Windows while Ari was already running', () => {
+    const programs = join(scratch, 'programs')
+    mkdirSync(join(programs, 'nodejs'), { recursive: true })
+    const dirs = versionManagerDirs(
+      makeEnv({ platform: 'win32', homeDir: scratch, vars: { ProgramFiles: programs } }),
+    )
+    expect(dirs).toContain(join(programs, 'nodejs'))
+  })
+
   it('returns empty for a bare environment', () => {
     vi.stubEnv('PNPM_HOME', '')
     vi.stubEnv('FNM_DIR', '')

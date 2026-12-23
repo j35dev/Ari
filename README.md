@@ -81,7 +81,10 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
   opens its folder in VS Code, Cursor, Zed and other installed editors, and holds a setup command
   (such as `pnpm install`) that runs when a session you start gets its own worktree.
 - **A calm start.** A new session opens on one question and a composer. Change the project from the
-  question itself, or pick up one of your last three sessions.
+  question itself, or pick up one of your last three sessions. New here? Ari asks what you already
+  use, sets it up and signs you in.
+- **Chats without a project.** Ask something without choosing a folder first. A new project takes a
+  name and an emoji, or a folder that is already on your computer.
 - **Find and diagrams.** <kbd>Ctrl/Cmd</kbd> <kbd>F</kbd> searches the conversation or the
   terminal, and Mermaid diagrams in a reply are drawn in your theme's colors.
 - **Awake while it works.** The computer does not go to sleep while an agent is running; turn this
@@ -89,7 +92,9 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
 - **Files shared in chat.** Ask an agent to share a file it made. Open its card to preview it beside
   the chat, or play audio from the card.
 - **A composer that keeps up.** `@file` mentions, each provider's own `/` commands, a prompt
-  stash, dictation that writes while you speak, and steering a turn while it runs.
+  stash, and steering a turn while it runs.
+- **Speech to text.** Dictation writes while you speak and keeps listening when you click elsewhere.
+  Choose from nine models that run on your computer; downloads can be paused and resumed.
 - **Sub-agents you can follow.** Native sub-agents and delegated child sessions get their own
   transcripts instead of a wall of nested output.
 - **Machines.** Pair another computer over Tailscale and run projects, agents and terminals there.
@@ -105,7 +110,7 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
   sidebar or title bar with `/ari widget`. The command palette (<kbd>Ctrl/Cmd</kbd> <kbd>K</kbd>)
   reaches everything.
 - **Experiments.** Aria, a shared coordinator chat, is off by default; turn it on in
-  **Settings → Experimental → Aria**.
+  **Settings → Experimental → Aria**. She can answer aloud in a voice that runs on your computer.
 
 ## Supported agents
 
@@ -229,20 +234,26 @@ A paired phone is a remote control for the desktop. It creates sessions, sends p
 follow-ups, steers and interrupts turns, and answers approvals with the provider's exact choices,
 while the agents keep running on your computer. Closing the phone changes nothing about the work.
 
-**Setup.** Install [Tailscale](https://tailscale.com) on both devices, then turn on
-**Settings → Remote → Enable** and **Enable Serve**. No Ari account is needed.
+**Setup.** Open **Settings → Phone**, press **Connect a phone**, scan the code with the phone's
+camera and press **Allow** on the computer. Nothing has to be installed on the phone, and no Ari
+account is needed. There are two links to choose from:
 
-With Tailscale, the desktop publishes its gateway on your tailnet and serves the phone app from
-that same address. Remote traffic stays on your tailnet, and the phone can be on cellular while
-the computer is on home Wi-Fi.
+- **Keep the same link** (recommended). Connect once and it stays connected. It uses a public
+  [Tailscale](https://tailscale.com) address and needs one free sign-in, on the computer only.
+- **Quick link.** Ready right away with no sign-in, through Cloudflare. Its address changes when Ari
+  or the computer restarts, and then the phone scans again.
+
+Both are public addresses, but nothing gets in without your approval at the computer. Under
+**Advanced** you can use your own Cloudflare address, or keep everything on your own tailnet by
+installing Tailscale on the phone too.
 
 **Pairing.** Every device is approved at the computer, by name and a short confirmation code.
-Each approval carries a project grant: a phone reaches only the projects you picked, and
-revoking it is immediate. The phone's key never leaves it, because pairing stores a
+An approved phone can see all your projects; the terminal is a separate permission, and removing a
+phone is immediate. The phone's key never leaves it, because pairing stores a
 non-extractable browser key, not a password.
 
-A phone approved for all projects can open Aria while she is enabled on the desktop. On a direct
-connection such as Tailscale, you can opt in to encrypted Web Push notifications for session
+A phone approved for all projects can open Aria while she is enabled on the desktop. On any
+connection except Ari Connect, you can opt in to encrypted Web Push notifications for session
 completions, failures, and requests that need you.
 
 See [`apps/mobile/README.md`](./apps/mobile/README.md) for installing the app on your phone and
@@ -416,8 +427,9 @@ one-time steps on each system.
 <details>
 <summary><b>Does my code leave my machine?</b></summary>
 <br>
-Only through the agents and endpoints you choose to use. Ari has no telemetry, and the phone
-connection over Tailscale stays on your own tailnet. See <a href="#privacy">Privacy</a>.
+Only through the agents and endpoints you choose to use. Ari has no telemetry. A phone's
+Tailscale link is encrypted from the phone to your computer; a Cloudflare link passes through
+Cloudflare, which could read it. See <a href="#privacy">Privacy</a>.
 </details>
 
 <details>

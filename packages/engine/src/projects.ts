@@ -446,6 +446,10 @@ export class ProjectStore {
     return this.#patch(id, { open: false })
   }
 
+  async rename(id: string, name: string): Promise<Project | null> {
+    return this.#patch(id, { name })
+  }
+
   async setDefaultAgent(id: string, value: ProjectAgent | null): Promise<Project | null> {
     return this.#patch(id, {
       defaultAgent: value === null ? null : projectAgentSchema.parse(value),

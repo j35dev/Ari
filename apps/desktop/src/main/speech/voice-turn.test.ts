@@ -1,7 +1,10 @@
 // @vitest-environment node
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { JournalEvent } from '@ari/contracts/events'
-import { VoiceTurn } from './voice-turn'
+import { ACKNOWLEDGE_AFTER_MS, VoiceTurn } from './voice-turn'
+
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => void vi.useRealTimers())
 
 function event(type: string, fields: object = {}): JournalEvent {
   return { type, sessionId: 'aria', seq: 1, at: 0, ...fields } as JournalEvent
@@ -82,9 +85,13 @@ it('falls back on completion and clears after a new hold or disabling Aria', () 
   turn.observe(final)
   expect(speak).not.toHaveBeenCalled()
 })
-it('says each passage as it ends, in order, queueing the later ones', () => {
+it('says each passage as it ends when she is asked to, queueing the later ones', () => {
   const speak = vi.fn()
-  const turn = new VoiceTurn(speak, () => true)
+  const turn = new VoiceTurn(
+    speak,
+    () => true,
+    () => true,
+  )
   turn.arm('aria', 'Run checks')
   turn.observe(request)
   // What she writes before reaching for a tool is said when the tool starts.
@@ -128,46 +135,56 @@ it('says each passage as it ends, in order, queueing the later ones', () => {
   expect(speak).toHaveBeenCalledTimes(2)
   expect(speak).toHaveBeenLastCalledWith('Four sessions are gone.', true)
 })
-it('says an authored final as soon as its spoken line arrives, once, after the progress', () => {
+const tool = (messageId: string, text: string) =>
+  event('assistant.parts.appended', {
+    messageId,
+    parts: [
+      { type: 'text', text },
+      { type: 'tool-call', toolCallId: messageId, toolName: 'shell', input: {} },
+    ],
+  })
+function working() {
   const speak = vi.fn()
   const turn = new VoiceTurn(speak, () => true)
   turn.arm('aria', 'Run checks')
   turn.observe(request)
-  turn.observe(
-    event('assistant.parts.appended', {
-      messageId: 'progress',
-      parts: [{ type: 'text', text: 'Running the checks.' }],
-    }),
-  )
-  // A new message ends the passage before it.
+  return { speak, turn }
+}
+it('goes straight to the answer when the work is quick', () => {
+  const { speak, turn } = working()
+  turn.observe(tool('progress', "I'll run the checks."))
+  vi.advanceTimersByTime(ACKNOWLEDGE_AFTER_MS - 1)
   turn.observe(final)
-  expect(speak).toHaveBeenCalledTimes(2)
-  expect(speak).toHaveBeenNthCalledWith(1, 'Running the checks.', false)
-  expect(speak.mock.calls[1]?.[1]).toBe(true)
-  turn.observe(
-    event('assistant.parts.appended', {
-      messageId: 'reply',
-      parts: [{ type: 'text', text: ' More written detail.' }],
-    }),
+  vi.advanceTimersByTime(60_000)
+  expect(speak).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining('The checks passed.'),
+    false,
   )
+})
+it('acknowledges slow work once, stays quiet, and then answers', () => {
+  const { speak, turn } = working()
+  turn.observe(tool('one', "I'll run the checks. Then I'll look at the logs."))
+  vi.advanceTimersByTime(ACKNOWLEDGE_AFTER_MS)
+  expect(speak).toHaveBeenCalledExactlyOnceWith("I'll run the checks.", false)
+  turn.observe(tool('two', 'Two of them failed.'))
+  turn.observe(tool('three', 'Reading the logs.'))
+  vi.advanceTimersByTime(60_000)
+  expect(speak).toHaveBeenCalledTimes(1)
+  turn.observe(final)
   turn.observe(event('turn.settled', { turnId: 'turn', stopReason: 'completed' }))
   expect(speak).toHaveBeenCalledTimes(2)
+  expect(speak).toHaveBeenLastCalledWith(expect.stringContaining('The checks passed.'), true)
 })
-it('adds nothing when a turn is interrupted after progress was spoken', () => {
-  const speak = vi.fn()
-  const turn = new VoiceTurn(speak, () => true)
-  turn.arm('aria', 'Run checks')
-  turn.observe(request)
-  turn.observe(
-    event('assistant.parts.appended', {
-      messageId: 'progress',
-      parts: [
-        { type: 'text', text: 'Running the checks.' },
-        { type: 'tool-call', toolCallId: 't', toolName: 'shell', input: {} },
-        { type: 'text', text: 'Half a thou' },
-      ],
-    }),
-  )
-  turn.observe(event('turn.settled', { turnId: 'turn', stopReason: 'interrupted' }))
-  expect(speak).toHaveBeenCalledTimes(1)
+it('says nothing more once the turn is interrupted or a new request begins', () => {
+  for (const stop of [
+    (turn: VoiceTurn) =>
+      turn.observe(event('turn.settled', { turnId: 'turn', stopReason: 'interrupted' })),
+    (turn: VoiceTurn) => turn.clear(),
+  ]) {
+    const { speak, turn } = working()
+    turn.observe(tool('one', "I'll run the checks."))
+    stop(turn)
+    vi.advanceTimersByTime(60_000)
+    expect(speak).not.toHaveBeenCalled()
+  }
 })

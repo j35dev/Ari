@@ -69,11 +69,19 @@ it('puts the agent that needs the user first and says what the session is waitin
   ]
   expect(byUrgency(tasks).map((entry) => entry.sessionId)).toEqual(['ask', 'busy', 'done'])
   expect(agentsStatus(tasks)).toBe('1 agent needs you')
-  expect(agentsStatus(tasks.slice(0, 2))).toBe('waiting on 1 agent')
+  expect(agentsStatus(tasks.slice(0, 2))).toBe('1 agent working')
   expect(
     agentsStatus([task({ workState: 'working' }), task({ workState: 'waiting_for_children' })]),
-  ).toBe('waiting on 2 agents')
+  ).toBe('2 agents working')
   expect(agentsStatus([settled('completed'), settled('interrupted')])).toBeNull()
+})
+
+it('counts sub-agents of the agent itself among those at work', () => {
+  expect(agentsSummary([], 2)).toBe('2 agents · 2 working')
+  expect(agentsSummary([task({ workState: 'blocked_on_user' })], 1)).toBe(
+    '2 agents · 1 needs you · 1 working',
+  )
+  expect(agentsStatus([], 1)).toBe('1 agent working')
 })
 
 describe('delegationUpdate', () => {

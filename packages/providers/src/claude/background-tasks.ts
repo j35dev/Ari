@@ -233,11 +233,13 @@ export class ClaudeBackgroundTasks {
     )
   }
 
-  interruptSubagents(): { nativeIds: string[]; events: AgentEvent[] } {
+  /** `foregroundOnly` spares the agents that were sent to the background. */
+  interruptSubagents(foregroundOnly = false): { nativeIds: string[]; events: AgentEvent[] } {
     const nativeIds: string[] = []
     const events: AgentEvent[] = []
     for (const task of this.#tasks.values()) {
       if (task.kind !== 'subagent' || task.status !== 'running') continue
+      if (foregroundOnly && task.background) continue
       if (task.nativeId) nativeIds.push(task.nativeId)
       task.status = 'stopped'
       task.detail = 'Stopped with the turn'

@@ -1,14 +1,9 @@
 import { createRoot } from 'react-dom/client'
 import '@ari/ui/fonts'
 import { ThemeProvider } from '@ari/ui/theme-provider'
-import { AriaScreen } from '../../src/features/aria/AriaScreen'
-import { BotScreen } from '../../src/features/bots/BotScreen'
-import { BotsScreen } from '../../src/features/bots/BotsScreen'
-import { HomeScreen } from '../../src/features/home/HomeScreen'
-import { SessionScreen } from '../../src/features/session/SessionScreen'
-import { SettingsScreen } from '../../src/features/settings/SettingsScreen'
+import { AppShell } from '../../src/shell/AppShell'
+import { Arrival } from '../../src/features/pair/Arrival'
 import { PairScreen } from '../../src/features/pair/PairScreen'
-import { NewChatScreen } from '../../src/features/new/NewChatScreen'
 import { ForkSheet } from '../../src/features/session/ForkSheet'
 import { ReviewIntegration } from '../../src/features/session/ReviewIntegration'
 import { Terminal } from '../../src/features/session/Terminal'
@@ -28,17 +23,25 @@ sessionStorage.setItem(
   `ari.draft:${app.origin}:fixture-phone:review-session`,
   'Keep the draft on Studio while I switch computers.',
 )
+// Two chats that finished while the phone was away.
+localStorage.setItem(
+  `ari.finished:${app.origin}`,
+  JSON.stringify({ running: [], fresh: ['review-files', 'past-1'] }),
+)
 const noAction = () => {}
-if (view === 'session-uncertain')
-  writePending(app.origin, 'fixture-phone', 'review-session', {
-    key: 'original-prompt-receipt',
-    text: 'Run the mobile checks once on Studio.',
-    mode: 'queue',
-    attachmentIds: [],
-  })
+if (view === 'sending' || view === 'unconfirmed')
+  writePending(app.origin, 'fixture-phone', 'review-files', [
+    {
+      key: 'original-prompt',
+      text: 'Then run the mobile checks once more, please.',
+      mode: 'send',
+      attachmentIds: [],
+      after: 'f-a2',
+    },
+  ])
 if (view === 'new-uncertain')
   writeCreation(app.origin, 'fixture-phone', {
-    key: 'original-create-receipt',
+    key: 'original-create',
     projectId: 'ari',
     driverKind: 'codex',
     modelId: '',
@@ -48,13 +51,13 @@ if (view === 'new-uncertain')
   })
 if (view === 'fork-uncertain')
   new ForkRequestStore(app.origin, 'fixture-phone', 'review-session').write({
-    key: 'original-fork-receipt',
+    key: 'original-fork',
     title: 'Check phone recovery',
     driverKind: 'codex',
   })
 if (view === 'integration-uncertain')
   writeIntegration(app.origin, 'fixture-phone', 'review-session', {
-    key: 'original-integration-receipt',
+    key: 'original-integration',
     preview: {
       sessionId: 'review-session',
       parentSessionId: 'parent-session',
@@ -62,7 +65,7 @@ if (view === 'integration-uncertain')
       expectedParentSnapshot: 'b'.repeat(40),
       files: [
         {
-          path: 'apps/mobile/src/lib/command-receipt.ts',
+          path: 'apps/mobile/src/lib/command-outcome.ts',
           status: 'modified',
           additions: 28,
           deletions: 0,
@@ -74,15 +77,37 @@ if (view === 'integration-uncertain')
 if (view === 'terminal-uncertain')
   writeTerminalState(app.origin, 'fixture-phone', 'review-session', {
     terminalId: null,
-    creationKey: 'original-shell-receipt',
+    creationKey: 'original-terminal',
     closed: false,
   })
+// Everything the app routes to is shot inside the real shell, bar and layers included.
+const routes: Record<string, string> = {
+  session: '?session=review-session',
+  queued: '?session=review-session',
+  'queued-two': '?session=review-session',
+  sending: '?session=review-files',
+  unconfirmed: '?session=review-files',
+  offline: '?session=review-session',
+  workers: '?session=review-docs',
+  approval: '?session=review-approval',
+  question: '?session=review-question',
+  long: '?session=review-files',
+  media: '?session=review-media',
+  'media-old': '?session=review-media',
+  aria: '?view=aria',
+  'aria-empty': '?view=aria',
+  bots: '?view=bots',
+  'bots-empty': '?view=bots',
+  bot: '?view=bots&bot=bot_herald01',
+  'bot-empty': '?view=bots&bot=bot_herald01',
+  settings: '?view=settings',
+  search: '?view=search',
+  new: '?view=new',
+  'new-uncertain': '?view=new',
+  'new-empty': '?view=new',
+}
 const content =
-  view === 'settings' ? (
-    <SettingsScreen onBack={noAction} />
-  ) : view === 'new-uncertain' || view === 'new-empty' ? (
-    <NewChatScreen onBack={noAction} onOpen={noAction} />
-  ) : view === 'fork-uncertain' ? (
+  view === 'fork-uncertain' ? (
     <ForkSheet
       parent={{
         id: 'review-session',
@@ -106,29 +131,19 @@ const content =
     <div className="h-full p-4">
       <Terminal sessionId="review-session" active />
     </div>
-  ) : view === 'pair' ? (
+  ) : view === 'pair' || view === 'pair-lost' ? (
     <PairScreen invitationId={null} onInvitation={noAction} />
-  ) : view === 'bots' || view === 'bots-empty' ? (
-    <BotsScreen onBack={noAction} onOpen={noAction} />
-  ) : view === 'bot' || view === 'bot-empty' ? (
-    <BotScreen botId="bot_herald01" onBack={noAction} onOpenSession={noAction} />
-  ) : view === 'aria' || view === 'aria-empty' ? (
-    <AriaScreen onBack={noAction} onOpenSession={noAction} />
-  ) : ['session', 'session-uncertain', 'approval', 'files', 'changes', 'offline'].includes(view) ? (
-    <SessionScreen
-      sessionId={view === 'approval' ? 'review-approval' : 'review-session'}
-      onBack={noAction}
-      onForked={noAction}
-    />
+  ) : view === 'pair-code' ? (
+    <PairScreen invitationId="inv_preview" onInvitation={noAction} />
+  ) : view === 'arrival' ? (
+    <>
+      <AppShell />
+      <Arrival computer="Studio" onDone={noAction} />
+    </>
   ) : (
-    <HomeScreen
-      onOpen={noAction}
-      onNewSession={noAction}
-      onSettings={noAction}
-      onAria={noAction}
-      onBots={noAction}
-    />
+    <AppShell />
   )
+history.replaceState(null, '', `${location.pathname}${routes[view] ?? ''}`)
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
     <div className="mobile-shell">{content}</div>

@@ -1,10 +1,15 @@
-import { mkdir, realpath, stat } from 'node:fs/promises'
+import { access, mkdir, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { ControlFailure, type CreatedProject } from '@ari/contracts/agent-control'
 import { isHiddenProjectId } from '@ari/contracts/helm'
 import type { ProjectStore } from '@ari/engine/projects'
 import { GitService } from '@ari/engine/git'
-import type { ProjectCreationFailureDetails, ProjectCreationProgress } from '@ari/contracts/project'
+import {
+  projectLabel,
+  type ProjectCreationFailureDetails,
+  type ProjectCreationProgress,
+  type ProjectPlace,
+} from '@ari/contracts/project'
 
 export interface ProjectCreateDeps {
   projects: ProjectStore
@@ -134,35 +139,83 @@ async function makeFolder(folder: string): Promise<boolean> {
   }
 }
 
+/** The folder a new project goes in, checked, and the plain name of its own folder. */
+async function choosePlace(
+  deps: ProjectCreateDeps,
+  input: { name: string; parent?: string },
+): Promise<{ parent: string; slug: string }> {
+  // The emoji is the project's icon, not part of its folder's name.
+  const slug = projectSlug(projectLabel(input.name).label)
+  if (input.parent !== undefined) {
+    try {
+      return { parent: dirname(await safePath(deps, join(input.parent, slug))), slug }
+    } catch (error) {
+      throw refusedFolder(input.parent, error)
+    }
+  }
+  const parent = await physicalPath(defaultProjectsFolder(await deps.projects.load(), deps.home))
+  try {
+    await checkPath(deps, join(parent, slug))
+    return { parent, slug }
+  } catch (error) {
+    if (!(error instanceof ControlFailure) || error.code !== 'unsafe_project_path') throw error
+    return { parent: await physicalPath(join(deps.home, 'Projects')), slug }
+  }
+}
+
+const numbered = (slug: string, suffix: number): string =>
+  suffix === 1 ? slug : `${slug}-${suffix}`
+
+/** Where `createProject` would put a project of this name. Makes nothing. */
+export async function placeProject(
+  deps: ProjectCreateDeps,
+  input: { name: string; parent?: string },
+): Promise<ProjectPlace> {
+  const { parent, slug } = await choosePlace(deps, input)
+  for (let suffix = 1; ; suffix++) {
+    const folder = numbered(slug, suffix)
+    const path = join(parent, folder)
+    const free = await access(path).then(
+      () => false,
+      () => true,
+    )
+    if (free) return { parent, path, folder, taken: suffix === 1 ? null : slug }
+  }
+}
+
+/** Windows and macOS refuse a folder in several ways; people need one answer. */
+function refusedFolder(parent: string, error: unknown): unknown {
+  const code = (error as NodeJS.ErrnoException).code
+  return ['EACCES', 'EPERM', 'EROFS', 'ENOENT', 'ENOTDIR'].includes(code ?? '')
+    ? new ControlFailure(
+        'invalid_request',
+        `Ari is not allowed to save in ${parent}. Choose another location.`,
+      )
+    : error
+}
+
 export async function createProject(
   deps: ProjectCreateDeps,
-  input: { name: string; path?: string },
+  input: { name: string; path?: string; parent?: string },
 ): Promise<CreatedProject> {
-  const projects = await deps.projects.load()
+  await deps.projects.load()
   let folder: string
   let created: boolean
   if (input.path !== undefined) {
     folder = await safePath(deps, input.path)
     created = await makeFolder(folder)
   } else {
-    let parent = await physicalPath(defaultProjectsFolder(projects, deps.home))
-    const slug = projectSlug(input.name)
-    try {
-      await checkPath(deps, join(parent, slug))
-    } catch (error) {
-      if (!(error instanceof ControlFailure) || error.code !== 'unsafe_project_path') throw error
-      parent = await physicalPath(join(deps.home, 'Projects'))
-    }
+    const { parent, slug } = await choosePlace(deps, input)
     for (let suffix = 1; ; suffix++) {
-      folder = await checkPath(deps, join(parent, suffix === 1 ? slug : `${slug}-${suffix}`))
+      folder = await checkPath(deps, join(parent, numbered(slug, suffix)))
       // mkdir is exclusive: simultaneous names cannot adopt one another's folder.
-      await mkdir(dirname(folder), { recursive: true })
       try {
+        await mkdir(dirname(folder), { recursive: true })
         await mkdir(folder)
         created = true
         break
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw refusedFolder(parent, error)
       }
     }
   }
@@ -203,8 +256,10 @@ export async function createProject(
       const git = new GitService()
       await report('repository_check')
       const existing = await git.isRepo(folder)
-      if (!existing.ok) throw new Error('Project repository check failed.')
-      if (!existing.value) {
+      // A computer without Git still gets its project; it only lacks a history.
+      const noGit = !existing.ok && existing.error.code === 'git_missing'
+      if (!existing.ok && !noGit) throw new Error('Project repository check failed.')
+      if (existing.ok && !existing.value) {
         await report('git_init')
         const init = await git.runPlumbing(folder, ['init', '--template='])
         if (!init.ok) throw new Error('Project Git initialization failed.')

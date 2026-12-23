@@ -134,7 +134,10 @@ export interface CommandListRequest {
 export interface ProviderAdapter {
   capabilities?(): Readonly<ProviderCapabilities>
   start(): AsyncIterable<AgentEvent>
-  interrupt(): void
+  /** Stops the turn. `keepWorkers` asks to leave its background agents running. */
+  interrupt(stop?: { keepWorkers?: boolean }): void
+  /** Whether the last Stop left background agents running, as asked. */
+  keptWorkersOnStop?(): boolean
   dispose(): Promise<void>
   /**
    * After dispose: whether the agent's process was kept for the session's

@@ -19,6 +19,7 @@ import type {
   RemoteModelCatalog,
   RemoteOperation,
   RemoteProject,
+  RemoteWorker,
   RemotePushSubscription,
   RemoteRedeem,
   RemoteSessionSummary,
@@ -26,6 +27,9 @@ import type {
 import type { Session } from '@ari/contracts/session'
 import { HELM_PROJECT_ID, isHiddenProjectId } from '@ari/contracts/helm'
 import { isBotProjectId } from '@ari/contracts/bots'
+import { isChatProjectId, LOOSE_PROJECT_ID } from '@ari/contracts/loose'
+import { runningBackgroundTasks } from '@ari/contracts/background-task'
+import { withChatFolder, type ChatFolders } from './chat-folders'
 import { REMOTE_BOT_OPERATIONS } from '@ari/contracts/remote'
 import {
   executeRemoteBot,
@@ -45,8 +49,9 @@ import type { Engine } from './engine'
 import type { SessionStore } from '@ari/engine/session-store'
 import { queryRemoteFiles } from './remote-files'
 import { RemoteAttachments } from './remote-attachments'
+import { readSharedFile } from './remote-shared-files'
 import type { AttachmentStore } from './attachments'
-import type { AttachmentRef } from '@ari/contracts/attachments'
+import type { AttachmentRef, QueuedMessage } from '@ari/contracts/attachments'
 import type { RemoteTerminals } from './remote-terminals'
 import type { RemoteIntegration } from './remote-integration'
 import { ControlFailure, type ChildTask } from '@ari/contracts/agent-control'
@@ -182,6 +187,18 @@ function remoteAllowance(kind: DriverKind, allowance: ProviderAllowance): Remote
       ...(window.resetText === undefined ? {} : { resetText: window.resetText }),
     })),
     bankedResets: Math.max(0, allowance.resetCredits?.availableCount ?? 0),
+    ...(allowance.resetCredits?.credits?.length
+      ? {
+          resets: allowance.resetCredits.credits
+            .slice(0, 50)
+            .map(({ expiresAt, kind: refills, title, next }) => ({
+              expiresAt,
+              ...(refills ? { kind: refills } : {}),
+              ...(title ? { title } : {}),
+              ...(next ? { next } : {}),
+            })),
+        }
+      : {}),
     updatedAt: allowance.updatedAt,
   }
 }
@@ -239,6 +256,8 @@ export interface RemoteHostDeps {
   /** Owns the device records `device.list` and `device.revoke` read and write. */
   pairing: PairingService
   mintSessionId: () => string
+  /** Makes the folder of a chat started without a project. */
+  chats?: Pick<ChatFolders, 'create'>
   /** The children a session delegated to, as the desktop's own task cards read them. */
   tasks?: (sessionId: string) => Promise<ChildTask[]>
   attachments?: Pick<AttachmentStore, 'stage' | 'read'>
@@ -282,7 +301,8 @@ export interface RemoteHostDeps {
 /**
  * Whether a device approved for `scope` may read and be told about a session
  * living in `projectId`. Aria's home is open only to a device approved for
- * every project, and only while she is turned on.
+ * every project, and only while she is turned on. A chat without a project is
+ * in none of the projects a limited device was given, so it stays closed too.
  */
 export function remoteReaches(
   scope: { allProjects?: boolean; projectIds: readonly string[] },
@@ -292,6 +312,8 @@ export function remoteReaches(
 ): boolean {
   if (projectId === HELM_PROJECT_ID) return scope.allProjects === true && ariaEnabled
   if (isBotProjectId(projectId)) return scope.allProjects === true && botsOpen
+  if (projectId === LOOSE_PROJECT_ID || isChatProjectId(projectId))
+    return scope.allProjects === true
   return (
     !isHiddenProjectId(projectId) &&
     (scope.allProjects === true || scope.projectIds.includes(projectId))
@@ -376,7 +398,9 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const result = await getSession(caller, sessionId)
     if (!result) return null
     const model = await store.load(sessionId)
-    const { messages: _messages, ...metadata } = result
+    // The queue and the workers are for phones; this strict reply, which older computers also read,
+    // has no place for them.
+    const { messages: _messages, queuedMessages: _queued, workers: _workers, ...metadata } = result
     const session = metadata.session
     return remoteDesktopSessionResultSchema.parse({
       ...metadata,
@@ -748,13 +772,22 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         messages: Message[]
         pendingApprovals: RemoteApproval[]
         pendingInputs: RemoteInput[]
+        queuedMessages: QueuedMessage[]
         tasks: ChildTask[]
+        workers: RemoteWorker[]
         parent: { id: string; title: string } | null
       }
     | undefined
   > {
-    const { session, messages, lastSeq, pendingApprovals, pendingInputs } =
-      await store.load(sessionId)
+    const {
+      session,
+      messages,
+      lastSeq,
+      pendingApprovals,
+      pendingInputs,
+      queuedMessages,
+      backgroundTasks,
+    } = await store.load(sessionId)
     if (session === null || !reaches(caller, session.projectId)) return undefined
     const sessions = await listSessions(caller)
     const summary = sessions.find((entry) => entry.id === sessionId)
@@ -778,7 +811,13 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       messages,
       pendingApprovals,
       pendingInputs,
+      queuedMessages,
       tasks,
+      // They outlive the reply that started them, so a phone that opens the
+      // chat later has to be told, not left waiting for their next event.
+      workers: runningBackgroundTasks(backgroundTasks ?? [])
+        .filter((task) => task.kind === 'subagent')
+        .map(({ id, label }) => ({ id, label })),
       parent,
     }
   }
@@ -879,6 +918,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       'changes.turn',
       'changes.turnFile',
       'files.index',
+      'sharedFile.read',
       'pastes.stage',
       'events.desktop.subscribe',
       ...(deps.desktop
@@ -919,6 +959,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         ? []
         : (['push.key', 'push.subscribe', 'push.unsubscribe'] as const)),
     ],
+    looseChats: deps.chats !== undefined,
     listSessions,
     listProjects,
     getSession,
@@ -989,6 +1030,14 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
                 ? 'This image is unavailable or exceeds the mobile size limit.'
                 : null,
           }
+        }
+        case 'sharedFile.read': {
+          const { session, messages } = await store.load(String(params['sessionId']))
+          if (session === null || !reaches(caller, session.projectId)) return null
+          return readSharedFile(messages, () => engine.workspace(session), {
+            path: String(params['path']),
+            offset: Number(params['offset'] ?? 0),
+          })
         }
         case 'terminal.read': {
           const sessionId = String(params['sessionId'])
@@ -1167,8 +1216,12 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       const live = currentCaller(caller)
       if (!live || !granted(live, command.projectId) || !deps.desktop)
         return refuse('not_found', 'no such project')
-      const project = (await deps.desktop.projects()).find((row) => row.id === command.projectId)
-      if (!project || project.status !== 'ok') return refuse('not_found', 'no such project')
+      const loose = command.projectId === LOOSE_PROJECT_ID && deps.chats !== undefined
+      const project = loose
+        ? null
+        : (await deps.desktop.projects()).find((row) => row.id === command.projectId)
+      if (project === undefined || (project && project.status !== 'ok'))
+        return refuse('not_found', 'no such project')
       const selected = await validateCatalogSelection(
         command.driverKind,
         command.modelId,
@@ -1176,7 +1229,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       )
       if (!selected.ok) return selected
       let selection: { baseSnapshotCommit?: string } = {}
-      if (command.workspaceToken) {
+      if (command.workspaceToken && project) {
         try {
           selection = await workspaces.resolve(
             live.deviceId,
@@ -1189,12 +1242,13 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         }
       }
       const admitted = currentCaller(caller)
-      if (!admitted || !granted(admitted, project.id)) return refuse('not_found', 'no such project')
+      if (!admitted || !granted(admitted, command.projectId))
+        return refuse('not_found', 'no such project')
       return {
         ok: true,
         result: await deps.desktop.createSession(
           {
-            projectId: project.id,
+            projectId: command.projectId,
             title: command.title,
             driverKind: command.driverKind,
             modelId: selected.modelId,
@@ -1620,7 +1674,12 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     if (!granted(caller, command.projectId)) {
       return { ok: false, code: 'not_found', message: 'no such project' }
     }
-    if (!(await deps.hasProject(command.projectId))) {
+    // A chat's folder is made below; naming an existing one would share it.
+    const loose = command.projectId === LOOSE_PROJECT_ID && deps.chats !== undefined
+    if (
+      !loose &&
+      (isChatProjectId(command.projectId) || !(await deps.hasProject(command.projectId)))
+    ) {
       return { ok: false, code: 'not_found', message: 'no such project' }
     }
     const catalog = await modelCatalog()
@@ -1653,18 +1712,20 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
 
     const sessionId = deps.mintSessionId()
     const now = Date.now()
-    await engine.createSession({
-      id: sessionId,
-      projectId: command.projectId,
-      title: command.title ?? 'New session',
-      driverKind,
-      modelId,
-      permissionMode: command.permissionMode ?? deps.defaultPermissionMode(),
-      ...(command.effort === undefined ? {} : { effort: command.effort }),
-      status: 'idle',
-      createdAt: now,
-      updatedAt: now,
-    })
+    await withChatFolder(deps.chats, command.projectId, (projectId) =>
+      engine.createSession({
+        id: sessionId,
+        projectId,
+        title: command.title ?? 'New session',
+        driverKind,
+        modelId,
+        permissionMode: command.permissionMode ?? deps.defaultPermissionMode(),
+        ...(command.effort === undefined ? {} : { effort: command.effort }),
+        status: 'idle',
+        createdAt: now,
+        updatedAt: now,
+      }),
+    )
     return { ok: true, result: { sessionId } }
   }
 }
@@ -1717,7 +1778,7 @@ function commandToEngine(
         attachments: [],
       }
     case 'session.interrupt':
-      return { type: 'turn.interrupt', sessionId: command.sessionId }
+      return { type: 'turn.interrupt', sessionId: command.sessionId, keepWorkers: true }
     case 'session.archive':
       return { type: 'session.update', sessionId: command.sessionId, archived: true }
     case 'session.update':

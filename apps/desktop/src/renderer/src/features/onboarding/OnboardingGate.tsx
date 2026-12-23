@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Settings } from '@ari/contracts/settings'
 import { createLogger } from '@ari/shared/logger'
-import { Button } from '@ari/ui/button'
-import { Skeleton } from '@ari/ui/skeleton'
 import { rpc } from '../../lib/rpc'
 import { saveLastPick } from '../composer/last-pick'
 import { visibleProjects, visibleSessions } from '../aria/visibility'
-import { ONBOARDING_TITLE_CLASS, OnboardingFrame } from './OnboardingFrame'
+import { OnboardingFrame } from './OnboardingFrame'
 import { OnboardingWizard, type OnboardingFinish } from './OnboardingWizard'
+import { PrimaryAction, QuietAction, StepTitle } from './SetupParts'
 import type { OnboardingOutcome } from './onboarding-completion'
-import { noteSetupDisplayed, setOnboardingShown } from './onboarding-presence'
+import { noteSetupDisplayed, setOnboardingShown, setSetupOpener } from './onboarding-presence'
 import './onboarding.css'
 
 const log = createLogger('onboarding:gate')
@@ -159,6 +158,10 @@ export function OnboardingGate({
     setRun((prev) => prev + 1)
     void load(true)
   }, [load])
+  useEffect(() => {
+    setSetupOpener(open)
+    return () => setSetupOpener(null)
+  }, [open])
   const covered = state.status !== 'closed'
   useEffect(() => {
     setOnboardingShown(covered)
@@ -202,32 +205,29 @@ export function OnboardingGate({
       ) : (
         covered && (
           <OnboardingFrame
-            onDismiss={() => leave()}
-            dismissLabel={mounted ? 'Back to workspace' : 'Open workspace for now'}
-          >
-            <h2 className={ONBOARDING_TITLE_CLASS}>
-              {state.status === 'error'
-                ? 'Couldn’t check your workspace.'
-                : 'Getting your workspace ready.'}
-            </h2>
-            <p
-              role={state.status === 'error' ? 'alert' : 'status'}
-              className="mt-2 text-sm leading-relaxed text-fg-muted"
-            >
-              {state.status === 'error'
-                ? 'Ari could not read or save your setup state. Retry, or open the workspace without marking setup complete.'
-                : 'Checking saved settings, projects and sessions. Nothing is being imported.'}
-            </p>
-            {state.status === 'error' ? (
-              <div className="mt-8 flex justify-end">
-                <Button variant="primary" onClick={() => void load(mounted)}>
-                  Retry
-                </Button>
+            mark={state.status === 'error' ? 'still' : 'steady'}
+            footer={
+              <div className="mt-2">
+                <QuietAction onClick={() => leave()}>
+                  {mounted ? 'Back to Ari' : 'Open Ari for now'}
+                </QuietAction>
               </div>
-            ) : (
-              <div aria-hidden className="mt-6 space-y-2">
-                <Skeleton h={52} />
-                <Skeleton h={52} />
+            }
+          >
+            <StepTitle
+              lead={
+                <span role={state.status === 'error' ? 'alert' : 'status'}>
+                  {state.status === 'error'
+                    ? 'Ari couldn’t read its saved settings.'
+                    : 'Checking your saved settings.'}
+                </span>
+              }
+            >
+              {state.status === 'error' ? 'That didn’t work' : 'One moment'}
+            </StepTitle>
+            {state.status === 'error' && (
+              <div className="mt-7 w-full">
+                <PrimaryAction onClick={() => void load(mounted)}>Try again</PrimaryAction>
               </div>
             )}
           </OnboardingFrame>

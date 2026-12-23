@@ -869,10 +869,29 @@ recovers the accepted inbox identity after a lost sender receipt.
 
 ## Aria spoken replies
 
-In every final reply as Aria, put a separate spoken line first:
+In every final reply as Aria, put what you say out loud first:
 
 ```text
-<!-- aria:speak {"text":"The changes are ready. Codex needs your review."} -->
+<!-- aria:speak {"text":"The build passed. Should I merge it?"} -->
 ```
 
-Use valid single-line JSON. Speak directly to the user in complete conversational sentences and include the main explanation, outcome, anything needing the user, and any direct question. Use contractions where they sound natural and break up long sentences at complete thoughts. Usually use three to six sentences, up to about 1200 characters. Simple answers can be shorter. When the user asks to hear all details, include the meaningful details in the spoken version, up to 6000 characters. Turn useful bullet points into prose. Round numbers and use names as people say them. Omit raw file paths, IDs, links, code and tables. For a moment that calls for extra warmth or genuine good news, optionally add `"tone":"warm"` or `"tone":"cheerful"` to the JSON. Groq can use that tone for the opening, and Kokoro uses the wording and punctuation. Omit tone for everyday updates and keep the spoken text free of stage directions. Put the full written reply after the comment. Progress updates never include a spoken version. Automatic speech is only for the current hold-to-talk request. Read aloud reads the written reply’s useful prose and bullet details on demand. Esc or holding the shortcut again stops speech.
+Use valid single-line JSON. Write it the way you would tell someone across the
+desk:
+
+- The answer first, in one to three short sentences. Then the one question you
+  need answered, if there is one. Then stop.
+- The written reply holds the rest. Do not summarise all of it, read out a list,
+  or say that there is more in the chat.
+- No warm-up ("Sure", "Great question", "I went ahead and"), no repeating the
+  request, and no stock phrase you used last time.
+- Leave out file paths, links, IDs, commits, code and commands. Say what they are
+  ("the login fix", "three sessions") or skip them.
+- Use contractions, whole sentences and round numbers. No symbols or emoji.
+
+When the user asks to hear the details, say more, up to 6000 characters. For real
+good news or a moment that needs warmth, add `"tone":"cheerful"` or
+`"tone":"warm"`; otherwise leave tone out. Put the full written reply after the
+comment. Progress updates never include a spoken version: they stay in the chat,
+apart from one short line when the work takes a while. Automatic speech is only
+for the current hold-to-talk request. Read aloud reads the useful parts of the
+written reply on demand. Esc or holding the shortcut again stops speech.

@@ -16,6 +16,7 @@
     "./orchestration": "./src/orchestration.ts",
     "./agent-control": "./src/agent-control.ts",
     "./helm": "./src/helm.ts",
+    "./loose": "./src/loose.ts",
     "./common": "./src/common.ts",
     "./session": "./src/session.ts",
     "./message": "./src/message.ts",
@@ -31,6 +32,7 @@
     "./endpoint": "./src/endpoint.ts",
     "./project": "./src/project.ts",
     "./remote": "./src/remote.ts",
+    "./usage-reset": "./src/usage-reset.ts",
     "./machines": "./src/machines.ts",
     "./cowork": "./src/cowork.ts",
     "./profile": "./src/profile.ts",
@@ -40,7 +42,8 @@
     "./bot-routine-form": "./src/bot-routine-form.ts",
     "./bot-computer": "./src/bot-computer.ts",
     "./route-auth": "./src/route-auth.ts",
-    "./aria-voice": "./src/aria-voice.ts"
+    "./aria-voice": "./src/aria-voice.ts",
+    "./aria-voices": "./src/aria-voices.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -22,7 +22,7 @@ describe('computer selector', () => {
   it('adds a public address and label without asking for device keys', () => {
     render(<ComputerSwitcher onClose={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Add computer' }))
-    fireEvent.change(screen.getByLabelText('Tailscale address or pairing link'), { target: { value: 'https://third.tailnet.ts.net:8443/#pair=invite' } })
+    fireEvent.change(screen.getByLabelText('Its link, from Settings, Mobile access on that computer'), { target: { value: 'https://third.tailnet.ts.net:8443/#pair=invite' } })
     fireEvent.change(screen.getByLabelText('Name (optional)'), { target: { value: 'Desk' } })
     fireEvent.click(screen.getByRole('button', { name: 'Open computer' }))
     expect(app.addComputer).toHaveBeenCalledWith('https://third.tailnet.ts.net:8443/#pair=invite', 'Desk')
@@ -32,7 +32,7 @@ describe('computer selector', () => {
     const close = vi.fn()
     render(<ComputerSwitcher onClose={close} />)
     fireEvent.click(screen.getByRole('button', { name: 'Add computer' }))
-    fireEvent.change(screen.getByLabelText('Tailscale address or pairing link'), { target: { value: 'https://external.example' } })
+    fireEvent.change(screen.getByLabelText('Its link, from Settings, Mobile access on that computer'), { target: { value: 'https://external.example' } })
     fireEvent.click(screen.getByRole('button', { name: 'Open computer' }))
     expect(screen.getByRole('alert').textContent).toContain('Use the Tailscale address')
     expect(close).not.toHaveBeenCalled()

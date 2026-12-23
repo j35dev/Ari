@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { visualizationSchema } from '@ari/contracts/visualization'
-import { graphEdgePath, layoutGraph, NODE_HEIGHT, NODE_WIDTH } from './graph-layout'
+import {
+  graphEdgePath,
+  layoutGraph,
+  NODE_HEIGHT,
+  NODE_WIDTH,
+  PHONE_GRAPH_SIZE,
+} from './graph-layout'
+import { columnsCutNames } from './charts'
 
 const graph = visualizationSchema.parse({
   type: 'graph',
@@ -57,4 +64,21 @@ describe('graph layout', () => {
       }
     },
   )
+
+  it('keeps two boxes side by side within a phone reply', () => {
+    const layout = layoutGraph(graph, 'down', PHONE_GRAPH_SIZE)
+    expect(layout.width).toBeLessThanOrEqual(320)
+    for (const point of layout.positions.values())
+      expect(point.x + PHONE_GRAPH_SIZE.node).toBeLessThan(layout.width)
+  })
+})
+
+describe('bars on a phone', () => {
+  const names = ['Research', 'Review', 'Reporting', 'Planning']
+  it('turn into rows only where columns would cut their names', () => {
+    expect(columnsCutNames(names, 310)).toBe(true)
+    expect(columnsCutNames(['Mon', 'Tue', 'Wed'], 310)).toBe(false)
+    expect(columnsCutNames(names, 700)).toBe(false)
+    expect(columnsCutNames(names, null)).toBe(false)
+  })
 })

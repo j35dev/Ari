@@ -19,8 +19,10 @@ import {
   remoteModelCatalogSchema,
   remoteOperationSchema,
   machinesExtensionOperationSchema,
+  remoteSharedFileOperationSchema,
   type RemoteCommand,
 } from '@ari/contracts/remote'
+import { LOOSE_PROJECT_ID } from '@ari/contracts/loose'
 import type { Session } from '@ari/contracts/session'
 import type { UnstampedEvent } from '@ari/engine/projection'
 import type { RemoteCaller } from '@ari/remote-gateway/host'
@@ -449,11 +451,48 @@ describe('remote host capabilities', () => {
 function commandOrReadExists(op: string): boolean {
   return (
     remoteOperationSchema.safeParse(op).success ||
-    machinesExtensionOperationSchema.safeParse(op).success
+    machinesExtensionOperationSchema.safeParse(op).success ||
+    remoteSharedFileOperationSchema.safeParse(op).success
   )
 }
 
 describe('reading sessions', () => {
+  it('sends the messages still waiting in the queue', async () => {
+    const store = await tempStore()
+    await store.append('sess_a', sessionCreated('sess_a'))
+    await store.append('sess_a', { type: 'message.enqueued', text: 'first', attachments: [] })
+    await store.append('sess_a', { type: 'message.enqueued', text: 'second', attachments: [] })
+    await store.append('sess_a', { type: 'message.dequeued', text: 'first', attachments: [] })
+    const host = hostFor(store, fakeEngine())
+    expect(await host.query(CALLER, 'session.get', { sessionId: 'sess_a' })).toMatchObject({
+      queuedMessages: [{ text: 'second', attachments: [] }],
+    })
+  })
+
+  it('names the sub-agents still running, and no other background work', async () => {
+    const store = await tempStore()
+    await store.append('sess_a', sessionCreated('sess_a'))
+    const report = (taskId: string, more: Record<string, unknown>) =>
+      store.append('sess_a', {
+        type: 'background.task.updated',
+        taskId,
+        kind: 'subagent',
+        label: taskId,
+        status: 'running',
+        prompt: 'Private words',
+        ...more,
+      } as never)
+    await report('Check links', {})
+    await report('Read docs', {})
+    await report('Read docs', { status: 'completed' })
+    await report('dev server', { kind: 'shell' })
+    const host = hostFor(store, fakeEngine())
+    const read = (await host.query(CALLER, 'session.get', { sessionId: 'sess_a' })) as {
+      workers: unknown
+    }
+    expect(read.workers).toEqual([{ id: 'Check links', label: 'Check links' }])
+  })
+
   it('forks only visible parents and selects providers without carrying another provider model', async () => {
     const store = await tempStore()
     await store.append('sess_a', sessionCreated('sess_a'))
@@ -818,7 +857,7 @@ describe('agent actions', () => {
       { type: 'turn.start', sessionId: 'sess_a', text: 'hello', attachments: [] },
       { type: 'message.enqueue', sessionId: 'sess_a', text: 'later', attachments: [] },
       { type: 'message.steer', sessionId: 'sess_a', text: 'stop', attachments: [] },
-      { type: 'turn.interrupt', sessionId: 'sess_a' },
+      { type: 'turn.interrupt', sessionId: 'sess_a', keepWorkers: true },
       { type: 'session.update', sessionId: 'sess_a', archived: true },
       // The exact option the provider offered, never re-expanded from a kind.
       { type: 'approval.respond', sessionId: 'sess_a', approvalId: 'ap_1', optionId: 'opt_allow' },
@@ -1245,7 +1284,10 @@ describe('provider allowance', () => {
         availableCount: 2,
         nextExpiresAt: 50_000,
         nextCreditId: 'grant_secret',
-        credits: [{ expiresAt: 50_000 }, { expiresAt: null }],
+        credits: [
+          { expiresAt: 50_000, kind: 'weekly' as const, next: true as const },
+          { expiresAt: null },
+        ],
       },
       updatedAt: 1_000,
       checkedAt: 1_000,
@@ -1267,6 +1309,7 @@ describe('provider allowance', () => {
         { label: 'Weekly', usedPercent: 100, resetsAt: null, resetText: 'Friday' },
       ],
       bankedResets: 2,
+      resets: [{ expiresAt: 50_000, kind: 'weekly', next: true }, { expiresAt: null }],
       updatedAt: 1_000,
     })
     expect(JSON.stringify(result)).not.toContain('grant_secret')
@@ -1893,5 +1936,63 @@ describe('push notifications from a phone', () => {
       ok: false,
       code: 'conflict',
     })
+  })
+})
+
+describe('chats without a project', () => {
+  const everything: RemoteCaller = { deviceId: 'phone', projectIds: [], allProjects: true }
+  const some: RemoteCaller = {
+    deviceId: 'tablet',
+    projectIds: ['proj_1', LOOSE_PROJECT_ID, 'chat_2026-12-23-aaaa'],
+  }
+  const chats = () => {
+    const discard = vi.fn(async () => undefined)
+    const create = vi.fn(async () => ({
+      projectId: 'chat_2026-12-23-aaaa',
+      path: '/chats/2026-12-23-aaaa',
+      discard,
+    }))
+    return { create, discard }
+  }
+  const start = command('session.create', { projectId: LOOSE_PROJECT_ID })
+
+  it('starts one in a folder made for it, and lists it like any session', async () => {
+    const store = await tempStore()
+    const engine = fakeEngine()
+    const folders = chats()
+    const host = hostFor(store, engine, { chats: folders, hasProject: async () => false })
+    expect(host.looseChats).toBe(true)
+    expect(await host.execute(everything, start)).toMatchObject({ ok: true })
+    expect(engine.created).toMatchObject([{ projectId: 'chat_2026-12-23-aaaa' }])
+
+    await store.append('chat', sessionCreated('chat', 'chat_2026-12-23-aaaa'))
+    expect((await host.listSessions(everything)).map((row) => row.id)).toEqual(['chat'])
+    expect(await host.getSession(everything, 'chat')).toBeDefined()
+  })
+
+  it('stays closed to a device limited to certain projects, whatever ids it holds', async () => {
+    const store = await tempStore()
+    await store.append('chat', sessionCreated('chat', 'chat_2026-12-23-aaaa'))
+    const engine = fakeEngine()
+    const folders = chats()
+    const host = hostFor(store, engine, { chats: folders })
+    expect(await host.execute(some, start)).toMatchObject({ ok: false, code: 'not_found' })
+    expect(folders.create).not.toHaveBeenCalled()
+    expect(await host.listSessions(some)).toEqual([])
+    expect(await host.getSession(some, 'chat')).toBeUndefined()
+  })
+
+  it('never starts a session in the folder of an existing chat by naming it', async () => {
+    const engine = fakeEngine()
+    const host = hostFor(await tempStore(), engine, { chats: chats() })
+    const create = command('session.create', { projectId: 'chat_2026-12-23-aaaa' })
+    expect(await host.execute(everything, create)).toMatchObject({ ok: false, code: 'not_found' })
+    expect(engine.created).toHaveLength(0)
+  })
+
+  it('is not offered by a desktop that cannot make the folder', async () => {
+    const host = hostFor(await tempStore(), fakeEngine(), { hasProject: async () => false })
+    expect(host.looseChats).toBe(false)
+    expect(await host.execute(everything, start)).toMatchObject({ ok: false, code: 'not_found' })
   })
 })

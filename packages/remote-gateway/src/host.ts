@@ -10,6 +10,7 @@ import type {
   RemoteInput,
   RemoteOperation,
   RemoteProject,
+  RemoteWorker,
 } from '@ari/contracts/remote'
 
 /**
@@ -59,6 +60,8 @@ export interface RemoteHost {
    * being refused later.
    */
   capabilities(): readonly RemoteOperation[]
+  /** Whether `session.create` accepts `LOOSE_PROJECT_ID`, a chat without a project. */
+  readonly looseChats?: boolean
 
   listSessions(caller: RemoteCaller): Promise<SessionSummary[]>
 
@@ -95,6 +98,8 @@ export interface RemoteHost {
         pendingInputs: RemoteInput[]
         /** The children this session delegated to. Absent from hosts that predate delegation views. */
         tasks?: ChildTask[]
+        /** The agent's own sub-agents still running. Absent from hosts that do not say. */
+        workers?: RemoteWorker[]
         /** The session that delegated to this one, when it is a child the caller can see. */
         parent?: { id: string; title: string } | null
       }

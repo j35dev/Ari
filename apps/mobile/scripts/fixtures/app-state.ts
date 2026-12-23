@@ -1,10 +1,15 @@
 // Capture-only adapter. No production entry imports this module.
 /* eslint-disable @typescript-eslint/require-await -- Local synthetic responses. */
+import { useSyncExternalStore } from 'react'
+import type { RemoteAllowance } from '@ari/contracts/remote'
 import { RemoteError } from '../../src/lib/gateway-client'
 import { bots, heraldDetails, heraldMessages } from './bots'
+import { mediaMessages, readMedia } from './media'
 const params = new URLSearchParams(location.search)
 export const view = params.get('view') ?? 'home'
-const review = { commandCalls: 0, receiptQueries: 0 }
+/** Home in its busiest state, unless the view asks for another one. */
+const quiet = ['home-plain', 'home-quiet', 'home-one', 'empty'].includes(view)
+const review = { commandCalls: 0, outcomeQueries: 0 }
 Object.assign(globalThis, { ariMobileReview: review })
 const now = Date.parse('2026-11-11T09:00:00Z')
 Date.now = () => now
@@ -25,7 +30,31 @@ const approval = {
     { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
   ],
 }
-const summaries = [
+const hour = 3600_000
+interface Row {
+  id: string
+  projectId: string
+  title: string
+  status: string
+  updatedAt: number
+  live?: boolean
+  pinned?: boolean
+  archived?: boolean
+  lastMessagePreview?: string
+  createdBy?: { kind: string; sessionId: string }
+}
+const summaries: Row[] = [
+  ...(view.startsWith('media')
+    ? [
+        {
+          id: 'review-media',
+          projectId: 'shop',
+          title: 'Give the product grid more room',
+          status: 'idle',
+          updatedAt: now - 400_000,
+        },
+      ]
+    : []),
   {
     id: 'review-approval',
     projectId: 'ari',
@@ -34,21 +63,54 @@ const summaries = [
     createdBy: { kind: 'session', sessionId: 'review-aria' },
     updatedAt: now - 60_000,
   },
+  ...(quiet
+    ? []
+    : [
+        {
+          id: 'review-question',
+          projectId: 'shop',
+          title: 'Refund emails go out twice when a card is declined and retried',
+          status: 'waiting-approval',
+          updatedAt: now - 6 * 60_000,
+        },
+      ]),
   {
     id: 'review-session',
     projectId: 'ari',
     title: 'Make the phone workspace easier to use',
     status: 'running',
+    live: true,
     createdBy: { kind: 'session', sessionId: 'review-aria' },
-    updatedAt: now - 120_000,
+    updatedAt: now - 20_000,
   },
+  ...(quiet
+    ? []
+    : [
+        {
+          id: 'work-shop',
+          projectId: 'shop',
+          title: 'Speed up the product grid',
+          status: 'running',
+          live: true,
+          updatedAt: now - 40_000,
+          lastMessagePreview: 'The images are the slow part, so I am sizing them first.',
+        },
+        {
+          id: 'work-chat',
+          projectId: 'chat_plan-a-weekend-in-porto',
+          title: 'Plan a weekend in Porto',
+          status: 'running',
+          live: true,
+          updatedAt: now - 50_000,
+        },
+      ]),
   {
     id: 'review-docs',
     projectId: 'docs',
     title: 'Update the setup guide',
     status: 'idle',
     pinned: true,
-    updatedAt: now - 3600_000,
+    updatedAt: now - hour,
   },
   {
     id: 'review-files',
@@ -56,21 +118,119 @@ const summaries = [
     title: 'Check reconnect behavior',
     status: 'idle',
     createdBy: { kind: 'session', sessionId: 'review-aria' },
-    updatedAt: now - 7200_000,
+    updatedAt: now - 2 * hour,
   },
   {
     id: 'review-release',
     projectId: 'ari',
     title: 'Draft the 0.4.2 release notes',
     status: 'error',
-    updatedAt: now - 5400_000,
+    updatedAt: now - 3 * hour,
   },
+  ...(
+    [
+      ['shop', 'Add gift cards', 4],
+      ['chat_rename-photos', 'Rename 400 holiday photos by date', 20],
+      ['shop', 'Checkout copy in Malay', 23],
+      ['notes', 'Fix the map pins on iPad', 27],
+      [
+        'docs',
+        'Write the page about backups in plain words for people who have never made one',
+        50,
+      ],
+      ['chat_tax', 'What can I deduct as a freelancer', 52],
+      ['notes', 'Offline drafts', 75],
+      ['shop', 'Trim the cold start', 200],
+      ['ari', 'Rename tenant to workspace', 260],
+    ] as const
+  ).map(([projectId, title, hours], index) => ({
+    id: `past-${index}`,
+    projectId,
+    title,
+    status: 'idle',
+    updatedAt: now - hours * hour,
+  })),
+  {
+    id: 'old',
+    projectId: 'ari',
+    title: 'Old spike',
+    status: 'idle',
+    archived: true,
+    updatedAt: now - 900 * hour,
+  },
+  // A long history, to feel and measure the list with.
+  ...(view === 'home-many'
+    ? Array.from({ length: 200 }, (_, index) => ({
+        id: `many-${index}`,
+        projectId: ['ari', 'shop', 'docs', 'notes'][index % 4]!,
+        title: `Session number ${index + 1} in a long history`,
+        status: 'idle',
+        updatedAt: now - (5 + index * 3) * hour,
+      }))
+    : []),
+]
+const attention = [
+  {
+    sessionId: 'review-approval',
+    projectId: 'ari',
+    title: 'Review mobile access',
+    status: 'waiting-approval',
+    pendingApprovals: [approval],
+    pendingInputs: [],
+    error: null,
+    updatedAt: now - 60_000,
+  },
+  ...(quiet
+    ? []
+    : [
+        {
+          sessionId: 'review-question',
+          projectId: 'shop',
+          title: 'Refund emails go out twice when a card is declined and retried',
+          status: 'waiting-approval',
+          pendingApprovals: [],
+          pendingInputs: [
+            {
+              inputId: 'q1',
+              prompt: 'Should I email the 14 people who got two refund notices?',
+              choicesJson: JSON.stringify([
+                'Yes, send a short apology',
+                'No, just stop it happening',
+              ]),
+            },
+          ],
+          error: null,
+          updatedAt: now - 6 * 60_000,
+        },
+        {
+          sessionId: 'bot-ledger',
+          projectId: 'bot_ledger01',
+          title: 'Ledger',
+          status: 'waiting-approval',
+          pendingApprovals: [
+            {
+              approvalId: 'ledger-send',
+              toolName: 'Bash',
+              summaryJson: JSON.stringify({
+                command:
+                  'ari-web send --to billing@acme.example --subject "Invoice 1042 is two weeks late" --body-file reminder.md',
+                description: 'Send Acme a friendly reminder about invoice 1042',
+              }),
+              options: approval.options,
+            },
+          ],
+          pendingInputs: [],
+          error: null,
+          updatedAt: now - 50 * 60_000,
+        },
+      ]),
 ]
 const ariaSummary = {
   id: 'review-aria',
   projectId: 'helm',
   title: 'Aria',
   status: view === 'aria' ? 'running' : 'idle',
+  live: true,
   updatedAt: now - 90_000,
 }
 const ariaMessages = [
@@ -121,7 +281,12 @@ const diffFile = {
     {
       header: '@@ -212,9 +212,12 @@ export function SessionScreen',
       lines: [
-        { type: 'context', content: '  const stream = useSessionStream(sessionId)', oldLineNo: 212, newLineNo: 212 },
+        {
+          type: 'context',
+          content: '  const stream = useSessionStream(sessionId)',
+          oldLineNo: 212,
+          newLineNo: 212,
+        },
         { type: 'context', content: '', oldLineNo: 213, newLineNo: 213 },
         { type: 'del', content: '  useEffect(() => {', oldLineNo: 214 },
         { type: 'del', content: '    void stream.reload()', oldLineNo: 215 },
@@ -138,6 +303,44 @@ const diffFile = {
     },
   ],
 }
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+/** Account limits in the shapes providers report: near the edge, calm, and resets saved up. */
+const allowances: Record<string, RemoteAllowance> = {
+  codex: {
+    driverKind: 'codex',
+    status: 'available',
+    windows: [
+      { label: '5h', usedPercent: 78, resetsAt: Date.now() + 0.7 * HOUR },
+      { label: 'Weekly', usedPercent: 41, resetsAt: Date.now() + 2.1 * DAY },
+    ],
+    bankedResets: 1,
+    resets: [{ expiresAt: Date.now() + 25 * DAY, kind: 'provider' }],
+    updatedAt: Date.now(),
+  },
+  claude: {
+    driverKind: 'claude',
+    status: 'available',
+    windows: [
+      { label: '5h', usedPercent: 32, resetsAt: Date.now() + 2.23 * HOUR },
+      { label: 'Weekly', usedPercent: 64, resetsAt: Date.now() + 4.26 * DAY },
+    ],
+    bankedResets: 4,
+    resets: [
+      { expiresAt: Date.now() + 1.4 * DAY, kind: 'session', next: true },
+      { expiresAt: Date.now() + 12 * DAY, kind: 'weekly' },
+      { expiresAt: Date.now() + 12 * DAY, kind: 'weekly' },
+      { expiresAt: Date.now() + 20 * DAY, kind: 'fable' },
+    ],
+    updatedAt: Date.now(),
+  },
+}
+/** What waits behind the turn in progress. */
+const waiting = [
+  { text: 'Then check the same screens in light mode', attachments: [] },
+  { text: 'Write down what changed in the README', attachments: [] },
+  { text: 'And run the mobile tests before you stop', attachments: [] },
+].slice(0, view === 'queued-two' ? 2 : 3)
 const capabilities = [
   'project.list',
   'session.list',
@@ -147,7 +350,10 @@ const capabilities = [
   'session.prompt',
   'session.queue',
   'session.steer',
+  'session.steer.attachments',
+  'session.dequeue',
   'session.interrupt',
+  'session.stopChildren',
   'session.update',
   'approval.respond',
   'input.respond',
@@ -156,9 +362,14 @@ const capabilities = [
   'files.list',
   'files.read',
   'attachments.stage',
+  'attachments.read',
+  ...(view === 'media-old' ? [] : ['sharedFile.read']),
   'push.key',
   'push.subscribe',
   'push.unsubscribe',
+  'usage.allowance',
+  'usage.redeem',
+  'accounts.list',
   ...(view === 'home-plain' ? [] : ['aria.open', 'aria.newChat']),
   ...(view === 'home-plain'
     ? []
@@ -181,19 +392,34 @@ const capabilities = [
   ...(view === 'fork-uncertain' ? ['session.fork'] : []),
   ...(view === 'integration-uncertain' ? ['changes.preview', 'changes.integrate'] : []),
 ]
-export const app = {
+let app = {
   origin: 'https://studio.my-tailnet.ts.net:8443',
   booted: true,
-  connection: view === 'offline' ? 'unreachable' : 'connected',
+  connection:
+    view === 'offline' || view === 'unreachable'
+      ? 'unreachable'
+      : view === 'connecting'
+        ? 'connecting'
+        : view === 'pair-lost'
+          ? 'revoked'
+          : view.startsWith('pair')
+            ? 'unpaired'
+            : 'connected',
   capabilities,
   projects:
     view === 'new-empty'
       ? []
       : [
           { id: 'ari', name: 'Ari' },
+          { id: 'shop', name: '🛒 Shop' },
           { id: 'docs', name: 'Documentation' },
+          { id: 'notes', name: '🗺️ Field notes' },
         ],
-  sessions: view === 'empty' ? [] : summaries,
+  sessions: ['empty', 'unreachable', 'connecting', 'new-empty'].includes(view)
+    ? []
+    : view === 'home-quiet'
+      ? summaries.filter((entry) => entry.status === 'idle')
+      : summaries,
   aria: view === 'aria-empty' ? { ...ariaSummary, status: 'idle' } : ariaSummary,
   bots: view === 'bots-empty' ? [] : bots,
   botsOffered: view !== 'home-plain',
@@ -205,11 +431,35 @@ export const app = {
       {
         driverKind: 'codex',
         available: true,
-        models: [{ id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol' }],
-        efforts: [{ id: 'high', label: 'High', current: true }],
+        models: [
+          { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol' },
+          { id: 'gpt-6.1-mini', label: 'GPT-6.1 Mini' },
+        ],
+        efforts: [
+          { id: 'low', label: 'Low', description: 'Quick answers' },
+          { id: 'medium', label: 'Medium', description: 'A balance of speed and care' },
+          { id: 'high', label: 'High', description: 'Thinks longer before it acts', current: true },
+          { id: 'max', label: 'Max', description: 'As long as it takes' },
+        ],
+        modes: [],
+      },
+      {
+        driverKind: 'claude',
+        available: true,
+        models: [
+          { id: 'opus', label: 'Opus 5.6' },
+          { id: 'sonnet', label: 'Sonnet 5.6' },
+        ],
+        efforts: [],
         modes: [],
       },
     ],
+    defaults: {
+      driverKind: 'codex',
+      modelId: 'gpt-6.1-sol',
+      configuredDriverKind: 'codex',
+      permissionMode: 'ask',
+    },
   },
   error:
     view === 'error'
@@ -217,7 +467,7 @@ export const app = {
       : null,
   refreshing: false,
   lastSyncedAt: now - 45_000,
-  pairingCode: null,
+  pairingCode: view === 'pair-code' ? '7Q3K-M9XD' : null,
   managedComputerId: null,
   computers: [
     {
@@ -243,6 +493,8 @@ export const app = {
   addComputer: () => {},
   renameComputer: () => {},
   refresh: async () => {},
+  noteSent: () => {},
+  showingHome: () => {},
   reconnect: async () => {},
   forget: async () => {},
   pair: async () => {},
@@ -251,34 +503,39 @@ export const app = {
   changeComputer: () => {},
   session: {
     deviceId: 'fixture-phone',
-    usable: view !== 'offline',
+    usable: !['offline', 'unreachable', 'connecting'].includes(view),
+    looseChats: view !== 'home-plain',
     allowTerminal: view === 'terminal-uncertain',
     supports: (op: string) => capabilities.includes(op),
     watch: () => () => {},
-    query: async (op: string, args: { sessionId?: string } = {}) => {
+    query: async (op: string, args: { sessionId?: string; driverKind?: string } = {}) => {
       if (op === 'command.status') {
-        review.receiptQueries++
-        throw new RemoteError('not_found', 'Synthetic host receipt missing', 404)
+        review.outcomeQueries++
+        if (view === 'sending') return new Promise(() => {})
+        throw new RemoteError('not_found', 'No such command', 404)
       }
+      if (op === 'usage.allowance') return allowances[args.driverKind ?? ''] ?? null
+      if (op === 'accounts.list')
+        return {
+          driverKind: args.driverKind,
+          accounts:
+            args.driverKind === 'claude'
+              ? [
+                  { id: 'default', label: 'Personal', active: true, signedIn: true, plan: 'max' },
+                  { id: 'work', label: 'Work', active: false, signedIn: true, plan: 'max' },
+                ]
+              : [],
+        }
       if (op === 'attention.list')
         return {
-          items:
-            view === 'empty'
-              ? []
-              : [
-                  {
-                    sessionId: 'review-approval',
-                    projectId: 'ari',
-                    title: 'Review mobile access',
-                    status: 'waiting-approval',
-                    pendingApprovals: [approval],
-                    pendingInputs: [],
-                    error: null,
-                    updatedAt: now - 60_000,
-                  },
-                ],
+          items: ['empty', 'home-quiet', 'unreachable', 'new-empty'].includes(view)
+            ? []
+            : [...attention],
           nextCursor: null,
         }
+      if (op === 'attachments.read' || op === 'sharedFile.read') return readMedia(op, args)
+      if (op === 'session.get' && args.sessionId === 'review-media')
+        return conversation('review-media', now - 372_000, [], mediaMessages(now))
       if (op === 'changes.files')
         return {
           base: 'session-base',
@@ -286,7 +543,12 @@ export const app = {
           files: [
             { path: 'apps/mobile/src/features/session/SessionScreen.tsx', hunks: [], isNew: false },
             { path: 'apps/mobile/src/lib/computers.ts', hunks: [], isNew: true },
-            { path: 'apps/mobile/src/lib/legacy-poll.ts', hunks: [], isNew: false, isDeleted: true },
+            {
+              path: 'apps/mobile/src/lib/legacy-poll.ts',
+              hunks: [],
+              isNew: false,
+              isDeleted: true,
+            },
           ],
         }
       if (op === 'changes.diff') return { file: diffFile, error: null }
@@ -304,7 +566,13 @@ export const app = {
       if (op === 'bots.get') return heraldDetails
       if (op === 'session.get' && args.sessionId === 'bot-herald')
         return {
-          summary: { id: 'bot-herald', projectId: 'bot_herald01', title: 'Herald', status: 'idle', updatedAt: now },
+          summary: {
+            id: 'bot-herald',
+            projectId: 'bot_herald01',
+            title: 'Herald',
+            status: 'idle',
+            updatedAt: now,
+          },
           session: {
             id: 'bot-herald',
             projectId: 'bot_herald01',
@@ -341,6 +609,17 @@ export const app = {
           pendingInputs: [],
           tasks: [],
         }
+      if (op === 'session.get' && args.sessionId === 'work-chat')
+        return conversation('work-chat', now - 372_000, [
+          call('WebSearch', { query: 'Porto food market opening hours Saturday' }),
+        ])
+      if (op === 'session.get' && args.sessionId === 'work-shop')
+        return conversation('work-shop', now - 1_325_000, [
+          { type: 'text', text: 'The images are the slow part, so I am sizing them first.' },
+          call('Edit', { file_path: 'src/components/ProductGrid.tsx' }),
+        ])
+      if (op === 'session.get' && (args.sessionId === 'review-files' || view === 'long'))
+        return finishedConversation()
       if (op === 'session.get') {
         const summary = summaries.find((s) => s.id === args.sessionId) ?? summaries[1]
         return {
@@ -402,17 +681,147 @@ export const app = {
               ],
             },
           ],
-          pendingApprovals: args.sessionId === 'review-approval' ? [approval] : [],
-          pendingInputs: [],
+          ...(view === 'workers'
+            ? {
+                workers: [
+                  { id: 'w1', label: 'Check every link in the docs' },
+                  { id: 'w2', label: 'Compare the phone and desktop tables' },
+                ],
+              }
+            : {}),
+          ...(view.startsWith('queued') ? { queuedMessages: [...waiting] } : {}),
+          pendingApprovals:
+            attention.find((item) => item.sessionId === args.sessionId)?.pendingApprovals ?? [],
+          pendingInputs:
+            attention.find((item) => item.sessionId === args.sessionId)?.pendingInputs ?? [],
           tasks: [],
         }
       }
       return []
     },
-    send: async () => {
+    send: async (command: {
+      op: string
+      sessionId?: string
+      approvalId?: string
+      inputId?: string
+      index?: number
+    }) => {
       review.commandCalls++
-      throw new Error('Read-only local review fixture')
+      if (command.op === 'session.dequeue') {
+        await new Promise((resolve) => setTimeout(resolve, 180))
+        waiting.splice(command.index ?? 0, 1)
+        return { ok: true }
+      }
+      if (command.op !== 'approval.respond' && command.op !== 'input.respond')
+        throw new Error('This is a preview, so nothing was sent.')
+      await new Promise((resolve) => setTimeout(resolve, Number(params.get('lag') ?? 180)))
+      if (params.has('refuse'))
+        throw new Error('Your computer refused that. The request has expired.')
+      const at = attention.findIndex((item) => item.sessionId === command.sessionId)
+      if (at >= 0) attention.splice(at, 1)
+      app = {
+        ...app,
+        sessions: app.sessions.map((entry) =>
+          entry.id === command.sessionId
+            ? { ...entry, status: 'running', live: true, updatedAt: now }
+            : entry,
+        ),
+      }
+      for (const listener of listeners) listener()
+      return { ok: true }
     },
   },
 }
-export const useApp = () => app
+const listeners = new Set<() => void>()
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+export const useApp = () => useSyncExternalStore(subscribe, () => app)
+export { app }
+
+function call(name: string, args: object) {
+  return { type: 'tool-call', callId: `${name}-live`, name, argsJson: JSON.stringify(args) }
+}
+function conversation(id: string, since: number, parts: object[], messages?: object[]) {
+  const summary = summaries.find((entry) => entry.id === id)
+  return {
+    summary,
+    session: {
+      ...summary,
+      driverKind: 'codex',
+      modelId: 'gpt-6.1-sol',
+      effort: 'high',
+      permissionMode: 'ask',
+      createdAt: since,
+    },
+    seq: 2,
+    messages: messages ?? [
+      {
+        id: `${id}-u`,
+        role: 'user',
+        createdAt: since,
+        parts: [{ type: 'text', text: 'Go ahead.' }],
+      },
+      { id: `${id}-a`, role: 'assistant', createdAt: since + 4000, parts },
+    ],
+    earlier: 0,
+    pendingApprovals: [],
+    pendingInputs: [],
+    tasks: [],
+  }
+}
+/** Two finished turns, long enough to read down through. */
+function finishedConversation() {
+  const base = conversation('review-files', now - 2 * hour, [])
+  const done = (id: string, name: string, args: object) => [
+    { type: 'tool-call', callId: id, name, argsJson: JSON.stringify(args) },
+    { type: 'tool-result', callId: id, resultJson: '"ok"', isError: false },
+  ]
+  return {
+    ...base,
+    messages: [
+      {
+        id: 'f-u1',
+        role: 'user',
+        createdAt: now - 2 * hour,
+        parts: [{ type: 'text', text: 'The app loses my place when the connection drops. Why?' }],
+      },
+      {
+        id: 'f-a1',
+        role: 'assistant',
+        createdAt: now - 2 * hour + 60_000,
+        parts: [
+          ...done('1', 'Read', { path: 'src/lib/use-transcript.ts' }),
+          ...done('2', 'Grep', { pattern: 'reload\\(' }),
+          ...done('3', 'Read', { path: 'src/features/session/SessionScreen.tsx' }),
+          ...done('4', 'Edit', { file_path: 'src/features/session/SessionScreen.tsx' }),
+          ...done('5', 'Edit', { file_path: 'src/lib/use-transcript.ts' }),
+          ...done('6', 'Write', { file_path: 'src/lib/resume.ts' }),
+          {
+            type: 'text',
+            text: "Every reconnect started the session over: the screen threw away what it had and read the whole conversation again, so your place went with it.\n\n### What I changed\n\n- The screen now remembers the last thing it received.\n- After a drop it asks only for what came later.\n- If too much was missed, it reads the newest page and keeps your place in it.\n\nI tried it by cutting the connection twenty times while reading. The text did not move.\n\n```ts\nif (connection !== 'connected') return\nvoid stream.resume(lastSeq.current)\n```\n\nOne thing to know: a drop longer than an hour still reads the newest page again, because the computer only keeps an hour of history ready to send.",
+          },
+        ],
+      },
+      {
+        id: 'f-u2',
+        role: 'user',
+        createdAt: now - 2 * hour + 300_000,
+        parts: [{ type: 'text', text: 'Does it also work when I switch apps for a while?' }],
+      },
+      {
+        id: 'f-a2',
+        role: 'assistant',
+        createdAt: now - 2 * hour + 320_000,
+        parts: [
+          ...done('7', 'Edit', { file_path: 'src/lib/app-state.tsx' }),
+          {
+            type: 'text',
+            text: 'Yes. Coming back to the app counts as a reconnect, so it picks up where you were. I also made it check at once instead of waiting for the next try.\n\nIf the phone was away for a long time you may see a short pause while it catches up. Your place stays the same.',
+          },
+        ],
+      },
+    ],
+  }
+}

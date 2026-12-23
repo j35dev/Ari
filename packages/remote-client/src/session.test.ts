@@ -86,6 +86,29 @@ describe('RemoteSession protocol and device grants', () => {
     expect(session.usable).toBe(false)
   })
 
+  it.each([
+    [{ looseChats: true }, { projectIds: [], allProjects: true }, true],
+    [{ looseChats: true }, {}, false],
+    [{}, { projectIds: [], allProjects: true }, false],
+  ])(
+    'offers a chat without a project for %j to a device with %j: %s',
+    async (extra, grant, can) => {
+      const request = vi.fn<typeof fetch>(async (input) => {
+        const path = requestUrl(input)
+        if (path.endsWith('/info')) return success({ ...info, ...extra })
+        if (path.endsWith('/device/challenge')) return success({ nonce: 'fixture_nonce' })
+        return success({ ...authorized, ...grant })
+      })
+      const session = new RemoteSession({
+        client: new GatewayClient({ origin: 'https://a.tailnet.ts.net', fetch: request }),
+        keyring: keyring(),
+      })
+      expect(session.looseChats).toBe(false)
+      await session.connect()
+      expect(session.looseChats).toBe(can)
+    },
+  )
+
   it.each(['query', 'send'] as const)(
     'negotiates a restarted host before %s reauthorization',
     async (operation) => {

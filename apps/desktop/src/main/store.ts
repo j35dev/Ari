@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { HELM_NAME, HELM_PROJECT_ID } from '@ari/contracts/helm'
 import { app, safeStorage } from 'electron'
@@ -10,6 +11,7 @@ import { botProjectResolver } from '@ari/engine/bots'
 import { SessionStore } from '@ari/engine/session-store'
 import { SettingsStore } from '@ari/engine/settings'
 import { createLogger } from '@ari/shared/logger'
+import { ChatFolders, chatRoots } from './chat-folders'
 import { migrateLegacyPlaintextKeys, resolveSecretBox } from './secret-box'
 import { watchers } from './watcher-bridge'
 import { SourceControlConnections } from './source-control-connections'
@@ -69,17 +71,37 @@ export function botsRoot(): string {
   return join(app.getPath('userData'), 'bots')
 }
 
+let chatFolders: ChatFolders | null = null
+
+/** One folder per chat started without a project, under Documents/Ari/Chats. */
+export function getChatFolders(): ChatFolders {
+  return (chatFolders ??= new ChatFolders(() => {
+    const userData = app.getPath('userData')
+    // A named dev instance keeps to its own profile, out of the user's Documents.
+    if (process.env['ARI_DEV_INSTANCE']) return [join(userData, 'Documents', 'Ari', 'Chats')]
+    let documents: string | null = null
+    try {
+      documents = app.getPath('documents')
+    } catch {
+      // Windows can have no Documents folder at all; the home folder stands in.
+    }
+    return chatRoots({ documents, home: homedir(), userData })
+  }))
+}
+
 export function getProjectStore(): ProjectStore {
   if (!projectStore) {
     // Aria's home: a folder of its own, so it never runs inside a repository.
     const helm = join(app.getPath('userData'), 'aria')
     mkdirSync(helm, { recursive: true })
+    const bot = botProjectResolver(botsRoot())
     projectStore = new ProjectStore({
       dir: app.getPath('userData'),
       builtIn: { id: HELM_PROJECT_ID, path: helm, name: HELM_NAME },
       // Each bot's home resolves as a project so its chat can run there, but
-      // is never listed: bots have their own entry point, like Aria.
-      hidden: botProjectResolver(botsRoot()),
+      // is never listed: bots have their own entry point, like Aria. A chat
+      // without a project has a folder the same way, listed under "Chats".
+      hidden: (id) => getChatFolders().resolve(id) ?? bot(id),
     })
   }
   return projectStore

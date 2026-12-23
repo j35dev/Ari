@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { Project } from '@ari/contracts/project'
 import type { SessionSummary } from '@ari/contracts/rpc'
+import { LOOSE_GROUP_ID } from '../features/machines/loose-group'
 import { NewSessionLauncher } from './NewSessionLauncher'
 
 const projects: Project[] = [
@@ -63,7 +64,7 @@ function launch(overrides?: {
   projects?: Project[]
   preferredProjectId?: string | null
   onCreate?: (projectId: string, lead: boolean) => void
-  onAddProject?: () => void
+  onAddProject?: (name?: string) => void
 }) {
   const onCreate = overrides?.onCreate ?? vi.fn()
   const onAddProject = overrides?.onAddProject ?? vi.fn()
@@ -89,17 +90,16 @@ describe('NewSessionLauncher', () => {
       preferredProjectId: 'helm',
     })
     expect(screen.queryByRole('option', { name: 'Aria' })).toBeNull()
-    expect(screen.getAllByRole('option')).toHaveLength(projects.length)
+    expect(screen.getAllByRole('option')).toHaveLength(projects.length + 1)
   })
-  it('lists each project once, with recent candidates first', () => {
+  it('lists "No project" first, then each project once, with recent candidates first', () => {
     launch()
     const dialog = screen.getByRole('dialog', { name: 'New session' })
 
     const names = within(dialog)
       .getAllByRole('option')
       .map((row) => row.getAttribute('aria-label'))
-    expect(names).toHaveLength(3)
-    expect(names).toEqual(['Ari', 'Lost repo', 'Ari mobile'])
+    expect(names).toEqual(['No project', 'Ari', 'Lost repo', 'Ari mobile'])
     // The duplicated "Lead session in X" rows are gone: exactly one per project.
     expect(within(dialog).getAllByRole('button', { name: /Lead session in/ })).toHaveLength(3)
   })
@@ -126,13 +126,13 @@ describe('NewSessionLauncher', () => {
     expect(within(dialog).queryByRole('option', { name: /^Ari$/ })).not.toBeInTheDocument()
   })
 
-  it('offers the folder picker when nothing matches', async () => {
+  it('offers a new project of that name when nothing matches', async () => {
     const user = userEvent.setup()
     const { onAddProject } = launch()
     await user.type(screen.getByRole('textbox', { name: 'Search projects' }), 'nowhere')
     expect(screen.queryByRole('option')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Pick a folder anyway' }))
-    expect(onAddProject).toHaveBeenCalledOnce()
+    await user.click(screen.getByRole('button', { name: 'New project “nowhere”' }))
+    expect(onAddProject).toHaveBeenCalledWith('nowhere')
   })
 
   it('creates the session in the first match on Enter', async () => {
@@ -220,10 +220,32 @@ describe('NewSessionLauncher', () => {
     const names = within(dialog)
       .getAllByRole('option')
       .map((row) => row.getAttribute('aria-label'))
-    expect(names[0]).toBe('Ari mobile')
-    const head = within(dialog).getAllByRole('option')[0]
+    expect(names.slice(0, 2)).toEqual(['No project', 'Ari mobile'])
+    const head = within(dialog).getAllByRole('option')[1]
+    expect(head).toHaveAttribute('aria-selected', 'true')
     expect(head).not.toBeNull()
     expect(within(head as HTMLElement).getByText('current')).toBeInTheDocument()
+  })
+
+  it('starts a session without a project, never as a lead', async () => {
+    const user = userEvent.setup()
+    const { onCreate } = launch()
+    await user.keyboard('{ArrowUp}{Alt>}{Enter}{/Alt}')
+    expect(onCreate).toHaveBeenCalledWith(LOOSE_GROUP_ID, false)
+  })
+
+  it('picks "No project" on Enter while a chat is open', async () => {
+    const user = userEvent.setup()
+    const { onCreate } = launch({ preferredProjectId: 'chat_2026-12-23-ab12' })
+    await user.keyboard('{Enter}')
+    expect(onCreate).toHaveBeenCalledWith(LOOSE_GROUP_ID, false)
+  })
+
+  it('shows a project’s emoji as its mark and leaves it out of the name', () => {
+    launch({ projects: [{ ...projects[0]!, name: '🚀 Space game' }] })
+    const row = screen.getByRole('option', { name: 'Space game' })
+    expect(row.querySelector('[data-context-mark] [data-project-emoji]')).toHaveTextContent('🚀')
+    expect(within(row).getByText('Space game')).toBeInTheDocument()
   })
 
   it('renders as a centered modal with a dimmed scrim', () => {

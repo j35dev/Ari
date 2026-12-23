@@ -1,22 +1,17 @@
 /*
- * Setup's slim rows, radios and tiles, and the hand-off into the workspace.
+ * Setup's answers, radios and tiles, and the hand-off into the workspace.
  * Theme tokens only; reduced motion is handled globally by interaction-motion.css.
  */
-
-.ari-onboarding-stage {
-  border: 1px solid var(--ari-border);
-  border-radius: var(--ari-radius-2xl);
-  box-shadow: var(--ari-shadow-3);
-}
 
 .ari-onboarding-row {
   display: flex;
   min-width: 0;
   align-items: center;
+  width: 100%;
   gap: 12px;
-  padding: 9px 12px;
+  padding: 11px 12px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 12px;
   text-align: left;
   transition:
     background-color var(--ari-dur-fast, 0.14s) ease,
@@ -38,15 +33,24 @@ button.ari-onboarding-row:focus-visible {
   box-shadow: 0 0 0 2px var(--ari-accent-ring);
 }
 
-button.ari-onboarding-row:disabled {
-  cursor: default;
+/* An answer has an edge; a row that leads elsewhere does not. */
+.ari-onboarding-row[role='radio'] {
+  border-color: var(--ari-border);
+}
+
+.ari-onboarding-row[role='radio'].is-selected {
+  border-color: var(--ari-border-strong);
+}
+
+.ari-onboarding-row:not([role='radio']) {
+  padding-block: 7px;
 }
 
 .ari-onboarding-tile {
   display: grid;
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   place-items: center;
   border-radius: 8px;
   background: var(--ari-surface-2);
@@ -56,12 +60,6 @@ button.ari-onboarding-row:disabled {
 .ari-onboarding-tile > svg {
   width: 17px;
   height: 17px;
-}
-
-.ari-onboarding-tile.is-dashed {
-  background: transparent;
-  border: 1px dashed var(--ari-border-strong);
-  color: var(--ari-fg-subtle);
 }
 
 /* Radio and check: drawn in CSS so they follow the row's selected state. */

@@ -48,6 +48,11 @@ export interface Detection {
   pathProblem?: string
   /** Every install the PATH search found, the one it would use first. */
   candidates?: string[]
+  /**
+   * The vendor's own desktop app, by name, when it is on this computer. Its
+   * user already has the account this CLI signs in with.
+   */
+  desktopApp?: string
   /** How Ari talks to this CLI once it is found. */
   transport?: ProviderTransport
 }

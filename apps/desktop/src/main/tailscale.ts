@@ -9,18 +9,56 @@ import type { rpcParams, TailscaleServeMapping, TailscaleState } from '@ari/cont
 export type { TailscaleState }
 export type TailscaleEnableOptions = z.infer<(typeof rpcParams)['remote.tailscale.enable']>
 export interface TailscaleRunner {
-  (args: string[]): Promise<{ code: number; stdout: string; stderr: string }>
+  /**
+   * With `until`, the command is ended as soon as its output matches: some
+   * print a page to open and then wait for the user, for as long as it takes.
+   */
+  (
+    args: string[],
+    options?: { until?: RegExp },
+  ): Promise<{ code: number; stdout: string; stderr: string }>
 }
 
-const NOT_INSTALLED = 127
+export const NOT_INSTALLED = 127
 const DEFAULT_HTTPS_PORT = 443
 const UNREADABLE = 'Ari could not understand the Serve configuration, so it left it alone.'
-const defaultRunner: TailscaleRunner = (args) =>
-  new Promise((resolve) => {
-    execFile(
+
+/**
+ * Where the installers put the command. An app keeps the PATH it was started
+ * with, so a Tailscale installed a minute ago is only found by looking.
+ */
+function tailscaleCommands(): string[] {
+  if (process.platform === 'win32')
+    return [
       'tailscale',
+      join(process.env['ProgramFiles'] ?? 'C:\\Program Files', 'Tailscale', 'tailscale.exe'),
+    ]
+  if (process.platform === 'darwin')
+    return [
+      'tailscale',
+      '/usr/local/bin/tailscale',
+      '/opt/homebrew/bin/tailscale',
+      '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+    ]
+  return ['tailscale', '/usr/bin/tailscale']
+}
+
+function runTailscale(
+  command: string,
+  args: string[],
+  until: RegExp | undefined,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = execFile(
+      command,
       args,
-      { encoding: 'utf8', timeout: 15_000, windowsHide: true },
+      {
+        encoding: 'utf8',
+        timeout: 15_000,
+        windowsHide: true,
+        // The macOS app is the command and the menu bar item in one program.
+        env: { ...process.env, TAILSCALE_BE_CLI: '1' },
+      },
       (error, stdout, stderr) => {
         const code = (error as NodeJS.ErrnoException | null)?.code
         resolve({
@@ -37,7 +75,25 @@ const defaultRunner: TailscaleRunner = (args) =>
         })
       },
     )
+    if (until === undefined) return
+    let seen = ''
+    const read = (chunk: Buffer | string): void => {
+      seen += String(chunk)
+      if (until.test(seen)) child.kill()
+    }
+    child.stdout?.on('data', read)
+    child.stderr?.on('data', read)
   })
+}
+
+export const defaultRunner: TailscaleRunner = async (args, options) => {
+  let result = { code: NOT_INSTALLED, stdout: '', stderr: '' }
+  for (const command of tailscaleCommands()) {
+    result = await runTailscale(command, args, options?.until)
+    if (result.code !== NOT_INSTALLED) return result
+  }
+  return result
+}
 
 /** TCP connectivity is diagnostic only. A dead target never confers ownership. */
 export type TailscaleListeningProbe = (target: string) => Promise<boolean | null>
@@ -65,7 +121,7 @@ interface Ownership {
   target: string
   enabled: boolean
 }
-interface ServeConfig {
+export interface ServeConfig {
   mappings: TailscaleServeMapping[]
   occupied: Set<number>
   incompatible: Set<number>
@@ -79,7 +135,9 @@ interface Probe {
 /**
  * Serve is shared with other applications. Ownership is a separate profile file,
  * never inferred from a matching gateway port. Every mutation rechecks its mount
- * immediately before invoking the CLI. No reset/Funnel/global removal is used.
+ * immediately before invoking the CLI. No reset/Funnel/global removal is used
+ * here; the public address is {@link TailscaleFunnel}'s, which shares this
+ * queue so that the two never rewrite the configuration at the same time.
  */
 export class TailscaleServe {
   readonly #runner: TailscaleRunner
@@ -87,6 +145,7 @@ export class TailscaleServe {
   readonly #listening: TailscaleListeningProbe
   readonly #profilePath: string | null
   readonly #profileDir: string | null
+  readonly #ours: (mapping: TailscaleServeMapping) => boolean
   #ownership: Ownership | null = null
   #operations: Promise<unknown> = Promise.resolve()
 
@@ -95,11 +154,14 @@ export class TailscaleServe {
     port: () => number
     profileDir?: string
     listening?: TailscaleListeningProbe
+    /** A mapping another part of Ari made, which is no conflict to report. */
+    ours?: (mapping: TailscaleServeMapping) => boolean
   }) {
     this.#runner = options.runner ?? defaultRunner
     this.#port = options.port
     this.#listening = options.listening ?? defaultListening
     this.#profileDir = options.profileDir ?? null
+    this.#ours = options.ours ?? (() => false)
     this.#profilePath =
       options.profileDir === undefined ? null : join(options.profileDir, 'tailscale-serve.json')
   }
@@ -170,6 +232,13 @@ export class TailscaleServe {
       await this.#saveOwnership({ ...ownership, enabled: false })
       return (await this.#probe(port)).state
     })
+  }
+
+  /** Runs a task that changes the shared configuration after everything already asked for. */
+  exclusive<T>(task: () => Promise<T>): Promise<T> {
+    const done = this.#operations.then(task)
+    this.#operations = done.catch(() => undefined)
+    return done
   }
 
   #queue(task: () => Promise<TailscaleState>): Promise<TailscaleState> {
@@ -377,7 +446,9 @@ export class TailscaleServe {
           mount.listening !== false &&
           !config.funnel.has(httpsPort) &&
           !config.incompatible.has(httpsPort),
-        conflicts: config.mappings.filter((mapping) => !owns(this.#ownership, mapping)),
+        conflicts: config.mappings.filter(
+          (mapping) => !owns(this.#ownership, mapping) && !this.#ours(mapping),
+        ),
         suggestedHttpsPort: suggestedPort(config),
       },
       config,
@@ -488,21 +559,29 @@ export class TailscaleServe {
     return { installed: true, dnsName, error: null }
   }
 
-  async #readMappings(dnsName: string): Promise<ServeConfig | { error: string }> {
-    let result = await this.#runner(['serve', 'status', '--json'])
-    if (result.code !== 0 && /unknown flag|unknown shorthand|unrecognized/i.test(result.stderr))
-      result = await this.#runner(['serve', 'status'])
-    if (result.code !== 0)
-      return {
-        error: `Ari could not read the Serve configuration, so it left it alone${firstSentence(result.stderr) === null ? '.' : `: ${firstSentence(result.stderr)}`}`,
-      }
-    const raw = result.stdout.trim()
-    return (
-      serveConfig(/^no serve config\.?$/i.test(raw) ? {} : parseJson(raw), dnsName) ?? {
-        error: UNREADABLE,
-      }
-    )
+  #readMappings(dnsName: string): Promise<ServeConfig | { error: string }> {
+    return readServeConfig(this.#runner, dnsName)
   }
+}
+
+/** The whole Serve configuration, or why it could not be understood. */
+export async function readServeConfig(
+  runner: TailscaleRunner,
+  dnsName: string,
+): Promise<ServeConfig | { error: string }> {
+  let result = await runner(['serve', 'status', '--json'])
+  if (result.code !== 0 && /unknown flag|unknown shorthand|unrecognized/i.test(result.stderr))
+    result = await runner(['serve', 'status'])
+  if (result.code !== 0)
+    return {
+      error: `Ari could not read the Serve configuration, so it left it alone${firstSentence(result.stderr) === null ? '.' : `: ${firstSentence(result.stderr)}`}`,
+    }
+  const raw = result.stdout.trim()
+  return (
+    serveConfig(/^no serve config\.?$/i.test(raw) ? {} : parseJson(raw), dnsName) ?? {
+      error: UNREADABLE,
+    }
+  )
 }
 
 function emptyState(httpsPort: number): TailscaleState {
@@ -654,7 +733,7 @@ function owns(ownership: Ownership | null, mapping: TailscaleServeMapping | unde
     mapping.target === ownership.target
   )
 }
-function rootMount(config: ServeConfig, port: number): TailscaleServeMapping | undefined {
+export function rootMount(config: ServeConfig, port: number): TailscaleServeMapping | undefined {
   return config.mappings.find((mapping) => mapping.httpsPort === port && mapping.mountPath === '/')
 }
 function suggestedPort(config: ServeConfig): number | null {
@@ -662,7 +741,7 @@ function suggestedPort(config: ServeConfig): number | null {
     if (!config.occupied.has(port)) return port
   return null
 }
-function signature(config: ServeConfig, port: number): string {
+export function signature(config: ServeConfig, port: number): string {
   return JSON.stringify({
     occupied: config.occupied.has(port),
     incompatible: config.incompatible.has(port),
@@ -683,7 +762,7 @@ function mappingSignatures(mappings: TailscaleServeMapping[]): string[] {
     )
     .sort()
 }
-function sameOtherMounts(before: ServeConfig, after: ServeConfig, port: number): boolean {
+export function sameOtherMounts(before: ServeConfig, after: ServeConfig, port: number): boolean {
   const others = (config: ServeConfig) =>
     mappingSignatures(
       config.mappings.filter(
@@ -692,7 +771,7 @@ function sameOtherMounts(before: ServeConfig, after: ServeConfig, port: number):
     )
   return JSON.stringify(others(before)) === JSON.stringify(others(after))
 }
-function originFor(dnsName: string, port: number, protocol = 'https'): string {
+export function originFor(dnsName: string, port: number, protocol = 'https'): string {
   return new URL(`${protocol}://${dnsName}:${port}`).origin
 }
 function originPort(origin: string): number | null {
@@ -713,7 +792,7 @@ function hostPort(key: string, dnsName: string): number | null {
     ? Number(match[2])
     : null
 }
-function loopbackEndpoint(target: string): { host: string; port: number } | null {
+export function loopbackEndpoint(target: string): { host: string; port: number } | null {
   try {
     const url = new URL(
       target.includes('://') ? target.replace(/^https\+insecure:/, 'https:') : `tcp://${target}`,
@@ -733,17 +812,17 @@ function loopbackEndpoint(target: string): { host: string; port: number } | null
     return null
   }
 }
-function validPort(value: unknown): value is number {
+export function validPort(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 65535
 }
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text) as unknown
   } catch {
     return null
   }
 }
-function asRecord(value: unknown): Record<string, unknown> | null {
+export function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null
@@ -751,7 +830,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 function optionalRecord(value: unknown): Record<string, unknown> | null {
   return value === undefined || value === null ? {} : asRecord(value)
 }
-function firstSentence(text: string): string | null {
+export function firstSentence(text: string): string | null {
   const line = text
     .split('\n')
     .map((entry) => entry.trim())

@@ -2,7 +2,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { delegationSettingsSchema, type ScheduledRoutine } from '@ari/contracts/agent-control'
+import {
+  ControlFailure,
+  delegationSettingsSchema,
+  type ScheduledRoutine,
+} from '@ari/contracts/agent-control'
 import type { Session } from '@ari/contracts/session'
 import { AgentControlService, type ControlHost } from './agent-control'
 import { SessionStore } from './session-store'
@@ -551,6 +555,26 @@ it('preserves an isolated orphan for inspection when session create outcome is u
   })
   expect(released).toHaveLength(0)
   expect((await store.listSessions()).map((s) => s.id)).toEqual(['root'])
+})
+
+it('shares a chat’s own folder with its children, or says why it cannot', async () => {
+  const chat = { ...root, id: 'chat', projectId: 'chat_2026-12-23-aaaa' }
+  await store.append(chat.id, { type: 'session.created', session: chat })
+  host.isolate = async () => {
+    throw new ControlFailure('workspace_not_git', 'Isolated workers require a Git repository.')
+  }
+  const { workspaceMode: _mode, ...unspecified } = spawn
+  expect(await service.invoke('chat', 'session.spawn', unspecified)).toMatchObject({
+    ok: true,
+    result: { child: { projectId: chat.projectId }, workspace: { kind: 'project' } },
+  })
+  host.policy = () => delegationSettingsSchema.parse({ approvalMode: 'never' })
+  expect(
+    await service.invoke('chat', 'session.spawn', { ...unspecified, idempotencyKey: 'two' }),
+  ).toMatchObject({
+    ok: false,
+    error: { code: 'workspace_not_git', message: expect.stringContaining('This chat') as string },
+  })
 })
 
 it('awaits the host stopping a parked child before destroying its session and releasing its workspace', async () => {

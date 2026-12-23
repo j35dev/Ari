@@ -50,6 +50,12 @@ export function setSidebarView(next: SidebarView): void {
   for (const listener of listeners) listener()
 }
 
+/** The place standing in for the session list right now, if any. */
+export function openPlace(): PlaceView | null {
+  const view = sidebarView()
+  return isPlace(view) ? view : null
+}
+
 /** Opening a session from anywhere puts the session list back; a no-op outside Bots and Team. */
 export function leaveBotsView(): void {
   if (isPlace(sidebarView())) setSidebarView(lastListView)

@@ -7,7 +7,10 @@ import { defaultSettings } from '@ari/contracts/settings'
 import type { SpeechService } from './service'
 import type { GroqSpeech } from './groq'
 const mock = vi.hoisted(() => ({ fork: vi.fn(), duck: vi.fn() }))
-vi.mock('electron', () => ({ utilityProcess: { fork: mock.fork } }))
+vi.mock('electron', () => ({
+  app: { isPackaged: false, getAppPath: () => process.cwd() },
+  utilityProcess: { fork: mock.fork },
+}))
 vi.mock('./audio-ducking', () => ({ getAudioDucking: () => ({ setActive: mock.duck }) }))
 import { VoiceService } from './voice-service'
 const services: VoiceService[] = []
@@ -16,7 +19,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function fixture(cloud = false) {
+function fixture(cloud = false, installed = ['phonon-31m-en', 'kokoro-82m-v1.0']) {
   const child = new EventEmitter() as EventEmitter & {
     postMessage: ReturnType<typeof vi.fn>
     kill: ReturnType<typeof vi.fn>
@@ -24,14 +27,15 @@ function fixture(cloud = false) {
   child.kill = vi.fn()
   child.postMessage = vi.fn((request) => {
     if (request.kind === 'cancel') return
-    queueMicrotask(() =>
-      child.emit(
-        'message',
-        request.kind === 'load'
-          ? { id: request.id, hardware: { slow: false, rtf: 0.6, threads: 4 } }
-          : { id: request.id, audio: { samples: new Float32Array(240), sampleRate: 24000 } },
-      ),
-    )
+    queueMicrotask(() => {
+      if (request.kind === 'speak')
+        child.emit('message', {
+          id: request.id,
+          sound: new Float32Array(240),
+          sampleRate: 24000,
+        })
+      child.emit('message', { id: request.id, done: true })
+    })
   })
   mock.fork.mockReturnValue(child)
   const contents = Object.assign(new EventEmitter(), { send: vi.fn(), isDestroyed: () => false })
@@ -39,11 +43,13 @@ function fixture(cloud = false) {
     current: {
       ...defaultSettings,
       experimental: { ariaEnabled: true },
-      ariaVoice: { ...defaultSettings.ariaVoice, engine: cloud ? 'groq' : 'kokoro' },
+      ariaVoice: { ...defaultSettings.ariaVoice, engine: cloud ? 'groq' : 'local' },
     },
   }
   const models = {
-    models: vi.fn(async () => [{ id: 'kokoro-82m-v1.0', installed: { path: '/models/kokoro' } }]),
+    models: vi.fn(async () =>
+      installed.map((id) => ({ id, installed: { path: `/models/${id}` } })),
+    ),
   }
   const groq = {
     speak: vi.fn<GroqSpeech['speak']>(async () => {
@@ -75,7 +81,7 @@ it('synthesizes one complete opening sentence and waits for playback to finish',
   await speaking
   expect(mock.duck).toHaveBeenLastCalledWith(expect.any(String), false)
 })
-it('falls back from missing Groq credentials and sends plain speech to Kokoro', async () => {
+it('falls back from missing Groq credentials and sends plain speech to the local voice', async () => {
   const { service, contents, groq, child } = fixture(true)
   const notice = vi.fn()
   service.publish = notice
@@ -127,11 +133,11 @@ it('fits expanded pronunciation within the Groq limit and directs only the openi
     'Good news. Aria checked 1234567 tests and 2345678 files, and the PR lists 3456789 changes. Would you like me to open the results?'
   await service.speak(`<!-- aria:speak ${JSON.stringify({ text: line, tone: 'warm' })} -->`)
   const inputs = groq.speak.mock.calls.map(([text]) => text)
-  expect(inputs.length).toBeGreaterThan(3)
-  expect(inputs[0]).toBe('[warm] Good news.')
-  expect(inputs[1]).toMatch(/^Ah ree uh/)
+  expect(inputs.length).toBeGreaterThan(2)
+  expect(inputs[0]).toMatch(/^\[warm\] Good news\./)
+  expect(inputs.join(' ')).toContain('Ahria checked')
   expect(inputs.slice(1).every((input) => !input.includes('[warm]'))).toBe(true)
-  expect(inputs.at(-1)).toBe('Would you like me to open the results?')
+  expect(inputs.at(-1)).toMatch(/ Would you like me to open the results\?$/)
   expect(inputs.every((input) => input.length <= 200)).toBe(true)
   expect(child.postMessage.mock.calls.some(([request]) => request.kind === 'speak')).toBe(false)
 })
@@ -195,34 +201,97 @@ it('clears an old playback error on retry and publishes completion after success
   expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'complete' }))
 })
 
-it('queues a following passage before playback ends and bounds outstanding audio', async () => {
-  const { service, contents } = fixture()
-  const audioFrames = () => contents.send.mock.calls.filter((call) => call[1]?.audio)
-  const first = service.speak('Finding the sessions.')
-  const second = service.speak('Four sessions are gone. Would you like the details?', {
-    follow: true,
+it('plays sound as it is made, rests between pieces, and does not run far ahead', async () => {
+  const { service, contents, child } = fixture()
+  child.postMessage.mockImplementation((request) => {
+    if (request.kind !== 'speak') return
+    queueMicrotask(() => {
+      for (let bit = 0; bit < 2; bit++)
+        child.emit('message', {
+          id: request.id,
+          sound: new Float32Array(24000 * 3),
+          sampleRate: 24000,
+        })
+      child.emit('message', { id: request.id, done: true })
+    })
   })
-  await vi.waitFor(() => expect(audioFrames()).toHaveLength(2))
-  const frame = audioFrames()[0]![1]
-  const next = audioFrames()[1]![1]
-  expect(next.generation).toBe(frame.generation)
-  service.played(frame.id, frame.generation)
+  const frames = () => contents.send.mock.calls.map((call) => call[1]).filter((f) => f?.audio)
+  const speaking = service.speak(
+    'The changes are ready for your review.\n\nI ran every test and they all passed.\n\nShould I send it to the others now?',
+    { readAll: true },
+  )
+  // Two pieces of six seconds each; the third waits until enough has been heard.
+  await vi.waitFor(() => expect(frames()).toHaveLength(4))
+  await new Promise((done) => setTimeout(done, 20))
+  expect(frames()).toHaveLength(4)
+  expect(frames().map((frame) => frame.rest > 0)).toEqual([true, false, true, false])
+  for (const frame of frames().slice(0, 2)) service.played(frame.id, frame.generation)
+  await vi.waitFor(() => expect(frames()).toHaveLength(6))
+  for (const frame of frames().slice(2)) service.played(frame.id, frame.generation)
+  await speaking
+})
+it('speaks with a voice that is there until the chosen one has been downloaded', async () => {
+  const { service, contents, child } = fixture(false, ['kokoro-82m-v1.0'])
+  expect((await service.status()).voice).toBe('heart')
+  void service.speak('The changes are ready.')
+  await audioFrame(contents)
+  expect(child.postMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: 'speak', voice: 'heart', path: '/models/kokoro-82m-v1.0' }),
+  )
+})
+it('says where to get a voice when there is none', async () => {
+  const { service } = fixture(false, [])
+  expect((await service.status()).voice).toBeNull()
+  await service.speak('The changes are ready.')
+  expect((await service.status()).error).toContain('Download one in Settings')
+})
+it('queues a following passage and lets it wait its turn', async () => {
+  const { service, contents } = fixture()
+  const frames = () => contents.send.mock.calls.filter((call) => call[1]?.audio)
+  const first = service.speak('Finding the sessions.')
+  const second = service.speak('Four sessions are gone. Want the details?', { follow: true })
+  await vi.waitFor(() => expect(frames()).toHaveLength(2))
+  const [a, b] = frames().map((call) => call[1])
+  expect(b.generation).toBe(a.generation)
+  service.played(a.id, a.generation)
   await first
-  await vi.waitFor(() => expect(audioFrames()).toHaveLength(3))
-  const last = audioFrames()[2]![1]
-  service.played(next.id, next.generation)
-  service.played(last.id, last.generation)
+  service.played(b.id, b.generation)
   await second
 })
 it('drops what was queued when speech is stopped', async () => {
-  const { service, contents } = fixture()
+  const { service, contents, child } = fixture()
+  child.postMessage.mockImplementation(() => undefined)
   const first = service.speak('Finding the sessions.')
-  const second = service.speak('Four sessions are gone. Would you like the details?', {
-    follow: true,
-  })
-  const count = () => contents.send.mock.calls.filter((call) => call[1]?.audio).length
-  await vi.waitFor(() => expect(count()).toBe(2))
+  const second = service.speak('Four sessions are gone.', { follow: true })
+  await vi.waitFor(() =>
+    expect(child.postMessage).toHaveBeenCalledWith(expect.objectContaining({ kind: 'speak' })),
+  )
+  const { id } = child.postMessage.mock.calls.findLast(([request]) => request.kind === 'speak')![0]
   service.stop()
+  child.emit('message', { id, sound: new Float32Array(240), sampleRate: 24000 })
+  child.emit('message', { id, cancelled: true })
   await Promise.all([first, second])
-  expect(count()).toBe(2)
+  expect(contents.send.mock.calls.some((call) => call[1]?.audio)).toBe(false)
+})
+
+it('plays a voice the user tries with that voice, whatever is chosen', async () => {
+  const { service, contents, child } = fixture()
+  const trying = service.preview('miles')
+  const frame = await audioFrame(contents)
+  expect(child.postMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: 'speak', voice: 'miles', path: '/models/phonon-31m-en' }),
+  )
+  service.stop()
+  service.played(frame.id, frame.generation)
+  await trying
+})
+
+it('plays a recording of a voice that is not on this computer', async () => {
+  const { service, contents, child } = fixture(false, [])
+  const trying = service.preview('miles')
+  const frame = await audioFrame(contents)
+  expect(String.fromCharCode(...frame.audio.slice(0, 4))).toBe('OggS')
+  expect(child.postMessage.mock.calls.some(([request]) => request.kind === 'speak')).toBe(false)
+  service.played(frame.id, frame.generation)
+  await trying
 })

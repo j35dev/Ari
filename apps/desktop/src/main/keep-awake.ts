@@ -16,6 +16,7 @@ export class KeepAwake {
   readonly #graceMs: number
   #enabled = false
   #running = 0
+  #always = false
   #held: number | null = null
   #release: ReturnType<typeof setTimeout> | null = null
 
@@ -26,8 +27,15 @@ export class KeepAwake {
 
   setEnabled(enabled: boolean): void {
     this.#enabled = enabled
-    if (enabled) this.#sync()
-    else this.#drop()
+    // Turning the setting off lets go at once, unless a phone still needs the computer.
+    if (!enabled && !this.#always) this.#drop()
+    else this.#sync()
+  }
+
+  /** Holds whether or not agents run: a phone can only reach a computer that is awake. */
+  setAlways(always: boolean): void {
+    this.#always = always
+    this.#sync()
   }
 
   setRunningCount(count: number): void {
@@ -37,11 +45,12 @@ export class KeepAwake {
 
   stop(): void {
     this.#enabled = false
+    this.#always = false
     this.#drop()
   }
 
   #sync(): void {
-    if (this.#enabled && this.#running > 0) {
+    if (this.#always || (this.#enabled && this.#running > 0)) {
       this.#cancelRelease()
       this.#held ??= this.#blocker.start('prevent-app-suspension')
       return

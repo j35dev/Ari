@@ -178,6 +178,18 @@ describe('remote gateway discovery', () => {
     })
   })
 
+  it('announces shared files apart from the list older phones check', async () => {
+    const gateway = await start(
+      fakeHost({ capabilities: () => ['session.list', 'sharedFile.read'] as RemoteOperation[] }),
+    )
+    const { body } = await call(gateway, '/info', { op: 'gateway.info' })
+    const result = body['result'] as { capabilities: string[] }
+    expect(result.capabilities).not.toContain('sharedFile.read')
+    expect(result).toMatchObject({
+      sharedFilesExtension: { version: 1, operations: ['sharedFile.read'] },
+    })
+  })
+
   it('keeps discovery content-free', async () => {
     const gateway = await start(
       fakeHost({ capabilities: () => ['gateway.info', 'session.list'] as RemoteOperation[] }),
@@ -190,6 +202,12 @@ describe('remote gateway discovery', () => {
       'capabilities',
       'protocolVersion',
     ])
+  })
+
+  it('says when a chat can start without a project, and only then', async () => {
+    const able = await start(fakeHost({ looseChats: true }))
+    const { body } = await call(able, '/info', { op: 'gateway.info' })
+    expect(body['result']).toMatchObject({ looseChats: true })
   })
 
   it('answers the same question as a query, with no credential either', async () => {
@@ -271,7 +289,7 @@ describe('remote gateway caller identity', () => {
     })
 
     client.send(JSON.stringify({ type: 'events.subscribe', sessionId: 'sess_1' }))
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await vi.waitFor(() => expect(seen).toHaveLength(1))
 
     expect(seen[0]?.projectIds).toEqual(['proj_alpha'])
     client.close()
@@ -882,17 +900,16 @@ describe('remote gateway idempotency', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve
     })
-    const host = fakeHost({
-      execute: async () => {
-        await held
-        return { ok: true, result: { accepted: true } }
-      },
+    const execute = vi.fn(async () => {
+      await held
+      return { ok: true as const, result: { accepted: true } }
     })
+    const host = fakeHost({ execute })
     const gateway = await start(host)
     const token = await paired(gateway, deviceKey())
     const inFlight = call(gateway, '/command', COMMAND, { token })
     // Let the first request reach the host before asking about it.
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await vi.waitFor(() => expect(execute).toHaveBeenCalled())
     const { status, body } = await call(
       gateway,
       '/query',
@@ -1174,7 +1191,7 @@ describe('isolated managed gateway', () => {
       protocols: ['ari-remote.v1', `bearer.${h.token}`, `lease.${h.lease}`],
     })
     client.send(JSON.stringify({ type: 'events.subscribe', sessionId: 'sess_1' }))
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await vi.waitFor(() => expect(emit).not.toBeNull())
     emit!({ type: 'turn.started', seq: 11, at: 1, sessionId: 'sess_1', turnId: 't1' })
     expect(JSON.parse(await client.nextMessage())).toMatchObject({ type: 'events.frame' })
 
@@ -1284,9 +1301,7 @@ describe('remote gateway event stream', () => {
     })
 
     client.send(JSON.stringify({ type: 'events.subscribe', sessionId: 'sess_1', fromSeq: 0 }))
-    // Give the subscribe a turn to reach the host before emitting.
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(emit).not.toBeNull()
+    await vi.waitFor(() => expect(emit).not.toBeNull())
     emit!({ seq: 7, sessionId: 'sess_1', at: 1_000, type: 'message.completed' })
 
     const frame = JSON.parse(await client.nextMessage()) as Record<string, unknown>
@@ -1345,7 +1360,7 @@ describe('remote gateway event stream', () => {
       protocols: ['ari-remote.v1', `bearer.${token}`],
     })
     client.send(JSON.stringify({ type: 'events.subscribe', sessionId: 'sess_1' }))
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await vi.waitFor(() => expect(emit).not.toBeNull())
 
     const device = gateway.pairing.devices()[0]
     if (device === undefined) throw new Error('expected a paired device')
@@ -1354,8 +1369,7 @@ describe('remote gateway event stream', () => {
     // The subscription lives in a socket that was authenticated once. A
     // revoked device must not keep receiving the user's transcript.
     emit!({ seq: 8, sessionId: 'sess_1', at: 1_000, type: 'message.completed' })
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(emit).toBeNull()
+    await vi.waitFor(() => expect(emit).toBeNull())
     client.close()
   })
 
@@ -1434,7 +1448,7 @@ describe('remote gateway grant edits', () => {
       protocols: ['ari-remote.v1', `bearer.${token}`],
     })
     client.send(JSON.stringify({ type: 'events.subscribe', sessionId: 'sess_1' }))
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await vi.waitFor(() => expect(emit).not.toBeNull())
 
     emit!({ type: 'turn.started', seq: 11, at: 1, sessionId: 'sess_1', turnId: 't1' })
     expect(JSON.parse(await client.nextMessage())).toMatchObject({
@@ -1469,7 +1483,7 @@ describe('remote gateway grant edits', () => {
       protocols: ['ari-remote.v1', `bearer.${token}`],
     })
     client.send(JSON.stringify({ type: 'events.subscribe', sessionId: 'sess_1' }))
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await vi.waitFor(() => expect(emit).not.toBeNull())
 
     const authenticate = vi.spyOn(gateway.pairing, 'authenticate')
     emit!({ type: 'turn.started', seq: 11, at: 1, sessionId: 'sess_1', turnId: 't1' })
@@ -1509,9 +1523,7 @@ describe('remote gateway grant edits', () => {
     })
     gateway.pairing.updateGrants(deviceId, ['proj_1'], false)
     client.send(JSON.stringify({ type: 'events.subscribe', sessionId: 'sess_1' }))
-    await new Promise((resolve) => setTimeout(resolve, 20))
-
-    expect(emit).not.toBeNull()
+    await vi.waitFor(() => expect(emit).not.toBeNull())
     emit!({ type: 'turn.started', seq: 11, at: 1, sessionId: 'sess_1', turnId: 't1' })
     expect(JSON.parse(await client.nextMessage())).toMatchObject({
       type: 'events.frame',

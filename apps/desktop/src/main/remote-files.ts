@@ -19,12 +19,20 @@ function excluded(name: string): boolean {
       '.npmrc',
       'auth.json',
       'credentials.json',
+      '.credentials.json',
+      '.git-credentials',
       'id_rsa',
+      'id_ecdsa',
       'id_ed25519',
     ].includes(value) ||
     /^\.env(?:\.|$)/.test(value) ||
     /\.(?:pem|key|p12|pfx)$/.test(value)
   )
+}
+
+/** Whether any part of a resolved path names a credential file or folder. */
+export function isCredentialPath(path: string): boolean {
+  return path.split(/[\\/]/).some(excluded)
 }
 
 /** The same exclusions and resolved-name checks for Git snapshot/read projections. */

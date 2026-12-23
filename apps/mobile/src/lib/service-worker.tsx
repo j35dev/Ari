@@ -70,17 +70,17 @@ export function UpdateBanner({
   return (
     <div
       role="status"
-      className="sheet-rise absolute inset-x-4 bottom-[calc(max(1.25rem,env(safe-area-inset-bottom))+4.25rem)] z-40 flex items-center gap-3 rounded-2xl border border-border bg-surface-2 py-1.5 pl-4 pr-1.5 text-xs shadow-[var(--ari-shadow-2)]"
+      className="sheet-rise absolute inset-x-3 bottom-[calc(var(--dock-bottom)+4.5rem)] z-40 flex items-center gap-3 rounded-2xl border border-border bg-surface-2 py-1.5 pl-4 pr-1.5 text-[13px] shadow-[var(--ari-shadow-2)]"
     >
       <span className="flex-1">A new version of Ari is ready.</span>
       <button
         type="button"
         onClick={onApply}
-        className="min-h-9 rounded-md bg-accent px-3 text-fg-on-accent"
+        className="min-h-11 rounded-xl bg-accent px-4 font-medium text-fg-on-accent"
       >
         Reload
       </button>
-      <button type="button" onClick={onDismiss} className="min-h-9 px-2 text-fg-muted">
+      <button type="button" onClick={onDismiss} className="min-h-11 px-2 text-fg-muted">
         Later
       </button>
     </div>

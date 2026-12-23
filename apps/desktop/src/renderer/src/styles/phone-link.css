@@ -1,0 +1,34 @@
+/* The square a phone is pointed at. It keeps its place and its three corners
+   from the first look to the finished code, so the code arrives in it rather
+   than replacing it. */
+.ari-code-tile {
+  color: var(--ari-border-strong);
+  background: transparent;
+  transition:
+    color var(--ari-dur-base) var(--ari-ease-out-expo),
+    background-color var(--ari-dur-base) var(--ari-ease-out-expo);
+}
+
+/* A camera needs dark marks on a light ground, whatever the theme. */
+.ari-code-tile[data-ready] {
+  color: var(--ari-fg);
+  background: var(--ari-bg);
+}
+[data-ari-scheme='dark'] .ari-code-tile[data-ready] {
+  color: var(--ari-bg);
+  background: var(--ari-fg);
+}
+
+/* The code fills in from its first corner to its last. */
+.ari-code-band {
+  animation: ari-enter-fade var(--ari-dur-base) ease-out calc(var(--ari-band) * 26ms) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ari-code-band {
+    animation: none;
+  }
+}
+[data-ari-reduced-motion] .ari-code-band {
+  animation: none;
+}

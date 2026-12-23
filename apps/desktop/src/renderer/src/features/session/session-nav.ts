@@ -1,4 +1,6 @@
 import type { SessionSummary } from '@ari/contracts/rpc'
+import { LOOSE_GROUP_NAME } from '@ari/contracts/loose'
+import { isLooseGroup, LOOSE_GROUP_ID } from '../machines/loose-group'
 import { sessionTree } from './session-tree'
 import { collapsedSessions } from '../../shell/use-session-collapse'
 import { visibleProjects, visibleSessions } from '../aria/visibility'
@@ -55,8 +57,8 @@ function byRecency(a: SessionSummary, b: SessionSummary): number {
 }
 
 /**
- * Sessions bucketed under the open projects, in the projects' own order, with
- * an Unfiled group last for ad-hoc sessions (and sessions whose project is
+ * Sessions bucketed under the open projects, in the projects' own order, then
+ * the chats that have no project, with an Unfiled group last for ad-hoc sessions (and sessions whose project is
  * closed, so closing a project never hides its work). Archived sessions are
  * excluded — they live in the global shelf.
  */
@@ -67,14 +69,15 @@ export function sidebarGroups(sessions: SessionSummary[], projects: NavProject[]
     sessions: [],
   }))
   const byId = new Map(groups.map((g) => [g.id, g]))
+  const chats: SidebarGroup = { id: LOOSE_GROUP_ID, name: LOOSE_GROUP_NAME, sessions: [] }
   const unfiled: SidebarGroup = { id: UNFILED_GROUP_ID, name: 'Unfiled', sessions: [] }
   for (const session of visibleSessions(sessions)) {
     if (session.archived) continue
-    ;(byId.get(session.projectId) ?? unfiled).sessions.push(session)
+    const group = isLooseGroup(session.projectId) ? chats : byId.get(session.projectId)
+    ;(group ?? unfiled).sessions.push(session)
   }
-  for (const group of groups) group.sessions.sort(byPinnedThenRecency)
-  unfiled.sessions.sort(byPinnedThenRecency)
-  return unfiled.sessions.length > 0 ? [...groups, unfiled] : groups
+  for (const group of [...groups, chats, unfiled]) group.sessions.sort(byPinnedThenRecency)
+  return [...groups, ...[chats, unfiled].filter((group) => group.sessions.length > 0)]
 }
 
 /** Sessions a project lists before the rest fold away. */
@@ -304,7 +307,7 @@ export function sidebarOrder(
   projects: NavProject[] = [],
   look?: SidebarLook,
 ): SessionSummary[] {
-  if (projects.length === 0) {
+  if (projects.length === 0 && !sessions.some((s) => isLooseGroup(s.projectId))) {
     return sessionTree(
       visibleSessions(sessions)
         .filter((s) => !s.archived)

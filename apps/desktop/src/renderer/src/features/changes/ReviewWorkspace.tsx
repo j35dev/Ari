@@ -106,7 +106,7 @@ function ScopedReview({
   const preferences = useReviewPreferences(scopeKey)
   const { comparison, filter: storedFilter } = preferences.value
   const requests = view === 'requests'
-  const { context, manifest, error, watchError, loading, refresh } = useSourceControl(
+  const { context, manifest, error, errorCode, watchError, loading, refresh } = useSourceControl(
     scope,
     requests ? null : comparison,
   )
@@ -433,7 +433,9 @@ function ScopedReview({
     </header>
   )
 
-  const failure = error ?? watchError
+  // A chat's own folder keeps no history. That is how it should be, not a failure.
+  const noHistory = errorCode === 'not-repository'
+  const failure = noHistory ? null : (error ?? watchError)
   const clean =
     comparison.kind === 'working-tree'
       ? 'Working tree is clean.'
@@ -523,7 +525,11 @@ function ScopedReview({
               ref={setScroller}
               className="ari-scroll relative min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
             >
-              {manifest && files.length ? (
+              {noHistory ? (
+                <p className="flex h-full items-center justify-center p-8 text-center text-[13px] text-fg-subtle">
+                  Nothing to compare here. This folder does not keep a history of changes.
+                </p>
+              ) : manifest && files.length ? (
                 <div ref={setContent}>
                   {files.map((file, index) => {
                     const open = isOpen(file.path)

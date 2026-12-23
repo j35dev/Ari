@@ -72,6 +72,7 @@ export function useAllowance(): {
           driverKind: driverKind as RemoteAllowance['driverKind'],
           windows: last?.windows ?? [],
           bankedResets: last?.bankedResets ?? 0,
+          ...(last?.resets === undefined ? {} : { resets: last.resets }),
           updatedAt: last?.updatedAt ?? null,
           status: 'error' as const,
         }

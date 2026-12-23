@@ -1,644 +1,523 @@
-import { useEffect, useRef, useState } from 'react'
-import QRCode from 'qrcode'
-import { Cable, Check, Cloud, Monitor, Smartphone } from 'lucide-react'
-import type { RemoteState } from '@ari/contracts/rpc'
-import { createLogger } from '@ari/shared/logger'
+import { useState, type ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
+import type { PhoneLinkKind, PhoneLinkRoute, RemoteState } from '@ari/contracts/rpc'
 import { Button } from '@ari/ui/button'
 import { Switch } from '@ari/ui/switch'
 import { rpc } from '../../lib/rpc'
-import { SettingsPage } from './SettingsPage'
-import { SettingsRow } from './SettingsRow'
-import { SETTINGS_CARD_CLASS, SettingsSection } from './SettingsSection'
-import { RemotePairingApproval } from './RemotePairingApproval'
-import { DeviceAccessPicker } from './DeviceAccessPicker'
+import { NamedTunnelForm } from './NamedTunnelForm'
+import { PhoneConnectPanel } from './PhoneConnectPanel'
+import { PhoneDevices } from './PhoneDevices'
 import { RemoteConnectSetup } from './RemoteConnectSetup'
 import { RemoteTailscaleSetup } from './RemoteTailscaleSetup'
+import { SettingsPage } from './SettingsPage'
+import { SettingsRow } from './SettingsRow'
+import {
+  SETTINGS_CARD_CLASS,
+  SETTINGS_HINT_CLASS,
+  SETTINGS_LABEL_CLASS,
+  SettingsSection,
+} from './SettingsSection'
+import { usePhoneConnect } from './use-phone-connect'
 import { useRemoteAccess } from './use-remote-access'
+import { useEngineSettings } from './useEngineSettings'
 
-const log = createLogger('settings:remote')
+const CLOUDFLARE_GUIDE =
+  'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/'
+const CONNECTOR_GUIDE =
+  'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/'
 
-/** Guided connection setup and explicit device grants for the mobile workbench. */
+const LINK_NAMES: Record<PhoneLinkKind, string> = {
+  stable: 'The same link every time',
+  quick: 'Quick link',
+  custom: 'Your own Cloudflare address',
+}
+
+/** Using Ari from a phone: connect one, see which are connected, and how they get here. */
 export function RemoteSettings() {
-  const {
+  const access = useRemoteAccess()
+  const { remote, tailscale, connect, error, run, refresh, setRemote, setTailscale, setConnect } =
+    access
+  const { settings, update } = useEngineSettings()
+  const [ownForm, setOwnForm] = useState(false)
+  const busy = access.busy !== null
+  const chosen = settings?.remote.link ?? 'none'
+  const flow = usePhoneConnect({
     remote,
     tailscale,
     connect,
-    error,
+    remembered: chosen === 'none' ? null : chosen,
     busy,
     run,
-    refresh,
     setRemote,
-    setTailscale,
-    setConnect,
-  } = useRemoteAccess()
-  const [method, setMethod] = useState<'tailscale' | 'connect'>('tailscale')
-  const [qr, setQr] = useState<string | null>(null)
-  const [qrError, setQrError] = useState(false)
-  const [confirmingRevoke, setConfirmingRevoke] = useState<string | null>(null)
-  const [editing, setEditing] = useState<{
-    deviceId: string
-    allowTerminal: boolean
-  } | null>(null)
-  const [now, setNow] = useState(Date.now)
-  const initialMethod = useRef(false)
-  const disabled = busy !== null
-  const pending = remote?.pending ?? null
-  const invitation = remote?.invitation ?? null
-  const clientUrl =
-    method === 'connect'
-      ? connect?.phase === 'ready'
-        ? connect.clientUrl
-        : null
-      : matchesConnection(remote?.clientUrl ?? null, tailscale?.origin ?? null)
-        ? (remote?.clientUrl ?? null)
-        : tailscale?.serving === true
-          ? tailscale.origin
-          : null
-  const reachable = remote?.enabled === true && clientUrl !== null
-  const expired = invitation !== null && invitation.expiresAt <= now
-  const invitationMatches = matchesConnection(invitation?.url ?? null, clientUrl)
-  const invitationUrl =
-    reachable && !expired && invitationMatches ? (invitation?.url ?? null) : null
-  const managedPairing = method === 'connect'
+  })
 
-  useEffect(() => {
-    if (connect === null || initialMethod.current) return
-    initialMethod.current = true
-    if (!['unconfigured', 'signed-out'].includes(connect.phase)) setMethod('connect')
-  }, [connect])
-
-  useEffect(() => {
-    const current = Date.now()
-    const expiries = [invitation?.expiresAt, pending?.expiresAt].filter(
-      (at): at is number => at !== undefined,
-    )
-    if (expiries.some((at) => at > now && at <= current)) {
-      setNow(current)
-      return
-    }
-    const expiry = Math.min(...expiries.filter((at) => at > current))
-    if (!Number.isFinite(expiry)) return
-    const timer = setTimeout(
-      () => setNow(Date.now()),
-      Math.min(2_147_483_647, Math.max(0, expiry - Date.now()) + 1),
-    )
-    return () => clearTimeout(timer)
-  }, [invitation?.expiresAt, pending?.expiresAt, now])
-
-  useEffect(() => {
-    setQr(null)
-    setQrError(false)
-    if (invitationUrl === null) return
-    let live = true
-    void QRCode.toString(invitationUrl, { type: 'svg', margin: 2, width: 192 })
-      .then((svg) => {
-        if (live) setQr(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`)
-      })
-      .catch((cause: unknown) => {
-        log.warn('could not render pairing code', { error: cause })
-        if (live) setQrError(true)
-      })
-    return () => {
-      live = false
-    }
-  }, [invitationUrl])
-
-  const mutate = (label: string, operation: () => Promise<RemoteState>): void => {
-    run(label, async () => setRemote(await operation()))
-  }
-  const saveGrants = (deviceId: string, allowTerminal: boolean): void => {
-    run('Save device access', async () => {
-      setRemote(await rpc.invoke('remote.updateDeviceGrants', { deviceId, allowTerminal }))
-      setEditing(null)
+  const enabled = remote?.enabled === true
+  const devices = remote?.devices ?? []
+  const link = remote?.link ?? null
+  const current = link?.current ?? null
+  const problem = error ?? remote?.error ?? null
+  const active = flow.phase !== 'idle'
+  const outdated = devices.filter((device) => device.oldLink === true)
+  const save = (label: string, operation: () => Promise<RemoteState>, done?: () => void): void =>
+    run(label, async () => {
+      setRemote(await operation())
+      done?.()
     })
-  }
-  const toggleAccess = (enabled: boolean): void => {
-    run(enabled ? 'Enable mobile access' : 'Disable mobile access', async () => {
-      setRemote(await (enabled ? rpc.invoke('remote.enable', {}) : rpc.invoke('remote.disable')))
-      const [tailscaleState, connectState] = await Promise.all([
-        rpc.invoke('remote.tailscale.status'),
-        rpc.invoke('remote.connect.status'),
-      ])
-      setTailscale(tailscaleState)
-      setConnect(connectState)
-      setRemote(await rpc.invoke('remote.status'))
+  const openUrl = (url: string): void =>
+    run('That page could not be opened', async () => {
+      const result = await rpc.invoke('shell.openUrl', { url })
+      if (!result.opened) throw new Error('Check your default browser, then try again.')
     })
-  }
-  const status =
-    remote === null
-      ? 'Checking connection'
-      : !remote.enabled
-        ? 'Mobile access is off'
-        : !reachable
-          ? 'Finish connection setup'
-          : 'Ready to pair'
+  const toggleAccess = (on: boolean): void =>
+    run(
+      on ? 'Phone access could not be turned on' : 'Phone access could not be turned off',
+      async () => {
+        if (!on) flow.done()
+        setRemote(await (on ? rpc.invoke('remote.enable', {}) : rpc.invoke('remote.disable')))
+        const [tailscaleState, connectState] = await Promise.all([
+          rpc.invoke('remote.tailscale.status'),
+          rpc.invoke('remote.connect.status'),
+        ])
+        setTailscale(tailscaleState)
+        setConnect(connectState)
+        setRemote(await rpc.invoke('remote.status'))
+      },
+    )
 
   return (
     <SettingsPage
       id="settings-remote"
-      title="Mobile access"
-      description="Use this computer from your phone or another computer."
+      title="Use Ari on your phone"
+      description="Your phone reaches this computer whenever it is awake and Ari is open."
+      actions={
+        devices.length > 0 && outdated.length === 0 && !active ? (
+          <Button variant="primary" disabled={busy || remote === null} onClick={flow.begin}>
+            Connect a phone
+          </Button>
+        ) : undefined
+      }
     >
-      <section
-        aria-label="Connection status"
-        className="flex items-center gap-3 rounded-xl border border-border bg-surface-1 px-4 py-3.5"
-      >
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-surface-2 text-fg-muted">
-          <Monitor size={16} strokeWidth={1.7} aria-hidden="true" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-fg">{status}</p>
-          <p className="mt-0.5 text-[13px] leading-5 text-fg-subtle">
-            Agents and projects run here. Each phone or computer needs your approval to connect.
-          </p>
-        </div>
-        {reachable ? <span className="ari-status" data-status="done" aria-hidden="true" /> : null}
-      </section>
-
-      {error !== null || remote?.error != null ? (
-        <div className="rounded-xl border border-border bg-surface-1 px-4 py-3.5">
-          <p role="alert" className="flex items-start gap-2.5 text-[13px] leading-5 text-danger">
+      {problem !== null ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3">
+          <p className="flex min-w-0 flex-1 items-start gap-2.5 text-[13px] leading-5 text-danger">
             <span className="ari-status mt-[3px]" data-status="error" aria-hidden="true" />
-            <span className="min-w-0">{error ?? remote?.error}</span>
+            <span className="min-w-0">{problem}</span>
           </p>
-          <Button variant="ghost" size="sm" onClick={refresh} disabled={disabled} className="mt-2">
-            Retry checks
+          <Button variant="ghost" size="sm" onClick={refresh} disabled={busy}>
+            Check again
           </Button>
         </div>
       ) : null}
 
-      <SettingsSection title="Connection method" headingId="remote-method-heading" bare>
-        <div role="group" aria-label="Connection method" className="grid gap-2.5 sm:grid-cols-2">
-          {(
-            [
-              {
-                id: 'tailscale',
-                title: 'Your Tailscale',
-                hint: 'Use your own private network.',
-                icon: Cable,
-              },
-              {
-                id: 'connect',
-                title: 'Ari Connect',
-                hint: 'Managed access. Invitation required.',
-                icon: Cloud,
-              },
-            ] as const
-          ).map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              aria-pressed={method === option.id}
-              onClick={() => setMethod(option.id)}
-              disabled={disabled}
-              className={`flex items-start gap-3 rounded-xl border bg-surface-1 px-4 py-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring disabled:opacity-60 ${method === option.id ? 'border-fg' : 'border-border hover:border-border-strong'}`}
-            >
-              <option.icon
-                size={16}
-                strokeWidth={1.7}
-                aria-hidden="true"
-                className={
-                  method === option.id
-                    ? 'mt-0.5 shrink-0 text-fg'
-                    : 'mt-0.5 shrink-0 text-fg-subtle'
-                }
-              />
-              <span>
-                <span className="block text-sm font-medium text-fg">{option.title}</span>
-                <span className="mt-0.5 block text-[13px] leading-5 text-fg-subtle">
-                  {option.hint}
-                </span>
-              </span>
-            </button>
-          ))}
-        </div>
-      </SettingsSection>
+      {remote !== null && (active || devices.length === 0) ? (
+        <PhoneConnectPanel
+          flow={flow}
+          busy={busy}
+          phones={devices.length}
+          current={current?.kind ?? null}
+        />
+      ) : null}
 
-      <section aria-label="Mobile connection setup" className={SETTINGS_CARD_CLASS}>
-        <section aria-labelledby="remote-access-heading" className="pt-3.5">
-          <div className="px-4">
-            <Step
-              number="1"
-              title="Enable mobile access"
-              id="remote-access-heading"
-              done={remote?.enabled === true}
-            />
+      {outdated.length > 0 && !active ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-60 max-w-lg flex-1 items-start gap-2.5">
+            <span className="ari-status mt-[3px]" data-status="attention" aria-hidden="true" />
+            <div>
+              <p className={SETTINGS_LABEL_CLASS}>This computer’s link changed</p>
+              <p className={`mt-0.5 ${SETTINGS_HINT_CLASS}`}>
+                {outdated.length === 1
+                  ? `${outdated[0]?.displayName ?? 'Your phone'} has to scan a new code to come back.`
+                  : `${outdated.length} phones have to scan a new code to come back.`}
+              </p>
+            </div>
           </div>
+          <div className="flex flex-wrap gap-2">
+            {/* They have to scan once more either way, so this is the moment to end it. */}
+            {current?.kind === 'quick' ? (
+              <Button disabled={busy} onClick={() => flow.start('stable')}>
+                Keep the same link
+              </Button>
+            ) : null}
+            <Button variant="primary" disabled={busy} onClick={flow.begin}>
+              Show a new code
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {devices.length > 0 ? (
+        <SettingsSection title="Connected devices" headingId="remote-devices-heading">
+          <PhoneDevices
+            devices={devices}
+            disabled={busy}
+            save={(deviceId, allowTerminal, done) =>
+              save(
+                'That access could not be saved',
+                () => rpc.invoke('remote.updateDeviceGrants', { deviceId, allowTerminal }),
+                done,
+              )
+            }
+            remove={(deviceId, done) =>
+              save(
+                'That phone could not be removed',
+                () => rpc.invoke('remote.revokeDevice', { deviceId }),
+                done,
+              )
+            }
+          />
+        </SettingsSection>
+      ) : null}
+
+      {devices.length > 0 || (enabled && !active) ? (
+        <SettingsSection title="This computer" headingId="remote-computer-heading">
           <SettingsRow
-            label="Remote access"
-            hint="Paired devices can connect while this computer is awake. Turning access off disconnects them."
+            label="Phone access"
+            hint={
+              enabled
+                ? 'Turning this off disconnects every phone. They stay on the list.'
+                : 'Off. Your phones cannot reach this computer.'
+            }
           >
             <Switch
-              checked={remote?.enabled ?? false}
+              checked={enabled}
               onCheckedChange={toggleAccess}
-              aria-label="Remote access"
-              disabled={remote === null || disabled}
+              aria-label="Phone access"
+              disabled={remote === null || busy}
             />
           </SettingsRow>
-        </section>
-
-        {method === 'connect' ? (
-          connect === null ? (
-            <p role="status" className="px-4 py-3.5 text-[13px] text-fg-subtle">
-              Checking Ari Connect…
-            </p>
-          ) : (
-            <RemoteConnectSetup
-              key={connect.origin ?? 'unconfigured'}
-              state={connect}
-              disabled={disabled}
-              enabled={remote?.enabled === true}
-              configure={(origin) =>
-                run('Configure Ari Connect', async () =>
-                  setConnect(await rpc.invoke('remote.connect.configure', { origin })),
-                )
-              }
-              signIn={(computerName) =>
-                run('Sign in with Ari Connect', async () =>
-                  setConnect(await rpc.invoke('remote.connect.signIn', { computerName })),
-                )
-              }
-              signOut={() =>
-                run('Disconnect Ari Connect', async () => {
-                  setConnect(await rpc.invoke('remote.connect.signOut'))
-                  setRemote(await rpc.invoke('remote.status'))
-                })
-              }
-              refresh={refresh}
-              openConnectorGuide={() =>
-                run('Open connector installation guide', async () => {
-                  const result = await rpc.invoke('shell.openUrl', {
-                    url: 'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/',
+          {enabled && current !== null && flow.making === null ? (
+            <LinkRow
+              route={current}
+              replacing={link?.next != null}
+              offered={outdated.length > 0}
+              busy={busy}
+              keep={() => flow.start('stable')}
+              change={flow.choose}
+              fix={() => flow.start(current.kind)}
+            />
+          ) : null}
+          {enabled ? (
+            <SettingsRow
+              label="Keep this computer awake"
+              hint="Phones cannot reach it while it sleeps. The screen can still turn off."
+            >
+              <Switch
+                checked={settings?.remote.stayAwake === true}
+                onCheckedChange={(stayAwake) =>
+                  run('That could not be saved', async () => {
+                    await update({ remote: { stayAwake } })
                   })
-                  if (!result.opened)
-                    throw new Error('The browser could not open. Check your default browser.')
-                })
+                }
+                aria-label="Keep this computer awake"
+                disabled={settings === null || busy}
+              />
+            </SettingsRow>
+          ) : null}
+        </SettingsSection>
+      ) : null}
+
+      <details className="group/advanced">
+        <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-md text-[13px] font-medium text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring [&::-webkit-details-marker]:hidden">
+          <ChevronRight
+            size={14}
+            aria-hidden="true"
+            className="transition-transform group-open/advanced:rotate-90"
+          />
+          Advanced
+        </summary>
+        <div className={`mt-3 ${SETTINGS_CARD_CLASS}`}>
+          {ownForm ? (
+            <NamedTunnelForm
+              port={link?.port ?? 8790}
+              address={link?.custom.address ?? null}
+              hasToken={link?.custom.hasToken === true}
+              placeholder="https://ari.example.com"
+              disabled={busy}
+              note={
+                <div>
+                  <p className={SETTINGS_LABEL_CLASS}>Your own Cloudflare address</p>
+                  <p className={`mt-0.5 ${SETTINGS_HINT_CLASS}`}>
+                    You need a domain on Cloudflare.{' '}
+                    <button
+                      type="button"
+                      onClick={() => openUrl(CLOUDFLARE_GUIDE)}
+                      className="rounded-sm text-fg underline decoration-border-strong underline-offset-2 hover:decoration-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                    >
+                      Open Cloudflare’s guide
+                    </button>
+                  </p>
+                </div>
               }
-              openBrowser={() =>
-                run('Open Connect sign-in', async () => {
-                  if (connect.browserUrl !== null) {
-                    const result = await rpc.invoke('shell.openUrl', { url: connect.browserUrl })
-                    if (!result.opened)
-                      throw new Error('The browser could not open. Check your default browser.')
-                  }
-                })
+              save={(named) =>
+                save(
+                  'That address could not be used',
+                  () => rpc.invoke('remote.link.custom', named),
+                  () => {
+                    setOwnForm(false)
+                    flow.follow('custom')
+                  },
+                )
               }
+              onCancel={() => setOwnForm(false)}
             />
-          )
-        ) : (
-          <section aria-labelledby="remote-tailscale-heading" className="space-y-3 px-4 py-3.5">
-            <Step
-              number="2"
-              title="Connect your private network"
-              id="remote-tailscale-heading"
-              done={tailscale?.serving === true}
-            />
+          ) : (
+            <SettingsRow
+              label="Your own Cloudflare address"
+              hint={
+                current?.kind === 'custom'
+                  ? `In use, at ${link?.custom.address ?? ''}.`
+                  : 'An address that never changes, on a domain you have in Cloudflare.'
+              }
+            >
+              {link?.custom.hasToken === true && current?.kind !== 'custom' ? (
+                <Button size="sm" disabled={busy} onClick={() => flow.start('custom')}>
+                  Use it
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                variant={link?.custom.hasToken === true ? 'ghost' : 'secondary'}
+                disabled={busy}
+                onClick={() => setOwnForm(true)}
+              >
+                {link?.custom.hasToken === true ? 'Change' : 'Set up'}
+              </Button>
+            </SettingsRow>
+          )}
+
+          <More
+            label="Private Tailscale"
+            hint="For phones and other computers that are signed in to your Tailscale. Nothing is public."
+            inUse={flow.urls.tailscale !== null}
+          >
             <RemoteTailscaleSetup
               state={tailscale}
-              enabled={remote?.enabled === true}
-              disabled={disabled}
+              enabled={enabled}
+              disabled={busy}
               enable={(options) =>
-                run('Start Tailscale Serve', async () => {
+                run('Tailscale could not be set up', async () => {
                   const state = await rpc.invoke('remote.tailscale.enable', options)
                   setRemote(state.remote)
                   setTailscale(state.tailscale)
                 })
               }
               disable={() =>
-                run('Stop Tailscale Serve', async () => {
+                run('Tailscale could not be stopped', async () => {
                   setTailscale(await rpc.invoke('remote.tailscale.disable'))
                   setRemote(await rpc.invoke('remote.status'))
                 })
               }
               refresh={refresh}
             />
-          </section>
-        )}
-
-        <section aria-labelledby="remote-pairing-heading" className="space-y-3 px-4 py-3.5">
-          <Step
-            number="3"
-            title="Pair a phone or computer"
-            id="remote-pairing-heading"
-            done={reachable && (remote?.devices.length ?? 0) > 0}
-          />
-          {remote?.enabled !== true ? (
-            <p className="text-sm text-fg-muted">Turn remote access on to pair a device.</p>
-          ) : !reachable ? (
-            <p className="text-sm leading-relaxed text-fg-muted">
-              No address a device can reach exists yet. Complete the connection step above, then
-              create an invitation.
-            </p>
-          ) : invitation === null || expired || !invitationMatches ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm text-fg-muted">
-                {expired
-                  ? 'The invitation expired. Create a new code to pair.'
-                  : 'Scan the code on your phone, or open the link on another computer.'}
-              </p>
-              <Button
-                variant="primary"
-                disabled={disabled}
-                onClick={() =>
-                  mutate('Create pairing invitation', () => rpc.invoke('remote.invite', { method }))
-                }
-              >
-                Show pairing code
-              </Button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-start gap-5 border-t border-border pt-3.5">
-              {qr === null ? (
-                <p role={qrError ? 'alert' : 'status'} className="text-sm text-fg-muted">
-                  {qrError
-                    ? 'Could not render the code. Open the invitation address on your phone instead.'
-                    : 'Preparing the pairing code...'}
-                </p>
-              ) : (
-                <img
-                  src={qr}
-                  alt="Pairing QR code"
-                  width={192}
-                  height={192}
-                  className="rounded-md"
-                />
-              )}
-              <div className="min-w-0 flex-1 space-y-2">
-                <p className="text-sm font-medium text-fg">Scan with your phone&apos;s camera</p>
-                <p className="text-[13px] leading-5 text-fg-subtle">
-                  {managedPairing
-                    ? 'This invitation uses Ari Connect.'
-                    : 'Keep Tailscale connected.'}{' '}
-                  Approve access here after the phone shows a matching code.
-                </p>
-                {invitation.code === null ? (
-                  <p role="status" className="text-[13px] leading-5 text-fg-muted">
-                    Too many wrong codes were entered. The QR still works; cancel and show a new
-                    pairing code to type one again.
-                  </p>
-                ) : invitation.code !== undefined ? (
-                  <div>
-                    <p className="font-mono text-xl font-medium text-fg">
-                      {invitation.code.slice(0, 4)}-{invitation.code.slice(4)}
-                    </p>
-                    <p className="mt-1 text-[13px] leading-5 text-fg-subtle">
-                      On an installed app, enter this code instead of scanning.
-                    </p>
-                  </div>
-                ) : null}
-                <p className="text-[13px] text-fg-subtle">
-                  Expires {formatTime(invitation.expiresAt)}.
-                </p>
-                <details className="text-[13px] text-fg-subtle">
-                  <summary className="cursor-pointer py-1.5">Invitation address</summary>
-                  <code className="block break-all font-mono text-[13px] text-fg-subtle">
-                    {invitation.url}
-                  </code>
-                </details>
+            {!enabled ? (
+              <p className={`mt-3 ${SETTINGS_HINT_CLASS}`}>
+                Phone access is off.{' '}
                 <Button
-                  variant="ghost"
-                  disabled={disabled}
-                  onClick={() =>
-                    mutate('Cancel invitation', () => rpc.invoke('remote.cancelInvite'))
-                  }
+                  size="sm"
+                  disabled={busy || remote === null}
+                  onClick={() => toggleAccess(true)}
                 >
-                  Cancel
+                  Turn it on
                 </Button>
-              </div>
-            </div>
-          )}
-        </section>
-      </section>
-
-      {pending !== null ? (
-        <RemotePairingApproval
-          key={`${pending.invitationId}:${pending.confirmationCode}`}
-          pending={pending}
-          disabled={disabled}
-          expired={pending.expiresAt <= now}
-          approve={(allowTerminal) =>
-            mutate('Approve device', () =>
-              rpc.invoke('remote.approve', {
-                invitationId: pending.invitationId,
-                confirmationCode: pending.confirmationCode,
-                allowTerminal,
-              }),
-            )
-          }
-          deny={() =>
-            mutate('Deny device', () =>
-              rpc.invoke('remote.deny', { invitationId: pending.invitationId }),
-            )
-          }
-        />
-      ) : null}
-
-      <SettingsSection
-        title="Paired devices"
-        headingId="remote-devices-heading"
-        action={
-          <span className="text-xs tabular-nums text-fg-subtle">{remote?.devices.length ?? 0}</span>
-        }
-        bare
-      >
-        {(remote?.devices.length ?? 0) === 0 ? (
-          <div className="flex items-center gap-3 rounded-xl border border-border bg-surface-1 px-4 py-3.5">
-            <Smartphone size={16} strokeWidth={1.7} className="shrink-0 text-fg-subtle" aria-hidden="true" />
-            <div className="space-y-0.5">
-              <p className="text-sm font-medium text-fg">No paired devices</p>
-              <p className="text-[13px] text-fg-subtle">
-                Pair a phone or computer to reach all your projects.
               </p>
-            </div>
-          </div>
-        ) : (
-          <ul className={SETTINGS_CARD_CLASS}>
-            {remote?.devices.map((device) => (
-              <li
-                key={device.deviceId}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
+            ) : flow.urls.tailscale !== null ? (
+              <Button
+                className="mt-3"
+                variant="primary"
+                disabled={busy}
+                onClick={() => flow.invite('tailscale')}
               >
-                <div className="min-w-0 space-y-0.5">
-                  <p className="text-sm font-medium text-fg">{device.displayName}</p>
-                  <p className="text-[13px] text-fg-subtle">
-                    {device.lastSeenAt === null
-                      ? 'Never connected'
-                      : `Last seen ${formatTime(device.lastSeenAt)}`}
-                  </p>
-                  <p className="text-[13px] text-fg-subtle">All projects, including future projects</p>
-                  <p className="text-[13px] text-fg-subtle">
-                    Terminal: {device.allowTerminal === true ? 'enabled' : 'not granted'}
-                  </p>
+                Show a private code
+              </Button>
+            ) : null}
+          </More>
+
+          <More
+            label="Ari Connect"
+            hint="An account-managed link. You need an invitation."
+            inUse={flow.urls.connect !== null}
+          >
+            {connect === null ? (
+              <p role="status" className={SETTINGS_HINT_CLASS}>
+                Checking Ari Connect…
+              </p>
+            ) : (
+              <RemoteConnectSetup
+                key={connect.origin ?? 'unconfigured'}
+                state={connect}
+                disabled={busy}
+                enabled={enabled}
+                configure={(origin) =>
+                  run('Ari Connect could not be set up', async () =>
+                    setConnect(await rpc.invoke('remote.connect.configure', { origin })),
+                  )
+                }
+                signIn={(computerName) =>
+                  run('Sign-in did not start', async () =>
+                    setConnect(await rpc.invoke('remote.connect.signIn', { computerName })),
+                  )
+                }
+                signOut={() =>
+                  run('Ari Connect could not be disconnected', async () => {
+                    setConnect(await rpc.invoke('remote.connect.signOut'))
+                    setRemote(await rpc.invoke('remote.status'))
+                  })
+                }
+                refresh={refresh}
+                openConnectorGuide={() => openUrl(CONNECTOR_GUIDE)}
+                openBrowser={() => {
+                  if (connect.browserUrl !== null) openUrl(connect.browserUrl)
+                }}
+              />
+            )}
+            {flow.urls.connect !== null ? (
+              <Button
+                className="mt-3"
+                variant="primary"
+                disabled={busy}
+                onClick={() => flow.invite('connect')}
+              >
+                Show an Ari Connect code
+              </Button>
+            ) : null}
+          </More>
+
+          <More label="Details" hint="Addresses, and who carries what your phone sends.">
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px] text-fg-subtle">
+              {(
+                [
+                  ['Internet link', current?.address ?? 'None'],
+                  ['Private address', flow.urls.tailscale ?? 'None'],
+                  ['Tailscale name', tailscale?.dnsName ?? 'Not found'],
+                  ['On this computer', remote?.origin ?? 'Off'],
+                ] as const
+              ).map(([term, value]) => (
+                <div key={term} className="contents">
+                  <dt>{term}</dt>
+                  <dd className="break-all font-mono text-[12.5px] leading-5 text-fg-muted">
+                    {value}
+                  </dd>
                 </div>
-                {editing?.deviceId === device.deviceId ? (
-                  <div className="w-full space-y-3 border-t border-border pt-3">
-                    <p className="text-sm font-medium text-fg">Access for {device.displayName}</p>
-                    <DeviceAccessPicker
-                      allowTerminal={editing.allowTerminal}
-                      disabled={disabled}
-                      onChange={(allowTerminal) =>
-                        setEditing({ deviceId: device.deviceId, allowTerminal })
-                      }
-                    />
-                    <p className="text-[13px] leading-5 text-fg-subtle">
-                      Changes apply to open connections. Turning terminal access off closes its
-                      shells.
-                    </p>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="primary"
-                        disabled={disabled}
-                        onClick={() => saveGrants(device.deviceId, editing.allowTerminal)}
-                        aria-label={`Save access for ${device.displayName}`}
-                      >
-                        Save access
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        disabled={disabled}
-                        onClick={() => setEditing(null)}
-                        aria-label={`Cancel access for ${device.displayName}`}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                ) : confirmingRevoke === device.deviceId ? (
-                  <div className="space-y-2">
-                    <p className="text-[13px] text-fg-subtle">
-                      This device will disconnect and need to pair again.
-                    </p>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="danger"
-                        disabled={disabled}
-                        onClick={() =>
-                          run('Revoke device', async () => {
-                            setRemote(
-                              await rpc.invoke('remote.revokeDevice', {
-                                deviceId: device.deviceId,
-                              }),
-                            )
-                            setConfirmingRevoke(null)
-                          })
-                        }
-                        aria-label={`Confirm revoke ${device.displayName}`}
-                      >
-                        Confirm revoke
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        disabled={disabled}
-                        onClick={() => setConfirmingRevoke(null)}
-                        aria-label={`Keep ${device.displayName}`}
-                      >
-                        Keep access
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex gap-2">
-                    <Button
-                      variant="ghost"
-                      disabled={disabled}
-                      onClick={() => {
-                        setConfirmingRevoke(null)
-                        setEditing({
-                          deviceId: device.deviceId,
-                          allowTerminal: device.allowTerminal === true,
-                        })
-                      }}
-                      aria-label={`Edit access for ${device.displayName}`}
-                    >
-                      Edit access
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      disabled={disabled}
-                      onClick={() => setConfirmingRevoke(device.deviceId)}
-                      aria-label={`Revoke ${device.displayName}`}
-                    >
-                      Revoke
-                    </Button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </SettingsSection>
-      <details className="rounded-xl border border-border bg-surface-1 px-4 text-[13px] text-fg-subtle">
-        <summary className="cursor-pointer rounded-xl py-3.5 text-sm font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring">
-          Connection diagnostics
-        </summary>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 pb-3.5">
-          <dt>Gateway</dt>
-          <dd className="break-all font-mono text-[12.5px] text-fg-muted">
-            {remote?.origin ?? 'Not running'}
-          </dd>
-          <dt>Phone address</dt>
-          <dd className="break-all font-mono text-[12.5px] text-fg-muted">
-            {clientUrl ?? 'Not available'}
-          </dd>
-          <dt>Tailscale host</dt>
-          <dd className="break-all font-mono text-[12.5px] text-fg-muted">
-            {tailscale?.dnsName ?? 'Not detected'}
-          </dd>
-        </dl>
-        <p className="pb-3.5 leading-5">
-          Each phone or computer needs its own approved pairing. This computer must stay awake for
-          mobile access.
-        </p>
+              ))}
+            </dl>
+            <p className={`mt-3 ${SETTINGS_HINT_CLASS}`}>
+              A Tailscale link is encrypted all the way from your phone to this computer. A quick
+              link, and your own Cloudflare address, pass through Cloudflare, which could read them.
+            </p>
+            {current !== null ? (
+              <Button
+                size="sm"
+                className="mt-3"
+                disabled={busy}
+                onClick={() => {
+                  flow.done()
+                  save('The link could not be turned off', () => rpc.invoke('remote.link.off'))
+                }}
+              >
+                Turn the internet link off
+              </Button>
+            ) : null}
+          </More>
+        </div>
       </details>
-      {busy !== null ? (
-        <p role="status" className="flex items-center gap-2 text-[13px] text-fg-subtle">
-          <span className="ari-status" data-status="working" aria-hidden="true" />
-          {busy}…
-        </p>
-      ) : null}
     </SettingsPage>
   )
 }
 
-function Step({
-  number,
-  title,
-  id,
-  done,
+/** The link phones use now, and the way to one that does not change. */
+function LinkRow({
+  route,
+  replacing,
+  offered,
+  busy,
+  keep,
+  change,
+  fix,
 }: {
-  number: string
-  title: string
-  id: string
-  done: boolean
+  route: PhoneLinkRoute
+  replacing: boolean
+  /** The notice above already offers the link that stays. */
+  offered: boolean
+  busy: boolean
+  keep: () => void
+  change: () => void
+  fix: () => void
 }) {
+  const stuck = route.status === 'failed' || route.status === 'waiting'
   return (
-    <h2 id={id} className="flex items-center gap-2.5 text-sm font-medium text-fg">
-      <span
-        aria-hidden="true"
-        className="flex size-5 items-center justify-center rounded-sm bg-surface-2 text-xs font-medium tabular-nums text-fg-muted"
-      >
-        {done ? <Check size={12} strokeWidth={2} aria-hidden="true" /> : number}
-      </span>
-      {title}
-    </h2>
+    <SettingsRow
+      label={
+        <span className="flex items-center gap-2">
+          {LINK_NAMES[route.kind]}
+          {route.status === 'online' ? null : (
+            <span
+              className="ari-status"
+              data-status={stuck ? 'attention' : 'working'}
+              aria-hidden="true"
+            />
+          )}
+        </span>
+      }
+      hint={linkHint(route)}
+    >
+      {stuck ? (
+        <Button size="sm" disabled={busy} onClick={fix}>
+          {route.status === 'failed' ? 'Try again' : 'Finish setup'}
+        </Button>
+      ) : null}
+      {route.kind === 'quick' && !offered ? (
+        <Button size="sm" disabled={busy || replacing} onClick={keep}>
+          Keep the same link
+        </Button>
+      ) : null}
+      <Button size="sm" variant="ghost" disabled={busy} onClick={change}>
+        Change
+      </Button>
+    </SettingsRow>
   )
 }
 
-function formatTime(at: number): string {
-  return new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+function linkHint(route: PhoneLinkRoute): string {
+  if (route.status === 'failed') return route.error ?? 'It stopped working.'
+  if (route.status === 'waiting')
+    return route.step === 'open' || route.step === 'connect'
+      ? 'Tailscale is not running, so phones cannot connect.'
+      : 'Tailscale needs one more step from you.'
+  if (route.status !== 'online') return 'Getting it ready.'
+  if (route.kind === 'quick')
+    return 'Changes when Ari or this computer restarts. Phones then scan again.'
+  return 'Phones stay connected after a restart.'
 }
 
-function matchesConnection(invitation: string | null, clientUrl: string | null): boolean {
-  if (invitation === null || clientUrl === null) return false
-  try {
-    const invite = new URL(invitation)
-    const client = new URL(clientUrl)
-    return (
-      client.protocol === 'https:' &&
-      invite.origin === client.origin &&
-      invite.search === client.search
-    )
-  } catch {
-    return false
-  }
+/** A setup most people never need, folded to its name and what it is for. */
+function More({
+  label,
+  hint,
+  inUse = false,
+  children,
+}: {
+  label: string
+  hint: string
+  inUse?: boolean
+  children: ReactNode
+}) {
+  return (
+    <details className="group/more">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-4 py-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 max-w-lg flex-1">
+          <span className={SETTINGS_LABEL_CLASS}>
+            {label}
+            {inUse ? <span className="ml-2 text-xs font-normal text-fg-subtle">On</span> : null}
+          </span>
+          <span className={`mt-0.5 block ${SETTINGS_HINT_CLASS}`}>{hint}</span>
+        </span>
+        <ChevronRight
+          size={14}
+          aria-hidden="true"
+          className="shrink-0 text-fg-subtle transition-transform group-open/more:rotate-90"
+        />
+      </summary>
+      <div className="px-4 pb-4 pt-1">{children}</div>
+    </details>
+  )
 }

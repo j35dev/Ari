@@ -4,7 +4,10 @@ import { Popover } from '@ari/ui/popover'
 import { driverKindSchema } from '@ari/contracts/common'
 import type { DriverKind } from '@ari/contracts/common'
 import type { ProviderAllowance, ResetCreditOutcome } from '@ari/contracts/rpc'
+import { headlineLimit, limitLevel, limitName, resetTime, timeLeft } from '@ari/ui/usage-limits'
+import { LEVEL_BAR, LEVEL_TEXT, UsageGauge } from '@ari/ui/usage-gauge'
 import { AccountSwitch } from '../providers/AccountSwitch'
+import { SavedResets } from './SavedResets'
 import { useProviderAllowance } from './use-provider-allowance'
 
 const OUTCOME_TEXT: Record<ResetCreditOutcome, string> = {
@@ -31,13 +34,6 @@ const NAMES: Record<string, string> = {
   'ari-core': 'Ari Core',
 }
 
-function duration(ms: number): string {
-  const minutes = Math.max(1, Math.ceil(ms / 60_000))
-  if (minutes < 60) return `${minutes}m`
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
-  return `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`
-}
-
 function ago(at: number, now: number): string {
   return now - at < 60_000 ? 'just now' : `${Math.floor((now - at) / 60_000)}m ago`
 }
@@ -52,135 +48,53 @@ function stale(row: ProviderAllowance | undefined, now: number): boolean {
   )
 }
 
-function expiryLabel(expiresAt: number | null, now: number): string {
-  if (expiresAt === null || expiresAt <= now) return ''
-  return duration(expiresAt - now).replace(/ 0[hm]$/, '')
-}
-
-function byExpiry(left: number | null, right: number | null): number {
-  return (left ?? Number.MAX_SAFE_INTEGER) - (right ?? Number.MAX_SAFE_INTEGER)
-}
-
-/**
- * One row per distinct expiry, soonest first. A count with no per-reset dates
- * stays on one line. A short list keeps the extra resets undated instead of
- * borrowing the soonest date.
- */
-function resetGroups(
-  credits: { expiresAt: number | null }[] | undefined,
-  count: number,
-  fallback: number | null,
-): { count: number; expiresAt: number | null }[] {
-  const known =
-    credits && credits.length > 0
-      ? [...credits]
-          .sort((left, right) => byExpiry(left.expiresAt, right.expiresAt))
-          .slice(0, count)
-      : Array.from({ length: count }, () => ({ expiresAt: fallback }))
-  const undated = Math.max(0, count - known.length)
-  const source = [...known, ...Array.from({ length: undated }, () => ({ expiresAt: null }))]
-  const groups: { count: number; expiresAt: number | null }[] = []
-  for (const credit of source) {
-    const last = groups[groups.length - 1]
-    if (last && last.expiresAt === credit.expiresAt) last.count += 1
-    else groups.push({ count: 1, expiresAt: credit.expiresAt })
-  }
-  return groups
-}
-
-function resetPhrase(
-  count: number,
-  expiresAt: number | null,
-  now: number,
-  leadWithExpiry: boolean,
-): string {
-  const noun = `${count} ${count === 1 ? 'reset' : 'resets'}`
-  const when = expiryLabel(expiresAt, now)
-  if (!when) return noun
-  return leadWithExpiry ? `${when} · ${noun}` : `${noun} · ${when}`
-}
-
-function ResetLine({
-  row,
+/** One limit: how much is used, and which reset gives it back, when. */
+function LimitRow({
+  window,
+  provider,
+  outdated,
   now,
-  confirming,
-  armed,
-  working,
-  notice,
-  onAsk,
-  onCancel,
-  onConfirm,
 }: {
-  row: ProviderAllowance
+  window: ProviderAllowance['windows'][number]
+  provider: string
+  outdated: boolean
   now: number
-  confirming: boolean
-  armed: boolean
-  working: boolean
-  notice: string | null
-  onAsk: () => void
-  onCancel: () => void
-  onConfirm: () => void
 }) {
-  const credits = row.resetCredits
-  const count = credits?.availableCount ?? 0
-  const name = NAMES[row.kind] ?? row.kind
-  if (count <= 0 && !notice) return null
-  const groups = resetGroups(credits?.credits, count, credits?.nextExpiresAt ?? null)
-  const split = groups.length > 1
-  const actions = notice ? (
-    <span role="status" className="text-fg-subtle">
-      {notice}
-    </span>
-  ) : confirming ? (
-    // Cancel sits where Use was, so the second click of a double-click lands on it.
-    <span className="flex items-center gap-2">
-      <button
-        type="button"
-        aria-label={`Use one ${name} reset`}
-        disabled={working || !armed}
-        onClick={onConfirm}
-        className="text-fg hover:text-accent focus-visible:ring-2 focus-visible:ring-accent-ring disabled:opacity-40"
-      >
-        {working ? 'Using…' : 'Confirm'}
-      </button>
-      <button
-        type="button"
-        aria-label={`Cancel ${name} reset`}
-        onClick={onCancel}
-        className="text-fg-subtle hover:text-fg focus-visible:ring-2 focus-visible:ring-accent-ring"
-      >
-        Cancel
-      </button>
-    </span>
-  ) : count > 0 ? (
-    <button
-      type="button"
-      aria-label={`Use reset for ${name}`}
-      title={split ? 'Uses the soonest reset' : undefined}
-      disabled={working}
-      onClick={onAsk}
-      className="shrink-0 text-fg-subtle hover:text-fg focus-visible:ring-2 focus-visible:ring-accent-ring disabled:opacity-40"
-    >
-      Use
-    </button>
-  ) : null
+  const name = limitName(window.label)
+  const level = limitLevel(window.usedPercent)
+  const reset = resetTime(window, now)
   return (
-    <div className="mt-2 flex items-start justify-between gap-3 text-xs">
-      {count > 0 ? (
-        <ul className="min-w-0 space-y-0.5">
-          {groups.map((group, index) => (
-            <li
-              key={`${group.expiresAt ?? 'open'}-${group.count}`}
-              className={index === 0 ? 'tabular-nums text-fg-muted' : 'tabular-nums text-fg-subtle'}
-            >
-              {resetPhrase(group.count, group.expiresAt, now, split)}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <span />
-      )}
-      {actions}
+    <div className="mt-3 text-xs">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="min-w-0 truncate text-fg">
+          {name.title}
+          {name.scope ? <span className="ml-1.5 text-fg-subtle">{name.scope}</span> : null}
+        </span>
+        <span
+          className={`shrink-0 tabular-nums ${outdated ? 'text-fg-subtle' : level === 'calm' ? 'text-fg-muted' : LEVEL_TEXT[level]}`}
+        >
+          {Math.round(window.usedPercent)}% used
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={`${provider} ${window.label} used`}
+        aria-valuenow={window.usedPercent}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-fg/10"
+      >
+        <div
+          className={`h-full rounded-full ${outdated ? 'bg-fg-subtle' : LEVEL_BAR[level]}`}
+          style={{ width: `${window.usedPercent}%` }}
+        />
+      </div>
+      <p className="mt-1.5 flex items-baseline justify-between gap-3 text-fg-subtle">
+        <span className="min-w-0">
+          <span className="mr-1 text-fg-muted">{name.reset}</span> {reset.when}
+        </span>
+        {reset.left ? <span className="shrink-0 tabular-nums">{reset.left}</span> : null}
+      </p>
     </div>
   )
 }
@@ -226,19 +140,19 @@ export function ProviderUsagePill({
     return () => clearTimeout(timer)
   }, [notice])
   const selected = rows.find((row) => row.kind === kind)
-  const primary =
-    selected?.windows.find((window) => window.label === '5h') ??
-    selected?.windows.find((window) => window.label.endsWith(' 5h')) ??
-    selected?.windows.find((window) => window.label === 'Weekly') ??
-    selected?.windows.find((window) => window.label.endsWith(' 7d')) ??
-    selected?.windows[0]
+  const primary = headlineLimit(selected?.windows ?? [])
   const used = primary ? Math.round(primary.usedPercent) : null
   const outdated = stale(selected, now)
   const banked = selected?.resetCredits?.availableCount ?? 0
   const label = NAMES[kind] ?? kind
-  const unread = rows
-    .filter((row) => row.status === 'error')
-    .map((row) => NAMES[row.kind] ?? row.kind)
+  // The chat's own provider leads; those with nothing to show close the list.
+  const rank = (row: ProviderAllowance): number =>
+    row.kind === kind
+      ? 0
+      : row.windows.length > 0 || (row.resetCredits?.availableCount ?? 0) > 0
+        ? 1
+        : 2
+  const shown = [...rows].sort((a, b) => rank(a) - rank(b))
 
   async function useReset(row: ProviderAllowance) {
     const parsed = driverKindSchema.safeParse(row.kind)
@@ -254,13 +168,11 @@ export function ProviderUsagePill({
     setConfirm((current) => (current?.kind === row.kind ? null : current))
     setWorkingKind(null)
   }
-  const tone = outdated
-    ? 'text-fg-subtle'
-    : used !== null && used >= 90
-      ? 'text-danger'
-      : used !== null && used >= 75
-        ? 'text-warning'
-        : 'text-fg-muted'
+  const near = !outdated && primary !== undefined && limitLevel(primary.usedPercent) !== 'calm'
+  const comesBack =
+    near && primary.resetsAt !== null && primary.resetsAt > now
+      ? timeLeft(primary.resetsAt - now)
+      : null
 
   return (
     <div className="min-w-0" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
@@ -280,41 +192,46 @@ export function ProviderUsagePill({
           title={outdated ? 'Last known usage; awaiting a fresh reading' : undefined}
           className="flex h-7 min-w-0 max-w-full items-center gap-2 rounded-md px-2 text-[12.5px] text-fg-subtle transition-colors hover:bg-fg/6 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
         >
-          <svg viewBox="0 0 16 16" className={`size-3.5 ${tone}`} aria-hidden="true">
-            <circle
-              cx="8"
-              cy="8"
-              r="6"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              opacity="0.2"
-            />
-            <circle
-              cx="8"
-              cy="8"
-              r="6"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              pathLength="100"
-              strokeDasharray={`${used ?? 0} 100`}
-              strokeLinecap="round"
-              transform="rotate(-90 8 8)"
-            />
-          </svg>
+          <UsageGauge windows={selected?.windows ?? []} outdated={outdated} />
           <span className="hidden truncate @[72rem]:inline">{label}</span>
-          <span className={`tabular-nums ${outdated ? 'opacity-60' : ''}`}>
-            {primary ? `${used}%` : refreshing && !selected?.checkedAt ? '…' : '—'}
-          </span>
+          {primary ? (
+            <span
+              className={`flex items-baseline gap-1 tabular-nums ${outdated ? 'opacity-60' : ''}`}
+            >
+              <span>{limitName(primary.label).short}</span>
+              <span
+                className={near ? LEVEL_TEXT[limitLevel(primary.usedPercent)] : 'text-fg-muted'}
+              >
+                {used}%
+              </span>
+              {comesBack ? (
+                <span className="hidden whitespace-nowrap @[56rem]:inline">
+                  resets in {comesBack}
+                </span>
+              ) : null}
+            </span>
+          ) : (
+            <span>{refreshing && !selected?.checkedAt ? '…' : '—'}</span>
+          )}
         </Popover.Trigger>
         <Popover.Content
           align="end"
           aria-label="Provider usage"
-          className="w-72 max-w-[calc(100vw-24px)] !p-0"
+          className="w-80 max-w-[calc(100vw-24px)] !p-0"
         >
-          <div className="flex items-center justify-between border-b border-border px-3 py-2">
-            <span className="text-xs font-medium text-fg">Provider usage</span>
+          <div className="flex items-center gap-2 px-3.5 pb-1 pt-2.5">
+            <span className="text-[13px] font-medium text-fg">Usage</span>
+            <p
+              aria-live="polite"
+              title="Refreshes every minute"
+              className="min-w-0 flex-1 truncate text-right text-xs text-fg-subtle"
+            >
+              {refreshing
+                ? 'Refreshing…'
+                : checkedAt === null
+                  ? ''
+                  : `Checked ${ago(checkedAt, now)}`}
+            </p>
             <button
               type="button"
               aria-label="Refresh usage"
@@ -330,97 +247,85 @@ export function ProviderUsagePill({
               />
             </button>
           </div>
-          <div className="max-h-[min(65vh,480px)] overflow-y-auto px-3">
-            {rows.map((row) => (
-              <div key={row.kind} className="border-b border-border py-3 last:border-0">
-                <div className="mb-2 flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-fg">
-                    {NAMES[row.kind] ?? row.kind}
-                    {row.kind === kind ? (
-                      <span className="ml-1.5 text-fg-subtle">· current</span>
+          <div className="max-h-[min(70vh,560px)] overflow-y-auto px-3.5 pb-1">
+            {shown.map((row) => {
+              const name = NAMES[row.kind] ?? row.kind
+              const old = stale(row, now)
+              const quiet = row.windows.length === 0
+              const state = checking.includes(row.kind)
+                ? 'Checking…'
+                : quiet
+                  ? !row.checkedAt && refreshing
+                    ? 'Checking…'
+                    : row.status === 'error'
+                      ? 'Could not read'
+                      : 'Not reported'
+                  : old
+                    ? row.updatedAt === null
+                      ? 'Out of date'
+                      : `From ${ago(row.updatedAt, now)}`
+                    : null
+              return (
+                <section
+                  key={row.kind}
+                  aria-label={`${name} usage`}
+                  className="border-b border-border py-3 last:border-0"
+                >
+                  <div className="flex items-baseline justify-between gap-2 text-xs">
+                    <h3
+                      className={
+                        row.kind === kind || !quiet ? 'font-medium text-fg' : 'text-fg-muted'
+                      }
+                    >
+                      {name}
+                      {row.kind === kind ? (
+                        <span className="ml-1.5 font-normal text-fg-subtle">this chat</span>
+                      ) : null}
+                    </h3>
+                    {state ? (
+                      <span className="text-fg-subtle" title={quiet ? row.detail : undefined}>
+                        {state}
+                      </span>
                     ) : null}
-                  </span>
-                  <span className="text-fg-subtle">
-                    {checking.includes(row.kind)
-                      ? 'Checking…'
-                      : stale(row, now)
-                        ? 'Stale'
-                        : row.updatedAt !== null
-                          ? now - row.updatedAt < 60_000
-                            ? 'Just updated'
-                            : `${Math.floor((now - row.updatedAt) / 60_000)}m ago`
-                          : ''}
-                  </span>
-                </div>
-                <UsageAccountSwitch kind={row.kind} onSwitched={() => void refresh()} />
-                {row.windows.length ? (
-                  row.windows.map((window) => (
-                    <div key={window.label} className="mt-2">
-                      <div className="mb-1 flex justify-between text-xs text-fg-muted">
-                        <span>{window.label}</span>
-                        <span className="font-mono tabular-nums">
-                          {Math.round(window.usedPercent)}% used
-                        </span>
-                      </div>
-                      <div
-                        role="progressbar"
-                        aria-label={`${NAMES[row.kind] ?? row.kind} ${window.label} used`}
-                        aria-valuenow={window.usedPercent}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        className="h-1 overflow-hidden rounded-full bg-fg/10"
-                      >
-                        <div
-                          className={`h-full rounded-full ${stale(row, now) ? 'bg-fg-subtle' : window.usedPercent >= 90 ? 'bg-danger' : 'bg-fg-muted'}`}
-                          style={{ width: `${window.usedPercent}%` }}
-                        />
-                      </div>
-                      <div className="mt-1 text-xs text-fg-subtle">
-                        {window.resetsAt !== null
-                          ? window.resetsAt <= now
-                            ? 'Reset due · awaiting refresh'
-                            : `Resets in ${duration(window.resetsAt - now)}`
-                          : window.resetText
-                            ? `Resets ${window.resetText}`
-                            : 'Reset time unavailable'}
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-xs text-fg-subtle" title={row.detail}>
-                    {!row.checkedAt && refreshing
-                      ? 'Checking usage…'
-                      : (row.resetCredits?.availableCount ?? 0) > 0
-                        ? 'Window usage unavailable'
-                        : 'Usage unavailable'}
-                  </p>
-                )}
-                <ResetLine
-                  row={row}
-                  now={now}
-                  confirming={confirm?.kind === row.kind}
-                  armed={confirm?.armed === true}
-                  working={workingKind === row.kind}
-                  notice={notice?.kind === row.kind && !notice.failed ? notice.text : null}
-                  onAsk={() => {
-                    setConfirm({ kind: row.kind, armed: false })
-                    setNotice(null)
-                  }}
-                  onCancel={() => setConfirm(null)}
-                  onConfirm={() => void useReset(row)}
-                />
-                {notice?.kind === row.kind && notice.failed ? (
-                  <p role="status" className="mt-1 text-xs text-fg-muted">
-                    {notice.text}
-                  </p>
-                ) : null}
-                {row.status === 'error' ? (
-                  <p className="mt-1 text-xs text-fg-subtle">
-                    Refresh failed · retrying automatically
-                  </p>
-                ) : null}
-              </div>
-            ))}
+                  </div>
+                  <UsageAccountSwitch kind={row.kind} onSwitched={() => void refresh()} />
+                  {row.windows.map((window) => (
+                    <LimitRow
+                      key={window.label}
+                      window={window}
+                      provider={name}
+                      outdated={old}
+                      now={now}
+                    />
+                  ))}
+                  <SavedResets
+                    row={row}
+                    name={name}
+                    now={now}
+                    confirming={confirm?.kind === row.kind}
+                    armed={confirm?.armed === true}
+                    working={workingKind === row.kind}
+                    notice={notice?.kind === row.kind && !notice.failed ? notice.text : null}
+                    onAsk={() => {
+                      setConfirm({ kind: row.kind, armed: false })
+                      setNotice(null)
+                    }}
+                    onCancel={() => setConfirm(null)}
+                    onConfirm={() => void useReset(row)}
+                  />
+                  {notice?.kind === row.kind && notice.failed ? (
+                    <p role="status" className="mt-2 text-xs text-fg-muted">
+                      {notice.text}
+                    </p>
+                  ) : null}
+                  {row.status === 'error' ? (
+                    <p className="mt-2 text-xs text-fg-subtle">
+                      Could not refresh. Trying again by itself.
+                    </p>
+                  ) : null}
+                </section>
+              )
+            })}
             {!rows.length ? (
               <p className="py-3 text-xs text-fg-subtle">
                 {refreshing ? 'Checking providers…' : 'No providers detected'}
@@ -432,17 +337,6 @@ export function ProviderUsagePill({
               </p>
             ) : null}
           </div>
-          <p aria-live="polite" className="border-t border-border px-3 py-2 text-xs text-fg-subtle">
-            {refreshing
-              ? 'Refreshing…'
-              : checkedAt === null
-                ? 'Refreshes every minute'
-                : `Checked ${ago(checkedAt, now)} · ${
-                    unread.length > 0
-                      ? `could not read ${unread.join(', ')}`
-                      : 'refreshes every minute'
-                  }`}
-          </p>
         </Popover.Content>
       </Popover>
     </div>

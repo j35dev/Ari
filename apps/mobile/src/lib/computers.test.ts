@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
-import { COMPUTERS_KEY, computerAddress, computerDestination, forgetComputerState, readComputers, saveComputer, takeComputerDirectory, writeComputers } from './computers'
+import { COMPUTERS_KEY, computerAddress, computerDestination, forgetComputerState, noteHostName, readComputers, saveComputer, takeComputerDirectory, writeComputers } from './computers'
 const one = 'https://studio.test-tailnet.ts.net:8443'
 const two = 'https://travel.test-tailnet.ts.net'
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); history.replaceState(null, '', '/') })
@@ -44,6 +44,27 @@ describe('computer directory boundary', () => {
     forgetComputerState(one)
     expect(sessionStorage.getItem(firstFork)).toBeNull()
     expect(sessionStorage.getItem(secondFork)).toBe('two')
+  })
+  it('calls a computer by its own name, never by a made-up address', () => {
+    const quick = 'https://plain-river-kt9sw.trycloudflare.com'
+    const saved = saveComputer(saveComputer([], quick), one)
+    expect(saved.map((item) => item.name)).toEqual(['Your computer', 'studio'])
+    expect(noteHostName(saved, quick, undefined)).toBe(saved)
+    const known = noteHostName(noteHostName(saved, quick, ' Office PC '), one, 'Studio Mac')
+    expect(known.map((item) => item.name)).toEqual(['Office PC', 'Studio Mac'])
+    writeComputers(known)
+    // Renamed on the computer: the phone follows, also after a restart.
+    expect(noteHostName(readComputers(), quick, 'Desk')[0]?.name).toBe('Desk')
+  })
+  it('keeps a name the user gave on this phone', () => {
+    const renamed = noteHostName(saveComputer([], one), one, 'DESKTOP-1').map((item) => ({ ...item, name: 'Work' }))
+    writeComputers(renamed)
+    expect(noteHostName(readComputers(), one, 'DESKTOP-2')[0]).toMatchObject({ name: 'Work', hostName: 'DESKTOP-2' })
+  })
+  it('drops an address word that was saved as a name', () => {
+    const quick = 'https://plain-river-kt9sw.trycloudflare.com'
+    localStorage.setItem(COMPUTERS_KEY, JSON.stringify([{ origin: quick, name: 'plain-river-kt9sw' }]))
+    expect(readComputers()[0]?.name).toBe('Your computer')
   })
   it('ignores invalid saved entries and never restores connected status as live proof', () => {
     localStorage.setItem(COMPUTERS_KEY, JSON.stringify([{ origin: one, name: 'Studio', status: 'connected', lastConnectedAt: 123 }, { origin: 'file:///private' }]))

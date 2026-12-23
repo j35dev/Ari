@@ -23,6 +23,19 @@ const starters = [
   { label: 'Write tests for …', prompt: 'Write tests for ' },
 ]
 
+/** First prompts where nothing exists yet to explain or fix: no project, or an empty one. */
+const blankStarters = [
+  {
+    label: 'Make a small web page',
+    prompt: 'Make a small web page I can open in my browser. Ask me what it should be about first.',
+  },
+  {
+    label: 'Help me plan something',
+    prompt: 'Help me plan something. Ask me a few short questions first, then write the plan down.',
+  },
+  { label: 'Explain …', prompt: 'Explain, in plain words: ' },
+]
+
 /** First prompts for Aria: she works across projects, not inside one. */
 const ariaStarters = [
   {
@@ -49,9 +62,11 @@ export const ComposerDock = memo(function ComposerDock({
   canvasRef,
   reducedMotion,
   onStart,
+  instead,
   heading = 'What should we build?',
   recents = [],
   onOpenRecent,
+  blank = false,
   aria = false,
   ariaState = 'idle',
   desk,
@@ -61,11 +76,15 @@ export const ComposerDock = memo(function ComposerDock({
   canvasRef: RefObject<HTMLDivElement | null>
   reducedMotion: boolean
   onStart: (prompt: string) => void
+  /** Stands where the composer would while a message has nowhere to go. */
+  instead?: ReactNode
   /** What the empty stage says above the composer. */
   heading?: ReactNode
   /** Sessions to pick up again. With none, first prompts stand in their place. */
   recents?: readonly { id: string; title: string; updatedAt: number }[]
   onOpenRecent?: (sessionId: string) => void
+  /** There is no work here yet, so the first prompts are not about any. */
+  blank?: boolean
   /** This is Aria's chat: her mark leads the heading. */
   aria?: boolean
   ariaState?: ComponentProps<typeof AriaMark>['state']
@@ -129,7 +148,7 @@ export const ComposerDock = memo(function ComposerDock({
         </span>
         <h2 className="ari-session-heading text-fg">{heading}</h2>
       </motion.div>
-      {children}
+      {instead ?? children}
       <motion.div
         className={`ari-session-starters absolute inset-x-0 top-full ${
           resumable || desk ? 'pt-4' : 'flex flex-wrap justify-center gap-2 pt-4'
@@ -161,9 +180,9 @@ export const ComposerDock = memo(function ComposerDock({
             ))}
           </section>
         ) : null}
-        {resumable || desk
+        {resumable || desk || instead
           ? null
-          : (aria ? ariaStarters : starters).map((starter) => (
+          : (aria ? ariaStarters : blank ? blankStarters : starters).map((starter) => (
               <button
                 key={starter.label}
                 type="button"

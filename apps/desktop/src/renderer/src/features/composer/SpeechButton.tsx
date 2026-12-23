@@ -6,8 +6,9 @@ import { iconButton } from '../../lib/recipes'
 import { useKeepDictation } from '../speech/DictationRecovery'
 import { followRecording, type LiveText } from '../speech/live-transcript'
 import { startRecording } from '../speech/recorder'
+import { heldKey, keyBelongsToDictation } from '../speech/target'
 import { useSpeech } from '../speech/useSpeech'
-import type { DictationTarget } from '../../../../shared/dictation'
+import type { DictationPlace, DictationTarget } from '../../../../shared/dictation'
 import { hasDictationText } from '../../../../shared/dictation-format'
 import {
   LEVEL_BARS,
@@ -32,17 +33,22 @@ const EMPTY_METER: Meter = { cells: [], seconds: 0 }
 
 /** Loads the model ahead of the first words. Loading takes seconds, speaking does not wait. */
 function warmModel(): void {
-  void rpc.invoke('speech.preview', { pcm: new Float32Array(0) }).catch(() => undefined)
+  void rpc
+    .invoke('speech.listen', { listening: 'warm', from: 0, pcm: new Float32Array(0) })
+    .catch(() => undefined)
 }
 
 interface Attempt {
+  /** Names the recording for the engine, which reads it as it grows. */
+  listening: string
   disposition: 'insert' | 'recover' | 'discard'
   target?: DictationTarget
   recording?: Awaited<ReturnType<typeof startRecording>>
   releaseLease?: () => void
   /** Ends the running look at the words spoken so far. */
   unfollow?: () => void
-  keepText(text: string): void
+  /** Looks after text whose field is gone. */
+  keep(text: string): void
 }
 
 /** `0:07`, `12:40`: elapsed recording time. */
@@ -55,9 +61,11 @@ export function SpeechButton({
   statusSlot,
   onStateChange,
   onLive,
+  keepInDraft,
 }: {
   disabled?: boolean
-  captureTarget: (onFocusLost: () => void) => DictationTarget
+  /** Takes the field and the place in it; the callback says that field is gone. */
+  captureTarget: (onLost: () => void) => DictationTarget
   /**
    * Where "Listening", the level meter and the timer are drawn. The composer
    * hands over the left side of its control row; without a slot they sit
@@ -68,10 +76,14 @@ export function SpeechButton({
   onStateChange?: (state: SpeechState) => void
   /** The words heard so far; null once they have landed or been discarded. */
   onLive?: (text: LiveText | null) => void
+  /** Adds words to the draft they were spoken for once its field is gone; false when it cannot. */
+  keepInDraft?: (text: string, place: DictationPlace) => boolean
 }) {
   const { status } = useSpeech()
   const keepText = useKeepDictation()
   const active = useRef<Attempt | null>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const held = useRef(heldKey())
   const [state, setState] = useState<SpeechState>('idle')
   const [meter, setMeter] = useState<Meter>(EMPTY_METER)
   const [error, setError] = useState<string | null>(null)
@@ -96,14 +108,17 @@ export function SpeechButton({
       try {
         const pcm = await recording.stop()
         if (attempt.disposition === 'discard' || !pcm.length) return
-        const { text } = await rpc.invoke('speech.transcribe', { pcm })
+        const { text } = await rpc.invoke('speech.transcribe', {
+          pcm,
+          listening: attempt.listening,
+        })
         if (!hasDictationText(text)) return
         transcript = text
         if (current() && attempt.target) await attempt.target.insert(text, current)
-        else if (attempt.disposition === 'recover') attempt.keepText(text)
+        else if (attempt.disposition === 'recover') attempt.keep(text)
       } catch (reason) {
         if (attempt.disposition === 'discard') return
-        if (transcript !== undefined) attempt.keepText(transcript)
+        if (transcript !== undefined) attempt.keep(transcript)
         else if (current()) setError(reason instanceof Error ? reason.message : String(reason))
       } finally {
         if (current()) {
@@ -142,12 +157,16 @@ export function SpeechButton({
       if (active.current) recover(active.current)
     }
   }, [recover])
+  // The engine being restarted or reloaded is no reason to stop: it only has to
+  // be ready by the end. A closed chat or speech switched off is one, and even
+  // then what was said is kept.
+  const over = disabled || status.enabled === false
   useLayoutEffect(() => {
-    if (!disabled && status.ready) return
-    if (active.current) discard(active.current)
+    if (!over) return
+    if (active.current) recover(active.current)
     setState('idle')
     setError(null)
-  }, [disabled, status.ready, discard])
+  }, [over, recover])
   useLayoutEffect(() => () => onStateChange?.('idle'), [onStateChange])
   // Before paint, so the host never shows its pickers beside the status strip.
   useLayoutEffect(() => {
@@ -182,20 +201,18 @@ export function SpeechButton({
     return () => clearInterval(tick)
   }, [state])
 
-  // No window blur handler: dictation keeps listening while Ari is minimized
-  // or in the background, and stops only on Enter, Esc, the button, or the
-  // composer losing focus inside the app.
+  // Losing focus never ends a dictation, inside Ari or out of it: people scroll,
+  // look things up and switch windows while they speak. Only the button, Enter,
+  // Esc, a lost microphone or the chat going away do.
   useLayoutEffect(() => {
     const key = (event: KeyboardEvent): void => {
+      if (held.current.repeats(event)) return
       const attempt = active.current
-      if (!attempt) return
-      if (event.key === 'Enter' && !event.isComposing) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        void stop(attempt)
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault()
+      if (!attempt || (event.key !== 'Enter' && event.key !== 'Escape') || event.isComposing) return
+      if (!keyBelongsToDictation(event, attempt.target, button.current)) return
+      held.current.take(event)
+      if (event.key === 'Enter') void stop(attempt)
+      else {
         discard(attempt)
         setState('idle')
       }
@@ -206,11 +223,18 @@ export function SpeechButton({
 
   const start = async (): Promise<void> => {
     if (active.current || disabled || !status.ready) return
-    const attempt: Attempt = { disposition: 'insert', keepText }
+    const attempt: Attempt = {
+      listening: crypto.randomUUID(),
+      disposition: 'insert',
+      keep: (text) => {
+        const place = attempt.target?.place?.()
+        keepText(text, place !== undefined && keepInDraft?.(text, place) === true)
+      },
+    }
     active.current = attempt
     setError(null)
     setState('starting')
-    if (onLive) warmModel()
+    warmModel()
     try {
       // Capture synchronously, before microphone acquisition or any focus change.
       attempt.target = captureTarget(() => {
@@ -241,17 +265,14 @@ export function SpeechButton({
       attempt.recording = recording
       setMeter(EMPTY_METER)
       setState('recording')
-      if (onLive)
-        attempt.unfollow = followRecording({
-          peek: (from) => recording.peek(from),
-          look: async (pcm) => {
-            const heard = await rpc.invoke('speech.preview', { pcm }).catch(() => null)
-            return heard ?? null
-          },
-          onText: (text) => {
-            if (active.current === attempt) onLive(text)
-          },
-        })
+      attempt.unfollow = followRecording({
+        listening: attempt.listening,
+        peek: (from) => recording.peek(from),
+        listen: async (clip) => (await rpc.invoke('speech.listen', clip).catch(() => null)) ?? null,
+        onText: (text) => {
+          if (active.current === attempt) onLive?.(text)
+        },
+      })
     } catch (reason) {
       if (active.current === attempt) {
         release(attempt)
@@ -265,12 +286,12 @@ export function SpeechButton({
   // From the first captured sample until the transcript lands, the control is
   // the round button and the host's control row belongs to the dictation.
   const dictating = listening || state === 'transcribing'
-  const title = unavailable
-    ? 'Set up speech to text in Settings'
-    : listening
-      ? 'Stop dictation (Enter); cancel (Esc)'
-      : state === 'transcribing'
-        ? 'Transcribing…'
+  const title = listening
+    ? 'Stop dictation (Enter); cancel (Esc)'
+    : state === 'transcribing'
+      ? 'Transcribing…'
+      : unavailable
+        ? 'Set up speech to text in Settings'
         : 'Dictate a message'
 
   const statusStrip = dictating ? (
@@ -309,12 +330,15 @@ export function SpeechButton({
         </span>
       )}
       <button
+        ref={button}
         type="button"
         aria-label={listening ? 'Stop dictation' : 'Dictate a message'}
         aria-pressed={listening}
-        disabled={unavailable || state === 'starting' || state === 'transcribing'}
+        disabled={
+          (state === 'idle' && unavailable) || state === 'starting' || state === 'transcribing'
+        }
         onPointerEnter={() => {
-          if (onLive && !active.current && !unavailable) warmModel()
+          if (!active.current && !unavailable) warmModel()
         }}
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => {

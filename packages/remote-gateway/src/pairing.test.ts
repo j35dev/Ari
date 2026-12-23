@@ -389,6 +389,17 @@ describe('pairing', () => {
     expect(service.devices()).toEqual([])
   })
 
+  it('takes one spelling of a key, so its code cannot be steered', () => {
+    const service = serviceAt({ now: 1_000 })
+    const { invitationId } = service.begin('http://127.0.0.1:8787')
+    const { jwk } = deviceKey()
+    for (const x of [`${jwk.x}!!`, `${jwk.x}=`, ` ${jwk.x}`])
+      expect(
+        service.request(invitationId, { displayName: 'Pixel', publicKey: { ...jwk, x } }),
+      ).toEqual({ ok: false, code: 'unsupported_capability' })
+    expect(service.pending(invitationId)).toBeUndefined()
+  })
+
   it('approves the device whose code the user confirmed after it asks again', () => {
     const service = serviceAt({ now: 1_000 })
     const phone = deviceKey()

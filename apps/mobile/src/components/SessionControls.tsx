@@ -1,17 +1,19 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ChevronDown, Gauge, PencilLine, ShieldCheck, Zap } from 'lucide-react'
+import { ChevronDown, PencilLine, ShieldCheck, Zap } from 'lucide-react'
 import type { PermissionMode } from '@ari/contracts/common'
 import type { RemoteEffortOption } from '@ari/contracts/remote'
 import { useApp } from '../lib/app-state'
 import { effortChoices, effortLabel, modeChoices, modeLabel } from '../lib/session-controls'
+import { ModelPicker } from './ModelPicker'
 import { OptionSheet } from './OptionSheet'
 
 const modeIcons = { ask: ShieldCheck, 'allow-edits': PencilLine, full: Zap } as const
 
 /**
- * The composer's model, effort and permission chips. Effort and mode appear
- * only when the desktop reports their options, which is also when it accepts
- * them from a phone.
+ * The composer's two controls on one tinted ground: the model with its effort,
+ * which open one menu, and what the agent may do on its own. Effort and mode
+ * appear only when the desktop reports their options, which is also when it
+ * accepts them from a phone.
  */
 export function SessionControls({
   driverKind,
@@ -19,37 +21,42 @@ export function SessionControls({
   modelLabel,
   effort,
   permissionMode,
+  picked,
   running = false,
   disabled = false,
-  modelDisabled = false,
-  onPickModel,
+  fixedProvider = false,
+  onModel,
   onEffort,
   onMode,
 }: {
+  /** The agent in effect, whose levels and modes are offered. */
   driverKind: string
   modelId: string
   modelLabel: string | null
   effort: string | null
   permissionMode: PermissionMode
+  /** The agent the user chose; '' while the computer's default stands. Omitted, `driverKind`. */
+  picked?: string
+  /** A turn is under way: the model waits for it, effort and mode apply to the next one. */
   running?: boolean
   disabled?: boolean
-  modelDisabled?: boolean
-  onPickModel: () => void
+  fixedProvider?: boolean
+  onModel: (driverKind: string, modelId: string) => void
   onEffort: (effort: string) => void
   onMode: (mode: PermissionMode) => void
 }): ReactNode {
   const app = useApp()
-  const [open, setOpen] = useState<'effort' | 'mode' | null>(null)
+  const [open, setOpen] = useState<'model' | 'mode' | null>(null)
   const [specific, setSpecific] = useState<RemoteEffortOption[] | null>(null)
   const reported = effortChoices(app.catalog, driverKind)
   const modes = modeChoices(app.catalog, driverKind)
-  const efforts = specific ?? reported ?? []
+  const efforts = reported === null ? [] : (specific ?? reported)
   const session = app.session
   useEffect(() => {
     setSpecific(null)
   }, [driverKind, modelId])
   useEffect(() => {
-    if (open !== 'effort' || session === null || !session.supports('models.efforts')) return
+    if (open !== 'model' || session === null || !session.supports('models.efforts')) return
     let cancelled = false
     void session
       .query<{ efforts: RemoteEffortOption[] }>('models.efforts', {
@@ -65,58 +72,54 @@ export function SessionControls({
       cancelled = true
     }
   }, [open, session, driverKind, modelId])
-  const note = running ? 'Applies to the next turn.' : undefined
+  const level = efforts.length > 0 ? effortLabel(efforts, effort) : null
   const ModeIcon = modeIcons[permissionMode]
+  const name = modelLabel ?? 'Connecting…'
   return (
     <>
-      <button
-        type="button"
-        className="control-chip max-w-40 shrink-0"
-        aria-label={`Model: ${modelLabel ?? 'Connecting…'}`}
-        disabled={disabled || modelDisabled}
-        onClick={onPickModel}
-      >
-        <span className="truncate">{modelLabel ?? 'Connecting…'}</span>
-        <ChevronDown size={13} className="shrink-0" />
-      </button>
-      {reported !== null && efforts.length > 0 && (
+      <div className="flex h-9 min-w-0 items-center rounded-[12px] bg-surface-2">
         <button
           type="button"
-          className="control-chip shrink-0"
-          aria-label={`Effort: ${effortLabel(efforts, effort)}`}
+          className="control-chip min-w-0 pl-3 pr-2"
+          aria-label={`Model: ${name}${level === null ? '' : `, effort: ${level}`}`}
           disabled={disabled}
-          onClick={() => setOpen('effort')}
+          onClick={() => setOpen('model')}
         >
-          <Gauge size={14} className="shrink-0" />
-          {effortLabel(efforts, effort)}
+          <span className="truncate text-fg">{name}</span>
+          {level !== null && <span className="shrink-0 max-[374px]:hidden">{level}</span>}
+          <ChevronDown size={13} aria-hidden className="shrink-0 text-fg-subtle max-[374px]:hidden" />
         </button>
-      )}
-      {modes !== null && (
-        <button
-          type="button"
-          className={`control-chip shrink-0 ${permissionMode === 'full' ? 'text-warning' : ''}`}
-          aria-label={`Permissions: ${modeLabel(modes, permissionMode)}`}
-          disabled={disabled}
-          onClick={() => setOpen('mode')}
-        >
-          <ModeIcon size={14} className="shrink-0" />
-          {modeLabel(modes, permissionMode)}
-        </button>
-      )}
-      {open === 'effort' && (
-        <OptionSheet
-          title="Effort"
-          options={efforts.map((option) => ({
-            value: option.id,
-            label: option.label,
-            ...(option.description === undefined ? {} : { description: option.description }),
-          }))}
-          selected={
-            effort ?? (efforts.find((option) => option.current === true) ?? efforts[0])?.id ?? null
-          }
-          {...(note === undefined ? {} : { note })}
-          onSelect={onEffort}
+        {modes !== null && (
+          <>
+            <span aria-hidden className="h-4 w-px shrink-0 bg-border-strong" />
+            <button
+              type="button"
+              className={`control-chip shrink-0 pl-2 pr-2.5 ${permissionMode === 'full' ? 'text-warning' : ''}`}
+              aria-label={`Permissions: ${modeLabel(modes, permissionMode)}`}
+              disabled={disabled}
+              onClick={() => setOpen('mode')}
+            >
+              <ModeIcon size={16} aria-hidden className="shrink-0" />
+            </button>
+          </>
+        )}
+      </div>
+      {open === 'model' && (
+        <ModelPicker
+          fixedProvider={fixedProvider}
+          driverKind={picked ?? driverKind}
+          modelId={modelId}
+          efforts={{
+            options: efforts,
+            selected:
+              effort ??
+              (efforts.find((option) => option.current === true) ?? efforts[0])?.id ??
+              null,
+            onSelect: onEffort,
+          }}
+          {...(running ? { locked: 'The model can change once this turn is done.' } : {})}
           onClose={() => setOpen(null)}
+          onSelect={onModel}
         />
       )}
       {open === 'mode' && modes !== null && (
@@ -124,7 +127,7 @@ export function SessionControls({
           title="Permissions"
           options={modes}
           selected={permissionMode}
-          {...(note === undefined ? {} : { note })}
+          {...(running ? { note: 'Applies to the next turn.' } : {})}
           onSelect={onMode}
           onClose={() => setOpen(null)}
         />

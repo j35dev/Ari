@@ -43,7 +43,7 @@ import { mentionRanges } from './mention-ranges'
 import { loadStash, persistStash, stashPrompt, type StashEntry } from './prompt-stash'
 import { promptHistory, stepPromptHistory } from './prompt-history'
 import { createPasteId, decidePasteFile } from './paste-as-file'
-import { useDrafts } from './use-drafts'
+import { dictateIntoDraft, useDrafts } from './use-drafts'
 import { clearComposerFocus, noteComposerFocus } from './composer-focus'
 import { useFileRefs } from './file-refs'
 import { noteFileDropUse, registerFileDropTarget } from '../../lib/file-drop'
@@ -52,6 +52,7 @@ import { ComposerAdd } from './ComposerAdd'
 import { DictationText } from './DictationText'
 import { SpeechButton, type SpeechState } from './SpeechButton'
 import type { LiveText } from '../speech/live-transcript'
+import type { DictationTarget } from '../../../../shared/dictation'
 import { roundButton } from './round-button'
 import { captureTextTarget, detachTextTarget } from '../speech/target'
 import {
@@ -114,8 +115,6 @@ export interface QueuedMessageView {
 }
 
 export interface ComposerProps {
-  /** The destination can change while a project draft keeps the same editor. */
-  dictationTargetKey?: string
   /** Announces a mounted, enabled editor; the owner decides whether to focus it. */
   onReady?: (input: HTMLTextAreaElement) => void
   /** Called with the message text and pending image files when the user sends. */
@@ -124,6 +123,8 @@ export interface ComposerProps {
   onTriage?: (description: string) => boolean | void
   /** Waiting for preparation/dispatch; typing and Stop remain available. */
   sendPending?: boolean
+  /** What a pending send is waiting for; null when something else already says it. */
+  sendNote?: string | null
   recoveries?: ComposerRecovery[]
   onRecover?: (message: ComposerRecovery, current: ComposerDraft, focus: boolean) => boolean
   /** Called when the user presses stop during an active turn. */
@@ -247,7 +248,6 @@ export function Composer({
   disabled = false,
   seed,
   sessionId,
-  dictationTargetKey,
   above,
   footer,
   meter,
@@ -256,6 +256,7 @@ export function Composer({
   history,
   onReady,
   sendPending = false,
+  sendNote = 'Sending message…',
   recoveries = NO_RECOVERIES,
   onRecover,
 }: ComposerProps) {
@@ -284,7 +285,7 @@ export function Composer({
     return () => {
       if (input) detachTextTarget(input)
     }
-  }, [sessionId, dictationTargetKey, disabled, remote])
+  }, [sessionId, disabled, remote])
   useEffect(() => {
     const input = textareaRef.current
     if (onReady && input && !disabled) onReady(input)
@@ -310,7 +311,15 @@ export function Composer({
   const dictating = dictation === 'recording' || dictation === 'transcribing'
   /** Words heard so far, drawn where they will land; the draft changes only at the end. */
   const [live, setLive] = useState<LiveText | null>(null)
-  const speaking = dictating && live !== null && (live.settled || live.fresh) !== ''
+  const dictationTarget = useRef<DictationTarget | null>(null)
+  const landing = dictating ? dictationTarget.current?.range?.() : undefined
+  // Someone editing the draft while they speak needs to see it, and their caret.
+  const editing =
+    landing !== undefined &&
+    document.activeElement === textareaRef.current &&
+    (textareaRef.current?.selectionStart !== landing.start ||
+      textareaRef.current?.selectionEnd !== landing.end)
+  const speaking = dictating && !editing && live !== null && (live.settled || live.fresh) !== ''
   /** Puts the caret back at the end of the field. */
   const focusField = useCallback(() => {
     const el = textareaRef.current
@@ -1136,8 +1145,8 @@ export function Composer({
         <div className="relative">
           {speaking ? (
             <DictationText
-              before={text.slice(0, textareaRef.current?.selectionStart ?? text.length)}
-              after={text.slice(textareaRef.current?.selectionEnd ?? text.length)}
+              before={text.slice(0, landing?.start ?? text.length)}
+              after={text.slice(landing?.end ?? text.length)}
               live={live}
               minHeight={textareaRef.current?.offsetHeight ?? 0}
             />
@@ -1220,9 +1229,9 @@ export function Composer({
           </div>
           {/* The microphone draws "Listening", the meter and the timer here. */}
           <span ref={setDictationSlot} className="contents" />
-          {sendPending ? (
+          {sendPending && sendNote !== null ? (
             <span role="status" className="shrink-0 px-2 text-xs text-fg-subtle">
-              Sending message…
+              {sendNote}
             </span>
           ) : null}
           <button
@@ -1399,15 +1408,18 @@ export function Composer({
             {!remote ? (
               <SpeechButton
                 key={sessionId ?? ''}
-                captureTarget={(onFocusLost) => {
+                captureTarget={(onLost) => {
                   const input = textareaRef.current
                   input?.focus()
-                  return captureTextTarget(input, onFocusLost)
+                  const target = captureTextTarget(input, onLost)
+                  dictationTarget.current = target
+                  return target
                 }}
                 disabled={disabled}
                 statusSlot={dictationSlot}
                 onStateChange={setDictation}
                 onLive={setLive}
+                keepInDraft={(spoken, place) => dictateIntoDraft(sessionId ?? '', place, spoken)}
               />
             ) : null}
             <SendStopButton

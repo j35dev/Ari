@@ -16,6 +16,7 @@ import { isPrivateHost, secureCoworkServer } from './cowork-address'
 import type { CoworkHostToMain, CoworkHostToWorker } from './cowork-host-protocol'
 import type { CoworkTunnelConfig, CoworkTunnelState } from './cowork-tunnel'
 import type { CoworkService } from './cowork'
+import { namedTunnelToken, saveNamedTunnel } from './named-tunnel'
 import type { RpcRegistry } from './rpc-registry'
 
 const log = createLogger('desktop:cowork-host')
@@ -197,9 +198,7 @@ export class CoworkHost {
   }
 
   #namedToken(): string | null {
-    const named = this.#saved.named
-    if (!named?.token) return null
-    return named.sealed ? (this.#options.secrets()?.decrypt(named.token) ?? null) : named.token
+    return namedTunnelToken(this.#saved.named, this.#options.secrets)
   }
 
   /** The address invite links carry. */
@@ -410,15 +409,12 @@ export class CoworkHost {
       const address = secureCoworkServer(params.named.address)
       if (!address.startsWith('https://'))
         throw new Error('A Cloudflare tunnel address starts with https://')
-      const box = this.#options.secrets()
-      const token = params.named.token?.trim()
-      next.named = token
-        ? {
-            address,
-            token: box ? box.encrypt(token) : token,
-            sealed: box !== null,
-          }
-        : { address, token: next.named?.token ?? null, sealed: next.named?.sealed ?? false }
+      next.named = saveNamedTunnel(
+        address,
+        params.named.token,
+        next.named,
+        this.#options.secrets(),
+      )
     }
     if (params.internet) next = { ...next, internet: params.internet }
     if (next.internet === 'named' && !next.named?.token)

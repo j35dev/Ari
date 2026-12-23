@@ -37,21 +37,6 @@ export function sortBots(bots: readonly RemoteBot[]): RemoteBot[] {
   )
 }
 
-/** The Bots row's second line on the home screen. */
-export function botsLine(bots: readonly RemoteBot[]): string {
-  if (bots.length === 0) return 'Make a bot that works for you'
-  const needs = bots.filter((bot) => bot.status === 'needs-you')
-  if (needs.length === 1) return `${needs[0]!.name} needs you`
-  if (needs.length > 1) return `${needs.length} bots need you`
-  const working = bots.filter((bot) => bot.status === 'working')
-  if (working.length === 1) return `${working[0]!.name} is working`
-  if (working.length > 1) return `${working.length} bots working`
-  const unread = bots.filter((bot) => bot.unread)
-  if (unread.length === 1) return `${unread[0]!.name} has something for you`
-  if (unread.length > 1) return `${unread.length} bots have something for you`
-  return bots.length === 1 ? bots[0]!.name : `${bots.length} bots`
-}
-
 /** What a bot is up to, in a few words, for its row and its header. */
 export function botStatusText(bot: RemoteBot): string {
   switch (bot.status) {

@@ -1,46 +1,31 @@
-import { readFile, writeFile } from 'node:fs/promises'
-import { cpus, totalmem, setPriority, constants } from 'node:os'
+import { setPriority, constants } from 'node:os'
 import { join } from 'node:path'
-import { createRequire } from 'node:module'
-import { ARIA_LEXICON, expandLexicon, lexiconWords, prepareKokoro } from './pronunciation'
-import { KOKORO_FILES } from './voice-model'
-import { acceleratedVoiceProvider, fasterVoiceProvider } from './voice-provider'
+import { localVoice } from '@ari/contracts/aria-voices'
 import { verifyDownload } from './download'
+import { loadKokoro } from './voice-kokoro'
+import { loadPhonon } from './voice-phonon'
+import type { VoiceRuntime } from './voice-runtime'
+import { voiceModelFor } from './voice-model'
+import { canStart, expectedSeconds, PAUSE_SECONDS, Trim } from './voice-sound'
 
-interface Tts {
-  generateAsync(request: {
-    text: string
-    sid: number
-    speed: number
-    enableExternalBuffer: boolean
-    onProgress?: () => number
-  }): Promise<{ samples: Float32Array; sampleRate: number }>
-}
-interface Sherpa {
-  OfflineTts: { createAsync(config: unknown): Promise<Tts> }
-}
-interface Request {
-  id: number
-  kind: 'load' | 'speak' | 'cancel'
-  path?: string
-  text?: string
-  voice?: string
-  speed?: number
-  generation?: number
-}
-interface Hardware {
-  threads: number
-  ramGB: number
-  logicalCores: number
-  provider: string
-  rtf: number
-  firstAudioMs: number
-  slow: boolean
-}
-let tts: Tts | null = null
-let loadedPath: string | null = null
-let words: Set<string> = new Set()
-let hardware: Hardware | null = null
+/** What the main process asks of this one. */
+export type VoiceRequest =
+  | { kind: 'cancel'; generation: number }
+  | ({ id: number; voice: string; path: string; pronunciation: string } & (
+      { kind: 'load' } | { kind: 'speak'; text: string; speed: number; generation: number }
+    ))
+/** A request is answered by any number of sounds and then exactly one of the others. */
+export type VoiceReply = { id: number } & (
+  | { sound: Float32Array; sampleRate: number }
+  | { done: true }
+  | { cancelled: true }
+  | { error: string }
+)
+
+/** Sound is sent on in bits of at least this many seconds. */
+const BIT = 0.24
+
+let loaded: { path: string; runtime: VoiceRuntime } | null = null
 let generation = 0
 let queue = Promise.resolve()
 try {
@@ -48,151 +33,100 @@ try {
 } catch {
   /* The OS may deny a priority change. */
 }
-const require = createRequire(import.meta.url)
 
-async function load(path: string): Promise<void> {
-  if (tts && loadedPath === path) return
-  // The manager already checks downloads. Verify once per utility lifetime before native code reads them.
-  for (const file of KOKORO_FILES) await verifyDownload(join(path, file.name), file.sha256)
-  const lexicon = await readFile(join(path, 'lexicon-us-en.txt'), 'utf8')
-  const extra = Object.entries(ARIA_LEXICON)
-    .map(([word, phonemes]) => `${word} ${phonemes}`)
-    .join('\n')
-  const lexiconPath = join(path, 'aria-lexicon.txt')
-  // The dictionary lists many words without their plural, past or -ing form, and
-  // a word it lacks is spelled out. Add the regular forms it is missing.
-  const full = `${extra}\n${lexicon}\n${expandLexicon(lexicon)}`
-  await writeFile(lexiconPath, full)
-  words = lexiconWords(full)
-  const logicalCores = cpus().length
-  const threads = Math.max(1, Math.min(4, Math.floor(logicalCores / 2)))
-  const signature = `${cpus()[0]?.model}:${logicalCores}:${totalmem()}:kokoro-2.0.1-warm-v2`
-  const cached = await readFile(join(path, 'hardware.json'), 'utf8')
-    .then((s) => JSON.parse(s) as { signature: string; hardware: Hardware })
-    .catch(() => null)
-  const sherpa = require('sherpa-onnx-node') as Sherpa
-  // Published 2.0.1 binaries are CPU builds. Only offer a provider if its native entry point exists.
-  // No acceleration is claimed merely because the machine has a GPU or NPU.
-  let provider: string = 'cpu'
-  const accelerator = await acceleratedVoiceProvider()
-  if (cached?.signature === signature && cached.hardware.provider === accelerator)
-    provider = accelerator ?? 'cpu'
-  const create = (selected: string) =>
-    sherpa.OfflineTts.createAsync({
-      model: {
-        kokoro: {
-          model: join(path, 'model.onnx'),
-          voices: join(path, 'voices.bin'),
-          tokens: join(path, 'tokens.txt'),
-          lexicon: lexiconPath,
-        },
-        numThreads: threads,
-        provider: selected,
-        debug: 0,
-      },
-      maxNumSentences: 1,
-    })
-  tts = await create(provider)
-  await tts.generateAsync({
-    text: 'The voice is ready.',
-    sid: 3,
-    speed: 1,
-    enableExternalBuffer: false,
-  })
-  if (cached?.signature === signature && cached.hardware.provider === provider) {
-    hardware = cached.hardware
-    loadedPath = path
-    return
-  }
-  const start = performance.now()
-  let audio = await tts.generateAsync({
-    text: prepareKokoro('The changes are ready for you to review.', words).text,
-    sid: 3,
-    speed: 1,
-    enableExternalBuffer: false,
-  })
-  let measuredMs = performance.now() - start
-  if (accelerator && cached?.signature !== signature) {
-    try {
-      const candidate = await create(accelerator)
-      await candidate.generateAsync({
-        text: 'The voice is ready.',
-        sid: 3,
-        speed: 1,
-        enableExternalBuffer: false,
-      })
-      const trial = performance.now()
-      const candidateAudio = await candidate.generateAsync({
-        text: 'The changes are ready for you to review.',
-        sid: 3,
-        speed: 1,
-        enableExternalBuffer: false,
-      })
-      const candidateMs = performance.now() - trial
-      if (fasterVoiceProvider(measuredMs, candidateMs)) {
-        tts = candidate
-        provider = accelerator
-        measuredMs = candidateMs
-        audio = candidateAudio
-      }
-    } catch {
-      /* A provider may be compiled in but unavailable on this hardware. Keep CPU. */
-    }
-  }
-  const firstAudioMs = measuredMs
-  const rtf = firstAudioMs / ((audio.samples.length / audio.sampleRate) * 1000)
-  hardware = {
-    threads,
-    ramGB: Math.round(totalmem() / 2 ** 30),
-    logicalCores,
-    provider,
-    rtf,
-    firstAudioMs,
-    slow: rtf >= 1,
-  }
-  await writeFile(join(path, 'hardware.json'), JSON.stringify({ signature, hardware }))
-  loadedPath = path
+const send = (reply: VoiceReply): void => process.parentPort?.postMessage(reply)
+
+async function load(request: {
+  voice: string
+  path: string
+  pronunciation: string
+}): Promise<VoiceRuntime> {
+  if (loaded?.path === request.path) return loaded.runtime
+  const { engine, files } = voiceModelFor(localVoice(request.voice))
+  loaded = null
+  // The manager already checks downloads. Verify once per lifetime before native code reads them.
+  for (const file of files) await verifyDownload(join(request.path, file.name), file.sha256)
+  const runtime =
+    engine === 'phonon'
+      ? await loadPhonon(request.path)
+      : await loadKokoro(request.path, request.pronunciation)
+  loaded = { path: request.path, runtime }
+  return runtime
 }
 
-process.parentPort?.on('message', (event: { data: Request }) => {
+async function speak(request: Extract<VoiceRequest, { kind: 'speak' }>): Promise<void> {
+  const { id, text, speed } = request
+  const runtime = await load(request)
+  const stopped = () => request.generation !== generation
+  if (stopped()) return send({ id, cancelled: true })
+  const rate = runtime.sampleRate
+  const trim = new Trim(rate)
+  const expected = expectedSeconds(text, speed)
+  let waiting: Float32Array[] = []
+  let held = 0
+  let made = 0
+  let started = false
+  let firstAt: number | null = null
+  let firstLength = 0
+  const flush = () => {
+    if (!held) return
+    const sound = new Float32Array(held)
+    let at = 0
+    for (const part of waiting) {
+      sound.set(part, at)
+      at += part.length
+    }
+    waiting = []
+    held = 0
+    started = true
+    send({ id, sound, sampleRate: rate })
+  }
+  const add = (samples: Float32Array) => {
+    if (!samples.length) return
+    waiting.push(samples)
+    held += samples.length
+  }
+  await runtime.speak(text, localVoice(request.voice), speed, {
+    stopped,
+    sound(samples) {
+      made += samples.length / rate
+      add(trim.push(samples))
+      if (firstAt === null) {
+        firstAt = performance.now()
+        firstLength = made
+        return
+      }
+      const pace = (performance.now() - firstAt) / 1000 / (made - firstLength)
+      if (started ? held >= BIT * rate : canStart({ made: held / rate, pace, expected })) flush()
+    },
+    sentenceEnd() {
+      add(trim.end())
+      add(new Float32Array(Math.round((PAUSE_SECONDS.sentence / speed) * rate)))
+    },
+  })
+  if (stopped()) return send({ id, cancelled: true })
+  add(trim.end())
+  flush()
+  send({ id, done: true })
+}
+
+process.parentPort?.on('message', (event: { data: VoiceRequest }) => {
   const request = event.data
   if (request.kind === 'cancel') {
-    generation = request.generation!
+    generation = request.generation
     return
   }
   queue = queue.then(async () => {
     try {
-      await load(request.path!)
-      if (request.kind === 'load') {
-        process.parentPort?.postMessage({ id: request.id, hardware })
-        return
+      if (request.kind === 'speak') await speak(request)
+      else {
+        await load(request)
+        send({ id: request.id, done: true })
       }
-      if (request.generation !== generation) {
-        process.parentPort?.postMessage({ id: request.id, cancelled: true })
-        return
-      }
-      if (hardware?.slow)
-        throw new Error(
-          'Kokoro is slower than real time on this computer. Choose Groq in Aria settings for smooth speech.',
-        )
-      const prepared = prepareKokoro(request.text!, words)
-      const audio = await tts!.generateAsync({
-        text: prepared.text,
-        sid: request.voice === 'am_michael' ? 16 : 3,
-        speed: request.speed ?? 1,
-        // Electron disallows native external ArrayBuffers. Ask sherpa to copy PCM.
-        enableExternalBuffer: false,
-        onProgress: () => (request.generation === generation ? 1 : 0),
-      })
-      process.parentPort?.postMessage(
-        request.generation === generation
-          ? { id: request.id, audio, spelled: prepared.spelled }
-          : { id: request.id, cancelled: true },
-      )
     } catch (error) {
-      process.parentPort?.postMessage({
+      send({
         id: request.id,
-        error: error instanceof Error ? error.message : 'Local speech failed.',
+        error: error instanceof Error ? error.message : 'Aria’s voice could not speak.',
       })
     }
   })

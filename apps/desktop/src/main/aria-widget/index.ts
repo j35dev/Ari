@@ -412,7 +412,11 @@ export class AriaWidget {
     if (method === 'ariaWidget.speech') {
       const params = raw as { method?: unknown; payload?: unknown } | null
       // Keep the auxiliary renderer out of the application's privileged RPC surface.
-      if (params?.method !== 'speech.status' && params?.method !== 'speech.transcribe')
+      if (
+        params?.method !== 'speech.status' &&
+        params?.method !== 'speech.listen' &&
+        params?.method !== 'speech.transcribe'
+      )
         throw new Error('Rejected widget method')
       return this.deps.invoke(params.method, params.payload)
     }

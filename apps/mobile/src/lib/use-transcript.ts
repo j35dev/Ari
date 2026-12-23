@@ -81,7 +81,7 @@ export function useTranscript(sessionId: string): TranscriptView {
         } while (again.current && alive.current)
       } catch (error) {
         if (alive.current)
-          setFailure(error instanceof Error ? error.message : 'The desktop refused that.')
+          setFailure(error instanceof Error ? error.message : 'Your computer refused that.')
       } finally {
         reading.current = null
       }

@@ -75,7 +75,12 @@ export const commandSchema = z.discriminatedUnion('type', [
     text: z.string(),
     attachments: z.array(attachmentRefSchema).max(MAX_ATTACHMENTS).default([]),
   }),
-  z.object({ type: z.literal('turn.interrupt'), sessionId: z.string() }),
+  z.object({
+    type: z.literal('turn.interrupt'),
+    sessionId: z.string(),
+    /** End the reply only; agents it sent to the background keep working. */
+    keepWorkers: z.boolean().optional(),
+  }),
   /**
    * An approval is answered by naming the exact option the provider offered,
    * so two persistent grants sharing one kind stay distinguishable. `decision`

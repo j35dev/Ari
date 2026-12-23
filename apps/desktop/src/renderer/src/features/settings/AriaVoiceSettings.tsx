@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { RpcResults } from '@ari/contracts/rpc'
+import type { RpcResults, SpeechModel } from '@ari/contracts/rpc'
+import { VOICE_DOWNLOADS } from '@ari/contracts/aria-voices'
 import { Button } from '@ari/ui/button'
 import { Switch } from '@ari/ui/switch'
 import { SettingsSection, SETTINGS_FIELD_CLASS } from './SettingsSection'
@@ -7,25 +8,38 @@ import { SettingsRow } from './SettingsRow'
 import { useEngineSettings } from './useEngineSettings'
 import { useSpeech } from '../speech/useSpeech'
 import { rpc } from '../../lib/rpc'
-import { progressLabel, inProgress, sizeLabel } from './SpeechSettings'
+import { DownloadControls, sizeLabel } from './DownloadControls'
+import { showsKokoro, VoicePicker } from './VoicePicker'
 import { VoiceNotice } from '../aria/VoiceNotice'
 
-const modelId = 'kokoro-82m-v1.0'
+const SPEEDS = [
+  { label: 'Slower', speed: 0.88 },
+  { label: 'Normal', speed: 1 },
+  { label: 'Faster', speed: 1.15 },
+] as const
+const nearestSpeed = (speed: number): number =>
+  SPEEDS.reduce((best, next) =>
+    Math.abs(next.speed - speed) < Math.abs(best.speed - speed) ? next : best,
+  ).speed
+
 export function AriaVoiceSettings() {
   const { settings, update } = useEngineSettings()
   const { progress } = useSpeech()
   const [voice, setVoice] = useState<RpcResults['aria.voice.status'] | null>(null)
+  const [installed, setInstalled] = useState<ReadonlyMap<string, SpeechModel>>(new Map())
   const [keyStatus, setKeyStatus] = useState<RpcResults['speech.groq.status'] | null>(null)
   const [key, setKey] = useState('')
   const [error, setError] = useState('')
   const [dismissedError, setDismissedError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const refresh = useCallback(async () => {
-    const [nextVoice, nextKey] = await Promise.all([
+    const [nextVoice, nextKey, models] = await Promise.all([
       rpc.invoke('aria.voice.status'),
       rpc.invoke('speech.groq.status'),
+      rpc.invoke('speech.models'),
     ])
     setVoice(nextVoice)
+    setInstalled(new Map(models.map((model) => [model.id, model])))
     setKeyStatus(nextKey)
   }, [])
   useEffect(() => {
@@ -47,120 +61,125 @@ export function AriaVoiceSettings() {
     }
   }
   if (!settings?.experimental.ariaEnabled) return null
-  const frame = progress[modelId]
-  const cloud = settings.ariaVoice.engine === 'groq' || settings.speech.provider === 'groq'
+  const { ariaVoice } = settings
+  const quiet = ariaVoice.mode === 'off'
+  const cloud = ariaVoice.engine === 'groq' || settings.speech.provider === 'groq'
   const voiceError =
     error || voice?.error || progress['aria-voice']?.error || progress['groq']?.error
   return (
-    <SettingsSection
-      title="Aria voice"
-      description="Kokoro runs on this computer. Voice replies include the main explanation; Read aloud includes the reply’s useful details. Esc or holding the shortcut again stops speech."
-    >
+    <SettingsSection title="Aria’s voice" description="Esc stops her at any time.">
       {voiceError && voiceError !== dismissedError && (
         <VoiceNotice message={voiceError} onDismiss={() => setDismissedError(voiceError)} />
       )}
       <SettingsRow
-        label="Speak replies to voice requests"
-        hint="Typed messages and routine progress stay quiet."
+        label="Speak her answers"
+        hint="When you talk to Aria, she answers out loud. Typed messages stay quiet."
       >
         <Switch
-          aria-label="Speak Aria voice replies"
-          checked={settings.ariaVoice.mode === 'voice-replies'}
+          aria-label="Speak her answers"
+          checked={!quiet}
           onCheckedChange={(on) =>
             void run(() => update({ ariaVoice: { mode: on ? 'voice-replies' : 'off' } }))
           }
         />
       </SettingsRow>
-      <SettingsRow label="Speech output" hint="Choose independently from speech input.">
-        <select
-          aria-label="Aria speech output"
-          className={SETTINGS_FIELD_CLASS}
-          value={settings.ariaVoice.engine}
-          onChange={(event) =>
-            void run(() =>
-              update({ ariaVoice: { engine: event.target.value as 'kokoro' | 'groq' } }),
-            )
-          }
-        >
-          <option value="kokoro">Local · Kokoro</option>
-          <option value="groq">Cloud · Groq</option>
-        </select>
-      </SettingsRow>
-      <SettingsRow label="Local voice" hint="Kokoro English, Apache-2.0.">
-        <select
-          aria-label="Kokoro voice"
-          className={SETTINGS_FIELD_CLASS}
-          value={settings.ariaVoice.kokoroVoice}
-          onChange={(event) =>
-            void run(() =>
-              update({
-                ariaVoice: { kokoroVoice: event.target.value as 'af_heart' | 'am_michael' },
-              }),
-            )
-          }
-        >
-          <option value="af_heart">Heart</option>
-          <option value="am_michael">Michael</option>
-        </select>
-      </SettingsRow>
       <SettingsRow
-        label="Kokoro model"
-        hint="360 MB download; about 675 MB RAM while loaded. Preloads when you hold Aria’s shortcut and unloads after five idle minutes."
+        label="Say what she’s doing while she works"
+        hint="When this is off, she says one short line if the work takes a while, and then the answer."
       >
-        {inProgress(frame) ? (
-          <>
-            <span role="status">{progressLabel(frame)}</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void run(() => rpc.invoke('speech.cancel', { modelId }))}
-            >
-              Cancel
-            </Button>
-          </>
-        ) : voice?.installed ? (
-          <>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={pending}
-              onClick={() => void run(() => rpc.invoke('aria.voice.warm'))}
-            >
-              Check speed
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={pending}
-              onClick={() => void run(() => rpc.invoke('speech.remove', { modelId }))}
-            >
-              Remove
-            </Button>
-          </>
-        ) : (
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={pending}
-            onClick={() => void run(() => rpc.invoke('speech.download', { modelId }))}
-          >
-            {frame?.received ? 'Resume download' : 'Download Kokoro'}
-          </Button>
-        )}
-        {frame?.phase === 'error' && <span role="alert">{frame.error}</span>}
-        {frame && !inProgress(frame) && frame.phase !== 'complete' && frame.received > 0 && (
-          <span>{sizeLabel(frame.received)} saved</span>
-        )}
-      </SettingsRow>
-      {voice?.hardware && (
-        <SettingsRow
-          label="This computer"
-          hint={`${voice.hardware.logicalCores} logical cores · ${voice.hardware.ramGB} GB RAM · ${voice.hardware.threads} synthesis threads · ${voice.hardware.provider === 'dml' ? 'DirectML' : voice.hardware.provider === 'coreml' ? 'CoreML' : 'CPU'} · ${voice.hardware.rtf.toFixed(2)}× real time. ${voice.hardware.slow ? 'Too slow for smooth Kokoro speech. Choose Groq.' : 'Kokoro keeps up with speech.'}`}
+        <Switch
+          aria-label="Say what she’s doing while she works"
+          checked={ariaVoice.progress}
+          disabled={quiet}
+          onCheckedChange={(on) => void run(() => update({ ariaVoice: { progress: on } }))}
         />
+      </SettingsRow>
+      <SettingsRow label="Where her voice is made">
+        <select
+          aria-label="Where her voice is made"
+          className={SETTINGS_FIELD_CLASS}
+          value={ariaVoice.engine}
+          onChange={(event) =>
+            void run(() =>
+              update({ ariaVoice: { engine: event.target.value as 'local' | 'groq' } }),
+            )
+          }
+        >
+          <option value="local">On this computer</option>
+          <option value="groq">In the cloud, with Groq</option>
+        </select>
+      </SettingsRow>
+      {ariaVoice.engine === 'local' && (
+        <>
+          <VoicePicker
+            chosen={ariaVoice.voice}
+            speaking={voice?.voice ?? null}
+            installed={installed}
+            onChoose={(id) => void run(() => update({ ariaVoice: { voice: id } }))}
+            onError={setError}
+          />
+          {(['phonon', 'kokoro'] as const).map((engine) => {
+            const id = VOICE_DOWNLOADS[engine]
+            const model = installed.get(id)
+            // Kokoro is the older, larger download: only for who has it or chose it.
+            if (!model || (engine === 'kokoro' && !showsKokoro(installed, ariaVoice.voice)))
+              return null
+            return (
+              <SettingsRow
+                key={id}
+                label={engine === 'phonon' ? 'Voices' : 'Earlier voices'}
+                hint={
+                  model.installed
+                    ? `${sizeLabel(model.size)} on this computer. They work without the internet.`
+                    : `One ${sizeLabel(model.size)} download for all ${engine === 'phonon' ? 'five' : 'both'}. They work without the internet.`
+                }
+              >
+                {model.installed ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={pending}
+                    aria-label={`Remove ${model.name}`}
+                    onClick={() => void run(() => rpc.invoke('speech.remove', { modelId: id }))}
+                  >
+                    Remove
+                  </Button>
+                ) : (
+                  <DownloadControls id={id} name={model.name} />
+                )}
+              </SettingsRow>
+            )
+          })}
+          <SettingsRow label="Speed">
+            <div
+              role="radiogroup"
+              aria-label="Speed"
+              className="inline-flex rounded-lg bg-surface-2 p-[3px]"
+            >
+              {SPEEDS.map(({ label, speed }) => {
+                const selected = nearestSpeed(ariaVoice.speed) === speed
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => void run(() => update({ ariaVoice: { speed } }))}
+                    className={`inline-flex h-7 items-center rounded-md px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring ${
+                      selected ? 'bg-bg text-fg shadow-1' : 'text-fg-subtle hover:text-fg'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
+            </div>
+          </SettingsRow>
+        </>
       )}
       <SettingsRow
         label="Speech input"
-        hint="Applies to Aria hold-to-talk and general dictation. Local setup stays available as fallback."
+        hint="For talking to Aria and for dictation. If the cloud fails, this computer takes over."
       >
         <select
           aria-label="Speech input provider"
@@ -177,8 +196,8 @@ export function AriaVoiceSettings() {
             )
           }
         >
-          <option value="local">Local</option>
-          <option value="groq">Cloud · Groq Whisper</option>
+          <option value="local">On this computer</option>
+          <option value="groq">In the cloud, with Groq</option>
         </select>
       </SettingsRow>
       {settings.speech.provider === 'groq' && (
@@ -206,10 +225,7 @@ export function AriaVoiceSettings() {
         </SettingsRow>
       )}
       {settings.ariaVoice.engine === 'groq' && (
-        <SettingsRow
-          label="Groq voice"
-          hint="Orpheus V1 English · $22 per million characters. Up to 200 characters per clause."
-        >
+        <SettingsRow label="Groq voice" hint="English. Groq charges $22 per million characters.">
           <select
             aria-label="Groq voice"
             className={SETTINGS_FIELD_CLASS}
@@ -236,8 +252,8 @@ export function AriaVoiceSettings() {
         label="Groq API key"
         hint={
           keyStatus?.configured
-            ? 'Saved with this computer’s encrypted key storage.'
-            : 'Paste your own key. It is encrypted with Electron safeStorage and never included in settings.'
+            ? 'Saved on this computer, encrypted.'
+            : 'Paste your own key. It is kept on this computer, encrypted.'
         }
       >
         <input
@@ -274,7 +290,7 @@ export function AriaVoiceSettings() {
       {cloud && (
         <SettingsRow
           label="What leaves this computer"
-          hint="Groq speech input sends only your recording. Speech output sends the spoken reply or the message you choose to read aloud. No other chat history is sent. Groq retains usage metadata; inference content is not retained by default, but reliability and abuse logs may be kept for up to 30 days. Enable Zero Data Retention in your Groq account to opt out. Missing keys or failures fall back locally with a message."
+          hint="When Groq writes down what you say, it gets your recording. When it speaks for Aria, it gets the words she says or the message you have read aloud. Nothing else from the chat is sent. Groq does not normally keep these, but it may hold logs for up to 30 days. Turn on Zero Data Retention in your Groq account to prevent that."
         />
       )}
     </SettingsSection>

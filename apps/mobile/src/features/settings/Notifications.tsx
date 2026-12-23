@@ -1,5 +1,4 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Bell } from 'lucide-react'
 import { useApp } from '../../lib/app-state'
 import {
   disablePush,
@@ -12,9 +11,9 @@ import {
 /**
  * The phone's one switch for notifications from the paired computer. Off
  * until the person turns it on here; when it cannot be turned on, the card
- * says exactly what stands in the way.
+ * says what stands in the way.
  */
-export function NotificationsCard(): ReactNode {
+export function NotificationsRow(): ReactNode {
   const app = useApp()
   const session = app.session
   const origin = app.origin
@@ -69,13 +68,12 @@ export function NotificationsCard(): ReactNode {
   }
 
   return (
-    <section className="rounded-2xl bg-surface-1 px-4 py-3">
+    <section className="px-4 py-2.5">
       <div className="flex items-center gap-3">
-        <Bell size={18} className="shrink-0 text-fg-muted" aria-hidden />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium">Notifications</p>
-          <p className="mt-1 text-xs leading-relaxed text-fg-muted">
-            Hear from this computer when a session needs you, finishes or fails.
+          <p className="text-[16px]">Notifications</p>
+          <p className="mt-0.5 text-[13px] leading-snug text-fg-subtle">
+            When something needs you, finishes or fails
           </p>
         </div>
         <button
@@ -101,10 +99,10 @@ export function NotificationsCard(): ReactNode {
         </button>
       </div>
       {reason !== null && failure === null && (
-        <p className="mt-3 border-t border-border pt-3 text-xs text-fg-muted">{reason}</p>
+        <p className="pb-1 pt-1.5 text-[13px] leading-snug text-fg-muted">{reason}</p>
       )}
       {failure !== null && (
-        <p role="alert" className="mt-3 border-t border-border pt-3 text-xs text-danger">
+        <p role="alert" className="pb-1 pt-1.5 text-[13px] leading-snug text-danger">
           {failure}
         </p>
       )}

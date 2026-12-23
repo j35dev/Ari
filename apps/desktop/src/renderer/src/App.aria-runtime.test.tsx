@@ -267,7 +267,7 @@ it.each(['idle', 'responding'] as const)(
         false,
       )
       if (state === 'idle') {
-        await screen.findByText('Dictation kept for review')
+        await screen.findByText('Dictation saved')
         expect(stop).toHaveBeenCalledOnce()
         await user.click(await screen.findByRole('button', { name: 'Retry session details' }))
         await user.click(await screen.findByRole('button', { name: 'Retry history' }))
@@ -281,9 +281,14 @@ it.each(['idle', 'responding'] as const)(
         )
       } else expect(engine.hasLiveTurn(projectChat.sessionId)).toBe(true)
       await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Unsent Aria draft')
+      // What was said is waiting in the chat it was spoken in.
+      const projectDraft =
+        state === 'idle'
+          ? 'Unsent project draft Recovered project dictation'
+          : 'Unsent project draft'
       for (let i = 0; i < 3; i++) {
         await user.click(screen.getByRole('button', { name: /^Project chat/ }))
-        expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Unsent project draft')
+        expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(projectDraft)
         await user.click(screen.getByRole('button', { name: 'Open Aria' }))
         expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Unsent Aria draft')
       }
