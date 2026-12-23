@@ -147,7 +147,7 @@ function Body({ flow, busy, phones, current }: Props) {
     case 'steps':
       return <Steps flow={flow} busy={busy} />
     case 'making':
-      return <Making flow={flow} replaces={phones > 0 && current !== null} />
+      return <Making flow={flow} busy={busy} replaces={phones > 0 && current !== null} />
     case 'failed':
       return (
         <>
@@ -389,7 +389,15 @@ function Steps({ flow, busy }: { flow: PhoneConnect; busy: boolean }) {
   )
 }
 
-function Making({ flow, replaces }: { flow: PhoneConnect; replaces: boolean }) {
+function Making({
+  flow,
+  busy,
+  replaces,
+}: {
+  flow: PhoneConnect
+  busy: boolean
+  replaces: boolean
+}) {
   const status = flow.route?.status
   const [slow, setSlow] = useState(false)
   useEffect(() => {
@@ -407,7 +415,9 @@ function Making({ flow, replaces }: { flow: PhoneConnect; replaces: boolean }) {
       <Working>{making(status)}</Working>
       {slow ? (
         <p className={cx(SETTINGS_HINT_CLASS, 'ari-enter-fade mt-2')}>
-          Still going. You can close settings and come back.
+          {flow.making === 'quick'
+            ? 'This is slower than usual. You can wait, or use a link that stays the same.'
+            : 'Still going. You can close settings and come back.'}
         </p>
       ) : null}
       {replaces ? (
@@ -416,7 +426,16 @@ function Making({ flow, replaces }: { flow: PhoneConnect; replaces: boolean }) {
         </p>
       ) : null}
       <Actions>
-        <Button variant="ghost" onClick={flow.cancel} className="-ml-3">
+        {slow && flow.making === 'quick' ? (
+          <Button disabled={busy} onClick={flow.instead}>
+            Use another link
+          </Button>
+        ) : null}
+        <Button
+          variant="ghost"
+          onClick={flow.cancel}
+          className={slow && flow.making === 'quick' ? undefined : '-ml-3'}
+        >
           Cancel
         </Button>
       </Actions>

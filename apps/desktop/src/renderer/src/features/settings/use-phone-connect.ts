@@ -256,6 +256,14 @@ export function usePhoneConnect({
       reset()
       setChoosing(true)
     },
+    /** Gives up on the link being made, for another kind. */
+    instead: () => {
+      reset()
+      setChoosing(true)
+      run('That could not be cancelled', async () =>
+        setRemote(await rpc.invoke('remote.link.cancel')),
+      )
+    },
     again: () => {
       const last = shown?.method ?? 'link'
       if (last !== 'link' && urls[last] !== null) invite(last)

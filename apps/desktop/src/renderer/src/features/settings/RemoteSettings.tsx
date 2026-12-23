@@ -120,7 +120,7 @@ export function RemoteSettings() {
 
       {outdated.length > 0 && !active ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 max-w-lg flex-1 items-start gap-2.5">
+          <div className="flex min-w-60 max-w-lg flex-1 items-start gap-2.5">
             <span className="ari-status mt-[3px]" data-status="attention" aria-hidden="true" />
             <div>
               <p className={SETTINGS_LABEL_CLASS}>This computer’s link changed</p>

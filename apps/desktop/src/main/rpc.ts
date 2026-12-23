@@ -1077,10 +1077,7 @@ function remoteServices(): RemoteServices {
     probe: probeLink,
     secrets: () => {
       if (!safeStorage.isEncryptionAvailable()) return null
-      if (
-        process.platform === 'linux' &&
-        safeStorage.getSelectedStorageBackend() === 'basic_text'
-      )
+      if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
         return null
       return safeStorageBox(safeStorage)
     },
@@ -2909,9 +2906,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return state
   })
   r.register('remote.disable', async () => {
-    options.onSettingsChanged?.(
-      await getSettingsStore().update({ remote: { enabled: false } }),
-    )
+    options.onSettingsChanged?.(await getSettingsStore().update({ remote: { enabled: false } }))
     // The kind of link stays chosen; its address stops leading here.
     await link.stop({ withdraw: true })
     await connect.stop()
@@ -2944,11 +2939,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       .resume(kind)
       .catch((error: unknown) => log.warn('phone link did not start', { error: String(error) }))
   /** One press turns phone access on and starts the link it needs. */
-  const withPhoneAccess = async (task: () => Promise<void>): Promise<RpcResults['remote.status']> => {
+  const withPhoneAccess = async (
+    task: () => Promise<void>,
+  ): Promise<RpcResults['remote.status']> => {
     if (!remote.running) {
-      options.onSettingsChanged?.(
-        await getSettingsStore().update({ remote: { enabled: true } }),
-      )
+      options.onSettingsChanged?.(await getSettingsStore().update({ remote: { enabled: true } }))
       const started = await remote.start(getSettingsStore().current.remote.port)
       if (!remote.running) throw new Error(started.error ?? 'Phone access could not start.')
       void tailscale.resume(gatewayPort()).then(refreshTailscale)

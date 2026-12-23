@@ -1908,12 +1908,7 @@ export type PhoneLinkKind = 'stable' | 'quick' | 'custom'
 
 /** What the fixed link still needs from the user, in the order it needs it. */
 export type PhoneLinkStep =
-  | 'install'
-  | 'open'
-  | 'sign-in'
-  | 'connect'
-  | 'approve-computer'
-  | 'allow'
+  'install' | 'open' | 'sign-in' | 'connect' | 'approve-computer' | 'allow'
 
 /** One internet address for phones, from being asked for to being checked. */
 export interface PhoneLinkRoute {

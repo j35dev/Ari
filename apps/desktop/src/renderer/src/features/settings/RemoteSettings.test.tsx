@@ -269,6 +269,23 @@ describe('connecting a phone', () => {
     expect(screen.queryByRole('img', { name: /camera/ })).not.toBeInTheDocument()
   })
 
+  it('offers another kind of link when a quick one is slow to come', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      render(<RemoteSettings />)
+      await press('Connect a phone')
+      await press(/^Quick link/)
+      await screen.findByText('Making your link')
+      expect(screen.queryByRole('button', { name: 'Use another link' })).not.toBeInTheDocument()
+      act(() => void vi.advanceTimersByTime(46_000))
+      await press('Use another link')
+      expect(called('remote.link.cancel')).toHaveLength(1)
+      expect(await screen.findByRole('button', { name: /^Keep the same link/ })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('stops waiting when the link is turned off elsewhere', async () => {
     render(<RemoteSettings />)
     await press('Connect a phone')
