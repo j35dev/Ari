@@ -218,7 +218,7 @@ export function NewChatScreen({
         <span className="new-mark mb-5">
           <FoldMark width={44} pace="once" />
         </span>
-        <h1 className="text-[28px] font-semibold leading-[1.15] tracking-[-0.045em] [word-spacing:0.07em]">
+        <h1 className="text-balance text-[28px] font-semibold leading-[1.15] tracking-[-0.045em] [word-spacing:0.07em]">
           {place === null ? 'What’s on your mind?' : 'What should we build in'}
         </h1>
         {/* With no project to choose there is nothing to say about one. */}

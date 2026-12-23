@@ -23,6 +23,7 @@ import { visibleProjects, visibleSessions } from './visibility'
 import { routeUrl } from './routes'
 import { ariaThread } from './aria'
 import { sessionIdOf } from './command-result'
+import { noteList } from './finished'
 import {
   markSent,
   NO_MARKS,
@@ -224,6 +225,11 @@ export function AppProvider({
       ),
     [origin, store],
   )
+  /** Whose list a refresh reads; the live connection is always this one's. */
+  const originNow = useRef(origin)
+  useEffect(() => {
+    originNow.current = origin
+  }, [origin])
   const refreshWith = useCallback(async (session: MobileSession): Promise<void> => {
     if (live.current !== session || !session.usable || refreshingSession.current === session) return
     refreshingSession.current = session
@@ -246,6 +252,7 @@ export function AppProvider({
       setProjects((previous) => same(previous, visibleProjects(nextProjects)))
       const listed = visibleSessions(nextSessions)
       setSessions((previous) => same(previous, listed))
+      noteList(originNow.current, listed)
       setSent((marks) => settleMarks(marks, listed))
       setAria((previous) => same(previous, ariaThread(nextSessions)))
       setBots((previous) => same(previous, nextBots))

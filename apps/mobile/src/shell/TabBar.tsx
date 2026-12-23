@@ -34,7 +34,7 @@ export function TabBar({
 }): ReactNode {
   return (
     <div className="tab-bar">
-      <nav aria-label="Main" className="dock-card flex h-14 items-center gap-0.5 pl-1.5 pr-1.5">
+      <nav aria-label="Main" className="dock-card flex h-14 items-center gap-0.5 pl-1.5 pr-1.5 max-[359px]:gap-0">
         <Tab label="Home" current={current === 'home'} needsYou={homeNeedsYou} onPress={onHome}>
           <span data-home-mark className="flex">
             <AriMark size={21} />
@@ -61,10 +61,10 @@ export function TabBar({
           aria-label="New chat"
           onClick={onNew}
           disabled={!canCreate}
-          className="ml-auto flex h-11 shrink-0 items-center gap-2 rounded-2xl bg-accent pl-3.5 pr-4 text-[15px] font-semibold tracking-tight text-fg-on-accent disabled:opacity-40"
+          className="ml-auto flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-accent pl-3.5 pr-4 text-[15px] font-semibold tracking-tight text-fg-on-accent disabled:opacity-40 max-[359px]:px-0"
         >
           <SquarePen size={18} strokeWidth={2.1} aria-hidden />
-          New
+          <span className="max-[359px]:hidden">New</span>
         </button>
       </nav>
     </div>

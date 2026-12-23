@@ -1,3 +1,4 @@
+import { forgetFinished } from './finished'
 import { PHONE_PAGE } from './phone-page'
 import type { ConnectionState } from './session'
 
@@ -134,5 +135,6 @@ export function forgetComputerState(origin: string): void {
       }
     }
     remove.forEach((key) => sessionStorage.removeItem(key))
+    forgetFinished(origin)
   } catch (error) { console.warn('Could not clear this computer’s local drafts', error) }
 }

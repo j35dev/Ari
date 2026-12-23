@@ -247,7 +247,7 @@ export function Composer({
           {running && text.trim() !== '' && app.session?.supports('session.steer') && (
             <button
               type="button"
-              className="relative h-9 shrink-0 px-2 text-[14px] font-medium text-fg-muted after:absolute after:-inset-y-1 after:inset-x-0 disabled:opacity-40"
+              className="relative h-9 shrink-0 px-2 max-[359px]:px-1 text-[14px] font-medium text-fg-muted after:absolute after:-inset-y-1 after:inset-x-0 disabled:opacity-40"
               disabled={!canSend || attachments.length > 0}
               onClick={() => void submit('steer')}
             >

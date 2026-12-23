@@ -94,6 +94,46 @@ describe('private computer origin selection', () => {
   })
 })
 
+describe('the order of the chats', () => {
+  function Order(): React.ReactNode {
+    const app = useApp()
+    return (
+      <>
+        <p data-testid="order">
+          {app.sessions
+            .toSorted((a, b) => b.updatedAt - a.updatedAt)
+            .map((entry) => entry.id)
+            .join()}
+        </p>
+        <button onClick={() => app.noteSent('old', true)}>Sent</button>
+        <button onClick={() => app.noteSent('old', false)}>Not sent</button>
+        <button onClick={() => app.showingHome(true)}>Home</button>
+      </>
+    )
+  }
+  it('puts a chat first as a message leaves for it, and reads the list again on Home', async () => {
+    const rows = [
+      { id: 'new', projectId: 'ari', updatedAt: 20 },
+      { id: 'old', projectId: 'ari', updatedAt: 10 },
+    ]
+    control.query.mockImplementation(async (op) => (op === 'session.list' ? rows : []))
+    render(
+      <AppProvider store={new MemoryDeviceStore()}>
+        <Order />
+      </AppProvider>,
+    )
+    const order = (): string | null => screen.getByTestId('order').textContent
+    await waitFor(() => expect(order()).toBe('new,old'))
+    fireEvent.click(screen.getByRole('button', { name: 'Sent' }))
+    expect(order()).toBe('old,new')
+    fireEvent.click(screen.getByRole('button', { name: 'Not sent' }))
+    expect(order()).toBe('new,old')
+    control.query.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await waitFor(() => expect(control.query).toHaveBeenCalledWith('session.list'))
+  })
+})
+
 describe('revocation privacy', () => {
   it('clears workspace metadata, ignores late reads, and does not reconnect on foreground', async () => {
     let resolveProjects: ((value: unknown) => void) | undefined

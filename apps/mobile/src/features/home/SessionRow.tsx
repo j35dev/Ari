@@ -86,7 +86,7 @@ export const WorkingRow = memo(function WorkingRow({
     () => onHold(session),
   )
   return (
-    <li>
+    <li data-row={session.id}>
       <button
         type="button"
         aria-label={`Open ${title}`}
@@ -135,11 +135,14 @@ export const WorkingRow = memo(function WorkingRow({
 export const QuietRow = memo(function QuietRow({
   row,
   place,
+  fresh = false,
   onOpen,
   onHold,
 }: {
   row: ShelfRow
   place: Place | null
+  /** It finished since this phone last opened it. */
+  fresh?: boolean
   onOpen: (sessionId: string) => void
   onHold: (session: ShelfRow['session']) => void
 }): ReactNode {
@@ -158,22 +161,25 @@ export const QuietRow = memo(function QuietRow({
     () => onHold(session),
   )
   return (
-    <li className="[contain-intrinsic-size:auto_58px] [content-visibility:auto]">
+    <li
+      data-row={session.id}
+      className="[contain-intrinsic-size:auto_58px] [content-visibility:auto]"
+    >
       <button
         type="button"
-        aria-label={`Open ${title}`}
+        aria-label={`Open ${title}${fresh ? ', finished' : ''}`}
         aria-haspopup="menu"
         className="row min-h-[58px] py-2"
         {...hold}
       >
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-3">
-            <span className="row-title font-normal">{title}</span>
+            <span className={`row-title ${fresh ? '' : 'font-normal'}`}>{title}</span>
             <span className="shrink-0 text-[13px] tabular-nums text-fg-subtle">
               {shortAge(session.updatedAt)}
             </span>
           </span>
-          <span className="mt-0.5 flex min-w-0 gap-2 text-[13px] leading-[18px] text-fg-subtle">
+          <span className="mt-0.5 flex min-w-0 items-center gap-2 text-[13px] leading-[18px] text-fg-subtle">
             {place !== null && <PlaceTag place={place} />}
             {word !== null && (
               <span className={`truncate ${state === 'failed' ? 'text-danger' : 'text-warning'}`}>
@@ -184,6 +190,9 @@ export const QuietRow = memo(function QuietRow({
               <span className="truncate">Agent of {parentTitle || 'a session'}</span>
             )}
             {agents !== undefined && <span className="shrink-0">{agentCount(agents.total)}</span>}
+            {fresh && (
+              <span aria-hidden className="ml-auto size-2 shrink-0 rounded-full bg-accent" />
+            )}
           </span>
         </span>
       </button>

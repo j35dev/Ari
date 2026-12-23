@@ -24,6 +24,7 @@ import {
 import { isHelmSession } from '@ari/contracts/helm'
 import { AriaMark } from '@ari/ui/aria-mark'
 import { BotAvatar } from '@ari/ui/bot-avatar'
+import { FoldMark } from '@ari/ui/fold-mark'
 import { moodOf } from '@ari/contracts/bot-format'
 import type { PermissionMode } from '@ari/contracts/common'
 import type { ChildTask } from '@ari/contracts/agent-control'
@@ -31,6 +32,7 @@ import type { QueuedMessage } from '@ari/contracts/attachments'
 import { useApp } from '../../lib/app-state'
 import { useTranscript } from '../../lib/use-transcript'
 import type { OutboxEntry } from '../../lib/outbox'
+import { useSeen } from '../../lib/finished'
 import { useOutbox } from '../../lib/use-outbox'
 import { QueueTray } from './QueueTray'
 import { ConnectionStrip } from '../../components/ConnectionStrip'
@@ -218,6 +220,7 @@ function SessionWorkspace({
     return () => observer.disconnect()
   }, [stickToBottom, hasTranscript])
   const { outbox, entries } = useOutbox(sessionId, snapshot)
+  useSeen(app.origin, sessionId)
   /** Messages for the queue wait beside it; one that got stuck needs its buttons in the chat. */
   const inTray = (entry: OutboxEntry): boolean =>
     entry.mode === 'queue' && (entry.state === 'sending' || entry.state === 'accepted')
@@ -350,6 +353,16 @@ function SessionWorkspace({
         : waiting
           ? 'Waiting for you'
           : 'Ready')
+  /** The sign beside the title: at work, a colour that says why not, or nothing. */
+  const mark = offline
+    ? 'bg-fg-subtle'
+    : stalled || waiting || delegated?.endsWith('you') === true
+      ? 'bg-warning'
+      : snapshot?.session.status === 'running'
+        ? 'working'
+        : snapshot?.session.status === 'error'
+          ? 'bg-danger'
+          : null
   const views = (bot !== undefined ? BOT_VIEWS : aria ? ARIA_VIEWS : SESSION_VIEWS).filter(
     (entry) => !('op' in entry) || app.session?.supports(entry.op) === true,
   )
@@ -395,10 +408,14 @@ function SessionWorkspace({
           />
         )}
         <h1 className="min-w-0 truncate text-[16px] font-semibold tracking-[-0.02em]">{title}</h1>
-        <span
-          aria-hidden
-          className={`ml-2 size-2 shrink-0 rounded-full ${offline ? 'bg-fg-subtle' : stalled || waiting || delegated?.endsWith('you') === true ? 'bg-warning' : snapshot?.session.status === 'running' ? 'status-pulse bg-accent' : snapshot?.session.status === 'error' ? 'bg-danger' : 'hidden'}`}
-        />
+        {mark === 'working' ? (
+          // Aria and the bots show it on their own faces.
+          !aria && bot === undefined && <FoldMark width={16} className="ml-2 shrink-0" />
+        ) : (
+          mark !== null && (
+            <span aria-hidden className={`ml-2 size-2 shrink-0 rounded-full ${mark}`} />
+          )
+        )}
         <p role="status" className="sr-only">
           {[place?.label, state].filter((part) => part !== undefined).join(', ')}
         </p>

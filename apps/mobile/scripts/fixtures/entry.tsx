@@ -23,6 +23,11 @@ sessionStorage.setItem(
   `ari.draft:${app.origin}:fixture-phone:review-session`,
   'Keep the draft on Studio while I switch computers.',
 )
+// Two chats that finished while the phone was away.
+localStorage.setItem(
+  `ari.finished:${app.origin}`,
+  JSON.stringify({ running: [], fresh: ['review-files', 'past-1'] }),
+)
 const noAction = () => {}
 if (view === 'sending' || view === 'unconfirmed')
   writePending(app.origin, 'fixture-phone', 'review-files', [

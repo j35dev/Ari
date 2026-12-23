@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronRight, GitBranch } from 'lucide-react'
 import type { ChildTask } from '@ari/contracts/agent-control'
+import { FoldMark } from '@ari/ui/fold-mark'
 import { BottomSheet } from '../../components/ui'
 import {
   AGENT_LABEL,
@@ -25,8 +26,7 @@ const TONE: Record<AgentState, string> = {
   stopped: 'text-fg-subtle',
   idle: 'text-fg-subtle',
 }
-const DOT: Record<AgentState, string> = {
-  working: 'bg-success',
+const DOT: Record<Exclude<AgentState, 'working'>, string> = {
   queued: 'bg-fg-subtle',
   'needs-lead': 'bg-warning',
   starting: 'bg-fg-subtle',
@@ -76,11 +76,10 @@ export function Agents({
         <span className={`min-w-0 flex-1 truncate ${needsYou ? 'text-warning' : ''}`}>
           {agentsSummary(tasks)}
         </span>
-        {live && (
-          <span
-            aria-hidden
-            className={`size-2 shrink-0 rounded-full ${needsYou ? 'bg-warning' : 'status-pulse bg-success'}`}
-          />
+        {needsYou ? (
+          <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+        ) : (
+          live && <FoldMark width={15} />
         )}
         <ChevronRight size={14} aria-hidden className="shrink-0 text-fg-subtle" />
       </button>
@@ -100,10 +99,13 @@ export function Agents({
                       onOpen(task.sessionId)
                     }}
                   >
-                    <span
-                      aria-hidden
-                      className={`mt-2 size-2 shrink-0 rounded-full ${DOT[state]}`}
-                    />
+                    <span aria-hidden className="mt-[6px] flex h-3 w-4 shrink-0 items-center justify-center">
+                      {state === 'working' ? (
+                        <FoldMark width={16} />
+                      ) : (
+                        <span className={`size-2 rounded-full ${DOT[state]}`} />
+                      )}
+                    </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline gap-2">
                         <span className="min-w-0 flex-1 truncate text-[15px] font-medium tracking-tight">

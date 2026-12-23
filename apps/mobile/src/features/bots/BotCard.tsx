@@ -85,7 +85,7 @@ function Mark({ card }: { card: Card }): ReactNode {
 }
 
 const action =
-  'inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-fg-muted active:bg-surface-2'
+  'inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 max-[359px]:px-1.5 text-[13px] font-medium text-fg-muted active:bg-surface-2'
 
 /**
  * One thing a bot handed the user, drawn for what it is. Every card copies,
