@@ -192,6 +192,12 @@ describe('remote gateway discovery', () => {
     ])
   })
 
+  it('says when a chat can start without a project, and only then', async () => {
+    const able = await start(fakeHost({ looseChats: true }))
+    const { body } = await call(able, '/info', { op: 'gateway.info' })
+    expect(body['result']).toMatchObject({ looseChats: true })
+  })
+
   it('answers the same question as a query, with no credential either', async () => {
     const gateway = await start(fakeHost())
     const { status, body } = await call(gateway, '/query', { op: 'gateway.info' })

@@ -26,6 +26,8 @@ import type {
 import type { Session } from '@ari/contracts/session'
 import { HELM_PROJECT_ID, isHiddenProjectId } from '@ari/contracts/helm'
 import { isBotProjectId } from '@ari/contracts/bots'
+import { isChatProjectId, LOOSE_PROJECT_ID } from '@ari/contracts/loose'
+import { withChatFolder, type ChatFolders } from './chat-folders'
 import { REMOTE_BOT_OPERATIONS } from '@ari/contracts/remote'
 import {
   executeRemoteBot,
@@ -239,6 +241,8 @@ export interface RemoteHostDeps {
   /** Owns the device records `device.list` and `device.revoke` read and write. */
   pairing: PairingService
   mintSessionId: () => string
+  /** Makes the folder of a chat started without a project. */
+  chats?: Pick<ChatFolders, 'create'>
   /** The children a session delegated to, as the desktop's own task cards read them. */
   tasks?: (sessionId: string) => Promise<ChildTask[]>
   attachments?: Pick<AttachmentStore, 'stage' | 'read'>
@@ -282,7 +286,8 @@ export interface RemoteHostDeps {
 /**
  * Whether a device approved for `scope` may read and be told about a session
  * living in `projectId`. Aria's home is open only to a device approved for
- * every project, and only while she is turned on.
+ * every project, and only while she is turned on. A chat without a project is
+ * in none of the projects a limited device was given, so it stays closed too.
  */
 export function remoteReaches(
   scope: { allProjects?: boolean; projectIds: readonly string[] },
@@ -292,6 +297,8 @@ export function remoteReaches(
 ): boolean {
   if (projectId === HELM_PROJECT_ID) return scope.allProjects === true && ariaEnabled
   if (isBotProjectId(projectId)) return scope.allProjects === true && botsOpen
+  if (projectId === LOOSE_PROJECT_ID || isChatProjectId(projectId))
+    return scope.allProjects === true
   return (
     !isHiddenProjectId(projectId) &&
     (scope.allProjects === true || scope.projectIds.includes(projectId))
@@ -919,6 +926,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         ? []
         : (['push.key', 'push.subscribe', 'push.unsubscribe'] as const)),
     ],
+    looseChats: deps.chats !== undefined,
     listSessions,
     listProjects,
     getSession,
@@ -1167,8 +1175,12 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       const live = currentCaller(caller)
       if (!live || !granted(live, command.projectId) || !deps.desktop)
         return refuse('not_found', 'no such project')
-      const project = (await deps.desktop.projects()).find((row) => row.id === command.projectId)
-      if (!project || project.status !== 'ok') return refuse('not_found', 'no such project')
+      const loose = command.projectId === LOOSE_PROJECT_ID && deps.chats !== undefined
+      const project = loose
+        ? null
+        : (await deps.desktop.projects()).find((row) => row.id === command.projectId)
+      if (project === undefined || (project && project.status !== 'ok'))
+        return refuse('not_found', 'no such project')
       const selected = await validateCatalogSelection(
         command.driverKind,
         command.modelId,
@@ -1176,7 +1188,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       )
       if (!selected.ok) return selected
       let selection: { baseSnapshotCommit?: string } = {}
-      if (command.workspaceToken) {
+      if (command.workspaceToken && project) {
         try {
           selection = await workspaces.resolve(
             live.deviceId,
@@ -1189,12 +1201,13 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         }
       }
       const admitted = currentCaller(caller)
-      if (!admitted || !granted(admitted, project.id)) return refuse('not_found', 'no such project')
+      if (!admitted || !granted(admitted, command.projectId))
+        return refuse('not_found', 'no such project')
       return {
         ok: true,
         result: await deps.desktop.createSession(
           {
-            projectId: project.id,
+            projectId: command.projectId,
             title: command.title,
             driverKind: command.driverKind,
             modelId: selected.modelId,
@@ -1620,7 +1633,12 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     if (!granted(caller, command.projectId)) {
       return { ok: false, code: 'not_found', message: 'no such project' }
     }
-    if (!(await deps.hasProject(command.projectId))) {
+    // A chat's folder is made below; naming an existing one would share it.
+    const loose = command.projectId === LOOSE_PROJECT_ID && deps.chats !== undefined
+    if (
+      !loose &&
+      (isChatProjectId(command.projectId) || !(await deps.hasProject(command.projectId)))
+    ) {
       return { ok: false, code: 'not_found', message: 'no such project' }
     }
     const catalog = await modelCatalog()
@@ -1653,18 +1671,20 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
 
     const sessionId = deps.mintSessionId()
     const now = Date.now()
-    await engine.createSession({
-      id: sessionId,
-      projectId: command.projectId,
-      title: command.title ?? 'New session',
-      driverKind,
-      modelId,
-      permissionMode: command.permissionMode ?? deps.defaultPermissionMode(),
-      ...(command.effort === undefined ? {} : { effort: command.effort }),
-      status: 'idle',
-      createdAt: now,
-      updatedAt: now,
-    })
+    await withChatFolder(deps.chats, command.projectId, (projectId) =>
+      engine.createSession({
+        id: sessionId,
+        projectId,
+        title: command.title ?? 'New session',
+        driverKind,
+        modelId,
+        permissionMode: command.permissionMode ?? deps.defaultPermissionMode(),
+        ...(command.effort === undefined ? {} : { effort: command.effort }),
+        status: 'idle',
+        createdAt: now,
+        updatedAt: now,
+      }),
+    )
     return { ok: true, result: { sessionId } }
   }
 }

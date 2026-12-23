@@ -82,7 +82,7 @@ import { AttachmentStore } from './attachments'
 import { SnapshotsService } from './snapshots/service'
 import { createSession, type SessionCreateDeps } from './session-create'
 import { launchEffortLookup } from './launch-efforts'
-import { createProject } from './project-create'
+import { createProject, placeProject } from './project-create'
 import { AriaThread } from './aria-thread'
 import { TriageService } from './triage/service'
 import { TriageCaseStore } from './triage/case-store'
@@ -113,6 +113,7 @@ import { modelTitleStrategy } from '@ari/engine/title'
 import type { SessionListEntry } from '@ari/engine/session-store'
 import { ManagedWorkspaces } from '@ari/engine/git'
 import { isHelmSession } from '@ari/contracts/helm'
+import { isChatProjectId } from '@ari/contracts/loose'
 import type { HelmProject } from '@ari/contracts/agent-control'
 import { RpcRegistry } from './rpc-registry'
 import { AppNavigation } from './app-navigation'
@@ -138,6 +139,7 @@ import { listHubItems, viewHubItem } from './github-hub'
 import {
   getEndpointStore,
   botsRoot,
+  getChatFolders,
   getProjectStore,
   getSessionStore,
   getSettingsStore,
@@ -1842,6 +1844,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     // registered folder path by id.
     resolveWorkspace: async (projectId) => {
       if (projectId === 'adhoc') return homedir()
+      if (isChatProjectId(projectId)) return getChatFolders().ensure(projectId)
       await getProjectStore().load()
       return getProjectStore().get(projectId)?.path ?? null
     },
@@ -1998,6 +2001,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   })
   const sessionDeps: SessionCreateDeps = {
     loadProject,
+    chats: getChatFolders(),
     createSession: (session) => engine.createSession(session),
     prepareRootWorkspace: async (session, mode, baseSnapshotCommit) =>
       (await controlReady).prepareRootWorkspace(session, mode, baseSnapshotCommit),
@@ -2391,7 +2395,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     const roots = getProjectStore()
       .list()
       .map((p) => p.path)
-    return [...roots, ...(await worktreeRoots.get())]
+    return [...roots, ...getChatFolders().existingRoots(), ...(await worktreeRoots.get())]
   }
 
   /** Resolves a renderer-supplied path inside the jail; throws when outside. */
@@ -2647,7 +2651,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         defaultDriverKind: () => getSettingsStore().current.sessions.defaultDriverKind,
         hasProject: async (projectId) => {
           await getProjectStore().load()
-          return getProjectStore().get(projectId) !== undefined
+          return getProjectStore().get(projectId) !== null
         },
         listProjects: async () => {
           await getProjectStore().load()
@@ -2688,6 +2692,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         },
         bots: () => botsRef ?? null,
         push: remotePush,
+        chats: getChatFolders(),
         mintSessionId: () =>
           `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
         desktop: {
@@ -3315,6 +3320,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     }
     await store.destroy(id)
     await runtime?.release(id)
+    if (model.session) await getChatFolders().removeEmpty(model.session.projectId)
   }
 
   let archiveCleanup = Promise.resolve()
@@ -3326,7 +3332,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     }
     return destroyArchivedRecord(row, {
       queueRelease: (id) => workspaces.queueRelease(id),
-      destroy: (id) => store.destroyArchived(id),
+      destroy: async (id) => {
+        const destroyed = await store.destroyArchived(id)
+        if (destroyed && row.projectId) await getChatFolders().removeEmpty(row.projectId)
+        return destroyed
+      },
       releaseInBackground: (id, worktree) => {
         archiveCleanup = archiveCleanup
           .then(async () => {
@@ -3787,6 +3797,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           claudeHome:
             providerEnvironment('claude')['CLAUDE_CONFIG_DIR'] ?? process.env['CLAUDE_CONFIG_DIR'],
           codexHome: providerEnvironment('codex')['CODEX_HOME'] ?? process.env['CODEX_HOME'],
+          // Chats without a project leave agent history too, but are not projects.
+          exclude: getChatFolders().existingRoots(),
         }),
       )
       .finally(() => {
@@ -3807,11 +3819,20 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   // Opening is add + mark-open: the store canonicalizes the path so the same
   // folder never yields two sidebar groups.
   // The renderer's counterpart to Aria's `project create`, with no progress stream.
-  r.register('project.create', async ({ name }) => {
-    const result = await createProject(
-      { projects: getProjectStore(), home: homedir(), userData: app.getPath('userData') },
-      { name },
-    )
+  const projectPlaces = (): Parameters<typeof placeProject>[0] => ({
+    projects: getProjectStore(),
+    home: homedir(),
+    userData: app.getPath('userData'),
+  })
+  r.register('project.place', (input) => placeProject(projectPlaces(), input))
+  r.register('project.rename', async ({ id, name }) => {
+    const project = await getProjectStore().rename(id, name)
+    void refreshProjectContext()
+    rpcRegistry.publish('projects.changed', {})
+    return project
+  })
+  r.register('project.create', async (input) => {
+    const result = await createProject(projectPlaces(), input)
     const project = getProjectStore().get(result.projectId)
     if (project?.status === 'ok') void ensureProjectWatched(project)
     void refreshProjectContext()
