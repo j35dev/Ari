@@ -1761,7 +1761,7 @@ function commandToEngine(
         attachments: [],
       }
     case 'session.interrupt':
-      return { type: 'turn.interrupt', sessionId: command.sessionId }
+      return { type: 'turn.interrupt', sessionId: command.sessionId, keepWorkers: true }
     case 'session.archive':
       return { type: 'session.update', sessionId: command.sessionId, archived: true }
     case 'session.update':

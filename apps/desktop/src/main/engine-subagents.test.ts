@@ -192,6 +192,50 @@ it('settles the parent while its background subagent runs, so a message sends in
   }
 })
 
+it.each([
+  { keepWorkers: true, status: 'running', stopped: 0 },
+  { keepWorkers: undefined, status: 'stopped', stopped: 1 },
+])(
+  'leaves its background subagent $status when a turn is stopped with keepWorkers $keepWorkers',
+  async ({ keepWorkers, status, stopped }) => {
+    const h = await setup()
+    try {
+      await firstTurn(h)
+      await h.engine.dispatch({
+        type: 'turn.start',
+        sessionId: SESSION_ID,
+        text: 'eta?',
+        attachments: [],
+      })
+      await vi.waitFor(() => expect(h.queries[0]!.sent).toHaveLength(2))
+      h.queries[0]!.interrupt.mockImplementation(async () => {
+        h.queries[0]!.emit({
+          type: 'result',
+          subtype: 'error_during_execution',
+          is_error: true,
+          session_id: NATIVE_SESSION,
+          user_message_uuids: [h.queries[0]!.sent[1]!.uuid],
+        })
+        return { still_queued: [] }
+      })
+      await h.engine.dispatch({
+        type: 'turn.interrupt',
+        sessionId: SESSION_ID,
+        ...(keepWorkers ? { keepWorkers } : {}),
+      })
+      await h.engine.quiesce(SESSION_ID)
+      const model = await h.store.load(SESSION_ID)
+      expect(model.activeTurnId).toBeNull()
+      expect(model.lastTurn?.stopReason).toBe('interrupted')
+      expect(model.backgroundTasks?.find((task) => task.id === AGENT_CALL)?.status).toBe(status)
+      expect(h.queries[0]!.stopTask).toHaveBeenCalledTimes(stopped)
+      if (keepWorkers) expect(h.pool.hasBackgroundWork(SESSION_ID)).toBe(true)
+    } finally {
+      await h.close()
+    }
+  },
+)
+
 it('journals a subagent’s work under its parent by task, durably and apart from the parent’s messages', async () => {
   const h = await setup()
   let closed = false
