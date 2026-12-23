@@ -1,10 +1,24 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://phone.test/"}
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppShell } from './AppShell'
+const app = vi.hoisted(() => ({
+  origin: 'https://phone.test',
+  connection: 'connected',
+  sessions: [],
+  bots: [],
+  botsOffered: true,
+  session: {
+    deviceId: 'phone',
+    usable: true,
+    supports: (op: string) => op === 'session.create' || op === 'aria.open',
+    query: vi.fn(async () => ({ items: [], nextCursor: null })),
+    send: vi.fn(async () => ({ ok: true })),
+  },
+}))
 vi.mock('../lib/app-state', () => ({
-  useApp: () => ({ origin: 'https://phone.test', session: { deviceId: 'phone' }, bots: [] }),
+  useApp: () => app,
 }))
 
 vi.mock('../lib/service-worker', () => ({
@@ -16,18 +30,28 @@ vi.mock('../features/home/HomeScreen', () => ({
   HomeScreen: (props: {
     onOpen: (id: string) => void
     onSettings: () => void
-    onNewSession: () => void
+    onSearch: () => void
   }) => (
     <div>
-      <p>Home</p>
+      <p>Desk</p>
       <button onClick={() => props.onOpen('sess_1')}>Open session</button>
       <button onClick={props.onSettings}>Settings</button>
-      <button onClick={props.onNewSession}>New chat</button>
+      <button onClick={props.onSearch}>Search</button>
     </div>
   ),
 }))
 vi.mock('../features/settings/SettingsScreen', () => ({
   SettingsScreen: (props: { onBack: () => void }) => <button onClick={props.onBack}>Back</button>,
+}))
+vi.mock('../features/bots/BotsScreen', () => ({
+  BotsScreen: (props: { onOpen: (id: string) => void }) => (
+    <button onClick={() => props.onOpen('bot_1')}>Bot list</button>
+  ),
+}))
+vi.mock('../features/search/SearchScreen', () => ({
+  SearchScreen: (props: { onOpen: (id: string) => void }) => (
+    <button onClick={() => props.onOpen('sess_found')}>Result</button>
+  ),
 }))
 vi.mock('../features/new/NewChatScreen', () => ({
   NewChatScreen: (props: { onOpen: (id: string) => void }) => (
@@ -48,24 +72,24 @@ describe('navigation', () => {
     render(<AppShell />)
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     expect(location.search).toBe('?view=settings')
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-    expect(await screen.findByText('Home')).toBeTruthy()
-    expect(location.search).toBe('')
+    fireEvent.click(await screen.findByRole('button', { name: 'Back' }))
+    await waitFor(() => expect(location.search).toBe(''))
+    expect(screen.getByText('Desk')).toBeTruthy()
   })
 
   it('pushes a session over the list and returns with the system back', async () => {
     render(<AppShell />)
     fireEvent.click(screen.getByRole('button', { name: 'Open session' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Leave sess_1' }))
-    expect(await screen.findByText('Home')).toBeTruthy()
+    expect(await screen.findByText('Desk')).toBeTruthy()
   })
 
   it('goes home from a session opened by a link, which has nothing behind it', async () => {
     history.replaceState(null, '', '/?session=sess_9')
     render(<AppShell />)
     fireEvent.click(await screen.findByRole('button', { name: 'Leave sess_9' }))
-    expect(await screen.findByText('Home')).toBeTruthy()
-    expect(location.search).toBe('')
+    await waitFor(() => expect(location.search).toBe(''))
+    expect(screen.getByText('Desk')).toBeTruthy()
   })
 
   it('replaces the new chat with the session it creates, so back reaches the list', async () => {
@@ -75,13 +99,31 @@ describe('navigation', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Create' }))
     expect(location.search).toBe('?session=sess_new')
     fireEvent.click(await screen.findByRole('button', { name: 'Leave sess_new' }))
-    expect(await screen.findByText('Home')).toBeTruthy()
-    expect(location.search).toBe('')
+    await waitFor(() => expect(location.search).toBe(''))
+    expect(screen.getByText('Desk')).toBeTruthy()
+  })
+
+  it('moves between Home and Bots from the bar, and out of a screen with its own back', async () => {
+    render(<AppShell />)
+    fireEvent.click(screen.getByRole('button', { name: 'Bots' }))
+    expect(location.search).toBe('?view=bots')
+    expect(await screen.findByText('Bot list')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await waitFor(() => expect(location.search).toBe(''))
+  })
+
+  it('opens a search result over the search it came from', async () => {
+    render(<AppShell />)
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    fireEvent.click(await screen.findByText('Result'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave sess_found' }))
+    await waitFor(() => expect(location.search).toBe('?view=search'))
+    expect(screen.getByText('Result')).toBeTruthy()
   })
 
   it('lands on the list from a link to a tab that no longer exists', () => {
     history.replaceState(null, '', '/?view=projects')
     render(<AppShell />)
-    expect(screen.getByText('Home')).toBeTruthy()
+    expect(screen.getByText('Desk')).toBeTruthy()
   })
 })
