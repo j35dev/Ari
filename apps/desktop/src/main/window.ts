@@ -122,8 +122,10 @@ export function createMainWindow(): BrowserWindow {
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     // Centred in Ari's 44px title bar.
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 15 } } : {}),
-    // Ari draws its own buttons; X11 desktops otherwise add a white border around the window.
-    frame: process.platform !== 'linux',
+    // On X11, Electron puts a 4px white border around every window that is not transparent. The
+    // background colour still fills it. Wayland keeps its shadow, so it stays as it is.
+    transparent:
+      process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'x11',
     titleBarOverlay:
       process.platform === 'win32'
         ? { color: '#00000000', symbolColor: chrome.symbolColor, height: 44 }
