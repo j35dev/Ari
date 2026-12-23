@@ -1,68 +1,198 @@
-import { useState, type ReactNode } from 'react'
-import { Network, ShieldCheck } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { FoldMark } from '@ari/ui/fold-mark'
+import { AriMark } from '../../components/AriMark'
+import { Unreachable } from '../../components/Unreachable'
 import { useApp } from '../../lib/app-state'
 import { IS_CONNECT_BUILD } from '../../lib/connect'
 import { RemoteError } from '../../lib/gateway-client'
 import { readPairingEntry } from '../../lib/pairing-entry'
 import { ComputerButton } from '../computers/ComputerSwitcher'
 
-/** Pairing is a deliberate desktop approval with the same confirmation code on both screens. */
+/** The states in which this phone has no access, so asking for it is the only thing to do. */
+export const WITHOUT_ACCESS: readonly string[] = ['unpaired', 'revoked', 'unknown-device']
+/** Refusals only a new code can get past. */
+const SPENT = ['pairing_denied', 'invitation_expired', 'invitation_used', 'not_found']
+
+const isInstalled = (): boolean =>
+  window.matchMedia?.('(display-mode: standalone)').matches === true ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true
+
+/** What the computer calls this phone until the user says otherwise. */
+function deviceName(installed: boolean): string {
+  if (/iPhone|iPad/.test(navigator.userAgent)) return installed ? 'My iPhone app' : 'My iPhone'
+  return navigator.userAgent.includes('Android') ? 'My Android' : 'My browser'
+}
+
+/**
+ * Letting this phone in. A code from the computer asks at once, and the
+ * computer decides: it shows the same code and its Allow button. Nothing here
+ * can grant access.
+ */
 export function PairScreen({
   invitationId,
   onInvitation,
 }: {
   invitationId: string | null
-  onInvitation: (invitationId: string) => void
+  /** Moves on with a code that was typed, or, with null, back to typing one. */
+  onInvitation: (invitationId: string | null) => void
 }): ReactNode {
   const app = useApp()
-  const installed =
-    window.matchMedia?.('(display-mode: standalone)').matches === true ||
-    (navigator as Navigator & { standalone?: boolean }).standalone === true
-  const iosBrowser = /iPhone|iPad/.test(navigator.userAgent) && !installed
-  const revoked = app.connection === 'revoked'
-  const missingDevice = app.connection === 'unknown-device'
-  const recovering = revoked || missingDevice
-  const [name, setName] = useState(
-    /iPhone|iPad/.test(navigator.userAgent)
-      ? installed
-        ? 'My iPhone app'
-        : 'My iPhone'
-      : navigator.userAgent.includes('Android')
-        ? 'My Android'
-        : 'My browser',
+  return (
+    <div className="mobile-shell overflow-y-auto px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]">
+      <header className="flex min-h-11 shrink-0 items-center justify-between gap-4">
+        <AriMark size={30} />
+        {(app.computers?.length ?? 0) > 1 && <ComputerButton compact />}
+      </header>
+      {invitationId === null ? (
+        <TypeCode onInvitation={onInvitation} />
+      ) : (
+        <Asking invitationId={invitationId} onInvitation={onInvitation} />
+      )}
+      {IS_CONNECT_BUILD && (
+        <button
+          type="button"
+          className="mt-4 min-h-11 shrink-0 self-start text-[14px] text-fg-muted"
+          onClick={app.changeComputer}
+        >
+          Choose another computer
+        </button>
+      )}
+    </div>
   )
-  const [busy, setBusy] = useState(false)
-  const [failure, setFailure] = useState<string | null>(null)
-  const [address, setAddress] = useState('')
-  const [entry, setEntry] = useState('')
-  const [resolving, setResolving] = useState(false)
-  async function pair(): Promise<void> {
-    if (invitationId === null || busy) return
-    setBusy(true)
+}
+
+const Heading = ({ children }: { children: ReactNode }): ReactNode => (
+  <h1 className="text-[34px] font-semibold leading-[1.08] tracking-[-0.05em] [word-spacing:0.07em] [text-wrap:balance]">
+    {children}
+  </h1>
+)
+
+/** The code was read: say yes on the computer, and check that both screens agree. */
+function Asking({
+  invitationId,
+  onInvitation,
+}: {
+  invitationId: string
+  onInvitation: (invitationId: string | null) => void
+}): ReactNode {
+  const app = useApp()
+  const { pair, session, connection } = app
+  const installed = isInstalled()
+  const [failure, setFailure] = useState<{ text: string; spent: boolean } | null>(null)
+  const asked = useRef(false)
+  const ask = useCallback(async (): Promise<void> => {
     setFailure(null)
     try {
-      await app.pair(invitationId, name.trim())
+      await pair(invitationId, deviceName(installed))
     } catch (error) {
-      setFailure(
-        error instanceof Error
-          ? error.message
-          : 'Pairing did not finish. Show a fresh code on your computer and try again.',
-      )
-    } finally {
-      setBusy(false)
+      setFailure({
+        text: pairingFailure(error),
+        spent: error instanceof RemoteError && SPENT.includes(error.code),
+      })
     }
-  }
+  }, [pair, invitationId, installed])
+  // Asked once, and only without access: a phone that is merely reconnecting has nothing to ask for.
+  const ready = session !== null && WITHOUT_ACCESS.includes(connection)
+  useEffect(() => {
+    if (!ready || asked.current) return
+    asked.current = true
+    void ask()
+  }, [ready, ask])
+  const out = connection === 'unreachable' || connection === 'version-mismatch'
+  const iosBrowser = /iPhone|iPad/.test(navigator.userAgent) && !installed
+
+  if (failure !== null || out)
+    return (
+      <div className="flex flex-1 flex-col justify-center py-8">
+        <Heading>{out ? 'Can’t reach your computer' : 'Not connected yet'}</Heading>
+        {failure === null ? (
+          <Unreachable className="mt-3" />
+        ) : (
+          <>
+            <p role="alert" className="mt-3 text-[16px] leading-relaxed text-fg-muted">
+              {failure.text}
+            </p>
+            {!failure.spent && (
+              <button
+                type="button"
+                className="answer-button answer-primary mt-6 self-start px-6"
+                onClick={() => void ask()}
+              >
+                Try again
+              </button>
+            )}
+          </>
+        )}
+        <button
+          type="button"
+          className={
+            failure?.spent === true
+              ? 'answer-button answer-primary mt-6 self-start px-6'
+              : 'mt-2 min-h-11 self-start text-[15px] text-fg-muted'
+          }
+          onClick={() => onInvitation(null)}
+        >
+          Type a code
+        </button>
+      </div>
+    )
+  const code = app.pairingCode
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center py-8 text-center">
+      {code === null ? (
+        <>
+          <FoldMark width={64} />
+          <p role="status" className="mt-6 text-[16px] text-fg-muted">
+            Reaching your computer
+          </p>
+        </>
+      ) : (
+        <>
+          <Heading>Tap Allow on your computer</Heading>
+          <p
+            aria-label={`Code ${code}`}
+            className="pair-code my-9 flex font-mono text-[46px] font-medium leading-none tracking-tight"
+          >
+            {[...code].map((mark, index) => (
+              <span key={index} style={{ animationDelay: `${index * 45}ms` }}>
+                {mark === ' ' ? '\u00a0' : mark}
+              </span>
+            ))}
+          </p>
+          <p role="status" className="text-[16px] text-fg-muted">
+            Only if it shows this same code.
+          </p>
+          {iosBrowser && (
+            <p className="mt-10 max-w-[19rem] text-[14px] leading-relaxed text-fg-subtle">
+              This connects Safari only. For an app with notifications, choose Share, then Add to
+              Home Screen, open Ari from there and type a new code.
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** No code yet: where to find it, and a place to type it. */
+function TypeCode({ onInvitation }: { onInvitation: (invitationId: string) => void }): ReactNode {
+  const app = useApp()
+  const installed = isInstalled()
+  const [entry, setEntry] = useState('')
+  const [address, setAddress] = useState('')
+  const [resolving, setResolving] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const revoked = app.connection === 'revoked'
+  const recovering = revoked || app.connection === 'unknown-device'
   function openAddress(): void {
     try {
       // Each private gateway serves its own PWA; navigation avoids a cross-origin credential handoff.
       app.addComputer(address)
     } catch (error) {
-      setFailure(
-        error instanceof Error ? error.message : 'Enter the HTTPS address of your computer.',
-      )
+      setFailure(error instanceof Error ? error.message : 'Check the link and try again.')
     }
   }
-  async function useEntry(): Promise<void> {
+  async function submit(): Promise<void> {
     if (resolving) return
     setFailure(null)
     const read = readPairingEntry(entry, location.origin)
@@ -85,209 +215,127 @@ export function PairScreen({
     } catch (error) {
       setFailure(
         error instanceof RemoteError && error.code === 'not_found'
-          ? 'That code is not right, or it has expired. Check the code under the QR on your computer, or show a new one.'
-          : error instanceof Error
-            ? error.message
-            : 'Could not check that code. Try again.',
+          ? 'That code is not right, or it has run out. Check it, or show a new one on your computer.'
+          : pairingFailure(error),
       )
     } finally {
       setResolving(false)
     }
   }
   return (
-    <div className="mobile-shell overflow-y-auto px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))]">
-      <header>
-        <span className="text-2xl font-semibold tracking-[-0.06em]">
-          ari<span className="text-accent">.</span>
-        </span>
-      </header>
-      <div className="mt-5">
-        <ComputerButton />
-      </div>
-      <div className="mb-8 mt-14">
-        <h1 className="text-[32px] font-semibold leading-tight tracking-[-0.055em]">
-          {recovering
-            ? revoked
-              ? 'Pair this phone again.'
-              : 'Reconnect this phone.'
-            : invitationId === null
-              ? installed
-                ? 'Connect this app.'
-                : 'Ari, in your pocket.'
-              : 'Make this phone yours.'}
-        </h1>
-        <p className="mt-3 text-sm leading-relaxed text-fg-muted">
-          {recovering
-            ? invitationId !== null
-              ? 'A fresh pairing link is ready. Confirm the matching code in Ari on your computer to approve this phone again.'
-              : revoked
-                ? 'This phone’s access was revoked. Show a pairing code in desktop Settings → Mobile access, enter the new pairing code below, then approve this phone again. Retrying the old connection cannot restore access.'
-                : 'Your computer no longer recognizes this phone. Show a pairing code in desktop Settings → Mobile access, enter the new pairing code below, then approve this phone again.'
-            : invitationId === null
-              ? installed
-                ? 'On iPhone, this Home Screen app has its own secure storage. Pair it once here, even if Safari is already connected. Future launches reconnect automatically.'
-                : 'Build, review, and guide your agents from anywhere. Your computer remains the workspace.'
-              : 'Give this phone a name. Confirm the matching code in Ari on your computer to approve this phone. Terminal access is a separate permission.'}
+    <>
+      <div className="flex flex-1 flex-col justify-center py-8">
+        <Heading>
+          {revoked
+            ? 'This phone was disconnected'
+            : recovering
+              ? 'Connect this phone again'
+              : 'Connect to your computer'}
+        </Heading>
+        {recovering && (
+          <p className="mt-3 text-[16px] leading-relaxed text-fg-muted">
+            {revoked
+              ? 'Its access was turned off on your computer.'
+              : 'Your computer no longer knows this phone.'}
+          </p>
+        )}
+        <p className="mt-3 text-[16px] leading-relaxed text-fg-muted">
+          On your computer, open Ari, then{' '}
+          <span className="font-medium text-fg">Settings, Phone</span>.{' '}
+          {installed
+            ? 'Type the code shown there.'
+            : 'Scan the code with this phone’s camera, or type it here.'}
         </p>
-      </div>
-      {invitationId !== null ? (
-        <section>
-          {iosBrowser && (
-            <p className="mb-5 rounded-xl border border-border bg-surface-1 p-3 text-xs leading-relaxed text-fg-muted">
-              Pairing here pairs Safari only. For the Home Screen app, choose Share → Add to Home
-              Screen first, open Ari from there, and type the code shown under the QR.
-            </p>
-          )}
-          <label className="block text-xs text-fg-muted" htmlFor="device-name">
-            Device name
-          </label>
+        <form
+          className="dock-card mt-7 flex items-center gap-2 p-1.5 pl-5"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void submit()
+          }}
+        >
           <input
-            id="device-name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            maxLength={80}
-            disabled={busy}
-            className="mt-2 min-h-12 w-full rounded-xl border border-border bg-surface-1 px-4"
+            value={entry}
+            onChange={(event) => setEntry(spaced(event.target.value))}
+            placeholder="XXXX-XXXX"
+            aria-label="Code"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            autoComplete="off"
+            spellCheck={false}
+            enterKeyHint="go"
+            disabled={resolving}
+            className="h-12 min-w-0 flex-1 bg-transparent font-mono text-[20px] uppercase tracking-[0.08em] outline-none placeholder:text-fg-subtle"
           />
           <button
-            type="button"
-            className="primary-button mt-4 w-full"
-            disabled={busy || !name.trim() || app.session === null}
-            onClick={() => void pair()}
+            type="submit"
+            className="answer-button answer-primary rounded-[16px] px-5"
+            disabled={!entry.trim() || resolving}
           >
-            {busy ? 'Waiting for your computer…' : 'Pair this phone'}
+            {resolving ? 'Checking' : 'Connect'}
           </button>
-          {busy && (
-            <div
-              role="status"
-              className="mt-5 rounded-2xl border border-border bg-surface-1 p-5 text-center"
-            >
-              <p className="text-xs text-fg-muted">Match this code on your computer</p>
-              <p className="my-3 font-mono text-[28px] font-medium tracking-[0.18em]">
-                {app.pairingCode ?? '••••••'}
-              </p>
-              <p className="text-xs leading-relaxed text-fg-subtle">
-                Approve only if both screens show the same code. Your computer approves this phone’s
-                access.
-              </p>
-            </div>
-          )}
-        </section>
-      ) : (
-        <>
+        </form>
+        {(failure ?? app.error) !== null && (
+          <p role="alert" className="mt-4 text-[15px] leading-relaxed text-danger">
+            {failure ?? app.error}
+          </p>
+        )}
+      </div>
+      {!IS_CONNECT_BUILD && !installed && (
+        <details>
+          <summary className="flex min-h-11 cursor-pointer list-none items-center text-[14px] text-fg-subtle">
+            Already have your computer’s link?
+          </summary>
           <form
-            className="mb-6 space-y-3"
             onSubmit={(event) => {
               event.preventDefault()
-              void useEntry()
+              openAddress()
             }}
+            className="flex gap-2 pb-2 pt-1"
           >
-            <label htmlFor="pairing-code" className="block text-xs text-fg-muted">
-              Pairing code
-            </label>
             <input
-              id="pairing-code"
-              value={entry}
-              onChange={(event) => setEntry(event.target.value)}
-              placeholder="XXXX-XXXX"
-              autoCapitalize="characters"
+              type="url"
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              placeholder="https://"
+              aria-label="Your computer’s link"
+              autoCapitalize="none"
               autoCorrect="off"
-              autoComplete="off"
-              spellCheck={false}
-              disabled={resolving}
-              className="min-h-14 w-full rounded-2xl border border-border bg-surface-1 px-4 text-center font-mono text-xl uppercase tracking-[0.14em] placeholder:text-fg-subtle"
+              className="computer-field min-w-0 flex-1"
             />
-            <button
-              type="submit"
-              className="primary-button w-full"
-              disabled={!entry.trim() || resolving}
-            >
-              {resolving ? 'Checking…' : 'Continue'}
+            <button type="submit" className="secondary-button min-h-12">
+              Open
             </button>
-            <p className="text-xs leading-relaxed text-fg-muted">
-              The code is under the QR in desktop Settings → Mobile access. A pasted pairing link
-              works here too.
-            </p>
           </form>
-          <section className="rounded-2xl border border-border bg-surface-1 p-5">
-            <div className="mb-3 flex items-center gap-2 text-sm font-medium">
-              <Network size={18} />
-              {installed
-                ? 'Keep setup in this app'
-                : IS_CONNECT_BUILD
-                  ? 'Approve this phone on your desktop'
-                  : 'Use your own Tailscale'}
-            </div>
-            <ol className="space-y-3 text-sm leading-relaxed text-fg-muted">
-              <li>
-                <span className="mr-2 text-fg-subtle">1.</span>Open Settings → Mobile access in Ari.
-              </li>
-              <li>
-                <span className="mr-2 text-fg-subtle">2.</span>
-                {IS_CONNECT_BUILD
-                  ? 'Choose Ari Connect and create a pairing code.'
-                  : 'Connect your phone and computer to your Tailscale network.'}
-              </li>
-              <li>
-                <span className="mr-2 text-fg-subtle">3.</span>
-                {installed
-                  ? 'Type the code under the QR above. Scanning the QR would pair Safari instead of this app.'
-                  : "Scan the pairing QR with your phone's camera, or type the code under it above."}
-              </li>
-            </ol>
-          </section>
-          {!IS_CONNECT_BUILD && !installed && (
-            <details className="mt-5">
-              <summary className="flex min-h-11 cursor-pointer items-center text-xs text-fg-muted">
-                Already have your computer's address?
-              </summary>
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  openAddress()
-                }}
-                className="mt-2 space-y-3"
-              >
-                <input
-                  type="url"
-                  value={address}
-                  onChange={(event) => setAddress(event.target.value)}
-                  placeholder="https://computer.tailnet.ts.net"
-                  aria-label="Desktop address"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  className="min-h-12 w-full rounded-xl border border-border bg-surface-1 px-3"
-                />
-                <button type="submit" className="secondary-button w-full">
-                  Open computer
-                </button>
-              </form>
-            </details>
-          )}
-        </>
+        </details>
       )}
-      {(failure ?? app.error) !== null && (
-        <p role="alert" className="error-banner">
-          {failure ?? app.error}
-        </p>
-      )}
-      {IS_CONNECT_BUILD && (
-        <button
-          type="button"
-          className="mt-4 min-h-11 text-xs text-fg-muted"
-          onClick={app.changeComputer}
-        >
-          Choose another computer
-        </button>
-      )}
-      <div className="mt-auto flex gap-2 border-t border-border pt-5 text-[11px] leading-relaxed text-fg-subtle">
-        <ShieldCheck size={16} className="shrink-0" />
-        <p>
-          {IS_CONNECT_BUILD
-            ? 'Your account and this phone’s approved device key are both required.'
-            : 'A private connection. No Ari account required. Your device key stays on this phone.'}
-        </p>
-      </div>
-    </div>
+    </>
   )
+}
+
+/** Puts the dash in a typed code; a pasted link is left as it is. */
+function spaced(value: string): string {
+  const bare = value.replace(/[\s-]/g, '')
+  if (!/^[0-9a-z]{5,8}$/i.test(bare)) return value
+  return `${bare.slice(0, 4)}-${bare.slice(4)}`
+}
+
+/** Why the computer did not let this phone in, and what to do about it. */
+function pairingFailure(error: unknown): string {
+  if (!(error instanceof RemoteError))
+    return error instanceof Error
+      ? error.message
+      : 'That did not finish. Show a new code on your computer and try again.'
+  switch (error.code) {
+    case 'pairing_denied':
+      return 'Your computer did not allow this phone. To try again, show a new code there.'
+    case 'invitation_expired':
+    case 'not_found':
+      return 'That code has run out. Show a new one on your computer.'
+    case 'invitation_used':
+      return 'That code was already used. Show a new one on your computer.'
+    case 'unreachable':
+      return 'Can’t reach your computer. It may be asleep, or its link may have changed. Wake it and try again, or scan a new code.'
+    default:
+      return error.message
+  }
 }

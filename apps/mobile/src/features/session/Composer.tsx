@@ -11,15 +11,9 @@ import {
 } from '../../lib/draft'
 import { RemoteError } from '../../lib/gateway-client'
 import { checkCommandReceipt } from '../../lib/command-receipt'
-import { WorkingIndicator } from './WorkingIndicator'
 import { BottomSheet } from '../../components/ui'
 import { fitImage, toBase64 } from '../../lib/image-fit'
-import {
-  appendDictation,
-  dictationSupported,
-  startDictation,
-  type Dictation,
-} from '../../lib/dictation'
+import { useDictation } from '../../lib/use-dictation'
 import { tapFeedback } from '../../lib/attention-signals'
 
 /**
@@ -40,7 +34,6 @@ export function Composer({
   sessionId,
   status,
   controls,
-  workingSince,
   disabled,
   placeholder = 'Message',
   prefill,
@@ -52,8 +45,6 @@ export function Composer({
   status: string
   /** The model, effort and permission chips for this session. */
   controls: ReactNode
-  /** When the running turn began, for the elapsed time beside "Working". */
-  workingSince?: number
   disabled: boolean
   placeholder?: string
   /** Words to put in the field for the user to send; a new `nonce` applies them again. */
@@ -87,10 +78,8 @@ export function Composer({
   )
   const [pending, setPending] = useState<PendingSubmission | null>(restored)
   const [attaching, setAttaching] = useState(false)
-  const [listening, setListening] = useState(false)
-  const dictation = useRef<Dictation | null>(null)
-  const hearing = useRef(false)
-  const canDictate = dictationSupported()
+  const dictation = useDictation({ text, onText: setText, onError })
+  const { listening } = dictation
   const area = useRef<HTMLTextAreaElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const camera = useRef<HTMLInputElement>(null)
@@ -99,33 +88,6 @@ export function Composer({
     setText(prefill.text)
     area.current?.focus()
   }, [prefill])
-  useEffect(() => () => dictation.current?.stop(), [])
-  function toggleDictation(): void {
-    if (dictation.current !== null) {
-      dictation.current.stop()
-      return
-    }
-    // What was typed stays; what is heard is appended as it settles.
-    const typed = text
-    hearing.current = true
-    try {
-      dictation.current = startDictation({
-        onText: (settled, tentative) => {
-          // A message already sent must not be refilled by the recogniser's last words.
-          if (hearing.current) setText(appendDictation(appendDictation(typed, settled), tentative))
-        },
-        onEnd: (failure) => {
-          dictation.current = null
-          if (!alive.current) return
-          setListening(false)
-          if (failure !== null) onError(failure)
-        },
-      })
-      setListening(true)
-    } catch (error) {
-      onError(error instanceof Error ? error.message : 'This browser cannot dictate.')
-    }
-  }
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -140,7 +102,7 @@ export function Composer({
   useEffect(() => {
     if (area.current !== null) {
       area.current.style.height = 'auto'
-      area.current.style.height = `${Math.min(160, area.current.scrollHeight)}px`
+      area.current.style.height = `${Math.min(168, area.current.scrollHeight)}px`
     }
   }, [text])
   async function submit(mode: 'send' | 'queue' | 'steer'): Promise<void> {
@@ -167,8 +129,7 @@ export function Composer({
     }
     const fresh = pending === null
     const sentAttachments = attachments
-    hearing.current = false
-    dictation.current?.stop()
+    dictation.finish()
     setBusy(true)
     setChecking(!fresh)
     setPending(command)
@@ -274,9 +235,7 @@ export function Composer({
       const outcome = await session.send({
         op: 'attachments.stage',
         sessionId,
-        files: [
-          { name: image.name, mimeType: image.mimeType, dataBase64: toBase64(image.bytes) },
-        ],
+        files: [{ name: image.name, mimeType: image.mimeType, dataBase64: toBase64(image.bytes) }],
       })
       if (!alive.current) return
       const envelope = outcome as {
@@ -317,22 +276,14 @@ export function Composer({
       .finally(() => setBusy(false))
   }
   return (
-    <div className="mobile-composer shrink-0 bg-bg px-3 pt-1.5">
-      {!disabled &&
-        // An optimistic send shows its own state in the conversation.
-        (running || (busy && (!optimistic || checking))) &&
-        (checking ? (
-          <p role="status" className="mb-2 text-center text-xs text-fg-muted">
-            Checking receipt…
-          </p>
-        ) : (
-          <WorkingIndicator
-            sending={!running}
-            {...(running && workingSince !== undefined ? { since: workingSince } : {})}
-          />
-        ))}
+    <div className="mobile-composer relative z-10 shrink-0 px-3 pt-1">
+      {!disabled && checking && (
+        <p role="status" className="mb-2 text-center text-xs text-fg-muted">
+          Checking receipt…
+        </p>
+      )}
       <form
-        className="rounded-[22px] border border-border bg-surface-1 p-1"
+        className="dock-card shadow-[var(--ari-shadow-2)]"
         onSubmit={(event) => {
           event.preventDefault()
           tapFeedback()
@@ -340,29 +291,41 @@ export function Composer({
         }}
       >
         {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 px-1.5 pb-1 pt-1">
+          <div className="flex flex-wrap gap-1.5 px-2.5 pt-2.5">
             {attachments.map((item) => (
               <span
                 key={item.id}
-                className="flex min-h-8 max-w-full items-center gap-1 rounded-lg bg-surface-2 pl-2.5 text-xs"
+                className="flex min-h-9 max-w-full items-center gap-1 rounded-[12px] bg-surface-2 pl-3 text-[13px]"
               >
                 <span className="truncate">{item.name}</span>
                 <button
                   type="button"
-                  className="flex size-8 items-center justify-center"
+                  className="flex size-9 items-center justify-center"
                   aria-label={`Remove ${item.name}`}
                   disabled={busy || pending !== null}
                   onClick={() =>
                     setAttachments((current) => current.filter((entry) => entry.id !== item.id))
                   }
                 >
-                  <X size={13} />
+                  <X size={14} />
                 </button>
               </span>
             ))}
           </div>
         )}
-        <div className="flex items-end">
+        <textarea
+          ref={area}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          rows={1}
+          // While an optimistic send is in flight the next message can be typed;
+          // an unconfirmed one locks the field until its receipt is checked.
+          disabled={optimistic ? pending !== null && !busy : busy || pending !== null}
+          placeholder={listening ? 'Listening…' : placeholder}
+          aria-label="Message the agent"
+          className="block max-h-[168px] w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[16px] leading-6 outline-none placeholder:text-fg-subtle"
+        />
+        <div className="flex items-center gap-1 px-2 pb-2">
           {app.session?.supports('attachments.stage') && (
             <>
               <input
@@ -398,50 +361,44 @@ export function Composer({
                 }
                 onClick={() => setAttaching(true)}
               >
-                {uploading ? <LoaderCircle size={16} className="animate-spin" /> : <Plus size={19} />}
+                {uploading ? (
+                  <LoaderCircle size={18} className="animate-spin" />
+                ) : (
+                  <Plus size={21} strokeWidth={1.9} />
+                )}
               </button>
             </>
           )}
-          <textarea
-            ref={area}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            rows={1}
-            // While an optimistic send is in flight the next message can be typed;
-            // an unconfirmed one locks the field until its receipt is checked.
-            disabled={optimistic ? pending !== null && !busy : busy || pending !== null}
-            placeholder={listening ? 'Listening…' : placeholder}
-            aria-label="Message the agent"
-            className="max-h-36 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-base leading-6 outline-none placeholder:text-fg-subtle"
-          />
-          {canDictate && (
+          <div className="flex min-w-0 flex-1">{controls}</div>
+          {running && text.trim() !== '' && app.session?.supports('session.steer') && (
             <button
               type="button"
-              className={`composer-button ${listening ? 'text-accent' : 'text-fg-muted'}`}
-              aria-label={listening ? 'Stop dictating' : 'Dictate'}
-              aria-pressed={listening}
-              disabled={disabled || (busy && !optimistic) || pending !== null}
-              onClick={toggleDictation}
-            >
-              <Mic size={18} className={listening ? 'status-pulse' : ''} />
-            </button>
-          )}
-          {running && app.session?.supports('session.steer') && (
-            <button
-              type="button"
-              className="h-9 shrink-0 px-1.5 text-xs text-fg-muted disabled:opacity-40"
+              className="relative h-9 shrink-0 px-2 text-[14px] font-medium text-fg-muted after:absolute after:-inset-y-1 after:inset-x-0 disabled:opacity-40"
               disabled={!canSend || attachments.length > 0 || pending !== null}
               onClick={() => void submit('steer')}
             >
               Steer
             </button>
           )}
+          {/* Beside Steer there is no room left, and the words are already typed. */}
+          {dictation.supported && (listening || !running || text.trim() === '') && (
+            <button
+              type="button"
+              className={`composer-button ${listening ? 'text-accent' : 'text-fg-muted'}`}
+              aria-label={listening ? 'Stop dictating' : 'Dictate'}
+              aria-pressed={listening}
+              disabled={disabled || (busy && !optimistic) || pending !== null}
+              onClick={dictation.toggle}
+            >
+              <Mic size={19} strokeWidth={1.9} className={listening ? 'status-pulse' : ''} />
+            </button>
+          )}
           <button
             type={stopInstead ? 'button' : 'submit'}
             className={
               pending !== null && !stopInstead
-                ? 'ml-1 inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full bg-accent px-3 text-xs font-medium text-fg-on-accent disabled:opacity-50'
-                : 'composer-button composer-send'
+                ? 'ml-1 inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-accent px-3.5 text-[13px] font-medium text-fg-on-accent disabled:opacity-50'
+                : `composer-button composer-send ${stopInstead ? 'composer-stop' : ''}`
             }
             disabled={stopInstead ? disabled || busy || uploading : !canSend}
             onClick={stopInstead ? stop : undefined}
@@ -456,11 +413,11 @@ export function Composer({
             }
           >
             {busy ? (
-              <LoaderCircle size={16} className="animate-spin" />
+              <LoaderCircle size={18} className="animate-spin" />
             ) : stopInstead ? (
-              <Square size={11} fill="currentColor" />
+              <Square size={13} fill="currentColor" />
             ) : pending === null ? (
-              <ArrowUp size={17} strokeWidth={2.4} />
+              <ArrowUp size={20} strokeWidth={2.3} />
             ) : null}
             {pending !== null &&
               !stopInstead &&
@@ -468,11 +425,6 @@ export function Composer({
           </button>
         </div>
       </form>
-      {controls !== null && controls !== false && controls !== undefined && (
-        <div className="composer-meta no-scrollbar flex min-h-8 items-center overflow-x-auto pt-0.5">
-          {controls}
-        </div>
-      )}
       {attaching && (
         <BottomSheet title="Attach" onClose={() => setAttaching(false)}>
           <ul className="pb-2">

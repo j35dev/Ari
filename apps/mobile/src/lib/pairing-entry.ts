@@ -5,7 +5,7 @@ export type PairingEntry =
   | { kind: 'invitation'; invitationId: string }
   | { kind: 'error'; message: string }
 
-const CODE_HINT = 'Enter the 8-character code shown under the QR in desktop Mobile access settings.'
+const CODE_HINT = 'Type the 8-character code from your computer: open Ari, then Settings, Phone.'
 
 /** A typed short code, a pasted pairing link for this computer, or a bare invitation id. */
 export function readPairingEntry(input: string, origin: string): PairingEntry {
@@ -20,15 +20,14 @@ export function readPairingEntry(input: string, origin: string): PairingEntry {
     return { kind: 'error', message: CODE_HINT }
   }
   if (url.protocol !== 'https:' || url.username || url.password)
-    return { kind: 'error', message: 'Use the code, or the full HTTPS pairing link.' }
+    return { kind: 'error', message: 'Type the code, or paste the whole link.' }
   if (url.origin !== origin)
     return {
       kind: 'error',
-      message: 'This link belongs to another address. Use the code shown on this app’s computer.',
+      message: 'That link is for another computer. Use the code from this one.',
     }
   const invitationId = new URLSearchParams(url.hash.slice(1)).get('pair')?.trim()
   // Safari removes the invitation from its address bar once it has read it.
-  if (!invitationId)
-    return { kind: 'error', message: `That address has no code in it. ${CODE_HINT}` }
+  if (!invitationId) return { kind: 'error', message: `That link has no code in it. ${CODE_HINT}` }
   return { kind: 'invitation', invitationId }
 }

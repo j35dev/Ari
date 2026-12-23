@@ -24,11 +24,11 @@ describe('what a user enters to pair', () => {
   })
 
   it.each([
-    ['https://other.test/#pair=inv_other', /another address/],
+    ['https://other.test/#pair=inv_other', /another computer/],
     // What Safari's address bar holds after a scan: the app removed the fragment.
     ['https://phone.test/', /8-character code/],
-    ['https://user:password@phone.test/#pair=inv_secret', /HTTPS pairing link/],
-    ['http://phone.test/#pair=inv_http', /HTTPS pairing link/],
+    ['https://user:password@phone.test/#pair=inv_secret', /paste the whole link/],
+    ['http://phone.test/#pair=inv_http', /paste the whole link/],
     ['hello', /8-character code/],
   ])('explains what is wrong with %s', (entry, message) => {
     const result = readPairingEntry(entry, ORIGIN)

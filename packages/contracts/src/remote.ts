@@ -723,6 +723,12 @@ export const gatewayInfoSchema = z.object({
     })
     .strict()
     .optional(),
+  /**
+   * `session.create` takes `LOOSE_PROJECT_ID` (`@ari/contracts/loose`) to start
+   * a chat without a project. Absent from desktops that predate it, which
+   * refuse that id.
+   */
+  looseChats: z.boolean().optional(),
   routeIdentity: z
     .object({ version: z.literal(1) })
     .strict()

@@ -11,15 +11,15 @@ export function connectionLabel(state: ConnectionState): string {
     case 'reconnecting':
       return 'Reconnecting'
     case 'revoked':
-      return 'Access revoked'
+      return 'Disconnected by your computer'
     case 'unknown-device':
-      return 'Needs pairing'
+      return 'Needs a new code'
     case 'version-mismatch':
-      return 'Version mismatch'
+      return 'Needs an update'
     case 'unreachable':
-      return 'Unreachable'
+      return 'Can’t be reached'
     default:
-      return 'Not paired'
+      return 'Not connected'
   }
 }
 

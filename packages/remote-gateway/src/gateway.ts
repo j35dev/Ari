@@ -644,6 +644,7 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       ...(fileOperations.length
         ? { sharedFilesExtension: { version: 1 as const, operations: fileOperations } }
         : {}),
+      ...(host.looseChats ? { looseChats: true } : {}),
     }
   }
 

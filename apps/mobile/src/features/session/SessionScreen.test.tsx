@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RemoteModelCatalog } from '@ari/contracts/remote'
 import { SessionScreen } from './SessionScreen'
+
+/** A request takes no answer in the moment it appears. */
+const arm = async (): Promise<void> => {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 480)))
+}
 
 const snapshot = {
   session: {
@@ -75,8 +80,8 @@ afterEach(() => {
 describe('session controls in the composer', () => {
   it('sets the effort the user picks on this session', async () => {
     render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Effort: High' }))
-    fireEvent.click(screen.getByRole('button', { name: /^Low/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Model: GPT, effort: High' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Low' }))
     await waitFor(() =>
       expect(app.session.send).toHaveBeenCalledWith({
         op: 'session.update',
@@ -103,15 +108,16 @@ describe('session controls in the composer', () => {
   it('keeps the model locked while the agent is working', async () => {
     snapshot.session.status = 'running'
     render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
-    const model = await screen.findByRole('button', { name: 'Model: GPT' })
-    expect((model as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(await screen.findByRole('button', { name: /^Model: GPT/ }))
+    expect(screen.getByText(/once this turn is done/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'GPT' })).toBeNull()
   })
 
   it('reports a refused change instead of pretending it applied', async () => {
     app.session.send.mockRejectedValue(new Error('this provider does not offer that effort level'))
     render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Effort: High' }))
-    fireEvent.click(screen.getByRole('button', { name: /^Low/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Model: GPT, effort: High' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Low' }))
     expect((await screen.findByRole('alert')).textContent).toContain('does not offer that effort')
   })
 })
@@ -133,6 +139,7 @@ describe('when the agent is waiting on the user', () => {
     render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
     expect(await screen.findByRole('heading', { name: 'Run this command?' })).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull()
+    await arm()
     fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
     await waitFor(() =>
       expect(app.session.send).toHaveBeenCalledWith({
@@ -150,6 +157,7 @@ describe('when the agent is waiting on the user', () => {
     fireEvent.change(await screen.findByRole('textbox', { name: 'Your answer' }), {
       target: { value: 'main' },
     })
+    await arm()
     fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
     await waitFor(() =>
       expect(app.session.send).toHaveBeenCalledWith({
@@ -169,17 +177,59 @@ describe('when the agent is waiting on the user', () => {
 })
 
 describe('the session header', () => {
-  it('opens changes directly and keeps the rest in one menu', async () => {
+  const views = (): Promise<HTMLElement> =>
+    screen.findByRole('navigation', { name: 'Session views' })
+  const view = async (name: string): Promise<HTMLElement> =>
+    within(await views()).getByRole('button', { name })
+  const words = async (): Promise<(string | null)[]> =>
+    within(await views())
+      .getAllByRole('button')
+      .map((button) => button.textContent)
+
+  it('keeps changes, files and the terminal one tap from the chat, and the rest in one menu', async () => {
     render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
     expect(await screen.findByRole('heading', { name: 'Fix pairing' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'More' }))
-    expect(screen.getByRole('button', { name: 'Files' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Close panel' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Changes' }))
-    expect(screen.getByRole('heading', { name: 'Changes' })).toBeTruthy()
+    expect(await words()).toEqual(['Chat', 'Changes', 'Files', 'Terminal'])
+    fireEvent.click(await view('Changes'))
+    expect((await view('Changes')).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }))
-    expect(screen.getByRole('heading', { name: 'Fix pairing' })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'Message the agent' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect(screen.getByRole('textbox', { name: 'Session name' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Archive' })).toBeTruthy()
+  })
+
+  it('leaves out what the computer cannot show', async () => {
+    app.session.supports.mockImplementation((op) => op === 'session.prompt')
+    render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
+    expect(await words()).toEqual(['Chat'])
+    app.session.supports.mockImplementation(
+      (op) => op !== 'events.subscribe' && op !== 'models.efforts',
+    )
+  })
+
+  it('gives its rows to the conversation while reading down, and returns on the way up', async () => {
+    const { container } = render(
+      <SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />,
+    )
+    const list = (await view('Chat')).closest('nav')!
+    const scroller = list.nextElementSibling as HTMLElement
+    Object.defineProperties(scroller, {
+      scrollHeight: { value: 4000 },
+      clientHeight: { value: 600 },
+    })
+    const scrollTo = (top: number): void => {
+      scroller.scrollTop = top
+      fireEvent.scroll(scroller)
+    }
+    scrollTo(200)
+    scrollTo(400)
+    scrollTo(700)
+    expect(container.querySelector('.is-reading')).toBeTruthy()
+    expect(list.hasAttribute('inert')).toBe(true)
+    scrollTo(500)
+    expect(container.querySelector('.is-reading')).toBeNull()
   })
 
   it('leaves the session from the chat', async () => {
@@ -196,15 +246,27 @@ describe('computer ownership of an open workspace', () => {
     const next = 'https://second.tailnet.ts.net'
     sessionStorage.setItem(`ari.draft:${original}:phone:sess_1`, 'First computer draft')
     sessionStorage.setItem(`ari.draft:${next}:phone:sess_1`, 'Second computer draft')
-    const { rerender } = render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
-    expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' })).value).toBe('First computer draft')
+    const { rerender } = render(
+      <SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />,
+    )
+    expect(
+      (await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' }))
+        .value,
+    ).toBe('First computer draft')
     const query = app.session.query
     app.origin = next
-    app.session.query = vi.fn().mockResolvedValue({ ...snapshot, summary: { ...snapshot.summary, title: 'Second computer session' } })
+    app.session.query = vi.fn().mockResolvedValue({
+      ...snapshot,
+      summary: { ...snapshot.summary, title: 'Second computer session' },
+    })
     rerender(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
     expect(await screen.findByRole('heading', { name: 'Second computer session' })).toBeTruthy()
-    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' }).value).toBe('Second computer draft')
-    expect(sessionStorage.getItem(`ari.draft:${original}:phone:sess_1`)).toBe('First computer draft')
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' }).value,
+    ).toBe('Second computer draft')
+    expect(sessionStorage.getItem(`ari.draft:${original}:phone:sess_1`)).toBe(
+      'First computer draft',
+    )
     app.origin = original
     app.session.query = query
   })
@@ -221,7 +283,7 @@ describe('delegated agents', () => {
     workState: 'working',
     blockedOn: null,
     queuedMessages: 0,
-  usage: { inputTokens: 0, outputTokens: 0, costUsd: null },
+    usage: { inputTokens: 0, outputTokens: 0, costUsd: null },
     latestTurn: null,
     report: null,
     reportTruncated: false,
@@ -239,7 +301,11 @@ describe('delegated agents', () => {
   it('says how the delegated work is going and opens an agent from the sheet', async () => {
     app.session.query.mockResolvedValue({
       ...snapshot,
-      tasks: [done, task('child_busy', 'Docs'), task('child_ask', 'Tests', { workState: 'blocked_on_user' })],
+      tasks: [
+        done,
+        task('child_busy', 'Docs'),
+        task('child_ask', 'Tests', { workState: 'blocked_on_user' }),
+      ],
     })
     const onOpen = vi.fn()
     render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={onOpen} />)
@@ -250,7 +316,7 @@ describe('delegated agents', () => {
       }),
     )
     // Its own turn is over, but the work is not: the header must not say "ready".
-    expect(screen.getByText('phone · Ari, 1 agent needs you')).toBeTruthy()
+    expect(screen.getByText('Ari, 1 agent needs you')).toBeTruthy()
     expect(screen.getByText('Parser fixed and tested.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Open Tests: Needs you' }))
     expect(onOpen).toHaveBeenCalledWith('child_ask')
@@ -259,7 +325,11 @@ describe('delegated agents', () => {
   it('stops every running agent from the sheet, and only those', async () => {
     app.session.query.mockResolvedValue({
       ...snapshot,
-      tasks: [done, task('child_busy', 'Docs'), task('child_ask', 'Tests', { workState: 'blocked_on_user' })],
+      tasks: [
+        done,
+        task('child_busy', 'Docs'),
+        task('child_ask', 'Tests', { workState: 'blocked_on_user' }),
+      ],
     })
     render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
     fireEvent.click(await screen.findByRole('button', { name: /^Delegated agents:/ }))
@@ -277,7 +347,7 @@ describe('delegated agents', () => {
     await screen.findByRole('heading', { name: 'Fix pairing' })
     expect(screen.queryByRole('button', { name: /^Delegated agents:/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Open parent session/ })).toBeNull()
-    expect(screen.getByText('phone · Ari, ready')).toBeTruthy()
+    expect(screen.getByText('Ari, Ready')).toBeTruthy()
   })
 
   it('links a delegated agent back to the session it works for', async () => {

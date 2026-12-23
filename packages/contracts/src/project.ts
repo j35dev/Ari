@@ -87,6 +87,47 @@ export const projectSchema = z.object({
 })
 export type StoredProject = z.infer<typeof projectSchema>
 
+/** A leading emoji is the project's icon; the rest is what people read. */
+export interface ProjectLabel {
+  emoji: string | null
+  label: string
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * True when one grapheme is drawn as an emoji: a flag, a keycap, a joined or
+ * skin-toned sequence, or a symbol asked for in its emoji form. A plain digit,
+ * © or ✓ is text and stays in the name.
+ */
+function isEmojiGrapheme(grapheme: string): boolean {
+  if (/^\p{Regional_Indicator}/u.test(grapheme))
+    return /^\p{Regional_Indicator}{2}$/u.test(grapheme)
+  if (grapheme.includes('\ufe0e')) return false
+  if (/^[0-9#*]\ufe0f?\u20e3$/u.test(grapheme)) return true
+  return (
+    /\p{Emoji_Presentation}/u.test(grapheme) ||
+    (/\p{Extended_Pictographic}/u.test(grapheme) && grapheme.includes('\ufe0f'))
+  )
+}
+
+/**
+ * Splits a project's name into its icon and its label. A name that is nothing
+ * but an emoji keeps it as the label, so the label is never empty.
+ */
+export function projectLabel(name: string): ProjectLabel {
+  const text = name.trim()
+  const first = graphemes.segment(text).containing(0)?.segment
+  if (!first || !isEmojiGrapheme(first)) return { emoji: null, label: text }
+  const label = text.slice(first.length).trim()
+  return label ? { emoji: first, label } : { emoji: null, label: text }
+}
+
+/** The name to store for an icon and a label, the inverse of `projectLabel`. */
+export function projectNameWith(emoji: string | null, label: string): string {
+  return [emoji, label.trim()].filter(Boolean).join(' ')
+}
+
 /** A project as handed to the renderer: stored fields plus live disk status. */
 export const projectViewSchema = projectSchema.extend({
   status: projectStatusSchema,

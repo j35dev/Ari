@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LOOSE_PROJECT_ID } from '@ari/contracts/loose'
 import type { RemoteModelCatalog } from '@ari/contracts/remote'
 import { RemoteError } from '../../lib/gateway-client'
 import { NewChatScreen } from './NewChatScreen'
@@ -12,10 +13,12 @@ const app = vi.hoisted(() => ({
     { id: 'ari', name: 'Ari', sessionCount: 1 },
     { id: 'site', name: 'Website', sessionCount: 0 },
   ],
+  sessions: [] as { id: string; projectId: string; updatedAt: number }[],
   catalog: null as RemoteModelCatalog | null,
   refresh: vi.fn(async () => {}),
   session: {
     deviceId: 'phone-1',
+    looseChats: false,
     supports: vi.fn((op: string) => op !== 'models.efforts'),
     send: vi.fn<(command: { op: string }, key?: string) => Promise<unknown>>(),
     query: vi.fn(),
@@ -27,6 +30,8 @@ const created = { ok: true, result: { sessionId: 'new-1' } }
 const handlers = { onBack: vi.fn(), onOpen: vi.fn() }
 beforeEach(() => {
   sessionStorage.clear()
+  app.sessions = []
+  app.session.looseChats = false
   app.projects = [
     { id: 'ari', name: 'Ari', sessionCount: 1 },
     { id: 'site', name: 'Website', sessionCount: 0 },
@@ -89,8 +94,9 @@ describe('starting a new chat', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Website/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Permissions: Ask' }))
     fireEvent.click(screen.getByRole('button', { name: /^Full access/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Effort: High' }))
-    fireEvent.click(screen.getByRole('button', { name: /^Low/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Model: Codex, effort: High' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Low' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close panel' }))
     write('Ship it')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(handlers.onOpen).toHaveBeenCalled())
@@ -105,6 +111,30 @@ describe('starting a new chat', () => {
   it('opens in the project it was started from', () => {
     render(<NewChatScreen {...handlers} projectId="site" />)
     expect(screen.getByRole('button', { name: 'Project: Website' })).toBeTruthy()
+  })
+
+  it('starts in the project worked in last, not the first in the list', () => {
+    app.sessions = [
+      { id: 'old', projectId: 'ari', updatedAt: 1 },
+      { id: 'new', projectId: 'site', updatedAt: 2 },
+    ]
+    render(<NewChatScreen {...handlers} />)
+    expect(screen.getByRole('button', { name: 'Project: Website' })).toBeTruthy()
+  })
+
+  it('starts a chat outside every project, when the computer allows it', async () => {
+    const { unmount } = render(<NewChatScreen {...handlers} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Project: Ari' }))
+    expect(screen.queryByRole('button', { name: /^No project/ })).toBeNull()
+    unmount()
+    app.session.looseChats = true
+    render(<NewChatScreen {...handlers} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Project: Ari' }))
+    fireEvent.click(screen.getByRole('button', { name: /^No project/ }))
+    write('Name my cat')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(handlers.onOpen).toHaveBeenCalled())
+    expect(sent()[0]).toEqual({ op: 'session.create', projectId: LOOSE_PROJECT_ID })
   })
 
   it('restores a creation whose answer was lost and checks its receipt without resending', async () => {
@@ -237,7 +267,7 @@ describe('starting a new chat', () => {
   it('says what to do when no project is shared with this phone', () => {
     app.projects = []
     render(<NewChatScreen {...handlers} />)
-    expect(screen.getByText('Add a project on your computer')).toBeTruthy()
+    expect(screen.getByText('Add a project first')).toBeTruthy()
     expect(screen.queryByRole('textbox')).toBeNull()
   })
 
