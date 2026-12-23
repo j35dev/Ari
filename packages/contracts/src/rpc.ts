@@ -396,7 +396,8 @@ export interface SpeechStatus {
 
 export interface SpeechProgress {
   id: string
-  phase: 'downloading' | 'verifying' | 'installing' | 'complete' | 'cancelled' | 'error'
+  /** `paused` keeps what was downloaded, also across restarts; `cancelled` removed it. */
+  phase: 'downloading' | 'verifying' | 'installing' | 'paused' | 'complete' | 'cancelled' | 'error'
   received: number
   total: number
   error?: string
@@ -1193,6 +1194,9 @@ export const rpcParams = {
   'speech.engine.reinstall': z.undefined(),
   'speech.engine.cancel': z.undefined(),
   'speech.download': z.object({ modelId: z.string().min(1) }),
+  /** Stops a download and keeps what arrived. `engine` names the speech engine here and below. */
+  'speech.pause': z.object({ modelId: z.string().min(1) }),
+  /** Stops a download, running or paused, and removes what arrived. */
   'speech.cancel': z.object({ modelId: z.string().min(1) }),
   'speech.select': z
     .object({ modelId: z.string().optional(), path: z.string().optional() })
@@ -1770,6 +1774,7 @@ export interface RpcResults
   'speech.engine.reinstall': { started: boolean }
   'speech.engine.cancel': { cancelled: boolean }
   'speech.download': { started: boolean }
+  'speech.pause': { paused: boolean }
   'speech.cancel': { cancelled: boolean }
   'speech.select': SpeechStatus
   'speech.remove': { removed: boolean }

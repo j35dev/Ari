@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { SpeechModel, SpeechProgress } from '@ari/contracts/rpc'
+import type { SpeechModel } from '@ari/contracts/rpc'
 import {
   defaultSpeechShortcut,
   defaultDictationShortcut,
@@ -11,28 +11,13 @@ import { Switch } from '@ari/ui/switch'
 import { rpc } from '../../lib/rpc'
 import { useSpeech } from '../speech/useSpeech'
 import { isShortcutModifier, shortcutFromKey } from '../speech/shortcut'
+import { DownloadControls, inProgress, progressLabel, sizeLabel } from './DownloadControls'
 import { SettingsPage } from './SettingsPage'
 import { SettingsRow } from './SettingsRow'
 import { SETTINGS_FIELD_CLASS, SettingsSection } from './SettingsSection'
 import { useEngineSettings } from './useEngineSettings'
 
-export function sizeLabel(bytes: number): string {
-  return bytes >= 1_000_000_000
-    ? `${(bytes / 1_000_000_000).toFixed(1)} GB`
-    : `${Math.round(bytes / 1_000_000)} MB`
-}
-export function progressLabel(frame: SpeechProgress): string {
-  if (frame.phase === 'verifying') return 'Verifying…'
-  if (frame.phase === 'installing') return 'Preparing…'
-  return frame.total
-    ? `${Math.min(100, Math.round((frame.received / frame.total) * 100))}%`
-    : 'Downloading…'
-}
-export function inProgress(
-  frame?: SpeechProgress,
-): frame is SpeechProgress & { phase: 'downloading' | 'verifying' | 'installing' } {
-  return Boolean(frame && ['downloading', 'verifying', 'installing'].includes(frame.phase))
-}
+export { sizeLabel, progressLabel, inProgress }
 
 export function SpeechSettings() {
   const { settings, update } = useEngineSettings()
@@ -111,8 +96,10 @@ export function SpeechSettings() {
     (model) => model.installed && (model.installed.source !== 'ari' || !model.repository),
   )
   const engineProgress = progress['engine']
+  const downloadEngine = (): Promise<unknown> => rpc.invoke('speech.engine.download')
   const errors = Object.values(progress)
-    .filter((frame) => frame.phase === 'error')
+    // A failed download says so in its own row.
+    .filter((frame) => frame.phase === 'error' && !frame.total && frame.id !== 'engine')
     .map((frame) => frame.error)
     .filter(Boolean)
   const shortcut = settings?.speech.shortcut || defaultSpeechShortcut(platform)
@@ -210,18 +197,7 @@ export function SpeechSettings() {
           }
         >
           {status.engine === 'downloading' || inProgress(engineProgress) ? (
-            <>
-              <span role="status" className="text-[13px] text-fg-subtle">
-                {engineProgress ? progressLabel(engineProgress) : 'Downloading…'}
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => void run('engine', () => rpc.invoke('speech.engine.cancel'))}
-              >
-                Cancel
-              </Button>
-            </>
+            <DownloadControls id="engine" name="speech engine" onDownload={downloadEngine} />
           ) : status.engine === 'ready' && !status.engineError ? (
             <span className="text-[13px] text-fg-subtle">Ready</span>
           ) : !status.engineInstallable && !status.engineError ? (
@@ -230,21 +206,23 @@ export function SpeechSettings() {
             </span>
           ) : (
             <>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={pending === 'engine'}
-                onClick={() =>
-                  void run(
-                    'engine',
-                    status.engineInstallable
-                      ? () => rpc.invoke('speech.engine.download')
-                      : () => rpc.invoke('speech.engine.check'),
-                  )
-                }
-              >
-                {status.engineInstallable ? 'Download engine' : 'Retry'}
-              </Button>
+              {status.engineInstallable ? (
+                <DownloadControls
+                  id="engine"
+                  name="speech engine"
+                  onDownload={downloadEngine}
+                  disabled={pending === 'engine'}
+                />
+              ) : (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={pending === 'engine'}
+                  onClick={() => void run('engine', () => rpc.invoke('speech.engine.check'))}
+                >
+                  Retry
+                </Button>
+              )}
               {status.engineReinstallable && (
                 <Button
                   size="sm"
@@ -463,22 +441,7 @@ export function SpeechSettings() {
                 label={`${model.name}${model.recommended ? ' · Recommended' : ''}`}
                 hint={`${sizeLabel(model.size)} · ${model.languages.length === 1 && model.languages[0] === 'en' ? 'English' : `${model.languages.length} languages`} · ${model.description}`}
               >
-                {inProgress(frame) ? (
-                  <>
-                    <span role="status" className="text-[13px] text-fg-subtle">
-                      {progressLabel(frame)}
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        void run(model.id, () => rpc.invoke('speech.cancel', { modelId: model.id }))
-                      }
-                    >
-                      Cancel
-                    </Button>
-                  </>
-                ) : model.installed ? (
+                {model.installed && !inProgress(frame) ? (
                   <>
                     <Button
                       size="sm"
@@ -504,35 +467,11 @@ export function SpeechSettings() {
                     )}
                   </>
                 ) : (
-                  <Button
-                    size="sm"
-                    variant="secondary"
+                  <DownloadControls
+                    id={model.id}
+                    name={model.name}
                     disabled={pending !== null || modelBusy}
-                    onClick={() =>
-                      void run(model.id, () => rpc.invoke('speech.download', { modelId: model.id }))
-                    }
-                  >
-                    {model.partial ? 'Resume' : 'Download'}
-                  </Button>
-                )}
-                {model.partial && !inProgress(frame) && (
-                  <>
-                    <span className="text-[13px] text-fg-subtle">
-                      {sizeLabel(model.partial.size)} saved
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={pending !== null}
-                      onClick={() =>
-                        void run(model.id, () =>
-                          rpc.invoke('speech.discard', { modelId: model.id }),
-                        )
-                      }
-                    >
-                      Discard
-                    </Button>
-                  </>
+                  />
                 )}
               </SettingsRow>
             )

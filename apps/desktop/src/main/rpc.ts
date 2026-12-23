@@ -2508,6 +2508,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('speech.engine.reinstall', () => speech.reinstall())
   r.register('speech.engine.cancel', () => speech.cancel('engine'))
   r.register('speech.download', ({ modelId }) => speech.download(modelId))
+  r.register('speech.pause', ({ modelId }) => speech.pause(modelId))
   r.register('speech.cancel', ({ modelId }) => speech.cancel(modelId))
   r.register('speech.select', (choice) => speech.select(choice))
   r.register('speech.remove', ({ modelId }) => {

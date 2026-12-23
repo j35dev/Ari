@@ -9,6 +9,7 @@ import {
   ENGINE_VERSION,
   ENGINE_READ_ERROR,
   verifyInstalledEngine,
+  engineRelease,
   engineStampMatches,
   installEngine,
   EngineIoError,
@@ -27,6 +28,8 @@ interface SpeechResult {
 }
 
 const WORKER_ACK_TIMEOUT_MS = 60_000
+/** Why a download was stopped: paused downloads keep their file, cancelled ones do not. */
+const PAUSE = 'paused'
 /**
  * The worker process (and the model it loaded) ends after this long without a
  * request. The worker already unloads its model at five minutes, but a native
@@ -164,6 +167,7 @@ export class SpeechService {
       await this.#settings.load()
       this.#settingsReady = true
       this.#scheduleCheck(true)
+      void this.#restorePaused().catch(() => undefined)
     })().catch((error: unknown) => {
       this.#initialized = null
       throw error
@@ -582,9 +586,43 @@ export class SpeechService {
     return { started: true }
   }
 
+  /** Everything an unfinished download of `id` may have left on disk. */
+  #leftovers(id: string): string[] {
+    if (id === 'engine') {
+      const archive = join(this.#root, 'engine', engineRelease().filename)
+      return [`${archive}.partial`, archive]
+    }
+    const models = join(this.#root, 'models')
+    if (id === KOKORO_ID) return [join(models, KOKORO_ID)]
+    const model = catalog.find((entry) => entry.id === id)
+    if (!model) throw new Error('Unknown speech model.')
+    return [`${join(models, model.filename)}.partial`]
+  }
+
+  /** Shows downloads that an earlier run of Ari left unfinished as paused. */
+  async #restorePaused(): Promise<void> {
+    const show = (id: string, received: number, total: number): void => {
+      if (this.#disposed || !received || this.#downloads.has(id) || this.#progress.has(id)) return
+      this.#emit({ id, phase: 'paused', received: Math.min(received, total), total })
+    }
+    for (const model of await this.models())
+      if (!model.installed && model.partial) show(model.id, model.partial.size, model.size)
+    // Last, because it throws where no engine exists for this computer.
+    const release = engineRelease()
+    const partial = join(this.#root, 'engine', `${release.filename}.partial`)
+    show('engine', (await stat(partial).catch(() => null))?.size ?? 0, release.size)
+  }
+
   #start(id: string, run: (signal: AbortSignal) => Promise<void>): Promise<void> {
     const controller = new AbortController()
-    this.#emit({ id, phase: 'downloading', received: 0, total: 0 })
+    const saved = this.#progress.get(id)
+    const resuming = saved?.phase === 'paused' || saved?.phase === 'error'
+    this.#emit({
+      id,
+      phase: 'downloading',
+      received: resuming ? saved.received : 0,
+      total: resuming ? saved.total : 0,
+    })
     let terminal: SpeechProgress
     const done = Promise.resolve()
       .then(() => run(controller.signal))
@@ -592,13 +630,19 @@ export class SpeechService {
         const prior = this.#progress.get(id)!
         terminal = { ...prior, phase: 'complete' }
       })
-      .catch((error: unknown) => {
-        const cancelled = controller.signal.aborted
-        const message = error instanceof Error ? error.message : String(error)
-        terminal = {
-          ...this.#progress.get(id)!,
-          phase: cancelled ? 'cancelled' : 'error',
-          ...(cancelled ? {} : { error: message }),
+      .catch(async (error: unknown) => {
+        const prior = this.#progress.get(id)!
+        if (!controller.signal.aborted)
+          terminal = {
+            ...prior,
+            phase: 'error',
+            error: error instanceof Error ? error.message : String(error),
+          }
+        else if (controller.signal.reason === PAUSE) terminal = { ...prior, phase: 'paused' }
+        else {
+          // The download has closed its file by now, so it can go.
+          await this.#removeLeftovers(id)
+          terminal = { id, phase: 'cancelled', received: 0, total: prior.total }
         }
       })
       .finally(() => {
@@ -617,7 +661,7 @@ export class SpeechService {
     if (!model) throw new Error('Unknown speech model.')
     if (this.#downloads.has(modelId)) return { started: false }
     if ([...this.#downloads.keys()].some((id) => id !== 'engine'))
-      throw new Error('Wait for the current model download or cancel it first.')
+      throw new Error('Another model is downloading. Pause or cancel it first.')
     const existing = (await this.models()).find((entry) => entry.id === modelId && entry.installed)
     if (existing) {
       await this.select({ modelId })
@@ -642,7 +686,7 @@ export class SpeechService {
   async #downloadVoice(): Promise<{ started: boolean }> {
     if (this.#downloads.has(KOKORO_ID)) return { started: false }
     if ([...this.#downloads.keys()].some((id) => id !== 'engine'))
-      throw new Error('Wait for the current model download or cancel it first.')
+      throw new Error('Another model is downloading. Pause or cancel it first.')
     const path = join(this.#root, 'models', KOKORO_ID)
     if ((await discoverVoiceModel(join(this.#root, 'models'))).installed) return { started: false }
     void this.#start(KOKORO_ID, async (signal) => {
@@ -688,29 +732,44 @@ export class SpeechService {
     return { started: true }
   }
 
-  cancel(id: string): { cancelled: boolean } {
+  /** Stops a download and keeps what arrived; downloading again carries on from there. */
+  pause(id: string): { paused: boolean } {
     const download = this.#downloads.get(id)
-    download?.controller.abort()
-    return { cancelled: Boolean(download) }
+    download?.controller.abort(PAUSE)
+    return { paused: Boolean(download) }
   }
 
-  async discard(modelId: string): Promise<{ discarded: boolean }> {
-    if (modelId === KOKORO_ID) {
-      if (this.#downloads.has(modelId)) throw new Error('Cancel the model download first.')
-      for (const file of KOKORO_FILES)
-        await rm(join(this.#root, 'models', KOKORO_ID, `${file.name}.partial`), { force: true })
-      this.#models = null
-      return { discarded: true }
+  /** Stops a download and removes what arrived, also when it was paused before. */
+  async cancel(id: string): Promise<{ cancelled: boolean }> {
+    const download = this.#downloads.get(id)
+    if (!download) return { cancelled: (await this.discard(id)).discarded }
+    download.controller.abort()
+    return { cancelled: true }
+  }
+
+  async #removeLeftovers(id: string): Promise<boolean> {
+    let found = false
+    for (const path of this.#leftovers(id)) {
+      found ||= Boolean(await stat(path).catch(() => null))
+      await rm(path, { force: true, recursive: true }).catch((error: unknown) =>
+        console.warn('Could not remove an unfinished speech download:', path, error),
+      )
     }
-    const model = catalog.find((model) => model.id === modelId)
-    if (!model) throw new Error('Unknown speech model.')
-    if (this.#downloads.has(modelId))
-      throw new Error('Cancel the model download before discarding it.')
-    const path = join(this.#root, 'models', `${model.filename}.partial`)
-    const exists = Boolean(await stat(path).catch(() => null))
-    await rm(path, { force: true })
     this.#models = null
-    return { discarded: exists }
+    return found
+  }
+
+  /** Removes what a stopped download left behind. */
+  async discard(id: string): Promise<{ discarded: boolean }> {
+    const saved = this.#progress.get(id)
+    if (this.#downloads.has(id)) throw new Error('Cancel the download first.')
+    // The voice keeps its unfinished files where the finished ones go.
+    if (id === KOKORO_ID && (await discoverVoiceModel(join(this.#root, 'models'))).installed)
+      return { discarded: false }
+    const discarded = await this.#removeLeftovers(id)
+    if (saved?.phase === 'paused' || saved?.phase === 'error')
+      this.#emit({ id, phase: 'cancelled', received: 0, total: saved.total })
+    return { discarded }
   }
 
   async select(choice: { modelId?: string; path?: string }): Promise<SpeechStatus> {
@@ -1088,7 +1147,7 @@ export class SpeechService {
   dispose(): void {
     this.#disposed = true
     clearTimeout(this.#idleExit)
-    for (const { controller } of this.#downloads.values()) controller.abort()
+    for (const { controller } of this.#downloads.values()) controller.abort(PAUSE)
     if (this.#worker) this.#stopWorker(this.#worker, 'Speech service stopped.')
   }
 }

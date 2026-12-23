@@ -126,6 +126,9 @@ export async function downloadFile(options: {
       throw new Error('The disk is full. Free some space and retry to resume the download.', {
         cause: error,
       })
+    // fetch reports a lost connection as a bare "fetch failed" or "terminated".
+    if (error instanceof TypeError && !signal.aborted)
+      throw new Error('The connection was lost. Resume to carry on.', { cause: error })
     throw error
   }
 }
