@@ -30,6 +30,9 @@ import { tapFeedback } from '../../lib/attention-signals'
 import { useDictation } from '../../lib/use-dictation'
 import { readCreation, writeCreation, type NewSessionRequest } from '../../lib/new-session'
 
+/** Kept beside the `$new` draft: the project it was written for, or none. */
+const DRAFT_PROJECT = '$new-project'
+
 /**
  * A conversation that does not exist yet. Sending creates the session once,
  * looking for it when the answer is lost, then sends the first message.
@@ -47,19 +50,25 @@ export function NewChatScreen({
   const deviceId = app.session?.deviceId ?? null
   const [restored] = useState(() => readCreation(app.origin, deviceId))
   const loose = app.session?.looseChats === true
-  const [chosen, setProject] = useState(restored?.projectId ?? projectId ?? '')
   // The project worked in last, until one is chosen; the list may still be on its way.
   const latest = app.sessions
     .toSorted((a, b) => b.updatedAt - a.updatedAt)
     .find((entry) => app.projects.some((candidate) => candidate.id === entry.projectId))?.projectId
+  const [text, setText] = useState(restored?.draft ?? readDraft(app.origin, '$new', deviceId))
+  const [pictures, setPictures] = useState(() => heldPictures(app.origin, deviceId, '$new'))
+  const hasWords = text.trim() !== '' || pictures.length > 0
+  const [chosen, setProject] = useState(restored?.projectId ?? projectId ?? '')
+  /** Where an unsent draft was going to start, for as long as that is still offered. */
+  const [kept] = useState(() => (hasWords ? readDraft(app.origin, DRAFT_PROJECT, deviceId) : ''))
+  const keptOffered =
+    kept === LOOSE_PROJECT_ID ? loose : app.projects.some((entry) => entry.id === kept)
+  const picked = chosen !== '' ? chosen : keptOffered ? kept : ''
   const project =
-    chosen !== '' ? chosen : (latest ?? app.projects[0]?.id ?? (loose ? LOOSE_PROJECT_ID : ''))
+    picked !== '' ? picked : (latest ?? app.projects[0]?.id ?? (loose ? LOOSE_PROJECT_ID : ''))
   const [provider, setProvider] = useState(restored?.driverKind ?? '')
   const [model, setModel] = useState(restored?.modelId ?? '')
   const [effort, setEffort] = useState<string | null>(restored?.effort ?? null)
   const [mode, setMode] = useState<PermissionMode | null>(restored?.permissionMode ?? null)
-  const [text, setText] = useState(restored?.draft ?? readDraft(app.origin, '$new', deviceId))
-  const [pictures, setPictures] = useState(() => heldPictures(app.origin, deviceId, '$new'))
   const [fitting, setFitting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -78,6 +87,9 @@ export function NewChatScreen({
   useEffect(() => {
     writeDraft(app.origin, '$new', text, deviceId)
   }, [app.origin, deviceId, text])
+  useEffect(() => {
+    writeDraft(app.origin, DRAFT_PROJECT, hasWords ? chosen || kept : '', deviceId)
+  }, [app.origin, deviceId, hasWords, chosen, kept])
   useEffect(() => {
     holdPictures(app.origin, deviceId, '$new', pictures)
   }, [app.origin, deviceId, pictures])
@@ -98,7 +110,6 @@ export function NewChatScreen({
       if (alive.current) setFitting(false)
     }
   }
-  const hasWords = text.trim() !== '' || pictures.length > 0
 
   async function start(): Promise<void> {
     const { session } = app
@@ -190,8 +201,10 @@ export function NewChatScreen({
       return
     }
     writeCreation(app.origin, deviceId, null)
-    if (readDraft(app.origin, '$new', deviceId).trim() === command.draft)
+    if (readDraft(app.origin, '$new', deviceId).trim() === command.draft) {
       writeDraft(app.origin, '$new', '', deviceId)
+      writeDraft(app.origin, DRAFT_PROJECT, '', deviceId)
+    }
     const files = heldPictures(app.origin, deviceId, '$new')
     holdPictures(app.origin, deviceId, '$new', [])
     const attachmentIds: string[] = []
