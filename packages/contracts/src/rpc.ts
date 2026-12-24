@@ -191,7 +191,7 @@ export function musicErrorMessage(code: MusicErrorCode): string {
       return 'The request timed out. Check your connection and try again.'
     case 'RUNTIME_MISSING':
     case 'RUNTIME_DOWNLOAD_FAILED':
-      return 'Music is unavailable right now.'
+      return "Couldn't set up music. Check your internet connection and try again."
     case 'RUNTIME_UPDATE_REQUIRED':
     case 'RUNTIME_INTEGRITY_FAILED':
       return 'Music needs a moment. Please try again.'
@@ -239,9 +239,9 @@ export const focusUrlResolveSchema = z.discriminatedUnion('kind', [
 export type FocusUrlResolve = z.infer<typeof focusUrlResolveSchema>
 
 /**
- * Snapshot of the focus music engine. `available` false means the helper is
- * missing, downloading, or errored — the ADE keeps working and the pill
- * degrades to the timer alone. Capability flags let the UI hide
+ * Snapshot of the focus music engine. `available` false means this device
+ * cannot play music at all — the ADE keeps working and the pill degrades to
+ * the timer alone. A helper that still has to be downloaded is `setup`. Capability flags let the UI hide
  * search/volume where the backend does not support them.
  */
 export const focusMusicStateSchema = z.object({
@@ -254,6 +254,13 @@ export const focusMusicStateSchema = z.object({
   supportsSearch: z.boolean(),
   supportsVolume: z.boolean(),
   shuffle: z.boolean().default(false),
+  /** The one-time helper download: it starts by itself on first real use. */
+  setup: z.enum(['done', 'needed', 'running']).default('done'),
+  /** 0 to 1 while `setup` is running, once the size is known. */
+  setupProgress: z.number().min(0).max(1).nullable().default(null),
+  /** The current track is still being fetched. */
+  loading: z.boolean().default(false),
+  hasNext: z.boolean().default(false),
   detail: z.string().default(''),
 })
 export type FocusMusicState = z.infer<typeof focusMusicStateSchema>
@@ -1533,6 +1540,8 @@ export interface RpcResults
   'focus.music.runtime': {
     state: 'ready' | 'downloading' | 'missing' | 'unavailable'
     detail: string
+    /** 0 to 1 while downloading, once the size is known. */
+    progress?: number | null
   }
   'focus.playlists.list': { playlists: AriPlaylist[] }
   'focus.playlists.get': { playlist: AriPlaylist | null }
