@@ -701,6 +701,41 @@ describe('Shell session navigation keys', () => {
       { timeout: 10_000 },
     )
   })
+
+  it.each(['No project', 'Ari'])(
+    'keeps unsent text for a new session in: %s',
+    async (place) => {
+      const open = async () => {
+        fireEvent.keyDown(window, { key: 'n', ctrlKey: true })
+        const menu = await screen.findByRole('dialog', { name: 'New session' }, { timeout: 10_000 })
+        fireEvent.click(within(menu).getByRole('option', { name: place }))
+        await vi.waitFor(() =>
+          expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull(),
+        )
+      }
+      const app = render(<App />)
+      await screen.findByText('Alpha', {}, { timeout: 10_000 })
+      await open()
+      fireEvent.change(await screen.findByRole('textbox', { name: 'Message' }), {
+        target: { value: 'half a thought' },
+      })
+      // Off to another chat and back.
+      fireEvent.keyDown(window, { key: '1', ctrlKey: true })
+      await vi.waitFor(() => expect(JSON.stringify(splitLayoutSnapshot())).toContain('sess_alpha'))
+      await open()
+      expect(await screen.findByRole('textbox', { name: 'Message' })).toHaveValue('half a thought')
+      // And after Ari restarts.
+      app.unmount()
+      dropDraftTextMemory()
+      dropDraftIntentMemory()
+      render(<App />)
+      await screen.findByText('Alpha', {}, { timeout: 10_000 })
+      expect(await screen.findByRole('textbox', { name: 'Message' })).toHaveValue('half a thought')
+      await open()
+      expect(await screen.findByRole('textbox', { name: 'Message' })).toHaveValue('half a thought')
+    },
+    30_000,
+  )
 })
 
 describe('Shell split panes', () => {
