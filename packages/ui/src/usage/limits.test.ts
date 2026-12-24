@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupResets, headlineLimit, limitName, resetTime, timeLeft } from './limits'
+import { groupResets, headlineLimit, limitName, resetDeadline, resetTime, timeLeft } from './limits'
 
 const DAY = 864e5
 const window = (label: string, usedPercent: number) => ({ label, usedPercent, resetsAt: null })
@@ -45,6 +45,18 @@ describe('usage limit words', () => {
       left: null,
     })
     expect(resetTime({ resetsAt: null }, now).when).toBe('time not reported')
+  })
+
+  it('says the date and time a saved reset expires', () => {
+    const now = new Date(2026, 11, 23, 12).getTime()
+    const at = (day: number) => resetDeadline(new Date(2026, 11, day, 15, 5).getTime(), now)
+    expect(at(23)?.text).toMatch(/^Expires today, .*05/)
+    expect(at(24)?.text).toMatch(/^Expires tomorrow, .*05/)
+    expect(at(26)?.text).toMatch(/^Expires .*26.*05/)
+    expect(at(31)?.text).toMatch(/^Expires .*31.*05/)
+    expect([at(24)?.soon, at(26)?.soon]).toEqual([true, false])
+    expect(resetDeadline(now, now)).toBeNull()
+    expect(resetDeadline(null, now)).toBeNull()
   })
 
   it('groups saved resets by kind and expiry, the next one first', () => {

@@ -508,6 +508,7 @@ describe('provider allowance pill', () => {
     const [weekly, session] = saved.getAllByRole('listitem')
     expect(weekly).toHaveTextContent('Weekly reset×2')
     expect(weekly).toHaveTextContent('Refills your weekly limit')
+    expect(weekly).toHaveTextContent(/Expires .*\d:\d\d/)
     expect(session).toHaveTextContent('5-hour reset')
     expect(session).toHaveTextContent('Refills your 5-hour limit')
     expect(weekly).toContainElement(screen.getByRole('button', { name: 'Use reset for Claude' }))
