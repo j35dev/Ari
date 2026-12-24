@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { createLogger } from '@ari/shared/logger'
 
@@ -13,7 +13,8 @@ const CACHED_MANIFEST_NAME = 'manifest.json'
 /** Remote manifest re-check interval; Focus use between checks costs no fetch. */
 const REMOTE_TTL_MS = 12 * 60 * 60_000
 const MANIFEST_TIMEOUT_MS = 15_000
-const DOWNLOAD_TIMEOUT_MS = 5 * 60_000
+/** A download that receives nothing for this long has died. */
+const DOWNLOAD_STALL_MS = 30_000
 /** Ari-owned manifest source; override with ARI_MUSIC_MANIFEST_URL (empty disables remote). */
 const DEFAULT_REMOTE_MANIFEST_URL =
   'https://raw.githubusercontent.com/j35dev/Ari/main/apps/desktop/resources/music-runtime.json'
@@ -40,6 +41,8 @@ export interface MusicRuntimeEnvironment {
   userDataPath?: string
   /** Remote manifest override (tests, mirrors); undefined reads the env var. */
   manifestUrl?: string
+  /** Override for how long a silent download is waited on (tests). */
+  downloadStallMs?: number
 }
 
 export type RuntimeProgress = (downloadedBytes: number, totalBytes: number | null) => void
@@ -121,7 +124,7 @@ export async function readMusicRuntimeManifest(
 
 async function exists(path: string): Promise<boolean> {
   try {
-    await readFile(path)
+    await access(path)
     return true
   } catch {
     return false
@@ -180,6 +183,7 @@ export class MusicRuntime {
   readonly #env: MusicRuntimeEnvironment
   readonly #fetch: typeof fetch
   #ensuring: Promise<string | null> | null = null
+  #progress: number | null = null
   #manifest: { at: number; manifest: MusicRuntimeManifest; source: ManifestSource } | null = null
 
   constructor(env: MusicRuntimeEnvironment, fetchImpl: typeof fetch = globalThis.fetch) {
@@ -213,9 +217,15 @@ export class MusicRuntime {
 
   /** ready | downloading | missing | unavailable (unsupported platform). */
   async status(): Promise<'ready' | 'downloading' | 'missing' | 'unavailable'> {
-    if (this.#ensuring) return 'downloading'
+    // A working helper stays usable while a newer one is looked for.
     if ((await this.binaryPath()) !== null) return 'ready'
+    if (this.#ensuring) return 'downloading'
     return musicRuntimeTargetKey() === null ? 'unavailable' : 'missing'
+  }
+
+  /** How far the running download is, 0 to 1; null when unknown or idle. */
+  progress(): number | null {
+    return this.#progress
   }
 
   /**
@@ -353,6 +363,7 @@ export class MusicRuntime {
       return await attempt
     } finally {
       if (this.#ensuring === attempt) this.#ensuring = null
+      this.#progress = null
     }
   }
 
@@ -407,9 +418,19 @@ export class MusicRuntime {
     onProgress?: RuntimeProgress,
   ): Promise<boolean> {
     const tmp = `${dest}.download`
+    const controller = new AbortController()
+    let stall: ReturnType<typeof setTimeout> | undefined
+    const waitForMore = (): void => {
+      clearTimeout(stall)
+      stall = setTimeout(
+        () => controller.abort(),
+        this.#env.downloadStallMs ?? DOWNLOAD_STALL_MS,
+      )
+    }
     try {
       await mkdir(dir, { recursive: true })
-      const response = await fetchWithTimeout(this.#fetch, url, DOWNLOAD_TIMEOUT_MS)
+      waitForMore()
+      const response = await this.#fetch(url, { signal: controller.signal })
       if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`)
       const chunks: Uint8Array[] = []
       let received = 0
@@ -418,9 +439,11 @@ export class MusicRuntime {
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
+        waitForMore()
         if (value) {
           chunks.push(value)
           received += value.byteLength
+          this.#progress = total ? Math.min(1, received / total) : null
           onProgress?.(received, total)
         }
       }
@@ -435,6 +458,8 @@ export class MusicRuntime {
       log.warn('music helper download failed', { error: String(error) })
       await rm(tmp, { force: true })
       return false
+    } finally {
+      clearTimeout(stall)
     }
   }
 }

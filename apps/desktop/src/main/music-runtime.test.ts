@@ -166,6 +166,32 @@ describe('MusicRuntime', () => {
     expect(a).not.toBeNull()
   })
 
+  it('gives up on a download that stalls, and reports how far it got', async () => {
+    const root = await fixtureRoot()
+    const fetch = ((_url: string, init?: RequestInit) =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(Uint8Array.from(PAYLOAD.subarray(0, 5)))
+              init?.signal?.addEventListener('abort', () => controller.error(new Error('aborted')))
+            },
+          }),
+          { status: 200, headers: { 'content-length': String(PAYLOAD.length) } },
+        ),
+      )) as typeof globalThis.fetch
+    const runtime = new MusicRuntime(
+      { ...envFor(root), manifestUrl: '', downloadStallMs: 300 },
+      fetch,
+    )
+    const attempt = runtime.ensure()
+    await vi.waitFor(() => expect(runtime.progress()).toBeCloseTo(5 / PAYLOAD.length))
+    expect(await runtime.status()).toBe('downloading')
+    expect(await attempt).toBeNull()
+    expect(runtime.progress()).toBeNull()
+    expect(await runtime.status()).toBe('missing')
+  })
+
   it('rejects a checksum mismatch and leaves nothing behind', async () => {
     const root = await fixtureRoot(manifestDoc('9.9.9', PAYLOAD_SHA))
     const env: MusicRuntimeEnvironment = {

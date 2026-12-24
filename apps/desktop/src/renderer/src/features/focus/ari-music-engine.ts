@@ -22,14 +22,19 @@ export interface EngineSnapshot {
   volume: number
   shuffle: boolean
   loading: boolean
+  hasNext: boolean
   detail: string
 }
 
+/** A stream failure whose message is written for the user. */
+export class StreamError extends Error {}
+
+const UNPLAYABLE = "This track can't be played."
+/** Past this point Previous restarts the track instead of leaving it. */
+const RESTART_AFTER_S = 3
+
 /** Resolves a track to a direct audio URL (main-process stream RPC). */
-export type StreamResolver = (
-  track: FocusTrack,
-  options?: { refresh?: boolean },
-) => Promise<string>
+export type StreamResolver = (track: FocusTrack, options?: { refresh?: boolean }) => Promise<string>
 
 export interface AriMusicEngineOptions {
   createAudio?: () => EngineAudioElement
@@ -68,6 +73,8 @@ export class AriMusicEngine {
   #shuffle = false
   #volume: number
   #loading = false
+  /** The audio element holds the current track, not the one before it. */
+  #sourced = false
   #detail = ''
   #generation = 0
   /** One transparent recovery per track load; reset on every new load. */
@@ -80,7 +87,14 @@ export class AriMusicEngine {
     this.#resolveStream = options.resolveStream
     this.#volume = options.initialVolume ?? 50
     this.#audio.volume = this.#volume / 100
-    for (const event of ['play', 'pause', 'timeupdate', 'loadedmetadata', 'ended', 'error'] as const) {
+    for (const event of [
+      'play',
+      'pause',
+      'timeupdate',
+      'loadedmetadata',
+      'ended',
+      'error',
+    ] as const) {
       this.#audio.addEventListener(event, () => this.#onAudioEvent(event))
     }
   }
@@ -90,11 +104,13 @@ export class AriMusicEngine {
     return {
       playing: track !== null && !this.#audio.paused,
       track,
-      positionMs: finiteOrNull(this.#audio.currentTime),
-      durationMs: finiteOrNull(this.#audio.duration),
+      positionMs: this.#sourced ? finiteOrNull(this.#audio.currentTime) : 0,
+      durationMs:
+        (this.#sourced ? finiteOrNull(this.#audio.duration) : null) ?? track?.durationMs ?? null,
       volume: this.#volume,
       shuffle: this.#shuffle,
       loading: this.#loading,
+      hasNext: this.#position + 1 < this.#order.length,
       detail: this.#detail,
     }
   }
@@ -123,7 +139,7 @@ export class AriMusicEngine {
         // The refreshed stream failed too: allowance is spent, surface it.
         this.#recovering = false
         this.#loading = false
-        this.#detail = "This track can't be played."
+        this.#detail = UNPLAYABLE
         this.#emit()
         return
       }
@@ -131,7 +147,7 @@ export class AriMusicEngine {
         void this.#recoverPlayback()
         return
       }
-      if (!this.#loading) this.#detail = "This track can't be played."
+      if (!this.#loading) this.#detail = UNPLAYABLE
       this.#emit()
       return
     }
@@ -150,34 +166,39 @@ export class AriMusicEngine {
     this.#recoveriesLeft = 1
     this.#recovering = false
     this.#loading = true
+    this.#sourced = false
     this.#detail = ''
+    // The track before must not play on under the new one's name.
+    if (!this.#audio.paused) this.#audio.pause()
     this.#emit()
     let url: string
     try {
       url = await this.#resolveStream(track)
-    } catch {
+    } catch (error) {
       if (generation !== this.#generation) return { ok: false }
+      const reason = error instanceof StreamError ? error.message : UNPLAYABLE
       this.#loading = false
-      this.#detail = "This track can't be played."
+      this.#detail = reason
       this.#emit()
-      return { ok: false, error: "This track can't be played." }
+      return { ok: false, error: reason }
     }
     if (generation !== this.#generation) return { ok: false }
     this.#loading = false
     if (!url) {
-      this.#detail = "This track can't be played."
+      this.#detail = UNPLAYABLE
       this.#emit()
-      return { ok: false, error: "This track can't be played." }
+      return { ok: false, error: UNPLAYABLE }
     }
     this.#audio.src = url
+    this.#sourced = true
     this.#emit()
     try {
       await this.#audio.play()
     } catch {
       if (generation !== this.#generation) return { ok: false }
-      this.#detail = 'Playback failed in this browser.'
+      this.#detail = 'Couldn’t start playing. Try again.'
       this.#emit()
-      return { ok: false, error: 'Playback failed in this browser.' }
+      return { ok: false, error: 'Couldn’t start playing. Try again.' }
     }
     return { ok: true }
   }
@@ -197,6 +218,7 @@ export class AriMusicEngine {
     const position = Number.isFinite(this.#audio.currentTime) ? this.#audio.currentTime : 0
     const wasPlaying = !this.#audio.paused
     this.#loading = true
+    this.#detail = ''
     this.#emit()
     try {
       const url = await this.#resolveStream(track, { refresh: true })
@@ -219,7 +241,9 @@ export class AriMusicEngine {
       if (generation !== this.#generation) return
       this.#recovering = false
       this.#loading = false
-      this.#detail = "This track can't be played."
+      // Play loads it afresh instead of resuming a dead source.
+      this.#sourced = false
+      this.#detail = UNPLAYABLE
       this.#emit()
     }
   }
@@ -251,17 +275,27 @@ export class AriMusicEngine {
     })
   }
 
-  /** Replaces the queue; autoplays the first track unless told otherwise. */
+  /** Replaces the queue; autoplays from `startAt` (the first track) unless told otherwise. */
   async setQueue(
     tracks: FocusTrack[],
-    options: { shuffle?: boolean; autoplay?: boolean } = {},
+    options: { shuffle?: boolean; autoplay?: boolean; startAt?: number } = {},
   ): Promise<{ ok: boolean; error?: string }> {
     if (tracks.length === 0) return { ok: false, error: 'Nothing to play.' }
     this.#generation++
     this.#queue = [...tracks]
     if (options.shuffle !== undefined) this.#shuffle = options.shuffle
     this.#order = this.#shuffle ? shuffledOrder(tracks.length) : tracks.map((_, index) => index)
+    const startAt = options.startAt ?? 0
     this.#position = 0
+    if (startAt > 0 && startAt < tracks.length) {
+      this.#position = this.#order.indexOf(startAt)
+      if (this.#shuffle) {
+        this.#order.splice(this.#position, 1)
+        this.#order.unshift(startAt)
+        this.#position = 0
+      }
+    }
+    this.#sourced = false
     if (options.autoplay === false) {
       this.#emit()
       return { ok: true }
@@ -277,12 +311,12 @@ export class AriMusicEngine {
   /** Resumes the current track (loading it first when nothing is sourced). */
   async play(): Promise<{ ok: boolean; error?: string }> {
     if (this.#queue.length === 0) return { ok: false, error: 'Nothing to play.' }
-    if (!this.#audio.src) return this.#loadCurrent()
+    if (!this.#sourced) return this.#loadCurrent()
     try {
       await this.#audio.play()
       return { ok: true }
     } catch {
-      return { ok: false, error: 'Playback failed in this browser.' }
+      return { ok: false, error: 'Couldn’t start playing. Try again.' }
     }
   }
 
@@ -297,7 +331,7 @@ export class AriMusicEngine {
   }
 
   async previous(): Promise<{ ok: boolean; error?: string }> {
-    if (this.#position <= 0) {
+    if (this.#position <= 0 || (this.#sourced && this.#audio.currentTime > RESTART_AFTER_S)) {
       this.seek(0)
       return { ok: true }
     }
@@ -320,9 +354,7 @@ export class AriMusicEngine {
   setShuffle(enabled: boolean): void {
     const current = this.#order[this.#position]
     this.#shuffle = enabled
-    this.#order = enabled
-      ? shuffledOrder(this.#queue.length)
-      : this.#queue.map((_, index) => index)
+    this.#order = enabled ? shuffledOrder(this.#queue.length) : this.#queue.map((_, index) => index)
     if (current !== undefined) {
       const kept = this.#order.indexOf(current)
       this.#position = kept === -1 ? 0 : kept
@@ -341,7 +373,8 @@ export class AriMusicEngine {
     this.#queue.push(track)
     const index = this.#queue.length - 1
     if (this.#shuffle && this.#order.length > 0) {
-      const at = this.#position + 1 + Math.floor(Math.random() * (this.#order.length - this.#position))
+      const at =
+        this.#position + 1 + Math.floor(Math.random() * (this.#order.length - this.#position))
       this.#order.splice(Math.min(at, this.#order.length), 0, index)
     } else {
       this.#order.push(index)

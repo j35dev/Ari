@@ -59,9 +59,10 @@ const FALLBACK_SYMBOL = '#eaeaea'
  * Packaged renderer policy; remote audio is restricted to HTTPS media only.
  * `wasm-unsafe-eval` lets the syntax highlighter's regex engine compile. Without
  * it every code block in chat stays plain, and only in packaged builds.
+ * `i.ytimg.com` serves the song covers in the music player.
  */
 export const PACKAGED_CONTENT_SECURITY_POLICY =
-  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ari-theme-asset: ari-shared-file:; font-src 'self' ari-theme-asset:; connect-src 'self' http: https: ws: ari-theme-asset: ari-shared-file:; media-src 'self' https: blob: ari-shared-file:; frame-src ari-widget: ari-shared-file:"
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ari-theme-asset: ari-shared-file: https://i.ytimg.com; font-src 'self' ari-theme-asset:; connect-src 'self' http: https: ws: ari-theme-asset: ari-shared-file:; media-src 'self' https: blob: ari-shared-file:; frame-src ari-widget: ari-shared-file:"
 
 export interface ThemeWindowChrome {
   backgroundColor: string

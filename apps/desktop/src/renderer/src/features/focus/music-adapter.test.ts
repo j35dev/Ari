@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FocusTrack } from '@ari/contracts/rpc'
 import type { EngineAudioElement } from './ari-music-engine'
 import { AriMusicAdapter, clipPlaylistName } from './music-adapter'
@@ -67,6 +67,10 @@ function setup() {
   return { audio, adapter: real }
 }
 
+beforeEach(() => {
+  localStorage.clear()
+})
+
 describe('AriMusicAdapter', () => {
   it('clips long playlist names', () => {
     expect(clipPlaylistName('  Abend  ')).toBe('Abend')
@@ -92,14 +96,56 @@ describe('AriMusicAdapter', () => {
     await expect(new AriMusicAdapter().getState()).resolves.toEqual(DISCONNECTED_MUSIC)
   })
 
-  it('surfaces the preparing state while the helper downloads', async () => {
-    runtime('downloading', 'Preparing Focus Music…')
+  it('stays usable before the helper was ever downloaded', async () => {
+    runtime('missing')
+    const { adapter } = setup()
+    expect(await adapter.getState()).toMatchObject({ available: true, setup: 'needed', detail: '' })
+  })
+
+  it('is unavailable only where music cannot run', async () => {
+    runtime('unavailable', 'Music is unavailable on this device.')
     const { adapter } = setup()
     expect(await adapter.getState()).toMatchObject({
       available: false,
-      volume: null,
-      detail: 'Preparing Focus Music…',
+      detail: 'Music is unavailable on this device.',
     })
+  })
+
+  it('follows the first download while a search waits on it', async () => {
+    let state = { state: 'missing', detail: '', progress: null as number | null }
+    let finish!: (value: unknown) => void
+    invoke.mockImplementation((method: string) => {
+      if (method === 'focus.music.runtime') return Promise.resolve(state)
+      return new Promise((resolve) => {
+        finish = resolve
+      })
+    })
+    const { adapter } = setup()
+    const seen: [string, number | null][] = []
+    adapter.subscribe((next) => seen.push([next.setup, next.setupProgress]))
+    const searching = adapter.search('nightcall')
+    state = { state: 'downloading', detail: '', progress: 0.4 }
+    await vi.waitFor(() => expect(seen).toContainEqual(['running', 0.4]), 3000)
+    state = { state: 'ready', detail: '', progress: null }
+    finish({ tracks: [TRACK] })
+    expect(await searching).toEqual({ tracks: [TRACK] })
+    expect(seen.at(-1)).toEqual(['done', null])
+  })
+
+  it('stops asking about the helper once it is ready', async () => {
+    runtime()
+    const { audio, adapter } = setup()
+    await adapter.play(TRACK.id)
+    invoke.mockClear()
+    for (let i = 0; i < 5; i++) audio.fire('timeupdate')
+    await adapter.getState()
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it('remembers the volume', async () => {
+    runtime()
+    await setup().adapter.setVolume(20)
+    expect(await setup().adapter.getState()).toMatchObject({ volume: 20 })
   })
 
   it('plays a resolved track through the stream RPC', async () => {
@@ -159,7 +205,8 @@ describe('AriMusicAdapter', () => {
     const { adapter } = setup()
     invoke.mockImplementation(async (method: string) => {
       if (method === 'focus.music.runtime') return { state: 'ready', detail: '' }
-      if (method === 'focus.music.stream') return { url: null, error: "This track can't be played." }
+      if (method === 'focus.music.stream')
+        return { url: null, error: "This track can't be played." }
       return { ok: true }
     })
     expect(await adapter.play(TRACK.id)).toEqual({
@@ -183,6 +230,20 @@ describe('AriMusicAdapter', () => {
     })
     expect(await adapter.playPlaylist('fpl_1')).toEqual({ ok: true })
     expect((await adapter.getState()).track?.id).toBe(TRACK.id)
+  })
+
+  it('plays a playlist on from the chosen song', async () => {
+    const second = { ...TRACK, id: 'second', sourceUrl: 'second' }
+    invoke.mockImplementation(async (method: string) => {
+      if (method === 'focus.music.runtime') return { state: 'ready', detail: '' }
+      if (method === 'focus.playlists.get') {
+        return { playlist: { id: 'fpl_1', name: 'Mix', tracks: [TRACK, second, TRACK] } }
+      }
+      return { url: 'https://cdn/audio.m4a' }
+    })
+    const { adapter } = setup()
+    await adapter.playPlaylist('fpl_1', false, 1)
+    expect(await adapter.getState()).toMatchObject({ track: { id: 'second' }, hasNext: true })
   })
 
   it('pushes mapped states to subscribers', async () => {
