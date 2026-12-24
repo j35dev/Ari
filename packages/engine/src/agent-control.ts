@@ -502,7 +502,7 @@ export class AgentControlService {
 
   async #appNavigationCaller(caller: Session): Promise<void> {
     if (this.host.ariaEnabled?.() === false)
-      throw new ControlFailure('scope_denied', 'Aria is off. Enable it in Settings → Experimental.')
+      throw new ControlFailure('scope_denied', 'Aria is off. Enable it in Settings → Aria.')
     if (
       !isHelmSession(caller) ||
       caller.archived ||
@@ -688,7 +688,7 @@ export class AgentControlService {
 
   async #helmProjects(caller: Session, rows?: readonly SessionListEntry[]): Promise<HelmProject[]> {
     if (isHelmSession(caller) && this.host.ariaEnabled?.() === false)
-      throw new ControlFailure('scope_denied', 'Aria is off. Enable it in Settings → Experimental.')
+      throw new ControlFailure('scope_denied', 'Aria is off. Enable it in Settings → Aria.')
     if (!isCoordinatorSession(caller))
       throw new ControlFailure('scope_denied', 'Only Aria and bots work across projects.')
     if (!this.host.projects)
@@ -794,10 +794,7 @@ export class AgentControlService {
         )
       const caller = await this.#get(callerId)
       if (isHelmSession(caller) && this.host.ariaEnabled?.() === false)
-        throw new ControlFailure(
-          'scope_denied',
-          'Aria is off. Enable it in Settings → Experimental.',
-        )
+        throw new ControlFailure('scope_denied', 'Aria is off. Enable it in Settings → Aria.')
       const params = parsed.data
       const run = () => this.#run(caller, method, params, signal)
       // Orchestration owns durable receipts and serializes its own mutations;
@@ -1081,7 +1078,7 @@ export class AgentControlService {
   ): Promise<unknown> {
     caller = await this.#get(caller.id)
     if (isHelmSession(caller) && this.host.ariaEnabled?.() === false)
-      throw new ControlFailure('scope_denied', 'Aria is off. Enable it in Settings → Experimental.')
+      throw new ControlFailure('scope_denied', 'Aria is off. Enable it in Settings → Aria.')
     if (method.startsWith('orchestration.')) {
       if (!this.host.orchestration)
         throw new ControlFailure('unsupported', 'Orchestration is unavailable in this runtime.')

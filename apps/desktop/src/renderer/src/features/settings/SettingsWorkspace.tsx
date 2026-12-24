@@ -9,7 +9,6 @@ import {
   Bell,
   Camera,
   Cpu,
-  FlaskConical,
   FileCog,
   GitBranch,
   Keyboard,
@@ -21,13 +20,14 @@ import {
   Shield,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Users,
   X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { AppearanceSettings } from './AppearanceSettings'
 import { AdvancedSettings } from './AdvancedSettings'
-import { ExperimentalSettings } from './ExperimentalSettings'
+import { AriaSettings } from './AriaSettings'
 import { KeybindingsSettings } from './KeybindingsSettings'
 import { NotificationsSettings } from './NotificationsSettings'
 import { PermissionsSettings } from './PermissionsSettings'
@@ -51,6 +51,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'keybindings', label: 'Keybindings', icon: Keyboard, group: null },
   { id: 'speech', label: 'Speech to text', icon: Mic, group: null },
   { id: 'snapshots', label: 'SnapShots', icon: Camera, group: null },
+  { id: 'aria', label: 'Aria', icon: Sparkles, group: 'AI' },
   { id: 'providers', label: 'Providers', icon: Cpu, group: 'AI' },
   { id: 'agents', label: 'Agents', icon: FileCog, group: 'AI' },
   { id: 'endpoints', label: 'Endpoints', icon: Plug, group: 'AI' },
@@ -60,7 +61,6 @@ export const SETTINGS_SECTIONS = [
   { id: 'machines', label: 'Machines', icon: Monitor, group: 'Connections' },
   { id: 'team', label: 'Team', icon: Users, group: 'Connections' },
   { id: 'integrations', label: 'Integrations', icon: MessageSquare, group: 'Connections' },
-  { id: 'experimental', label: 'Experimental', icon: FlaskConical, group: null },
   { id: 'advanced', label: 'Advanced', icon: SlidersHorizontal, group: null },
 ] as const
 
@@ -236,7 +236,7 @@ export function SettingsWorkspace({
             {section === 'speech' ? <SpeechSettings /> : null}
             {section === 'snapshots' ? <SnapshotsSettings /> : null}
             {section === 'advanced' ? <AdvancedSettings /> : null}
-            {section === 'experimental' ? <ExperimentalSettings /> : null}
+            {section === 'aria' ? <AriaSettings /> : null}
           </div>
           {/* After the page in the DOM so it paints over the scroller without a
             z-index. The page title already says where you are. */}

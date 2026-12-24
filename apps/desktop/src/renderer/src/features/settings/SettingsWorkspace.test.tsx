@@ -80,10 +80,19 @@ describe('SettingsWorkspace', () => {
     for (const section of SETTINGS_SECTIONS) {
       expect(screen.getByRole('button', { name: section.label })).toBeInTheDocument()
     }
-    expect(screen.queryByRole('button', { name: 'Aria' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Experimental' })).not.toBeInTheDocument()
     expect(screen.queryByText('Detected providers')).not.toBeInTheDocument()
     expect(screen.queryByText('Export diagnostics')).not.toBeInTheDocument()
     expect(screen.getByRole('radiogroup', { name: 'Dark' })).toBeInTheDocument()
+  })
+
+  it('turns Aria on from her own page', async () => {
+    const user = userEvent.setup()
+    renderWorkspace(() => undefined)
+
+    await user.click(screen.getByRole('button', { name: 'Aria' }))
+    await user.click(screen.getByRole('switch', { name: 'Turn on Aria' }))
+    expect(mocks.update).toHaveBeenCalledWith({ experimental: { ariaEnabled: true } })
   })
 
   it('switches the page from the sidebar', async () => {

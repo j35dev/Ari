@@ -211,7 +211,7 @@ export function SpeechSettings() {
       title="Speech to text"
       description={
         ariaEnabled && settings?.speech.provider === 'groq'
-          ? 'Dictation uses Groq Whisper. Only your recording leaves this computer. Configure Groq and local fallback under Experimental ? Aria.'
+          ? 'Dictation uses Groq Whisper. Only your recording leaves this computer. Configure Groq and local fallback in Settings → Aria.'
           : 'Dictate locally. Your recordings stay on this computer; models and the speech engine download only when you set them up.'
       }
     >

@@ -32,9 +32,9 @@ export const SETTINGS_SEARCH_INDEX = [
     keywords: 'screenshot capture window global shortcut attachment animation sound image',
   },
   {
-    section: 'settings-experimental',
-    label: 'Experimental Aria',
-    keywords: 'aria coordinator experimental enable disable projects chat',
+    section: 'settings-aria',
+    label: 'Aria',
+    keywords: 'aria coordinator experimental enable disable projects chat voice speak aloud',
   },
   {
     section: 'settings-speech',

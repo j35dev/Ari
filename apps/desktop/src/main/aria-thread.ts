@@ -23,7 +23,7 @@ export class AriaThread {
 
   private async requireEnabled(): Promise<void> {
     if (!(await this.deps.settings()).experimental.ariaEnabled)
-      throw new Error('Aria is off. Enable it in Settings → Experimental.')
+      throw new Error('Aria is off. Enable it in Settings → Aria.')
   }
 
   private queue<T>(operation: () => Promise<T>): Promise<T> {
@@ -41,7 +41,7 @@ export class AriaThread {
   private async create(pick: AriaPick | undefined): Promise<{ sessionId: string }> {
     const settings = await this.deps.settings()
     if (!settings.experimental.ariaEnabled)
-      throw new Error('Aria is off. Enable it in Settings → Experimental.')
+      throw new Error('Aria is off. Enable it in Settings → Aria.')
     const defaults = pick ?? (await this.deps.defaults())
     return createSession(this.deps, {
       ...defaults,
