@@ -144,7 +144,6 @@ export class ThemeLibrary {
           mode: 'obsidian',
           themeId: 'obsidian',
           activeCustomTheme: null,
-          wallpaper: 'none',
         },
       })
       const event = { ...this.list(), reset: true }

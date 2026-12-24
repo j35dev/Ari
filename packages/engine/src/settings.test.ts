@@ -242,7 +242,6 @@ describe('SettingsStore', () => {
     await store.update({ appearance: { themeId: 'porcelain', mode: 'porcelain' } })
     expect((await new SettingsStore({ dir }).load()).appearance).toMatchObject({
       themeId: 'porcelain',
-      wallpaper: 'anime-city',
       fontFamily: 'jetbrains-mono',
       codeFont: 'fira-code',
       fontSize: 17,

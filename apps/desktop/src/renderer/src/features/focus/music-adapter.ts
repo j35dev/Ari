@@ -1,13 +1,30 @@
-import type { AriPlaylist, FocusMusicState, FocusTrack, FocusUrlResolve } from '@ari/contracts/rpc'
+import type {
+  AriPlaylist,
+  FocusMusicState,
+  FocusTrack,
+  FocusUrlResolve,
+  RpcResults,
+} from '@ari/contracts/rpc'
 import { createLogger } from '@ari/shared/logger'
 import { rpc } from '../../lib/rpc'
-import { AriMusicEngine, type EngineAudioElement } from './ari-music-engine'
+import { AriMusicEngine, StreamError, type EngineAudioElement } from './ari-music-engine'
 import { DISCONNECTED_MUSIC, type MusicService } from './music-types'
 
 const log = createLogger('ui:focus-music')
 
 /** RPC `focus.playlists.create` rejects names over 48 chars (YouTube titles often are). */
 const PLAYLIST_NAME_MAX = 48
+
+const VOLUME_KEY = 'ari.focus.volume'
+const SETUP_POLL_MS = 400
+const UNREACHABLE = 'Music isn’t responding. Try again.'
+
+type RuntimeStatus = RpcResults['focus.music.runtime']
+
+function savedVolume(): number | undefined {
+  const saved = Number(localStorage.getItem(VOLUME_KEY) ?? Number.NaN)
+  return Number.isFinite(saved) && saved >= 0 && saved <= 100 ? saved : undefined
+}
 
 export function clipPlaylistName(name: string): string {
   const trimmed = name.trim().slice(0, PLAYLIST_NAME_MAX)
@@ -30,26 +47,48 @@ export class AriMusicAdapter implements MusicService {
   /** Metadata by track id so queue/play can replay full records. */
   readonly #tracks = new Map<string, FocusTrack>()
   readonly #streams = new Map<string, string>()
+  readonly #listeners = new Set<(state: FocusMusicState) => void>()
+  /** Last known helper state; null until the first check. */
+  #runtime: RuntimeStatus | null = null
 
   constructor(engine?: AriMusicEngine, createAudio?: () => EngineAudioElement) {
     this.#engine =
       engine ??
       new AriMusicEngine({
         createAudio,
+        initialVolume: savedVolume(),
         resolveStream: (track, options) => this.streamUrl(track, options?.refresh === true),
       })
   }
 
-  async #runtime(): Promise<{ available: boolean; detail: string }> {
+  /** Asks once more unless the helper is known to be in place. */
+  async #checkRuntime(): Promise<void> {
+    if (this.#runtime?.state === 'ready') return
+    let next: RuntimeStatus | null = null
     try {
-      const status = await rpc.invoke('focus.music.runtime')
-      return {
-        available: status.state === 'ready',
-        detail: status.detail,
-      }
+      next = await rpc.invoke('focus.music.runtime')
     } catch (error) {
       log.warn('music runtime failed', error)
-      return { available: false, detail: '' }
+    }
+    const before = this.#runtime
+    this.#runtime = next
+    if (before?.state === next?.state && before?.progress === next?.progress) return
+    const state = this.#state()
+    for (const listener of this.#listeners) listener(state)
+  }
+
+  /**
+   * Runs a call that needs the helper. The first one downloads it, so the
+   * download's progress is followed until the call is back.
+   */
+  async #withHelper<T>(call: () => Promise<T>): Promise<T> {
+    if (this.#runtime?.state === 'ready') return call()
+    const timer = setInterval(() => void this.#checkRuntime(), SETUP_POLL_MS)
+    try {
+      return await call()
+    } finally {
+      clearInterval(timer)
+      await this.#checkRuntime()
     }
   }
 
@@ -57,8 +96,10 @@ export class AriMusicAdapter implements MusicService {
     if (refresh) this.#streams.delete(track.id)
     const cached = this.#streams.get(track.id)
     if (cached) return cached
-    const result = await rpc.invoke('focus.music.stream', { trackId: track.sourceUrl || track.id })
-    if (!result.url) throw new Error(result.error ?? "This track can't be played.")
+    const result = await this.#withHelper(() =>
+      rpc.invoke('focus.music.stream', { trackId: track.sourceUrl || track.id }),
+    )
+    if (!result.url) throw new StreamError(result.error ?? "This track can't be played.")
     this.#streams.set(track.id, result.url)
     return result.url
   }
@@ -72,36 +113,33 @@ export class AriMusicAdapter implements MusicService {
   }
 
   subscribe(listener: (state: FocusMusicState) => void): () => void {
-    return this.#engine.subscribe(() => {
-      void this.getState().then(listener)
-    })
+    this.#listeners.add(listener)
+    const stop = this.#engine.subscribe(() => listener(this.#state()))
+    return () => {
+      this.#listeners.delete(listener)
+      stop()
+    }
   }
 
   async getState(): Promise<FocusMusicState> {
-    try {
-      const snapshot = this.#engine.getSnapshot()
-      const runtime = await this.#runtime()
-      if (!runtime.available) {
-        return {
-          ...DISCONNECTED_MUSIC,
-          detail: runtime.detail || snapshot.detail,
-        }
-      }
-      return {
-        available: true,
-        playing: snapshot.playing,
-        track: snapshot.track,
-        volume: snapshot.volume,
-        positionMs: snapshot.positionMs,
-        durationMs: snapshot.durationMs,
-        supportsSearch: true,
-        supportsVolume: true,
-        shuffle: snapshot.shuffle,
-        detail: snapshot.detail,
-      }
-    } catch (error) {
-      log.warn('music status failed', error)
-      return DISCONNECTED_MUSIC
+    await this.#checkRuntime()
+    return this.#state()
+  }
+
+  #state(): FocusMusicState {
+    const runtime = this.#runtime
+    if (!runtime || runtime.state === 'unavailable') {
+      return { ...DISCONNECTED_MUSIC, detail: runtime?.detail ?? '' }
+    }
+    const snapshot = this.#engine.getSnapshot()
+    return {
+      ...snapshot,
+      available: true,
+      supportsSearch: true,
+      supportsVolume: true,
+      setup:
+        runtime.state === 'ready' ? 'done' : runtime.state === 'missing' ? 'needed' : 'running',
+      setupProgress: runtime.progress ?? null,
     }
   }
 
@@ -114,7 +152,7 @@ export class AriMusicAdapter implements MusicService {
       return result.ok ? { ok: true } : { ok: false, error: result.error }
     } catch (error) {
       log.warn('music play failed', error)
-      return { ok: false, error: 'Music backend is unreachable.' }
+      return { ok: false, error: UNREACHABLE }
     }
   }
 
@@ -124,7 +162,7 @@ export class AriMusicAdapter implements MusicService {
       return Promise.resolve({ ok: true })
     } catch (error) {
       log.warn('music pause failed', error)
-      return Promise.resolve({ ok: false, error: 'Music backend is unreachable.' })
+      return Promise.resolve({ ok: false, error: UNREACHABLE })
     }
   }
 
@@ -134,7 +172,7 @@ export class AriMusicAdapter implements MusicService {
       return result.ok ? { ok: true } : { ok: false, error: result.error }
     } catch (error) {
       log.warn('music next failed', error)
-      return { ok: false, error: 'Music backend is unreachable.' }
+      return { ok: false, error: UNREACHABLE }
     }
   }
 
@@ -144,19 +182,19 @@ export class AriMusicAdapter implements MusicService {
       return result.ok ? { ok: true } : { ok: false, error: result.error }
     } catch (error) {
       log.warn('music previous failed', error)
-      return { ok: false, error: 'Music backend is unreachable.' }
+      return { ok: false, error: UNREACHABLE }
     }
   }
 
   async search(query: string): Promise<{ tracks: FocusTrack[]; error?: string }> {
     try {
-      const result = await rpc.invoke('focus.music.search', { query })
+      const result = await this.#withHelper(() => rpc.invoke('focus.music.search', { query }))
       if (result.error) return { tracks: [], error: result.error }
       this.#remember(result.tracks)
       return { tracks: result.tracks }
     } catch (error) {
       log.warn('music search failed', error)
-      return { tracks: [], error: 'Music backend is unreachable.' }
+      return { tracks: [], error: UNREACHABLE }
     }
   }
 
@@ -168,10 +206,11 @@ export class AriMusicAdapter implements MusicService {
   setVolume(volume: number): Promise<{ ok: boolean; error?: string }> {
     try {
       this.#engine.setVolume(volume)
+      localStorage.setItem(VOLUME_KEY, String(this.#engine.getSnapshot().volume))
       return Promise.resolve({ ok: true })
     } catch (error) {
       log.warn('music volume failed', error)
-      return Promise.resolve({ ok: false, error: 'Music backend is unreachable.' })
+      return Promise.resolve({ ok: false, error: UNREACHABLE })
     }
   }
 
@@ -181,7 +220,7 @@ export class AriMusicAdapter implements MusicService {
       return Promise.resolve({ ok: true })
     } catch (error) {
       log.warn('music seek failed', error)
-      return Promise.resolve({ ok: false, error: 'Music backend is unreachable.' })
+      return Promise.resolve({ ok: false, error: UNREACHABLE })
     }
   }
 
@@ -191,7 +230,7 @@ export class AriMusicAdapter implements MusicService {
       return Promise.resolve({ ok: true })
     } catch (error) {
       log.warn('music shuffle failed', error)
-      return Promise.resolve({ ok: false, error: 'Music backend is unreachable.' })
+      return Promise.resolve({ ok: false, error: UNREACHABLE })
     }
   }
 
@@ -201,19 +240,19 @@ export class AriMusicAdapter implements MusicService {
       return Promise.resolve({ ok: true })
     } catch (error) {
       log.warn('music queue failed', error)
-      return Promise.resolve({ ok: false, error: 'Music backend is unreachable.' })
+      return Promise.resolve({ ok: false, error: UNREACHABLE })
     }
   }
 
   async resolveUrl(url: string): Promise<FocusUrlResolve> {
     try {
-      const resolved = await rpc.invoke('focus.music.resolve', { url })
+      const resolved = await this.#withHelper(() => rpc.invoke('focus.music.resolve', { url }))
       if (resolved.kind === 'track') this.#remember([resolved.track])
       if (resolved.kind === 'playlist') this.#remember(resolved.tracks)
       return resolved
     } catch (error) {
       log.warn('music resolve failed', error)
-      return { kind: 'invalid', error: 'Music backend is unreachable.' }
+      return { kind: 'invalid', error: UNREACHABLE }
     }
   }
 
@@ -271,7 +310,11 @@ export class AriMusicAdapter implements MusicService {
     }
   }
 
-  async playPlaylist(id: string, shuffle?: boolean): Promise<{ ok: boolean; error?: string }> {
+  async playPlaylist(
+    id: string,
+    shuffle?: boolean,
+    startAt?: number,
+  ): Promise<{ ok: boolean; error?: string }> {
     try {
       const { playlist } = await rpc.invoke('focus.playlists.get', { id })
       if (!playlist || playlist.tracks.length === 0) {
@@ -280,6 +323,7 @@ export class AriMusicAdapter implements MusicService {
       this.#remember(playlist.tracks)
       const result = await this.#engine.setQueue(playlist.tracks, {
         shuffle,
+        startAt,
         autoplay: true,
       })
       return result.ok ? { ok: true } : { ok: false, error: result.error }

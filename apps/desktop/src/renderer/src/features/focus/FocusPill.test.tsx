@@ -29,6 +29,10 @@ function idleState(): FocusMusicState {
     supportsSearch: false,
     supportsVolume: false,
     shuffle: false,
+    setup: 'done',
+    setupProgress: null,
+    loading: false,
+    hasNext: true,
     detail: 'Music is unavailable right now.',
   }
 }
@@ -44,6 +48,10 @@ function playingState(): FocusMusicState {
     supportsSearch: true,
     supportsVolume: true,
     shuffle: false,
+    setup: 'done',
+    setupProgress: null,
+    loading: false,
+    hasNext: true,
     detail: '',
   }
 }
@@ -102,9 +110,11 @@ class StubService implements MusicService {
     return { ok: true }
   }
 
-  async search(): Promise<{ tracks: FocusTrack[] }> {
-    this.calls.push('search')
-    return { tracks: [] }
+  searchResults: { tracks: FocusTrack[]; error?: string } = { tracks: [] }
+
+  async search(query: string): Promise<{ tracks: FocusTrack[]; error?: string }> {
+    this.calls.push(`search:${query}`)
+    return this.searchResults
   }
 
   async browse(): Promise<{ tracks: FocusTrack[] }> {
@@ -171,8 +181,8 @@ class StubService implements MusicService {
     return { playlist: this.playlists.find((row) => row.id === id) ?? null }
   }
 
-  async playPlaylist(id: string, shuffle?: boolean): Promise<{ ok: boolean }> {
-    this.calls.push(`playPlaylist:${id}:${shuffle ?? ''}`)
+  async playPlaylist(id: string, shuffle?: boolean, startAt = 0): Promise<{ ok: boolean }> {
+    this.calls.push(`playPlaylist:${id}:${shuffle ?? ''}:${startAt}`)
     const playlist = this.playlists.find((row) => row.id === id)
     const first = playlist?.tracks[0]
     if (first) this.set({ playing: true, track: first, shuffle: shuffle ?? false })
@@ -190,7 +200,93 @@ beforeEach(() => {
   localStorage.clear()
 })
 
+const SEARCH = 'Search songs or paste a YouTube link'
+
+function find(text: string): void {
+  const field = screen.getByLabelText(SEARCH)
+  fireEvent.change(field, { target: { value: text } })
+  fireEvent.submit(field)
+}
+
+async function openIdle(service: MusicService): Promise<void> {
+  render(<FocusPill service={service} />)
+  await settle()
+  fireEvent.click(screen.getByRole('button', { name: 'Focus: music and timer' }))
+  await settle()
+}
+
+const READY: FocusMusicState = { ...playingState(), playing: false, track: null }
+
 describe('FocusPill', () => {
+  it('invites a first-time user to search instead of reporting a failure', async () => {
+    await openIdle(new StubService({ ...READY, setup: 'needed' }))
+    expect(screen.getByText('Nothing playing')).toBeInTheDocument()
+    expect(screen.getByText(/The first one takes a little longer/)).toBeInTheDocument()
+    expect(screen.getByLabelText(SEARCH)).toBeEnabled()
+    expect(screen.queryByText(/available/)).not.toBeInTheDocument()
+  })
+
+  it('shows how far the one-time setup is', async () => {
+    const service = new StubService({ ...READY, setup: 'running', setupProgress: 0.42 })
+    await openIdle(service)
+    expect(screen.getByRole('progressbar', { name: 'Setting up music' })).toHaveAttribute(
+      'aria-valuenow',
+      '42',
+    )
+    act(() => service.set({ setup: 'done', setupProgress: null }))
+    expect(screen.queryByText('Setting up music…')).not.toBeInTheDocument()
+  })
+
+  it('searches by name and plays, queues or saves a result', async () => {
+    const service = new StubService(READY)
+    service.searchResults = { tracks: [TRACK] }
+    await openIdle(service)
+    find('nightcall')
+    fireEvent.click(await screen.findByRole('button', { name: 'Play Nightcall' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Nightcall to the queue' }))
+    await settle()
+    expect(service.calls).toEqual(
+      expect.arrayContaining(['search:nightcall', `play:${TRACK.id}`, `queue:${TRACK.id}`]),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save Nightcall to a playlist' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New playlist with this song' }))
+    await waitFor(() => expect(service.playlists[0]?.tracks).toEqual([TRACK]))
+  })
+
+  it('offers another try when a search fails, and says when nothing matched', async () => {
+    const service = new StubService(READY)
+    service.searchResults = { tracks: [], error: 'Check your connection and try again.' }
+    await openIdle(service)
+    find('nightcall')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Check your connection')
+    service.searchResults = { tracks: [] }
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('No songs found. Try other words.')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('plays a playlist on from the song that was clicked', async () => {
+    const service = new StubService(READY)
+    service.playlists = [
+      { id: 'fpl_1', name: 'Mix', tracks: [TRACK, { ...TRACK, id: 'b', title: 'Second' }] },
+    ]
+    await openIdle(service)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Mix' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Play Second' }))
+    await waitFor(() => expect(service.calls).toContain('playPlaylist:fpl_1:false:1'))
+  })
+
+  it('mutes and returns to the volume from before', async () => {
+    const service = new StubService(playingState())
+    render(<FocusPill service={service} />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: /Music playing/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mute' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Unmute' }))
+    await waitFor(() => expect(service.state.volume).toBe(60))
+    expect(service.calls).toContain('volume:0')
+  })
+
   it('rests in a subtle idle state and opens the popover with timer tooling', async () => {
     render(<FocusPill service={new StubService(idleState())} />)
     await settle()
@@ -201,12 +297,9 @@ describe('FocusPill', () => {
     fireEvent.click(pill)
     await settle()
     expect(screen.getByRole('dialog', { name: 'Focus' })).toBeInTheDocument()
-    expect(screen.getByText('Your music')).toBeInTheDocument()
-    expect(screen.getByText('Add from YouTube')).toBeInTheDocument()
-    expect(screen.getByText('Saved playlists')).toBeInTheDocument()
-    expect(screen.getByText('No playlists yet.')).toBeInTheDocument()
-    expect(screen.getByText('Music unavailable')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument()
+    expect(screen.getByText('Music isn’t available')).toBeInTheDocument()
+    expect(screen.getByLabelText(SEARCH)).toBeDisabled()
+    expect(screen.getByText('Songs you save are kept here.')).toBeInTheDocument()
     expect(screen.getByLabelText('Timer name')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
   })
@@ -275,7 +368,7 @@ describe('FocusPill', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Play Coding Bangers' }))
     await waitFor(() => {
-      expect(service.calls).toContain('playPlaylist:fpl_1:')
+      expect(service.calls).toContain('playPlaylist:fpl_1::0')
     })
   })
 
@@ -304,6 +397,7 @@ describe('FocusPill', () => {
     await waitFor(() => expect(screen.getByText('Deep work')).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete Deep work' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete Deep work' }))
     await waitFor(() => {
       expect(service.playlists).toHaveLength(0)
       expect(screen.queryByText('Deep work')).not.toBeInTheDocument()
@@ -333,30 +427,11 @@ describe('FocusPill', () => {
     render(<FocusPill service={service} />)
     await settle()
     fireEvent.click(screen.getByRole('button', { name: 'Focus: music and timer' }))
-    fireEvent.change(screen.getByPlaceholderText('Paste song or playlist URL…'), {
-      target: { value: TRACK.id },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    await waitFor(() => expect(screen.getByLabelText('Choose playlist')).toBeInTheDocument())
-    fireEvent.click(screen.getByLabelText('Choose playlist'))
+    find(TRACK.id)
+    fireEvent.click(await screen.findByRole('button', { name: 'Save Nightcall to a playlist' }))
     fireEvent.click(screen.getByRole('menuitem', { name: /Night drives/ }))
     await waitFor(() => {
       expect(service.playlists[0]?.tracks).toEqual([TRACK])
-    })
-  })
-
-  it('offers Quiet, Normal, and Room sound profiles', async () => {
-    const service = new StubService(playingState())
-    render(<FocusPill service={service} />)
-    await settle()
-    fireEvent.click(screen.getByRole('button', { name: /Music playing: Grind by DJ/ }))
-    await settle()
-    expect(screen.getByRole('button', { name: 'Quiet' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Normal' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Room' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Quiet' }))
-    await waitFor(() => {
-      expect(service.calls).toContain('volume:33')
     })
   })
 
@@ -367,10 +442,7 @@ describe('FocusPill', () => {
     await settle()
     fireEvent.click(screen.getByRole('button', { name: 'Focus: music and timer' }))
     await settle()
-    fireEvent.change(screen.getByPlaceholderText('Paste song or playlist URL…'), {
-      target: { value: 'https://www.youtube.com/watch?v=abc' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    find('https://www.youtube.com/watch?v=abc')
     await settle()
     expect(screen.getByText('Music is unavailable right now.')).toBeInTheDocument()
   })

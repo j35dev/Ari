@@ -120,7 +120,7 @@ export class OrchestrationService {
     const target = resolvedId ? (await this.options.host.store.load(resolvedId)).session : null
     if (!caller || !target) throw new ControlFailure('session_not_found', 'Session not found.')
     if (this.#ariaDisabled(caller))
-      throw new ControlFailure('scope_denied', 'Aria is off. Enable it in Settings → Experimental.')
+      throw new ControlFailure('scope_denied', 'Aria is off. Enable it in Settings → Aria.')
     const ids = descendantIds(await this.options.host.store.listSessions(), callerId)
     if (
       target.projectId !== caller.projectId ||

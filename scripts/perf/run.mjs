@@ -25,7 +25,6 @@ const { values: opt } = parseArgs({
     'tokens-per-second': { type: 'string', default: '50' },
     'long-turns': { type: 'string', default: '300' },
     theme: { type: 'string', default: 'redline' },
-    wallpaper: { type: 'string', default: 'anime-city' },
     window: { type: 'string', default: '1400x820' },
     'keep-profile': { type: 'boolean', default: false },
   },
@@ -288,7 +287,7 @@ async function main() {
       endpointUrl: model.url,
       runs,
       longTurns: Number(opt['long-turns']),
-      appearance: { themeId: opt.theme, mode: opt.theme, wallpaper: opt.wallpaper },
+      appearance: { themeId: opt.theme, mode: opt.theme },
       window: { x: 40, y: 20, width: winW, height: winH, maximized: false },
     })
     console.log(`[perf] seeded ${Object.keys(seeded.ids).length} sessions in ${Date.now() - t0} ms`)

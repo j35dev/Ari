@@ -32,9 +32,9 @@ export const SETTINGS_SEARCH_INDEX = [
     keywords: 'screenshot capture window global shortcut attachment animation sound image',
   },
   {
-    section: 'settings-experimental',
-    label: 'Experimental Aria',
-    keywords: 'aria coordinator experimental enable disable projects chat',
+    section: 'settings-aria',
+    label: 'Aria',
+    keywords: 'aria coordinator experimental enable disable projects chat voice speak aloud',
   },
   {
     section: 'settings-speech',
@@ -47,11 +47,6 @@ export const SETTINGS_SEARCH_INDEX = [
     label: 'Theme',
     keywords:
       'theme accent light dark preview appearance custom library neon import export agent design',
-  },
-  {
-    section: 'settings-appearance',
-    label: 'Wallpaper',
-    keywords: 'background scene anime city moon galaxy backdrop image appearance',
   },
   {
     section: 'settings-appearance',

@@ -26,7 +26,7 @@ const options = new URLSearchParams(location.search)
 const view = options.get('view') ?? 'settings'
 const themeId = options.get('theme') === 'light' ? 'porcelain' : 'obsidian'
 localStorage.clear()
-localStorage.setItem('ari.theme', JSON.stringify({ mode: themeId, wallpaper: 'none' }))
+localStorage.setItem('ari.theme', JSON.stringify({ mode: themeId }))
 const scope = { kind: 'remote' as const, machineId: 'host-a', sessionId: 'sess_remote' }
 if (view === 'receipt') {
   const command = remoteCommandEnvelopeSchema.parse({ op: 'session.prompt', sessionId: scope.sessionId,

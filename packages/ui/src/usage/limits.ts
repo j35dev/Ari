@@ -95,6 +95,10 @@ export function dayOf(at: number, now: number): string {
   )
 }
 
+function clockTime(at: number): string {
+  return new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+}
+
 /** When a limit comes back: the moment for the line, the countdown beside it. */
 export function resetTime(
   window: Pick<UsageWindow, 'resetsAt' | 'resetText'>,
@@ -105,11 +109,10 @@ export function resetTime(
     // The time zone is the reader's own; "Dec 25 at 3pm (Europe/Lisbon)" says it for nothing.
     return { when: resetText?.replace(/\s*\([^)]*\)\s*$/, '') ?? 'time not reported', left: null }
   if (resetsAt <= now) return { when: 'due now', left: null }
-  const time = new Date(resetsAt).toLocaleTimeString(undefined, {
-    hour: 'numeric',
-    minute: '2-digit',
-  })
-  return { when: `${dayOf(resetsAt, now)}, ${time}`, left: `in ${timeLeft(resetsAt - now)}` }
+  return {
+    when: `${dayOf(resetsAt, now)}, ${clockTime(resetsAt)}`,
+    left: `in ${timeLeft(resetsAt - now)}`,
+  }
 }
 
 export interface ResetGroup extends BankedReset {
@@ -168,11 +171,23 @@ export function resetWords(
   }
 }
 
-/** "use by Sat"; soon enough to matter when under two days are left. */
+/** "Expires Sat, Dec 26, 3:00 PM", or "today" and "tomorrow" for the day; soon enough to matter when under two days are left. */
 export function resetDeadline(
   expiresAt: number | null,
   now: number,
 ): { text: string; soon: boolean } | null {
   if (expiresAt === null || expiresAt <= now) return null
-  return { text: `use by ${dayOf(expiresAt, now)}`, soon: expiresAt - now < 2 * 864e5 }
+  const days = dayDistance(expiresAt, now)
+  const day =
+    days < 2
+      ? dayOf(expiresAt, now)
+      : new Date(expiresAt).toLocaleDateString(undefined, {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+        })
+  return {
+    text: `Expires ${day}, ${clockTime(expiresAt)}`,
+    soon: expiresAt - now < 2 * 864e5,
+  }
 }

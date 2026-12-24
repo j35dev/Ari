@@ -278,6 +278,19 @@ describe('starting a new chat', () => {
     expect(app.session.send).not.toHaveBeenCalled()
   })
 
+  it('brings an unsent draft back with the choice of no project', () => {
+    app.session.looseChats = true
+    const first = render(<NewChatScreen {...handlers} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Project: Ari' }))
+    fireEvent.click(screen.getByRole('button', { name: /^No project/ }))
+    write('Just a thought')
+    first.unmount()
+
+    render(<NewChatScreen {...handlers} />)
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Just a thought')
+    expect(screen.getByRole('button', { name: 'Project: No project' })).toBeDefined()
+  })
+
   it('opens the session with the message kept for a retry when sending it is uncertain', async () => {
     app.session.send.mockImplementation(async (command) => {
       if (command.op === 'session.create') return created

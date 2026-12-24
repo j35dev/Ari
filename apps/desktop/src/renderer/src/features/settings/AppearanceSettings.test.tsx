@@ -28,7 +28,6 @@ const engineSettings: Settings = {
     themeId: 'obsidian',
     mode: 'system',
     reducedMotion: false,
-    wallpaper: 'none',
   },
   sessions: { defaultDriverKind: null, defaultPermissionMode: 'ask' },
   ariCore: defaultSettings.ariCore,
@@ -133,40 +132,9 @@ describe('AppearanceSettings', () => {
     expect(screen.getByRole('radio', { name: /Porcelain/ })).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('lists every bundled wallpaper and applies the selection to the html attribute', async () => {
+  it('offers no wallpapers', () => {
     renderPage()
-    expect(screen.getByRole('radiogroup', { name: 'Wallpaper' })).toBeInTheDocument()
-    for (const label of ['None', 'Anime City', 'Moon Landscape', 'Moon Landscape II']) {
-      // "Moon Landscape" is a strict prefix of "Moon Landscape II" â€” exclude it.
-      const pattern = label === 'Moon Landscape' ? /Moon Landscape(?! II)/ : new RegExp(label)
-      expect(screen.getByRole('radio', { name: pattern })).toBeInTheDocument()
-    }
-
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('radio', { name: /Anime City/ }))
-    await waitFor(() => {
-      expect(document.documentElement.dataset['ariWallpaper']).toBe('anime-city')
-    })
-    expect(screen.getByRole('radio', { name: /Anime City/ })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    )
-
-    await user.click(screen.getByRole('radio', { name: /^None/ }))
-    await waitFor(() => {
-      expect(document.documentElement.dataset['ariWallpaper']).toBeUndefined()
-    })
-  })
-
-  it('offers no visibility control for wallpapers', async () => {
-    renderPage()
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('radio', { name: /Anime City/ }))
-    await waitFor(() => {
-      expect(document.documentElement.dataset['ariWallpaper']).toBe('anime-city')
-    })
-    expect(screen.queryByRole('group', { name: 'Wallpaper visibility' })).not.toBeInTheDocument()
-    expect(document.documentElement.dataset['ariWallpaperLook']).toBeUndefined()
+    expect(screen.queryByText('Wallpaper')).not.toBeInTheDocument()
   })
 
   it('reflects the engine-backed reduced-motion value and toggles via update', async () => {
@@ -177,7 +145,6 @@ describe('AppearanceSettings', () => {
         themeId: 'obsidian',
         mode: 'system',
         reducedMotion: true,
-        wallpaper: 'none',
       },
     }
     renderPage()

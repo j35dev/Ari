@@ -153,6 +153,7 @@ export class MusicEngine {
     const state = await this.#runtime.status()
     return {
       state,
+      progress: state === 'downloading' ? this.#runtime.progress() : null,
       detail:
         state === 'ready'
           ? ''

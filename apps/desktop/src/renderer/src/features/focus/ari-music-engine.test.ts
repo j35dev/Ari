@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { FocusTrack } from '@ari/contracts/rpc'
-import { AriMusicEngine, type EngineAudioElement, type EngineSnapshot } from './ari-music-engine'
+import {
+  AriMusicEngine,
+  StreamError,
+  type EngineAudioElement,
+  type EngineSnapshot,
+} from './ari-music-engine'
 
 function track(id: string, title = `Title ${id}`): FocusTrack {
   return { id, title, artist: 'Artist', station: '', sourceUrl: id }
@@ -183,6 +188,51 @@ describe('AriMusicEngine', () => {
     const result = await engine.playTrack(track('a'))
     expect(result).toEqual({ ok: false, error: "This track can't be played." })
     expect(engine.getSnapshot().detail).toBe("This track can't be played.")
+  })
+
+  it('passes on a reason written for the user', async () => {
+    const { engine } = setup(async () => {
+      throw new StreamError('Check your connection and try again.')
+    })
+    await engine.playTrack(track('a'))
+    expect(engine.getSnapshot().detail).toBe('Check your connection and try again.')
+  })
+
+  it('retries the failed track on Play, never the one before it', async () => {
+    let online = true
+    const { audio, engine } = setup(async (wanted) => {
+      if (!online) throw new Error('offline')
+      return `stream:${wanted.id}`
+    })
+    await engine.setQueue([track('a'), track('b')])
+    online = false
+    expect((await engine.next()).ok).toBe(false)
+    // The first track does not play on under the second one's name.
+    expect(engine.getSnapshot()).toMatchObject({ playing: false, track: { id: 'b' } })
+    online = true
+    expect(await engine.play()).toEqual({ ok: true })
+    expect(audio.src).toBe('stream:b')
+  })
+
+  it('starts a queue at the chosen track and says when more follow', async () => {
+    const { engine } = setup()
+    const tracks = [track('a'), track('b'), track('c')]
+    await engine.setQueue(tracks, { startAt: 1 })
+    expect(engine.getSnapshot()).toMatchObject({ track: { id: 'b' }, hasNext: true })
+    await engine.next()
+    expect(engine.getSnapshot()).toMatchObject({ track: { id: 'c' }, hasNext: false })
+    await engine.setQueue(tracks, { startAt: 2, shuffle: true })
+    expect(engine.getSnapshot()).toMatchObject({ track: { id: 'c' }, hasNext: true })
+  })
+
+  it('previous restarts a track that is well under way', async () => {
+    const { audio, engine } = setup()
+    await engine.setQueue([track('a'), track('b')], { startAt: 1 })
+    audio.currentTime = 40
+    await engine.previous()
+    expect(engine.getSnapshot()).toMatchObject({ track: { id: 'b' }, positionMs: 0 })
+    await engine.previous()
+    expect(engine.getSnapshot().track?.id).toBe('a')
   })
 
   it('ignores a stale resolve when a newer track wins the race', async () => {

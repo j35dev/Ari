@@ -212,28 +212,6 @@ describe('contracts', () => {
     expect(settingsUpdateSchema.safeParse({ window: { x: 'a' } }).success).toBe(false)
   })
 
-  it('accepts wallpaper selections in appearance patches, rejects unknown scenes', () => {
-    expect(settingsUpdateSchema.parse({ appearance: { wallpaper: 'anime-city' } })).toEqual({
-      appearance: { wallpaper: 'anime-city' },
-    })
-    expect(settingsUpdateSchema.parse({ appearance: { wallpaper: 'none' } })).toEqual({
-      appearance: { wallpaper: 'none' },
-    })
-    expect(settingsUpdateSchema.safeParse({ appearance: { wallpaper: 'aurora' } }).success).toBe(
-      false,
-    )
-    // The visibility-look field was retired in M26.5;
-    // zod strips it rather than rejecting, so a stale caller can't write it.
-    expect(settingsUpdateSchema.parse({ appearance: { wallpaperLook: 'vivid' } })).toEqual({
-      appearance: {},
-    })
-  })
-
-  it('defaults the wallpaper to none when settings predate the field', () => {
-    const parsed = settingsSchema.parse({ version: 1 })
-    expect(parsed.appearance.wallpaper).toBe('none')
-  })
-
   it.each([undefined, {}, { defaultDriverKind: 'codex' }])(
     'defaults missing session permissions to full access for %j',
     (sessions) => {
@@ -264,13 +242,16 @@ describe('contracts', () => {
     )
   })
 
-  it('drops the retired wallpaperLook field from stored settings', () => {
+  it('drops the retired wallpaper fields from stored settings and patches', () => {
     const parsed = settingsSchema.parse({
       version: 1,
       appearance: { wallpaper: 'anime-city', wallpaperLook: 'vivid' },
     })
-    expect(parsed.appearance.wallpaper).toBe('anime-city')
+    expect(parsed.appearance).not.toHaveProperty('wallpaper')
     expect(parsed.appearance).not.toHaveProperty('wallpaperLook')
+    expect(settingsUpdateSchema.parse({ appearance: { wallpaper: 'anime-city' } })).toEqual({
+      appearance: {},
+    })
   })
 
   it('drops the retired glass preference from stored settings and patches', () => {

@@ -86,7 +86,7 @@ describe('usage sheet', () => {
     const [weekly, session, unknown] = saved(claude).getAllByRole('listitem')
     expect(weekly?.textContent).toContain('Weekly reset')
     expect(weekly?.textContent).toContain('Refills your weekly limit')
-    expect(weekly?.textContent).toMatch(/use by (today|tomorrow)/)
+    expect(weekly?.textContent).toMatch(/Expires (today|tomorrow), .*\d:\d\d/)
     expect(session?.textContent).toContain('5-hour reset')
     expect(unknown?.textContent).toBe('Usage reset')
     // The provider spends its own next one, so no other row offers it.

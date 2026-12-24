@@ -7,6 +7,8 @@ describe('packaged content security policy', () => {
     expect(PACKAGED_CONTENT_SECURITY_POLICY).toContain("default-src 'self'")
     expect(PACKAGED_CONTENT_SECURITY_POLICY).toContain("media-src 'self' https: blob:")
     expect(PACKAGED_CONTENT_SECURITY_POLICY).not.toContain('media-src *')
+    // Song covers: this one host, not every https image.
+    expect(PACKAGED_CONTENT_SECURITY_POLICY).toContain('ari-shared-file: https://i.ytimg.com;')
   })
 
   it('lets the syntax highlighter compile its engine, and nothing more', () => {

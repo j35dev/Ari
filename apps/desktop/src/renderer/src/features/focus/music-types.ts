@@ -13,6 +13,10 @@ export const DISCONNECTED_MUSIC: FocusMusicState = {
   supportsSearch: false,
   supportsVolume: false,
   shuffle: false,
+  setup: 'done',
+  setupProgress: null,
+  loading: false,
+  hasNext: false,
   detail: '',
 }
 
@@ -50,5 +54,10 @@ export interface MusicService {
     id: string,
     tracks: FocusTrack[],
   ): Promise<{ playlist: AriPlaylist | null; error?: string }>
-  playPlaylist(id: string, shuffle?: boolean): Promise<{ ok: boolean; error?: string }>
+  /** Plays through the whole playlist, from `startAt` when given. */
+  playPlaylist(
+    id: string,
+    shuffle?: boolean,
+    startAt?: number,
+  ): Promise<{ ok: boolean; error?: string }>
 }

@@ -3,31 +3,31 @@ import { useState } from 'react'
 import { Switch } from '@ari/ui/switch'
 import { SettingsPage } from './SettingsPage'
 import { SettingsRow } from './SettingsRow'
-import { SettingsSection } from './SettingsSection'
+import { SettingsCard } from './SettingsSection'
 import { useEngineSettings } from './useEngineSettings'
 
-export function ExperimentalSettings() {
+export function AriaSettings() {
   const { settings, update } = useEngineSettings()
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   return (
     <SettingsPage
-      id="settings-experimental"
-      title="Experimental"
-      description="Optional features still being refined."
+      id="settings-aria"
+      title="Aria"
+      description="A shared coordinator chat across your projects."
     >
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}
-      <SettingsSection title="Experiments">
+      <SettingsCard>
         <SettingsRow
-          label="Aria"
-          hint="A shared coordinator chat across your projects. Off by default. Turning it off stops its current turn and keeps your chats, project defaults and shortcuts. Project sessions keep running."
+          label="Turn on Aria"
+          hint="Off by default. Turning it off stops its current turn and keeps your chats, project defaults and shortcuts. Project sessions keep running."
         >
           <Switch
-            aria-label="Enable experimental Aria"
+            aria-label="Turn on Aria"
             checked={settings?.experimental.ariaEnabled ?? false}
             disabled={!settings || pending}
             onCheckedChange={(ariaEnabled) => {
@@ -41,7 +41,7 @@ export function ExperimentalSettings() {
             }}
           />
         </SettingsRow>
-      </SettingsSection>
+      </SettingsCard>
       {settings?.experimental.ariaEnabled && <AriaVoiceSettings />}
     </SettingsPage>
   )
