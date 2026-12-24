@@ -37,7 +37,6 @@ const engineSettings: Settings = {
     themeId: 'obsidian',
     mode: 'system',
     reducedMotion: false,
-    wallpaper: 'none',
   },
   sessions: { defaultDriverKind: null, defaultPermissionMode: 'ask' },
   ariCore: defaultSettings.ariCore,

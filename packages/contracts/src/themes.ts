@@ -307,7 +307,7 @@ export const customThemeSchema = z
     scene: z.enum(['default', 'none']).default('default'),
     /** Files stored with the theme: wallpapers, stickers, icons and fonts. */
     assets: z.array(themeAssetSchema).max(32).optional(),
-    /** A theme image painted behind the whole window, replacing the bundled wallpaper. */
+    /** A theme image painted behind the whole window. */
     wallpaper: z
       .object({
         asset: themeAssetNameSchema,

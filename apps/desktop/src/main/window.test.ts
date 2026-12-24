@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { bundledThemeIdSchema, themeIdSchema, wallpaperIdSchema } from '@ari/contracts/settings'
+import { bundledThemeIdSchema, themeIdSchema } from '@ari/contracts/settings'
 import { neonThemeExample } from '@ari/contracts/themes'
 import { resolveCustomTheme } from '@ari/ui/custom-themes'
 import { themeIds, themes } from '@ari/ui/themes'
-import { wallpaperIds } from '@ari/ui/wallpapers'
 import { themeWindowChrome } from './window'
 
 // The two lists are hand-maintained in packages that must not import each
@@ -14,10 +13,6 @@ describe('theme registries agree across packages', () => {
     expect([...bundledThemeIdSchema.options].sort()).toEqual([...themeIds].sort())
     expect(themeIdSchema.safeParse('custom:neon').success).toBe(true)
     expect(themeIdSchema.safeParse('unknown').success).toBe(false)
-  })
-
-  it('contracts accepts exactly the wallpapers the UI defines', () => {
-    expect([...wallpaperIdSchema.options].sort()).toEqual([...wallpaperIds].sort())
   })
 })
 

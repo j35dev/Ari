@@ -13,12 +13,12 @@ const log = createLogger('renderer:theme')
 export const themePersistence: ThemePersistence = {
   async load() {
     const settings = await rpc.invoke('settings.get')
-    const { themeId, mode, wallpaper, customThemes, activeCustomTheme } = settings.appearance
-    return { themeId, mode, wallpaper, customThemes, activeCustomTheme }
+    const { themeId, mode, customThemes, activeCustomTheme } = settings.appearance
+    return { themeId, mode, customThemes, activeCustomTheme }
   },
-  async save({ themeId, mode, wallpaper, activeCustomTheme }) {
+  async save({ themeId, mode, activeCustomTheme }) {
     await rpc.invoke('settings.update', {
-      appearance: { themeId, mode, wallpaper, activeCustomTheme },
+      appearance: { themeId, mode, activeCustomTheme },
     })
   },
   async paint(themeId, customTheme) {

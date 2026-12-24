@@ -24,7 +24,6 @@
     "./shielded": "./src/shielded.tsx",
     "./themes": "./src/themes.ts",
     "./tool-labels": "./src/tool-labels.ts",
-    "./wallpapers": "./src/wallpapers.ts",
     "./color": "./src/color.ts",
     "./overlay-registry": "./src/overlay-registry.ts",
     "./layer-root": "./src/layer-root.ts",

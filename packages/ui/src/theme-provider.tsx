@@ -12,14 +12,12 @@ import { Shielded } from './shielded'
 import { defaultThemeId, isThemeId, systemTheme, themes } from './themes'
 import type { Theme } from './themes'
 import { canBakeWallpaper, installWallpaperBake } from './wallpaper-bake'
-import { isWallpaperSetting, wallpapers } from './wallpapers'
-import type { WallpaperSetting } from './wallpapers'
 
 /**
- * Theme engine. Owns the active theme, the `system` follow mode, and the
- * wallpaper selection, and reflects them onto `<html>` as `data-ari-theme`,
- * `data-ari-scheme`, and `data-ari-wallpaper` so no component needs to know
- * which theme is active.
+ * Theme engine. Owns the active theme and the `system` follow mode, and reflects
+ * them onto `<html>` as `data-ari-theme`, `data-ari-scheme`, and (for a custom
+ * theme with its own picture) `data-ari-wallpaper`, so no component needs to
+ * know which theme is active.
  *
  * Persistence is injected (`persistence` prop) because @ari/ui must not depend
  * on the desktop RPC client; the renderer passes an engine-settings adapter.
@@ -32,8 +30,6 @@ export type ThemeMode = string
 
 export interface ThemePreferences {
   mode: ThemeMode
-  /** Bundled background scene shown behind the themed UI, or 'none'. */
-  wallpaper: WallpaperSetting
   customThemes?: CustomTheme[]
   activeCustomTheme?: CustomTheme | null
 }
@@ -56,9 +52,6 @@ export interface ThemeContextValue {
   mode: ThemeMode
   setMode: (mode: ThemeMode) => void
   resolvedScheme: 'light' | 'dark'
-  /** Active wallpaper selection ('none' = plain theme background). */
-  wallpaper: WallpaperSetting
-  setWallpaper: (wallpaper: WallpaperSetting) => void
   customThemes: CustomTheme[]
   activeCustomTheme: CustomTheme | null | undefined
   /** The custom theme on screen right now, a preview included; null for a built-in one. */
@@ -106,12 +99,10 @@ function readCache(): ThemePreferences {
       if (parsed && typeof parsed === 'object') {
         const {
           mode,
-          wallpaper,
           customThemes: rawThemes,
           activeCustomTheme: rawActive,
         } = parsed as {
           mode?: unknown
-          wallpaper?: unknown
           customThemes?: unknown
           activeCustomTheme?: unknown
         }
@@ -122,7 +113,6 @@ function readCache(): ThemePreferences {
             mode === 'system' || isThemeId(mode) || customThemes.some((theme) => theme.id === mode)
               ? (mode as string)
               : 'system',
-          wallpaper: isWallpaperSetting(wallpaper) ? wallpaper : 'none',
           customThemes,
           activeCustomTheme,
         }
@@ -131,7 +121,7 @@ function readCache(): ThemePreferences {
   } catch {
     // storage unavailable or corrupt — defaults apply
   }
-  return { mode: 'system', wallpaper: 'none' }
+  return { mode: 'system' }
 }
 
 function writeCache(prefs: ThemePreferences): void {
@@ -150,7 +140,7 @@ interface ThemeWallpaper {
   focus: { x: number; y: number }
 }
 
-/** The active custom theme's own wallpaper, which replaces the bundled selection. */
+/** The active custom theme's own wallpaper. */
 function themeWallpaper(custom: CustomTheme | null | undefined): ThemeWallpaper | null {
   const wallpaper = custom?.wallpaper
   const src = wallpaper && custom ? customThemeAssetUrl(custom, wallpaper.asset) : undefined
@@ -166,20 +156,11 @@ const THEME_WALLPAPER_PROPS = [
 ]
 
 /**
- * Reflects the wallpaper selection onto `<html>` for wallpaper.css: the
- * attribute gates every wallpaper rule (absent for 'none', so the plain theme
- * is restored exactly), and `--ari-wallpaper-image` carries the scene's URL.
- *
- * The URL comes from the registry's bundled import rather than a `url()`
- * literal in the CSS: that file is `@import`ed, so its relative asset paths
- * survive the production build unrebased and unhashed, which broke the
- * packaged app while working in dev (see wallpaper.css).
+ * Reflects a theme's wallpaper onto `<html>` for wallpaper.css: the attribute
+ * gates every wallpaper rule (absent without one, so the plain theme is
+ * restored exactly), and `--ari-wallpaper-image` carries the picture's URL.
  */
-function applyWallpaperAttr(
-  root: HTMLElement,
-  wallpaper: WallpaperSetting,
-  themed: ThemeWallpaper | null = null,
-): void {
+function applyWallpaperAttr(root: HTMLElement, themed: ThemeWallpaper | null): void {
   for (const prop of THEME_WALLPAPER_PROPS) root.style.removeProperty(prop)
   delete root.dataset['ariWallpaperSharp']
   if (themed) {
@@ -191,15 +172,8 @@ function applyWallpaperAttr(
     if (themed.blur === 0) root.dataset['ariWallpaperSharp'] = ''
     return
   }
-  if (wallpaper === 'none') {
-    delete root.dataset['ariWallpaper']
-    root.style.removeProperty('--ari-wallpaper-image')
-    return
-  }
-  root.dataset['ariWallpaper'] = wallpaper
-  const src = wallpapers.find((w) => w.id === wallpaper)?.src
-  if (src === undefined) root.style.removeProperty('--ari-wallpaper-image')
-  else root.style.setProperty('--ari-wallpaper-image', `url("${src}")`)
+  delete root.dataset['ariWallpaper']
+  root.style.removeProperty('--ari-wallpaper-image')
 }
 
 /**
@@ -224,7 +198,7 @@ export function applyCachedTheme(): void {
   root.dataset['ariTheme'] = custom?.base ?? theme.id
   root.dataset['ariScheme'] = theme.scheme
   delete root.dataset['ariGlass']
-  applyWallpaperAttr(root, prefs.wallpaper, themeWallpaper(custom))
+  applyWallpaperAttr(root, themeWallpaper(custom))
   paintCustomTheme(custom)
 }
 
@@ -350,14 +324,13 @@ export function ThemeProvider({
         if (cancelled) return
         if (stored) {
           const customThemes = readableLibrary(stored.customThemes)
-          setPrefs((current) => ({
+          setPrefs(() => ({
             mode:
               stored.mode === 'system' ||
               isThemeId(stored.mode) ||
               customThemes.some((theme) => theme.id === stored.mode)
                 ? stored.mode!
                 : 'system',
-            wallpaper: isWallpaperSetting(stored.wallpaper) ? stored.wallpaper : current.wallpaper,
             customThemes,
             activeCustomTheme:
               readableTheme(stored.activeCustomTheme) ??
@@ -449,16 +422,16 @@ export function ThemeProvider({
       root.dataset['ariTheme'] = custom?.base ?? theme.id
       root.dataset['ariScheme'] = theme.scheme
       delete root.dataset['ariGlass']
-      applyWallpaperAttr(root, prefs.wallpaper, themed)
+      applyWallpaperAttr(root, themed)
       paintCustomTheme(custom)
     }
-    // The first run only confirms what applyCachedTheme already painted, and a
-    // wallpaper change is not a theme change: neither is worth a transition.
+    // The first run only confirms what applyCachedTheme already painted, which
+    // is not worth a transition.
     if (!painted.current || root.dataset['ariTheme'] === theme.id) apply()
     else revealTheme(root, apply)
     painted.current = true
-  }, [theme, custom, prefs.wallpaper])
-  const bakeSrc = themedWallpaper?.src ?? wallpapers.find((w) => w.id === prefs.wallpaper)?.src
+  }, [theme, custom])
+  const bakeSrc = themedWallpaper?.src
   const bakeBlur = themedWallpaper?.blur
   const bakeFocusX = themedWallpaper?.focus.x
   const bakeFocusY = themedWallpaper?.focus.y
@@ -483,7 +456,6 @@ export function ThemeProvider({
     void persistence
       .save({
         mode: prefs.mode,
-        wallpaper: prefs.wallpaper,
         themeId: confirmedThemeId,
         ...(prefs.activeCustomTheme !== undefined
           ? { activeCustomTheme: prefs.activeCustomTheme }
@@ -525,7 +497,6 @@ export function ThemeProvider({
       ...current,
       mode: defaultThemeId,
       activeCustomTheme: null,
-      wallpaper: 'none',
     }))
   }, [])
   useEffect(() => {
@@ -544,9 +515,6 @@ export function ThemeProvider({
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
   }, [resetTheme])
-  const setWallpaper = useCallback((wallpaper: WallpaperSetting) => {
-    setPrefs((current) => ({ ...current, wallpaper }))
-  }, [])
 
   const value = useMemo<ThemeContextValue>(
     () => ({
@@ -556,8 +524,6 @@ export function ThemeProvider({
       mode: prefs.mode,
       setMode,
       resolvedScheme: theme.scheme,
-      wallpaper: prefs.wallpaper,
-      setWallpaper,
       customThemes: prefs.customThemes ?? [],
       activeCustomTheme: prefs.activeCustomTheme,
       paintedCustomTheme: custom ?? null,
@@ -570,8 +536,6 @@ export function ThemeProvider({
       setTheme,
       prefs.mode,
       setMode,
-      prefs.wallpaper,
-      setWallpaper,
       prefs.customThemes,
       prefs.activeCustomTheme,
       custom,

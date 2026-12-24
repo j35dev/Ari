@@ -5,10 +5,8 @@ import { Switch } from '@ari/ui/switch'
 import { useTheme } from '@ari/ui/theme-provider'
 import { themeList } from '@ari/ui/themes'
 import type { Theme } from '@ari/ui/themes'
-import { wallpapers } from '@ari/ui/wallpapers'
 import { defaultSettings, type Settings } from '@ari/contracts/settings'
 import { codeFonts, interfaceFonts } from '../../lib/appearance'
-import type { Wallpaper } from '@ari/ui/wallpapers'
 import { SettingsPage } from './SettingsPage'
 import { SettingsRow } from './SettingsRow'
 import {
@@ -148,39 +146,14 @@ function ThemeGroup({
   )
 }
 
-/** 16:9 preview of a bundled scene; 'none' renders the plain theme backdrop. */
-function WallpaperThumb({ wallpaper, theme }: { wallpaper: Wallpaper | null; theme: Theme }) {
-  if (wallpaper) {
-    return (
-      <img
-        src={wallpaper.src}
-        alt=""
-        aria-hidden="true"
-        className="block aspect-video w-full rounded-sm object-cover"
-      />
-    )
-  }
-  return (
-    <span
-      aria-hidden="true"
-      className="block aspect-video w-full rounded-sm"
-      style={{
-        background: theme.colors.bg,
-        boxShadow: `inset 0 0 0 1px ${theme.colors.border}`,
-      }}
-    />
-  )
-}
-
 /**
  * Appearance settings: theme picker (Light/Dark groups plus "Follow system"),
- * wallpaper picker, and reduced motion. Theme and wallpaper state live in the
- * ThemeProvider, which persists through the engine settings store; reduced
+ * and reduced motion. Theme state lives in the ThemeProvider, which persists through the engine settings store; reduced
  * motion is written here directly.
  */
 export function AppearanceSettings() {
   const { settings, update } = useEngineSettings()
-  const { mode, setMode, theme, wallpaper, setWallpaper } = useTheme()
+  const { mode, setMode, theme } = useTheme()
   const reducedMotion = settings?.appearance.reducedMotion ?? false
   const saveAppearance = (patch: Partial<Settings['appearance']>) => {
     void update({ appearance: patch }).catch((error: unknown) => {
@@ -200,7 +173,7 @@ export function AppearanceSettings() {
   const followingSystem = mode === 'system'
 
   return (
-    <SettingsPage title="Appearance" description="Palette, wallpaper, type, and motion.">
+    <SettingsPage title="Appearance" description="Palette, type, and motion.">
       <SettingsSection
         title="Theme"
         description="Pick a palette, or follow the system light/dark preference."
@@ -241,31 +214,6 @@ export function AppearanceSettings() {
       </SettingsSection>
       <ThemeLibrary />
       <WidgetLibrary />
-
-      <SettingsSection
-        title="Wallpaper"
-        description="A scene behind every palette, softly scrimmed so text stays readable."
-      >
-        <div role="radiogroup" aria-label="Wallpaper" className={`${SWATCH_GRID_CLASS} p-3.5`}>
-          <SwatchTile
-            label="None"
-            description="Solid theme background."
-            selected={wallpaper === 'none'}
-            preview={<WallpaperThumb wallpaper={null} theme={theme} />}
-            onSelect={() => setWallpaper('none')}
-          />
-          {wallpapers.map((entry) => (
-            <SwatchTile
-              key={entry.id}
-              label={entry.label}
-              description={entry.description}
-              selected={wallpaper === entry.id}
-              preview={<WallpaperThumb wallpaper={entry} theme={theme} />}
-              onSelect={() => setWallpaper(entry.id)}
-            />
-          ))}
-        </div>
-      </SettingsSection>
 
       <SettingsSection
         title="Typography"

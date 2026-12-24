@@ -1,8 +1,8 @@
 /*
- * Wallpaper compositing — a bundled scene behind the themed UI.
+ * Wallpaper compositing — a custom theme's own picture behind the UI.
  *
- * `<html>` carries `data-ari-wallpaper="<id>"` only while a wallpaper is
- * active (the ThemeProvider removes it for 'none'), so every rule here is
+ * `<html>` carries `data-ari-wallpaper` only while a theme with a wallpaper is
+ * active (the ThemeProvider removes it otherwise), so every rule here is
  * opt-in and the plain theme path is untouched.
  *
  * Composite model: the scene is painted once as a fixed layer behind
@@ -41,13 +41,12 @@
    every in-flow element, so the plate above tints it.
 
    The image URL arrives as `--ari-wallpaper-image`, set on <html> by the
-   ThemeProvider from the wallpapers registry. It is deliberately NOT a
+   ThemeProvider from the theme's stored asset. It is deliberately NOT a
    `url('./assets/...')` literal here: this file reaches the app through
    `@import '@ari/ui/wallpaper.css'`, and Tailwind inlines that import before
    Vite can rebase or hash the reference, so a relative URL survives the
    production build verbatim and points at a path that does not exist (it only
-   worked in dev, where the dev server resolves it against this file). The
-   registry's imported asset URL is hashed correctly in every mode. */
+   worked in dev, where the dev server resolves it against this file). */
 [data-ari-wallpaper] body::before {
   content: '';
   position: fixed;

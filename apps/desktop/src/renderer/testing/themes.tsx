@@ -64,7 +64,7 @@ window.ari = {
     return () => subscribers.delete(id)
   },
 }
-localStorage.setItem('ari.theme', JSON.stringify({ mode: 'obsidian', wallpaper: 'none' }))
+localStorage.setItem('ari.theme', JSON.stringify({ mode: 'obsidian' }))
 
 function Fixture() {
   const { theme, mode, customThemes } = useTheme()

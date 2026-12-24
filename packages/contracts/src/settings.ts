@@ -185,19 +185,6 @@ export type ThemeIdSetting = z.infer<typeof themeIdSchema>
 export const themeModeSchema = z.union([z.literal('system'), themeIdSchema])
 export type ThemeMode = z.infer<typeof themeModeSchema>
 
-/** Bundled wallpaper identifiers (the paintable scenes; 'none' handled below). */
-export const wallpaperIdSchema = z.enum([
-  'anime-city',
-  'moon-landscape',
-  'moon-landscape-2',
-  'stillwater',
-])
-export type WallpaperIdSetting = z.infer<typeof wallpaperIdSchema>
-
-/** A wallpaper selection: a bundled scene, or 'none' for the plain theme. */
-export const wallpaperSchema = z.union([z.literal('none'), wallpaperIdSchema])
-export type WallpaperSetting = z.infer<typeof wallpaperSchema>
-
 export const interfaceFontSchema = z.enum([
   'theme',
   'geist',
@@ -330,7 +317,6 @@ const defaultAppearance = {
   themeId: 'obsidian',
   mode: 'system',
   reducedMotion: false,
-  wallpaper: 'none',
   fontFamily: 'theme',
   codeFont: 'geist-mono',
   fontSize: 16,
@@ -455,8 +441,6 @@ export const settingsSchema = z.object({
       /** Agent-built pages shown in the sidebar and titlebar. */
       widgets: z.preprocess(readableWidgets, z.array(customWidgetSchema).optional()),
       reducedMotion: z.boolean().default(defaultAppearance.reducedMotion),
-      /** Bundled background scene composited under the themed UI, or 'none'. */
-      wallpaper: wallpaperSchema.default(defaultAppearance.wallpaper),
       fontFamily: interfaceFontSchema.default(defaultAppearance.fontFamily),
       codeFont: codeFontSchema.default(defaultAppearance.codeFont),
       fontSize: savedInterfaceFontSizeSchema.default(defaultAppearance.fontSize),
@@ -625,7 +609,6 @@ export const settingsUpdateSchema = z.object({
       activeCustomTheme: customThemeSchema.nullable().optional(),
       mode: themeModeSchema,
       reducedMotion: z.boolean(),
-      wallpaper: wallpaperSchema,
       fontFamily: interfaceFontSchema,
       codeFont: codeFontSchema,
       fontSize: interfaceFontSizeSchema,

@@ -14,16 +14,16 @@ point `--app` at the one to measure. It builds `apps/desktop/out` when missing (
 fresh `pnpm install` skipped it. Results go to `<out>/<label>/results.json` (raw values and
 summaries) and `summary.md`; the table is also printed.
 
-| option                                    | default             |                                                                                |
-| ----------------------------------------- | ------------------- | ------------------------------------------------------------------------------ |
-| `--runs`                                  | 3                   | measured repetitions per metric (cold start adds one discarded warm-up launch) |
-| `--no-throttle`                           | off                 | skip the `Emulation.setCPUThrottlingRate` pass                                 |
-| `--throttle-rate`                         | 4                   | CPU slowdown for the throttled pass (renderer only)                            |
-| `--stream-seconds`, `--tokens-per-second` | 20, 50              | fake reply length and rate                                                     |
-| `--long-turns`                            | 300                 | turns in each long session                                                     |
-| `--theme`, `--wallpaper`                  | redline, anime-city | appearance of the scratch profile                                              |
-| `--window`                                | 1400x820            | window size                                                                    |
-| `--keep-profile`                          | off                 | leave the scratch profile for inspection                                       |
+| option                                    | default  |                                                                                |
+| ----------------------------------------- | -------- | ------------------------------------------------------------------------------ |
+| `--runs`                                  | 3        | measured repetitions per metric (cold start adds one discarded warm-up launch) |
+| `--no-throttle`                           | off      | skip the `Emulation.setCPUThrottlingRate` pass                                 |
+| `--throttle-rate`                         | 4        | CPU slowdown for the throttled pass (renderer only)                            |
+| `--stream-seconds`, `--tokens-per-second` | 20, 50   | fake reply length and rate                                                     |
+| `--long-turns`                            | 300      | turns in each long session                                                     |
+| `--theme`                                 | redline  | appearance of the scratch profile                                              |
+| `--window`                                | 1400x820 | window size                                                                    |
+| `--keep-profile`                          | off      | leave the scratch profile for inspection                                       |
 
 ## What it does
 
