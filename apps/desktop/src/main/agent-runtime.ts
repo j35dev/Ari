@@ -430,7 +430,7 @@ async function startControlTransport(
     },
     authorizeTurn: async (session: Session): Promise<string | null> => {
       if (isHelmSession(session) && options.ariaEnabled?.() === false)
-        return 'Aria is off. Enable it in Settings → Experimental.'
+        return 'Aria is off. Enable it in Settings → Aria.'
       if (!session.parentSessionId) return null
       if (session.archived) return 'Restore the child session before starting a turn.'
       const policy = options.policy()

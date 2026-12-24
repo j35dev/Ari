@@ -1523,7 +1523,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         return {
           ok: false,
           code: 'unsupported_capability',
-          message: 'Aria is off on this computer. Turn it on in Settings → Experimental.',
+          message: 'Aria is off on this computer. Turn it on in Settings → Aria.',
         }
       if (!live || !ariaOpenTo(live))
         return {

@@ -823,7 +823,7 @@ export class Engine {
       this.#deps.ariaEnabled?.() === false &&
       ['turn.start', 'message.enqueue', 'message.steer'].includes(command.type)
     )
-      return { accepted: false, reason: 'Aria is off. Enable it in Settings → Experimental.' }
+      return { accepted: false, reason: 'Aria is off. Enable it in Settings → Aria.' }
     if (
       command.type === 'approval.respond' &&
       command.approvalId.startsWith('ari_delegate_') &&

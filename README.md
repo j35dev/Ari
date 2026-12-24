@@ -109,8 +109,8 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
   defaults), wallpaper, bundled variable font, and chat width. Ask an agent to add a live widget to the
   sidebar or title bar with `/ari widget`. The command palette (<kbd>Ctrl/Cmd</kbd> <kbd>K</kbd>)
   reaches everything.
-- **Experiments.** Aria, a shared coordinator chat, is off by default; turn it on in
-  **Settings → Experimental → Aria**. She can answer aloud in a voice that runs on your computer.
+- **Aria.** A shared coordinator chat, is off by default; turn it on in
+  **Settings → Aria**. She can answer aloud in a voice that runs on your computer.
 
 ## Supported agents
 

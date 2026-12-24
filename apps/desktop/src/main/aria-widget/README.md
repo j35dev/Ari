@@ -70,4 +70,4 @@ Set `ARIA_WIDGET_CAPTURE_ONLY=1` for hidden visual capture only: it denies
 microphone permissions and skips native key injection and recovery checks.
 The check captures both Aria and neutral general dictation states in dark and
 light themes. General dictation stays available when the Aria experiment is off;
-only the Aria chord is disarmed by **Settings → Experimental → Aria**.
+only the Aria chord is disarmed by **Settings → Aria**.
