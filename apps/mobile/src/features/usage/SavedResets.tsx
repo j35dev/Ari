@@ -66,16 +66,16 @@ export function SavedResets({
                         ×{group.count}
                       </span>
                     )}
-                    {deadline !== null && (
-                      <span
-                        className={`ml-2 text-[14px] font-normal ${deadline.soon ? 'text-warning' : 'text-fg-subtle'}`}
-                      >
-                        {deadline.text}
-                      </span>
-                    )}
                   </p>
                   {words.effect !== null && (
                     <p className="mt-0.5 text-[14px] text-fg-subtle">{words.effect}</p>
+                  )}
+                  {deadline !== null && (
+                    <p
+                      className={`mt-0.5 text-[14px] ${deadline.soon ? 'text-warning' : 'text-fg-subtle'}`}
+                    >
+                      {deadline.text}
+                    </p>
                   )}
                 </div>
                 {spends && !confirming && (
