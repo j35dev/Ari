@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
-import { autoUpdate, flip, offset, shift, useFloating } from '@floating-ui/react-dom'
+import { autoUpdate, flip, offset, shift, size, useFloating } from '@floating-ui/react-dom'
 import type { Placement } from '@floating-ui/react-dom'
 import { menuInVariants } from '../motion'
 import { useMenuLayer } from '../layer-root'
@@ -13,6 +13,20 @@ type Side = 'top' | 'bottom' | 'left' | 'right'
 /** The menu look: an object surface on a strong hairline, 4px in from its rows. */
 const PANEL_CHROME = 'rounded-xl border border-border-strong bg-surface-1 p-1 shadow-3'
 type Align = 'start' | 'center' | 'end'
+
+/**
+ * Publishes the room between the anchor and the window edge, so a tall panel
+ * can cap itself with `max-h-[var(--ari-popover-available-height)]`.
+ */
+const availableHeight = size({
+  padding: 8,
+  apply({ availableHeight: height, elements }) {
+    elements.floating.style.setProperty(
+      '--ari-popover-available-height',
+      `${Math.max(0, Math.floor(height))}px`,
+    )
+  },
+})
 
 interface PopoverContextValue {
   open: boolean
@@ -202,7 +216,7 @@ export function PopoverContent({
   const { refs, floatingStyles } = useFloating({
     open: ctx.open,
     placement,
-    middleware: [offset(sideOffset), flip(), shift()],
+    middleware: [offset(sideOffset), flip(), shift(), availableHeight],
     whileElementsMounted: autoUpdate,
     elements: { reference: ctx.anchor },
     // left/top positioning only, so motion owns `transform` for the scale-in.

@@ -148,6 +148,29 @@ describe('Popover', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
+  it('tells the panel how much room it has in a short window', async () => {
+    const height = vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
+    const width = vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(960)
+    const anchor = document.createElement('div')
+    anchor.getBoundingClientRect = () => new DOMRect(100, 321, 120, 30)
+    document.body.append(anchor)
+    render(
+      <Popover open anchor={anchor}>
+        <Popover.Content side="top">Panel body</Popover.Content>
+      </Popover>,
+    )
+
+    // 321px above the anchor, less the 8px gap and 8px clear of the window edge.
+    await waitFor(() =>
+      expect(
+        screen.getByRole('dialog').style.getPropertyValue('--ari-popover-available-height'),
+      ).toBe('305px'),
+    )
+    anchor.remove()
+    height.mockRestore()
+    width.mockRestore()
+  })
+
   it.each([
     ['dialog', Dialog],
     ['sheet', Sheet],

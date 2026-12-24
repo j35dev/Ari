@@ -667,8 +667,9 @@ export function ModelSelector({
           role="presentation"
           onKeyDown={onMenuKeyDown}
           // The menu surface: rows sit 4px in from the edge, and so do the
-          // hairlines between the search, the agents and the list.
-          className="flex w-[21rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border-strong bg-surface-1 p-1 shadow-3"
+          // hairlines between the search, the agents and the list. In a short
+          // window the list gives up its height first, then the panel scrolls.
+          className="ari-scroll flex max-h-[var(--ari-popover-available-height)] w-[21rem] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto overflow-x-hidden rounded-xl border border-border-strong bg-surface-1 p-1 shadow-3"
         >
           <div className="relative border-b border-border">
             <Search
@@ -739,7 +740,7 @@ export function ModelSelector({
               one agent there is nothing to switch, so the panel fits its list. */}
           <div
             ref={listRef}
-            className={`ari-scroll overflow-y-auto pt-1 ${lockedTo === null ? 'h-[15.5rem]' : 'max-h-[15.5rem]'}`}
+            className={`ari-scroll overflow-y-auto pt-1 ${lockedTo === null ? 'h-[15.5rem] min-h-16' : 'max-h-[15.5rem] min-h-9'}`}
           >
             {searching ? (
               <div id={listboxId} role="listbox" aria-label="Search results">
