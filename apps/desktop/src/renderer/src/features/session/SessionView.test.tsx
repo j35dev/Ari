@@ -99,7 +99,6 @@ const SETTINGS = {
     themeId: 'obsidian',
     mode: 'system',
     reducedMotion: false,
-    wallpaper: 'none',
   },
   sessions: { defaultDriverKind: null, defaultPermissionMode: 'ask' },
   notifications: { settleSound: true },

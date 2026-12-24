@@ -9,7 +9,7 @@ import '../../src/styles/index.css'
 /** Every table shape and visual a reply can hold, at phone width: `?show=tables|visuals&only=bar`. */
 const query = new URLSearchParams(location.search)
 const theme = query.get('theme') === 'light' ? 'porcelain' : 'obsidian'
-localStorage.setItem('ari.theme', JSON.stringify({ mode: theme, wallpaper: 'none' }))
+localStorage.setItem('ari.theme', JSON.stringify({ mode: theme }))
 document.documentElement.dataset.ariTheme = theme
 
 const tables = [

@@ -17,7 +17,7 @@ import '../../src/styles/index.css'
 
 const theme =
   new URLSearchParams(location.search).get('theme') === 'light' ? 'porcelain' : 'obsidian'
-localStorage.setItem('ari.theme', JSON.stringify({ mode: theme, wallpaper: 'none' }))
+localStorage.setItem('ari.theme', JSON.stringify({ mode: theme }))
 document.documentElement.dataset.ariTheme = theme
 sessionStorage.setItem(
   `ari.draft:${app.origin}:fixture-phone:review-session`,

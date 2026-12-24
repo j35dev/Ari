@@ -36,7 +36,7 @@ const SESSION = {
 }
 const SETTINGS = {
   version: 1,
-  appearance: { themeId: 'obsidian', mode: 'system', reducedMotion: false, wallpaper: 'none' },
+  appearance: { themeId: 'obsidian', mode: 'system', reducedMotion: false },
   sessions: { defaultDriverKind: null, defaultPermissionMode: 'ask' },
   notifications: { settleSound: false },
   permissions: { allowlist: [] },

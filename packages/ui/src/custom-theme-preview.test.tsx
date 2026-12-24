@@ -32,7 +32,7 @@ beforeEach(() => {
   localStorage.clear()
   localStorage.setItem(
     'ari.theme',
-    JSON.stringify({ mode: 'obsidian', wallpaper: 'none', customThemes: [neonThemeExample] }),
+    JSON.stringify({ mode: 'obsidian', customThemes: [neonThemeExample] }),
   )
   vi.stubGlobal('matchMedia', () => ({
     matches: true,
@@ -136,7 +136,6 @@ it('keeps the recovery bar out of reach of theme CSS', () => {
       'ari.theme',
       JSON.stringify({
         mode: 'obsidian',
-        wallpaper: 'none',
         customThemes: [{ ...neonThemeExample, css: attack }],
       }),
     )

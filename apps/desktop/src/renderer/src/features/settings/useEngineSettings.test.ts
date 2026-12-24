@@ -23,7 +23,6 @@ const baseSettings: Settings = {
     themeId: 'obsidian',
     mode: 'system',
     reducedMotion: false,
-    wallpaper: 'none',
   },
   sessions: { defaultDriverKind: null, defaultPermissionMode: 'ask' },
   ariCore: defaultSettings.ariCore,
@@ -75,7 +74,6 @@ describe('useEngineSettings', () => {
         themeId: 'obsidian',
         mode: 'system',
         reducedMotion: true,
-        wallpaper: 'none',
       },
     }
     const { result } = renderHook(() => useEngineSettings())
