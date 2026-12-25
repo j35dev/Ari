@@ -110,6 +110,26 @@ describe('reset credits', () => {
     ])
   })
 
+  it('asks once more after a claim that timed out, and not a third time', async () => {
+    let clock = 0
+    const { bodies, overrides } = claims(new Error('timed out'))
+    const answer = overrides.fetchJson
+    const service = createResetCreditService(
+      client({
+        ...overrides,
+        now: () => clock,
+        fetchJson: async (url, init) => {
+          clock += init.timeoutMs
+          return answer(url, init)
+        },
+      }),
+    )
+    await expect(service.consume(use('grant_a'))).resolves.toEqual(
+      err('Claude did not answer. Try the reset again.'),
+    )
+    expect(bodies).toHaveLength(2)
+  })
+
   it('stops after three tries and keeps the request id for that reset alone', async () => {
     const { bodies, overrides } = claims({ status: 500, json: null })
     const service = createResetCreditService(client(overrides))
