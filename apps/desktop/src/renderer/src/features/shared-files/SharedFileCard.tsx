@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ExternalLink, FolderOpen, Pause, Play } from 'lucide-react'
 import { fileDisplayTitle, fileKindOf, type FileKindInfo } from '@ari/ui/file-kinds'
-import { parseSharedFiles, type SharedFileRef } from '@ari/ui/visualization-markdown'
+import { parseMockups, parseSharedFiles, type SharedFileRef } from '@ari/ui/visualization-markdown'
 import { cx, pictureEdge, rowAction } from '../../lib/recipes'
 import { ScaledImage } from '../../lib/ScaledImage'
 import { useOpenImage } from '../media-viewer/gallery'
@@ -16,6 +16,7 @@ import {
   type ResolvedSharedFile,
 } from './shared-file-store'
 import { LivePage } from './LivePage'
+import { MockupPlaceholder, MockupViewer, pendingMockupDevice } from './MockupViewer'
 import './shared-files.css'
 import { useSharedFile } from './use-shared-file'
 
@@ -32,6 +33,25 @@ export function SharedFiles({ source, pending }: { source: string; pending: bool
     const settled = pending ? source.slice(0, source.lastIndexOf('\n') + 1) : source
     return parseSharedFiles(settled)
   }, [source, pending])
+  const { scope } = useSessionClient()
+  const opener = useContext(SharedFileOpener)
+  // Another computer's files are not here to run: its mockups are listed below.
+  const mockups = useMemo(
+    () => (scope.kind === 'local' && !pending ? parseMockups(source) : null),
+    [source, pending, scope.kind],
+  )
+  if (mockups)
+    return (
+      <div role="list" aria-label="Mockups">
+        <MockupViewer
+          set={mockups}
+          sessionId={scope.sessionId || null}
+          onOpen={opener === openWorkspaceFile ? openSite : opener}
+        />
+      </div>
+    )
+  const device = pending && scope.kind === 'local' ? pendingMockupDevice(source) : null
+  if (device) return <MockupPlaceholder device={device} />
   const pictures = refs.filter((ref) => fileKindOf(ref.path).kind === 'image').length
   if (refs.length === 0)
     return pending ? <Placeholder live={/"live"\s*:\s*true/.test(source)} /> : null

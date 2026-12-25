@@ -1,5 +1,6 @@
 import { createContext, useSyncExternalStore } from 'react'
 import type { RpcResults } from '@ari/contracts/rpc'
+import type { MockupDevice, MockupSet } from '@ari/ui/visualization-markdown'
 import { rpc } from '../../lib/rpc'
 
 export type ResolvedSharedFile = Extract<RpcResults['sharedFile.resolve'], { found: true }>
@@ -10,6 +11,8 @@ export interface OpenedSharedFile extends Omit<ResolvedSharedFile, 'found'> {
   title?: string
   /** The local session that shared it: relative actions resolve there. */
   sessionId?: string
+  /** Set when the page is one of a set of mockups: the stage can show the others. */
+  mockup?: { set: MockupSet; index: number; device: MockupDevice }
 }
 
 let opened: OpenedSharedFile | null = null

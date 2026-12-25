@@ -4,7 +4,12 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { Readable } from 'node:stream'
 import { protocol } from 'electron'
-import { LIVE_PAGE_POLICY, livePageDocument } from '@ari/contracts/widgets'
+import {
+  LIVE_PAGE_POLICY,
+  livePageDocument,
+  MOCKUP_BYTES_MAX,
+  mockupDocument,
+} from '@ari/contracts/widgets'
 import { fileKindOf } from '@ari/ui/file-kinds'
 
 /**
@@ -74,10 +79,12 @@ function parseRange(header: string | null, size: number): { start: number; end: 
 export async function sharedFileResponse(request: Request): Promise<Response> {
   let token: string | undefined
   let live = false
+  let mockup = false
   try {
     const url = new URL(request.url)
     if (url.host === 'f') token = url.pathname.split('/')[1]
     live = url.searchParams.has('live')
+    mockup = url.searchParams.has('mockup')
   } catch {
     token = undefined
   }
@@ -87,9 +94,11 @@ export async function sharedFileResponse(request: Request): Promise<Response> {
   if (!info?.isFile()) return new Response(null, { status: 404 })
 
   const { kind, mime } = fileKindOf(path)
-  if (live) {
-    if (kind !== 'html' || info.size > MAX_LIVE_BYTES) return new Response(null, { status: 415 })
-    return new Response(livePageDocument(await readFile(path, 'utf8')), {
+  if (live || mockup) {
+    if (kind !== 'html' || info.size > (mockup ? MOCKUP_BYTES_MAX : MAX_LIVE_BYTES))
+      return new Response(null, { status: 415 })
+    const draw = mockup ? mockupDocument : livePageDocument
+    return new Response(draw(await readFile(path, 'utf8')), {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',

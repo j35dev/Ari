@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LIVE_PAGE_POLICY } from '@ari/contracts/widgets'
 
 vi.mock('electron', () => ({ protocol: { handle: vi.fn() } }))
 
@@ -62,6 +63,22 @@ describe('shared file protocol', () => {
     const document = await sharedFileResponse(new Request(sharedFileUrl(pdf)))
     expect(document.headers.get('content-type')).toBe('application/pdf')
     expect(document.headers.get('content-security-policy')).toContain('sandbox')
+  })
+
+  it('runs a mockup under the live page rules, without Ari’s theme', async () => {
+    const page = join(folder, 'calm.html')
+    await writeFile(page, '<!doctype html><body style="background:#eee">hi')
+    const response = await sharedFileResponse(new Request(`${sharedFileUrl(page)}?mockup`))
+    expect(response.headers.get('content-security-policy')).toBe(LIVE_PAGE_POLICY)
+    const html = await response.text()
+    expect(html).toContain('<body style="background:#eee">hi')
+    expect(html.match(/<!doctype/gi)).toHaveLength(1)
+    expect(html).not.toContain('--ari-')
+    const notes = join(folder, 'notes.md')
+    await writeFile(notes, '# no')
+    expect((await sharedFileResponse(new Request(`${sharedFileUrl(notes)}?mockup`))).status).toBe(
+      415,
+    )
   })
 
   it('refuses unknown tokens and files that are gone', async () => {

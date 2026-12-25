@@ -199,6 +199,26 @@ export function livePageDocument(html: string): string {
   return `<!doctype html><meta charset="utf-8"><style>${BASE_CSS} html { overflow: auto; }</style><script>${BOOTSTRAP}</script>${page}`
 }
 
+/** Mockups often carry their pictures inside them, so they may weigh more than a live page. */
+export const MOCKUP_BYTES_MAX = 8 * 1024 * 1024
+
+// Runs before the page's own markup. The page stays on its own screen: a link
+// that leads elsewhere does nothing.
+const MOCKUP_BOOTSTRAP = `addEventListener('click', (event) => {
+  const link = event.target instanceof Element ? event.target.closest('a[href]') : null
+  if (link && !link.getAttribute('href').startsWith('#')) event.preventDefault()
+})`
+
+/**
+ * An agent's HTML file as a mockup on a device's screen, served under
+ * `LIVE_PAGE_POLICY`. It is the user's design, so none of Ari's theme goes in.
+ * Handheld screens draw no scroll bar, which would also narrow the page.
+ */
+export function mockupDocument(html: string): string {
+  const page = html.replace(/^\uFEFF?\s*<!doctype[^>]*>/i, '')
+  return `<!doctype html><meta charset="utf-8"><style>@media (max-width: 1023px) { * { scrollbar-width: none; } }</style><script>${MOCKUP_BOOTSTRAP}</script>${page}`
+}
+
 export const weatherWidgetExample: CustomWidget = customWidgetSchema.parse({
   version: 1,
   id: 'widget:weather',

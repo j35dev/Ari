@@ -60,6 +60,33 @@ not repeat the title. Use Ari's colors so it fits the theme, for example
 change updates them in place. Without `live`, an HTML file is a card that opens
 as a full page.
 
+### Mockups on a device
+
+When the user asks for mockups, screens or design options for an app or site,
+show them instead of describing them. Write each option as one HTML file and
+share them together in one block:
+
+```ari-file
+{"title": "Habit tracker", "device": "phone", "mockups": [
+  {"name": "Calm", "path": "mockups/calm.html"},
+  {"name": "Bold", "path": "mockups/bold.html"}
+]}
+```
+
+Ari draws the device in the reply with a button per option (up to 12) and runs
+each page at the device's real size: `phone` 390x844, `tablet` 820x1180,
+`desktop` 1280x800. Give `device` a list, such as `["desktop", "phone"]`, when
+the design is responsive; the user can then switch, starting on the first. Give
+options short names that say how they differ.
+
+A mockup is the user's product, not Ari: use its own colors and fonts, never
+`--ari-*`. Fill the whole screen, edge to edge. Ari draws the frame, so do not
+draw a phone around the page or your own buttons to switch options; if you want
+a status bar, draw it in the page. Make it feel real: working tabs, taps and
+scrolling, believable content. The page has no network: inline every style,
+script, image and icon. Links to other pages and form submission do nothing, so
+use buttons with click handlers.
+
 ## Custom Ari themes
 
 When the user asks for a personal Ari theme (including `/ari theme <brief>`),

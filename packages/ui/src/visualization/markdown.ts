@@ -1,5 +1,6 @@
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
+import { fileDisplayTitle } from '../files/file-kinds'
 
 const parser = unified().use(remarkParse)
 export type VisualReplyPart =
@@ -84,9 +85,73 @@ function refOf(value: unknown): SharedFileRef | null {
   }
 }
 
+/** The screens a mockup can be shown on. */
+export const mockupDevices = ['phone', 'tablet', 'desktop'] as const
+export type MockupDevice = (typeof mockupDevices)[number]
+
+/** Designs of the user's own product, each one HTML page, shown on a device's screen. */
+export interface MockupSet {
+  title?: string
+  /** The devices the designs are made for, the one to start on first. */
+  devices: MockupDevice[]
+  mockups: { name: string; path: string }[]
+}
+
+/**
+ * The mockups an `ari-file` block shares: `{"title"?, "device"?, "mockups"}`, where
+ * `device` is one device or a list, and `mockups` is a list of `{"name", "path"}`
+ * or one object of paths by name.
+ */
+export function parseMockups(source: string): MockupSet | null {
+  const trimmed = source.trim()
+  if (!trimmed.startsWith('{')) return null
+  try {
+    return mockupsOf(JSON.parse(trimmed))
+  } catch {
+    return null
+  }
+}
+
+function mockupsOf(value: unknown): MockupSet | null {
+  if (typeof value !== 'object' || value === null) return null
+  const record = value as Record<string, unknown>
+  const given = record['mockups']
+  if (typeof given !== 'object' || given === null) return null
+  const entries: unknown[] = Array.isArray(given)
+    ? given
+    : Object.entries(given as Record<string, unknown>).map(([name, path]) => ({ name, path }))
+  const mockups = entries
+    .map((entry) => {
+      const ref = refOf(entry)
+      if (!ref) return null
+      const name = typeof entry === 'object' ? field((entry as { name?: unknown }).name) : undefined
+      return { name: name ?? ref.title ?? fileDisplayTitle(ref.path), path: ref.path }
+    })
+    .filter((entry) => entry !== null)
+    .slice(0, MAX_SHARED_FILES)
+  if (mockups.length === 0) return null
+  const asked: unknown[] = [record['device']].flat()
+  const devices = mockupDevices
+    .filter((device) => asked.includes(device))
+    .sort((a, b) => asked.indexOf(a) - asked.indexOf(b))
+  const title = field(record['title'])
+  return { ...(title ? { title } : {}), devices: devices.length ? devices : ['phone'], mockups }
+}
+
+/** One entry of a block as files; a set of mockups is each of its pages. */
+function refsOf(value: unknown): (SharedFileRef | null)[] {
+  const set = mockupsOf(value)
+  if (!set) return [refOf(value)]
+  return set.mockups.map(({ name, path }) => ({
+    path,
+    title: set.title ? `${set.title}: ${name}` : name,
+  }))
+}
+
 /**
  * The files an `ari-file` block names: a JSON object (`{"path", "title"?, "live"?}`),
- * a JSON array of those or of paths, or one path per line.
+ * a JSON array of those or of paths, or one path per line. Mockups count as files
+ * too, so whatever cannot draw a device still lists each page.
  */
 export function parseSharedFiles(source: string): SharedFileRef[] {
   const trimmed = source.trim()
@@ -106,7 +171,7 @@ export function parseSharedFiles(source: string): SharedFileRef[] {
       .filter(Boolean)
   }
   return values
-    .map(refOf)
+    .flatMap(refsOf)
     .filter((ref): ref is SharedFileRef => ref !== null)
     .slice(0, MAX_SHARED_FILES)
 }
