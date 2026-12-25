@@ -75,12 +75,12 @@ export function FilePopup({ items, onSelect, onClose }: FilePopupProps) {
       initial="hidden"
       animate="visible"
       variants={menuInVariants}
-      className="overflow-hidden rounded-xl border border-border-strong bg-surface-1 shadow-3"
+      className="flex max-h-[calc(var(--ari-composer-above,100vh)-0.875rem)] flex-col overflow-hidden rounded-xl border border-border-strong bg-surface-1 shadow-3"
     >
       <ul
         role="listbox"
         aria-label="File mentions"
-        className="ari-scroll max-h-[232px] overflow-y-auto p-1"
+        className="ari-scroll max-h-[232px] min-h-0 overflow-y-auto p-1"
       >
         {items.map((path, index) => {
           const active = index === activeIndex

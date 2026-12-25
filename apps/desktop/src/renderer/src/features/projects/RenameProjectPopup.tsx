@@ -66,6 +66,7 @@ function RenameProject({
 
   return (
     <div
+      className="flex min-h-0 flex-col"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()

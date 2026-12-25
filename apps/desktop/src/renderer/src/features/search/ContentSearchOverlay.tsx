@@ -225,7 +225,7 @@ export function ContentSearchOverlay({ open, onClose, root, scope }: ContentSear
               ref={listRef}
               role="listbox"
               aria-label="Search results"
-              className="ari-scroll max-h-[360px] overflow-auto p-1.5"
+              className="ari-scroll max-h-[360px] min-h-0 overflow-auto p-1.5"
             >
               {error !== null ? (
                 <li role="alert" className="px-2.5 py-2 font-mono text-[12.5px] text-danger">

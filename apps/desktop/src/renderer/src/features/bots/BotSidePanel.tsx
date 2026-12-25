@@ -25,8 +25,8 @@ export function BotSidePanel({ label, children }: { label: string; children: Rea
       <aside
         data-ari-part="panel"
         aria-label={label}
-        className="ari-stage flex shrink-0 flex-col"
-        style={{ width: pane.width, maxWidth: '60vw' }}
+        className="ari-stage ari-dock-panel flex shrink-0 flex-col"
+        style={{ width: pane.width }}
       >
         {children}
       </aside>

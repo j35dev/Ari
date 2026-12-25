@@ -2,7 +2,7 @@
    Colour and opacity only: a shadow or ring repaints its whole box every frame,
    so focus rings and elevation snap. */
 .ari-sidebar-motion > * {
-  min-width: var(--ari-sidebar-motion-width);
+  min-width: min(var(--ari-sidebar-motion-width), var(--ari-sidebar-room));
 }
 
 :where(button, [role='tab'], [role='menuitem'], [role='radio']) {

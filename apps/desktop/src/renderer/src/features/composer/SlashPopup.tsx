@@ -98,7 +98,7 @@ export function SlashPopup({ items, onSelect, onClose, note }: SlashPopupProps) 
       initial="hidden"
       animate="visible"
       variants={menuInVariants}
-      className="ari-slash-popup @container overflow-hidden rounded-xl border border-border-strong bg-surface-1 shadow-3"
+      className="ari-slash-popup @container flex max-h-[calc(var(--ari-composer-above,100vh)-0.875rem)] flex-col overflow-hidden rounded-xl border border-border-strong bg-surface-1 shadow-3"
     >
       {items.length > 0 && (
         <ul
@@ -106,7 +106,7 @@ export function SlashPopup({ items, onSelect, onClose, note }: SlashPopupProps) 
           role="listbox"
           aria-label="Slash commands"
           aria-activedescendant={`${idBase}-option-${activeIndex}`}
-          className="ari-scroll max-h-[264px] overflow-y-auto p-1"
+          className="ari-scroll max-h-[264px] min-h-0 overflow-y-auto p-1"
         >
           {items.map((command, index) => {
             const highlighted = index === activeIndex
@@ -149,11 +149,14 @@ export function SlashPopup({ items, onSelect, onClose, note }: SlashPopupProps) 
         </ul>
       )}
       {active?.run === 'unsupported' && active.reason ? (
-        <p role="status" className="border-t border-border px-3 py-1.5 text-xs text-fg-muted">
+        <p
+          role="status"
+          className="shrink-0 border-t border-border px-3 py-1.5 text-xs text-fg-muted"
+        >
           {active.reason}
         </p>
       ) : note ? (
-        <p className="border-t border-border px-3 py-1.5 text-xs text-fg-subtle first:border-t-0">
+        <p className="shrink-0 border-t border-border px-3 py-1.5 text-xs text-fg-subtle first:border-t-0">
           {note}
         </p>
       ) : null}

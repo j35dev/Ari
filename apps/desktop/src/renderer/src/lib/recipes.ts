@@ -36,13 +36,13 @@ export const sectionLabel = 'text-[11.5px] font-medium text-fg-subtle/85'
 export const textButton = `inline-flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-fg-muted transition-colors hover:bg-fg/[0.05] hover:text-fg disabled:pointer-events-none disabled:opacity-50 ${FOCUS}`
 
 /** The one filled action in a group: ink on paper, inverted. Not the accent. */
-export const primaryButton = `ari-theme-primary-button inline-flex h-7 items-center justify-center gap-1.5 rounded-lg bg-fg px-2.5 text-[12.5px] font-medium text-bg transition-colors hover:bg-fg/90 disabled:pointer-events-none disabled:opacity-40 ${FOCUS}`
+export const primaryButton = `ari-theme-primary-button inline-flex h-7 whitespace-nowrap items-center justify-center gap-1.5 rounded-lg bg-fg px-2.5 text-[12.5px] font-medium text-bg transition-colors hover:bg-fg/90 disabled:pointer-events-none disabled:opacity-40 ${FOCUS}`
 
 /** A secondary action beside a primary one. */
-export const outlineButton = `ari-theme-outline-button inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-border-strong px-2.5 text-[12.5px] font-medium text-fg transition-colors hover:bg-fg/[0.05] disabled:pointer-events-none disabled:opacity-40 ${FOCUS}`
+export const outlineButton = `ari-theme-outline-button inline-flex h-7 whitespace-nowrap items-center justify-center gap-1.5 rounded-lg border border-border-strong px-2.5 text-[12.5px] font-medium text-fg transition-colors hover:bg-fg/[0.05] disabled:pointer-events-none disabled:opacity-40 ${FOCUS}`
 
 /** A tertiary action: text only. */
-export const quietButton = `inline-flex h-7 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium text-fg-muted transition-colors hover:bg-fg/[0.05] hover:text-fg disabled:pointer-events-none disabled:opacity-40 ${FOCUS}`
+export const quietButton = `inline-flex h-7 whitespace-nowrap items-center justify-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium text-fg-muted transition-colors hover:bg-fg/[0.05] hover:text-fg disabled:pointer-events-none disabled:opacity-40 ${FOCUS}`
 
 /** A group of settings or a block of related rows on the stage. */
 export const card = 'ari-theme-panel rounded-xl border border-border bg-surface-1'
@@ -50,6 +50,9 @@ export const card = 'ari-theme-panel rounded-xl border border-border bg-surface-
 /** Floating surface: menus, popovers, pickers. */
 export const menu =
   'ari-theme-menu rounded-xl border border-border-strong bg-surface-1 p-1.5 shadow-3'
+
+/** Where a search popup sits, under a scrim. In a short window its list gives way. */
+export const popupPlace = 'mt-[12vh] flex h-fit max-h-[calc(88vh-1rem)] flex-col overflow-hidden'
 
 /** One item in a {@link menu}. */
 export const menuItem = `ari-theme-menu-item flex h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-fg-muted transition-colors hover:bg-fg/[0.05] hover:text-fg ${FOCUS}`

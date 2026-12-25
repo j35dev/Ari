@@ -138,6 +138,13 @@
   }
 }
 
+/* Two sessions to pick up fit here; a third would run off the stage. */
+@container (max-height: 450px) {
+  .ari-session-starters section button:nth-of-type(n + 3) {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ari-status-capsule-fill {
     transition: none;

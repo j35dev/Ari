@@ -279,7 +279,7 @@ export function SlackSettings() {
             title="Connection"
             description="Tokens are encrypted with your system keyring and stay on this machine."
           >
-            <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
+            <div className="grid gap-4 px-4 py-4 @[26rem]:grid-cols-2">
               <label className="space-y-1.5 text-[13px] text-fg-muted">
                 <span className="block">Bot OAuth token</span>
                 <input
@@ -428,7 +428,7 @@ export function SlackSettings() {
                       <p className={SETTINGS_HINT_CLASS}>
                         Project defaults apply to desktop and Slack sessions.
                       </p>
-                      <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="grid gap-3 @[26rem]:grid-cols-2">
                         <label className="space-y-1.5 text-[13px] text-fg-muted">
                           <span className="block">Agent</span>
                           <select

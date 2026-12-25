@@ -50,3 +50,14 @@ it('stays closed in a wide window once closed there', () => {
   resize(false)
   expect(result.current.sidebarOpen).toBe(false)
 })
+
+it('tucks away over a covered stage without forgetting the choice, and stays put beside one', () => {
+  const { result } = renderHook(() => useSidebarOpen())
+  act(() => result.current.tuckSidebar())
+  expect(result.current.sidebarOpen).toBe(true)
+  matches = true
+  act(() => result.current.tuckSidebar())
+  expect(result.current.sidebarOpen).toBe(false)
+  resize(false)
+  expect(result.current.sidebarOpen).toBe(true)
+})

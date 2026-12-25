@@ -268,7 +268,7 @@ export function GitControl({
           <Popover.Content side="bottom" align="end" sideOffset={6} bare>
             <div
               role="menu"
-              className="w-64 rounded-xl border border-border-strong bg-surface-1 p-1 text-[13px] shadow-3"
+              className="ari-scroll max-h-[inherit] w-64 overflow-y-auto rounded-xl border border-border-strong bg-surface-1 p-1 text-[13px] shadow-3"
             >
               <div className="flex items-center gap-1.5 px-2.5 pb-1.5 pt-1.5 text-xs text-fg-subtle">
                 <GitBranch size={11} aria-hidden />

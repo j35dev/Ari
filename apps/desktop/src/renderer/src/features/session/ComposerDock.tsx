@@ -49,6 +49,9 @@ const ariaStarters = [
   { label: 'Start work in …', prompt: 'Start a session in ' },
 ]
 
+/** A canvas this short has no room for the heading (see session-canvas.css), so nothing is lifted. */
+const SHORT_CANVAS = 420
+
 /**
  * Moves the existing editor between the welcome canvas and its conversation
  * dock. Memoized: its `layout` animation measures the dock on every render,
@@ -106,8 +109,14 @@ export const ComposerDock = memo(function ComposerDock({
     const measure = (): void => {
       // Layout dimensions ignore the animated transform, so retargeting never feeds back.
       const height = canvas.clientHeight
-      const next = Math.max(0, (height - dock.offsetHeight) / 2 - 12 + height * RISE)
+      const next =
+        height <= SHORT_CANVAS
+          ? 0
+          : Math.max(0, (height - dock.offsetHeight) / 2 - 12 + height * RISE)
       setLift(next)
+      // What the command and file menus have above the composer.
+      const above = height - dock.offsetHeight - (centered ? next : 0)
+      dock.style.setProperty('--ari-composer-above', `${Math.max(0, above)}px`)
       setMeasured(true)
     }
     measure()
@@ -117,7 +126,7 @@ export const ComposerDock = memo(function ComposerDock({
     return () => {
       observer.disconnect()
     }
-  }, [canvasRef])
+  }, [canvasRef, centered])
 
   return (
     <motion.div

@@ -2893,7 +2893,7 @@ export function PermissionModeChip({
         />
       </button>
       <Popover open={open} onOpenChange={setOpen} anchor={anchor}>
-        <Popover.Content side="top" align="start" className="w-72 overflow-hidden">
+        <Popover.Content side="top" align="start" className="w-72">
           <div ref={menuRef} role="listbox" aria-label="Permission mode" onKeyDown={onMenuKeyDown}>
             {entries.map((m) => (
               <PickerOption

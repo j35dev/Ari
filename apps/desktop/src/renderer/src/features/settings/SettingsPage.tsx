@@ -55,8 +55,8 @@ export function SettingsPage({
         .filter(Boolean)
         .join(' ')}
     >
-      <header className="mb-9 flex items-start justify-between gap-6">
-        <div className="min-w-0">
+      <header className="mb-9 flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+        <div className="min-w-[min(14rem,100%)] flex-1">
           <h1 className={SETTINGS_TITLE_CLASS}>{title}</h1>
           {description != null && <p className={SETTINGS_LEAD_CLASS}>{description}</p>}
         </div>

@@ -4,6 +4,7 @@ import { ThemeProvider } from '@ari/ui/theme-provider'
 import { MotionProvider } from '@ari/ui/motion-provider'
 import { AnimatePresence, motion, useReducedMotionConfig } from 'motion/react'
 import { transitions } from '@ari/ui/motion'
+import { useOverlayRef } from '@ari/ui/overlay-registry'
 import { useEngineSettings } from './features/settings/useEngineSettings'
 import { applyAppearance, cacheAppearance } from './lib/appearance'
 import { ToastProvider, useToast } from '@ari/ui/toast'
@@ -595,7 +596,8 @@ function Shell({
     )
   }, [])
 
-  const { sidebarOpen, toggleSidebar } = useSidebarOpen()
+  const { sidebarOpen, toggleSidebar, tuckSidebar } = useSidebarOpen()
+  const sidebarScrimRef = useOverlayRef()
   const sidebar = useSidebarWidth()
   const sidebarSearchRef = useRef<HTMLInputElement>(null)
   const [sidebarQuery, setSidebarQuery] = useState('')
@@ -1266,6 +1268,16 @@ function Shell({
   /** A place (Bots, Team or a new triage) has the stage instead of the session spaces. */
   const triageShown = triageRequest !== null && !botsShown && !teamShown && fullPage === null
   const placeShown = botsShown || teamShown || triageShown
+  // Where the sidebar covers the stage, it steps aside for what was just opened there.
+  useEffect(tuckSidebar, [
+    activeSessionId,
+    botsShown,
+    teamShown,
+    triageShown,
+    fullPage,
+    projectDrafts.length,
+    tuckSidebar,
+  ])
   // Going to Bots or Team leaves the triage page; coming back is a fresh ask.
   useEffect(() => {
     if (botsShown || teamShown) setTriageRequest(null)
@@ -2515,7 +2527,7 @@ function Shell({
         />
       ) : null}
       <div
-        className={`${workspaceToolOpen ? 'hidden' : 'flex'} min-h-0 flex-1`}
+        className={`${workspaceToolOpen ? 'hidden' : 'flex'} relative min-h-0 flex-1`}
         hidden={workspaceToolOpen}
         inert={workspaceToolOpen}
         onFocusCapture={(event) => {
@@ -2616,7 +2628,10 @@ function Shell({
                 startedByAria={(id) => ariaStartedIds.has(id)}
                 activityOf={activityOf}
                 hostOf={(id) => navigation.hosts.get(id)}
-                onSelect={selectSession}
+                onSelect={(id) => {
+                  selectSession(id)
+                  tuckSidebar()
+                }}
                 onOpenInSplit={splitLayoutActions.openInSplit}
                 onRename={(id, title) => patchSessions([id], { title })}
                 onDelete={(id) => {
@@ -2698,6 +2713,14 @@ function Shell({
 
         {sidebarOpen ? (
           <div
+            ref={sidebarScrimRef}
+            aria-hidden
+            className="ari-sidebar-scrim"
+            onClick={toggleSidebar}
+          />
+        ) : null}
+        {sidebarOpen ? (
+          <div
             role="separator"
             aria-label="Resize sidebar"
             aria-orientation="vertical"
@@ -2708,7 +2731,7 @@ function Shell({
             title="Drag to resize · double-click to reset"
             {...sidebar.handleProps}
             data-dragging={sidebar.dragging ? '' : undefined}
-            className="ari-sidebar-resize -mx-1 w-2 shrink-0 cursor-col-resize focus-visible:outline-none"
+            className="ari-sidebar-resize ari-sidebar-edge -mx-1 w-2 shrink-0 cursor-col-resize focus-visible:outline-none"
           />
         ) : null}
 
@@ -2816,7 +2839,7 @@ function Shell({
             </ErrorBoundary>
           ) : null}
           <div
-            className={`${fullPage === null && !placeShown ? 'flex' : 'hidden'} min-h-0 flex-1`}
+            className={`${fullPage === null && !placeShown ? 'flex' : 'hidden'} ari-dock-row min-h-0 flex-1`}
             hidden={fullPage !== null || placeShown}
             inert={fullPage !== null || placeShown}
           >
@@ -3067,13 +3090,12 @@ function Shell({
                   transition={reducedMotion ? { duration: 0 } : transitions.fadeUp}
                   role="complementary"
                   aria-label={INSPECTOR_TITLES[inspector]}
-                  className="ari-stage flex shrink-0 flex-col"
+                  className="ari-stage ari-dock-panel flex shrink-0 flex-col"
                   style={{
                     width:
                       inspector === 'overview'
                         ? Math.min(dock.width, OVERVIEW_MAX_WIDTH)
                         : dock.width,
-                    maxWidth: '60vw',
                   }}
                 >
                   <PanelTabs

@@ -9,7 +9,7 @@ import { projectLabel } from '@ari/contracts/project'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import { visibleProjects } from '../features/aria/visibility'
 import { isLooseGroup, LOOSE_GROUP_ID, NO_PROJECT_LABEL } from '../features/machines/loose-group'
-import { cx, menu, outlineButton, primaryButton } from '../lib/recipes'
+import { cx, menu, outlineButton, popupPlace, primaryButton } from '../lib/recipes'
 import { ContextMark } from './ContextMark'
 
 /**
@@ -216,9 +216,9 @@ export function NewSessionLauncher({
             aria-label="New session"
             onClick={(event) => event.stopPropagation()}
             onContextMenu={(event) => event.preventDefault()}
-            className={cx(menu, 'mt-[12vh] h-fit w-[min(440px,90vw)] overflow-hidden')}
+            className={cx(menu, popupPlace, 'w-[min(440px,90vw)]')}
           >
-            <div className="flex h-9 items-center gap-2.5 px-2.5">
+            <div className="flex h-9 shrink-0 items-center gap-2.5 px-2.5">
               <Search
                 size={14}
                 strokeWidth={1.75}
@@ -237,9 +237,9 @@ export function NewSessionLauncher({
               />
               <kbd className="shrink-0 font-ui text-xs text-fg-subtle">esc</kbd>
             </div>
-            <div aria-hidden className="mx-1.5 my-1 h-px bg-border" />
+            <div aria-hidden className="mx-1.5 my-1 h-px shrink-0 bg-border" />
 
-            <p className="px-4 py-2 text-2xs text-fg-subtle">
+            <p className="shrink-0 px-4 py-2 text-2xs text-fg-subtle">
               If a project is already busy, the new session works in its own copy.
             </p>
             {visible.length === 0 ? (
@@ -261,7 +261,7 @@ export function NewSessionLauncher({
                 ref={listRef}
                 role="listbox"
                 aria-label="Projects"
-                className="ari-scroll flex flex-col gap-px overflow-y-auto"
+                className="ari-scroll flex min-h-0 flex-col gap-px overflow-y-auto"
                 style={{ maxHeight: LIST_MAX_HEIGHT }}
               >
                 {visible.map((project, index) => {
@@ -353,8 +353,8 @@ export function NewSessionLauncher({
               </div>
             )}
 
-            <div aria-hidden className="mx-1.5 my-1 h-px bg-border" />
-            <div className="flex h-9 items-center gap-3 pl-2.5 pr-1 text-xs text-fg-subtle">
+            <div aria-hidden className="mx-1.5 my-1 h-px shrink-0 bg-border" />
+            <div className="flex h-9 shrink-0 items-center gap-3 pl-2.5 pr-1 text-xs text-fg-subtle">
               <span className="flex min-w-0 items-center gap-3 truncate">
                 <span>
                   <kbd className="font-ui text-fg-muted">↑↓</kbd> pick

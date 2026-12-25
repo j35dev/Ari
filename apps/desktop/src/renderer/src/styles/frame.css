@@ -13,6 +13,8 @@
      it reads the same on chrome and on the stage, in every theme. */
   --ari-wash-hover: color-mix(in oklab, var(--ari-fg) 5.5%, transparent);
   --ari-wash-selected: color-mix(in oklab, var(--ari-fg) 9%, transparent);
+  /* However wide it was dragged, the sidebar leaves this much window beside it. */
+  --ari-sidebar-room: calc(100vw - 20rem);
 }
 
 .ari-frame {
@@ -32,6 +34,68 @@
 .ari-sidebar-resize + .ari-stage,
 .ari-stage-edge {
   border-inline-start: 1px solid var(--ari-border);
+}
+
+/* A panel docked beside a stage leaves the stage a readable width. Where both
+   cannot fit the panel takes the row, and closing it brings the stage back. */
+.ari-dock-row {
+  container: ari-dock / inline-size;
+}
+
+.ari-dock-panel {
+  max-width: min(60vw, 100cqi - 20rem);
+}
+
+@container ari-dock (max-width: 639px) {
+  .ari-dock-row:has(> .ari-dock-panel) > :not(.ari-dock-panel) {
+    display: none;
+  }
+
+  .ari-dock-panel {
+    flex: 1;
+    max-width: none;
+    border-inline-start: 0;
+  }
+}
+
+.ari-workspace-sidebar {
+  max-width: var(--ari-sidebar-room);
+}
+
+.ari-sidebar-scrim {
+  display: none;
+}
+
+/* Too narrow for both, an open sidebar lies over the stage. */
+@media (max-width: 639px) {
+  :root {
+    --ari-sidebar-room: calc(100vw - 12rem);
+  }
+
+  .ari-workspace-sidebar,
+  .ari-sidebar-scrim {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: calc(var(--ari-z-pane-chrome) + 1);
+  }
+
+  .ari-workspace-sidebar {
+    z-index: calc(var(--ari-z-pane-chrome) + 2);
+    border-inline-end: 1px solid var(--ari-border);
+    background: var(--ari-surface-0);
+    box-shadow: var(--ari-shadow-3);
+  }
+
+  .ari-sidebar-scrim {
+    display: block;
+    inset-inline-end: 0;
+    background: var(--ari-scrim);
+  }
+
+  .ari-sidebar-edge {
+    display: none;
+  }
 }
 
 /* With a wallpaper the window is one tinted plate; the stage is a slightly

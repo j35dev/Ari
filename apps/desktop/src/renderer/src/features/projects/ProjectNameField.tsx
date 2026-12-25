@@ -136,6 +136,7 @@ export function EmojiPanel({
 
   return (
     <div
+      className="flex min-h-0 flex-col"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -144,7 +145,7 @@ export function EmojiPanel({
         }
       }}
     >
-      <div className="flex h-9 items-center gap-2.5 px-2.5">
+      <div className="flex h-9 shrink-0 items-center gap-2.5 px-2.5">
         <Search size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-fg-subtle" />
         <input
           ref={inputRef}
@@ -197,7 +198,7 @@ export function EmojiPanel({
           id="ari-emoji-grid"
           role="listbox"
           aria-label="Emoji"
-          className="ari-scroll grid max-h-[252px] auto-rows-[36px] overflow-y-auto"
+          className="ari-scroll grid max-h-[252px] min-h-0 auto-rows-[36px] overflow-y-auto"
           style={{ gridTemplateColumns: `repeat(${String(COLUMNS)}, minmax(0, 1fr))` }}
         >
           {choices.map((choice, index) => (
