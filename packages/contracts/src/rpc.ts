@@ -279,6 +279,7 @@ export const sessionCreateParamsSchema = z.object({
   modelId: z.string().nullable(),
   permissionMode: permissionModeSchema,
   effort: z.string().min(1).nullable().optional(),
+  speed: z.string().min(1).nullable().optional(),
   lead: z.boolean().optional(),
   /** Auto isolates a new root when its project folder is occupied. */
   workspaceMode: z.enum(['auto', 'isolated', 'shared']).optional(),
@@ -679,6 +680,15 @@ export const catalogEffortSchema = z.object({
 })
 export type CatalogEffortInfo = z.infer<typeof catalogEffortSchema>
 
+/** One speed a model offers above its provider's standard one. */
+export const catalogSpeedSchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().min(1),
+  /** What it gives and costs, in the provider's terms. */
+  description: z.string().optional(),
+})
+export type CatalogSpeedInfo = z.infer<typeof catalogSpeedSchema>
+
 /** One model entry in a driver's picker catalog. */
 export const catalogModelSchema = z.object({
   id: z.string().min(1),
@@ -695,6 +705,8 @@ export const catalogModelSchema = z.object({
   efforts: z.array(catalogEffortSchema).optional(),
   /** `fallback` is a provisional static guess, not the agent's own answer. */
   effortsSource: z.enum(['agent', 'fallback']).optional(),
+  /** Faster speeds this model accepts; absent when it has only the standard one. */
+  speeds: z.array(catalogSpeedSchema).optional(),
 })
 export type CatalogModelInfo = z.infer<typeof catalogModelSchema>
 

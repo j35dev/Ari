@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest'
 import { claudeCatalog } from './catalog'
 
 describe('Claude SDK catalog', () => {
+  it('offers Fast only where Claude Code reports it and the API still serves it', () => {
+    const row = (value: string, supportsFastMode?: boolean) => ({
+      value,
+      resolvedModel: value,
+      displayName: value,
+      description: '',
+      ...(supportsFastMode === undefined ? {} : { supportsFastMode }),
+    })
+    const rows = [row('claude-opus-5-5', true), row('claude-sonnet-5-5')]
+    const { models } = claudeCatalog([...rows, row('claude-opus-4-8', true)])
+    expect(models.map((model) => model.speeds?.map((speed) => speed.id))).toEqual([
+      ['fast'],
+      undefined,
+      undefined,
+    ])
+    expect(models[0]?.speeds?.[0]?.description).toMatch(/usage credits/)
+    expect(claudeCatalog(rows, false).models[0]?.speeds?.[0]?.description).toMatch(/token price/)
+  })
+
   it('preserves default, explicit model aliases, and the advertised xhigh/max effort levels', () => {
     const catalog = claudeCatalog([
       {

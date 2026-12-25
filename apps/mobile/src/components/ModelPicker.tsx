@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, RefreshCw } from 'lucide-react'
-import type { RemoteEffortOption, RemoteModelCatalog } from '@ari/contracts/remote'
+import type {
+  RemoteEffortOption,
+  RemoteModelCatalog,
+  RemoteSpeedOption,
+} from '@ari/contracts/remote'
 import { EffortSlider } from '@ari/ui/effort-slider'
+import { SpeedChoice } from '@ari/ui/speed-choice'
 import { ProviderLogo } from '@ari/ui/provider-logo'
 import { useApp } from '../lib/app-state'
 import { tapFeedback } from '../lib/attention-signals'
@@ -79,6 +84,7 @@ export function ModelPicker({
   modelId,
   fixedProvider = false,
   efforts,
+  speeds,
   locked,
   onSelect,
   onClose,
@@ -91,6 +97,12 @@ export function ModelPicker({
     options: readonly RemoteEffortOption[]
     selected: string | null
     onSelect: (effort: string) => void
+  }
+  /** The faster speeds of the model in effect; null selects the standard one. */
+  speeds?: {
+    options: readonly RemoteSpeedOption[]
+    selected: string | null
+    onSelect: (speed: string | null) => void
   }
   /** Why the model cannot change now. */
   locked?: string
@@ -122,6 +134,8 @@ export function ModelPicker({
   const agents = (app.catalog?.providers ?? []).toSorted(
     (a, b) => Number(a.available === false) - Number(b.available === false),
   )
+  const hasEfforts = efforts !== undefined && efforts.options.length > 1
+  const hasSpeeds = speeds !== undefined && speeds.options.length > 0
   const tabs = useRef<HTMLDivElement>(null)
   useEffect(() => {
     tabs.current
@@ -132,8 +146,15 @@ export function ModelPicker({
     <BottomSheet
       title={fixedProvider ? 'Model' : 'Agent and model'}
       onClose={onClose}
-      {...(efforts !== undefined && efforts.options.length > 1
-        ? { footer: <EffortSlider {...efforts} onStep={tapFeedback} /> }
+      {...(hasEfforts || hasSpeeds
+        ? {
+            footer: (
+              <>
+                {hasEfforts && <EffortSlider {...efforts} onStep={tapFeedback} />}
+                {hasSpeeds && <SpeedChoice {...speeds} />}
+              </>
+            ),
+          }
         : {})}
     >
       {locked !== undefined ? (

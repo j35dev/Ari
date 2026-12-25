@@ -5,6 +5,8 @@ export const projectAgentSchema = z.object({
   driverKind: driverKindSchema,
   modelId: z.string().min(1).nullable(),
   effort: z.string().min(1).nullable(),
+  /** Absent on agents saved before speeds; null is the provider's standard speed. */
+  speed: z.string().min(1).nullable().optional(),
   permissionMode: permissionModeSchema,
 })
 export type ProjectAgent = z.infer<typeof projectAgentSchema>

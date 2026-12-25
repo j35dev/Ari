@@ -100,10 +100,22 @@ const choiceSchema = z.object({
     .object({
       hostId: z.string(),
       projectId: z.string(),
-      agent: projectAgentSchema.pick({ driverKind: true, modelId: true, effort: true }),
+      agent: projectAgentSchema.pick({
+        driverKind: true,
+        modelId: true,
+        effort: true,
+        speed: true,
+      }),
     })
     .nullish(),
 })
+function offersSpeed(
+  model: RemoteModelCatalog['providers'][number]['models'][number] | undefined,
+  speed: string,
+): boolean {
+  return model?.speeds?.some((option) => option.id === speed) ?? false
+}
+
 /** The agent the composer proposed by itself, and the place it was proposed for. */
 type Offer = NonNullable<z.infer<typeof choiceSchema>['offer']>
 
@@ -344,9 +356,7 @@ export function ProjectDraft({
     defaultProvider?.efforts ??
     []
   const held =
-    offer && offer.hostId === selection.hostId && offer.projectId === projectId
-      ? offer.agent
-      : null
+    offer && offer.hostId === selection.hostId && offer.projectId === projectId ? offer.agent : null
   const proposed =
     held ??
     (projectId && defaultProvider
@@ -354,6 +364,14 @@ export function ProjectDraft({
           driverKind: defaultProvider.driverKind,
           modelId: defaultModel,
           effort: defaultEfforts.some((row) => row.id === defaultEffort) ? defaultEffort : null,
+          ...(rememberedMatches &&
+          previous.speed &&
+          offersSpeed(
+            defaultProvider.models.find((row) => row.id === defaultModel),
+            previous.speed,
+          )
+            ? { speed: previous.speed }
+            : {}),
         }
       : null)
   if (!held && !chosenPick && proposed && projectId && selection.hostId)
@@ -526,7 +544,11 @@ export function ProjectDraft({
       return false
     }
     const hostId = selection.hostId
-    const frozenPick = { ...pick }
+    // A machine whose model lacks the chosen speed runs at standard, and is not sent it.
+    const frozenPick = {
+      ...pick,
+      speed: pick.speed && offersSpeed(model, pick.speed) ? pick.speed : undefined,
+    }
     const option = workspaces?.options.find((item) => item.token === workspaceToken)
     const started: Attempt = {
       draftId,
@@ -799,9 +821,22 @@ export function ProjectDraft({
                     setChosenPick({
                       ...next,
                       effort: kept,
+                      ...(next.driverKind === pick?.driverKind &&
+                      pick.speed &&
+                      offersSpeed(nextModel, pick.speed)
+                        ? { speed: pick.speed }
+                        : {}),
                       permissionMode: catalog?.defaults?.permissionMode ?? DEFAULT_PERMISSION_MODE,
                     })
                     setModelSelected(true)
+                  }}
+                  speed={{
+                    value: pick?.speed ?? null,
+                    onChange: (speed) => {
+                      if (pick && !attemptRef.current)
+                        setChosenPick({ ...pick, speed: speed ?? undefined })
+                    },
+                    disabled: attempt !== null || pending,
                   }}
                   effort={
                     pick && (efforts.length > 0 || pick.effort !== null)

@@ -22,19 +22,17 @@ const path = z
   .max(1024)
   .refine(
     (value) =>
-      value
-        .split('/')
-        .every(
-          (part) =>
-            part.length > 0 &&
-            part !== '.' &&
-            part !== '..' &&
-            // Path segments deliberately reject ASCII control characters.
-            // eslint-disable-next-line no-control-regex
-            !/[\\:\u0000-\u001f]/.test(part) &&
-            !/[. ]$/.test(part) &&
-            !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part),
-        ),
+      value.split('/').every(
+        (part) =>
+          part.length > 0 &&
+          part !== '.' &&
+          part !== '..' &&
+          // Path segments deliberately reject ASCII control characters.
+          // eslint-disable-next-line no-control-regex
+          !/[\\:\u0000-\u001f]/.test(part) &&
+          !/[. ]$/.test(part) &&
+          !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part),
+      ),
     'expected a workspace-relative path',
   )
 
@@ -233,6 +231,7 @@ export const remoteDesktopCommandSchema = z.discriminatedUnion('op', [
     driverKind: driverKindSchema,
     modelId: z.string().min(1).max(200).nullable(),
     effort: z.string().min(1).max(64).nullable(),
+    speed: z.string().min(1).max(64).nullable().optional(),
     permissionMode: permissionModeSchema,
     workspaceToken: id.optional(),
     workspaceMode: z.enum(['auto', 'isolated', 'shared']).default('auto'),

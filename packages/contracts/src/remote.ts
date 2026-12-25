@@ -286,6 +286,7 @@ const envelope = <T extends z.ZodRawShape>(shape: T) =>
     .strict()
 
 const remoteEffortIdSchema = z.string().min(1).max(64)
+const remoteSpeedIdSchema = z.string().min(1).max(64)
 
 /** `default` or an account's slug, as the desktop names them. */
 const remoteAccountIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
@@ -344,6 +345,7 @@ export const remoteCommandEnvelopeSchema = z.discriminatedUnion('op', [
     modelId: z.string().min(1).max(200).optional(),
     permissionMode: permissionModeSchema.optional(),
     effort: remoteEffortIdSchema.nullable().optional(),
+    speed: remoteSpeedIdSchema.nullable().optional(),
   }),
   envelope({
     op: z.literal('session.prompt'),
@@ -377,6 +379,7 @@ export const remoteCommandEnvelopeSchema = z.discriminatedUnion('op', [
     permissionMode: permissionModeSchema.optional(),
     /** `null` returns the session to the agent's own default level. */
     effort: remoteEffortIdSchema.nullable().optional(),
+    speed: remoteSpeedIdSchema.nullable().optional(),
   }),
   envelope({
     op: z.literal('attachments.stage'),
@@ -592,6 +595,13 @@ export const remoteEffortOptionSchema = z.object({
 })
 export type RemoteEffortOption = z.infer<typeof remoteEffortOptionSchema>
 
+export const remoteSpeedOptionSchema = z.object({
+  id: remoteSpeedIdSchema,
+  label: z.string().min(1),
+  description: z.string().optional(),
+})
+export type RemoteSpeedOption = z.infer<typeof remoteSpeedOptionSchema>
+
 export const remoteModeOptionSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
@@ -634,6 +644,8 @@ export const remoteModelCatalogSchema = z.object({
           efforts: z.array(remoteEffortOptionSchema).optional(),
           /** `fallback` is a static guess the desktop has not confirmed with the agent. */
           effortsSource: z.enum(['agent', 'fallback']).optional(),
+          /** Faster speeds this model offers; a host that lists them also accepts them. */
+          speeds: z.array(remoteSpeedOptionSchema).optional(),
         }),
       ),
     }),

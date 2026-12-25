@@ -9,12 +9,17 @@ const preferenceSchema = z.object({
   usedAt: z.number(),
   models: z.partialRecord(
     driverKindSchema,
-    z.object({ modelId: z.string().nullable(), effort: z.string().nullable(), usedAt: z.number() }),
+    z.object({
+      modelId: z.string().nullable(),
+      effort: z.string().nullable(),
+      speed: z.string().nullable().optional(),
+      usedAt: z.number(),
+    }),
   ),
 })
 
 export type ProjectModelProvider = RemoteModelCatalog['providers'][number]
-export type ProjectModelPick = Pick<ProjectAgent, 'driverKind' | 'modelId' | 'effort'>
+export type ProjectModelPick = Pick<ProjectAgent, 'driverKind' | 'modelId' | 'effort' | 'speed'>
 
 const keyFor = (projectId: string) => `ari.composer.project-models:${projectId}`
 
@@ -73,7 +78,12 @@ export function rememberProjectModel(
       previous.modelId === modelId ||
       (modelId !== null && provider && projectModelOffered(provider, previous.modelId)))
   ) {
-    models[pick.driverKind] = { modelId, effort: pick.effort, usedAt }
+    models[pick.driverKind] = {
+      modelId,
+      effort: pick.effort,
+      ...(pick.speed ? { speed: pick.speed } : {}),
+      usedAt,
+    }
   }
   // A receipt can arrive after newer sends from other chats or machines.
   const latest =

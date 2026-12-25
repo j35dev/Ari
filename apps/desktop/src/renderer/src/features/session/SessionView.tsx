@@ -286,6 +286,8 @@ export interface SessionDefaults {
   permissionMode: PermissionMode
   /** Harness thought/reasoning level; null leaves the agent's default. */
   effort: string | null
+  /** A faster speed the model offers; absent or null is standard. */
+  speed?: string | null | undefined
 }
 
 /**
@@ -922,6 +924,7 @@ function SessionViewContent({
             modelId: m.session.modelId,
             permissionMode: m.session.permissionMode,
             effort: m.session.effort ?? null,
+            speed: m.session.speed ?? null,
           })
         })
         .catch(() => {
@@ -964,6 +967,7 @@ function SessionViewContent({
             driverKind: event.driverKind,
             modelId: event.modelId,
             effort: event.effort,
+            speed: null,
           })
         break
       case 'child.session.spawned': {
@@ -1776,6 +1780,9 @@ function SessionViewContent({
       const switchProvider =
         switched && (remote || (providerSwitchable && hasProviderContext(providerContext)))
       const effort = switched && (remote || providerSwitchable) ? { effort: null } : {}
+      // The engine drops it too: a speed belongs to its provider.
+      const speedBefore = defaultsRef.current.speed
+      const speed = switched ? { speed: null } : {}
       const before = {
         driverKind: defaultsRef.current.driverKind,
         modelId: defaultsRef.current.modelId,
@@ -1796,7 +1803,7 @@ function SessionViewContent({
       const sequence = ++picks.sequence
       picks.pending++
       if (!switchProvider && !remote) {
-        onDefaultsChange({ ...defaultsRef.current, ...next, ...effort })
+        onDefaultsChange({ ...defaultsRef.current, ...next, ...effort, ...speed })
       }
       void dispatch(
         switchProvider
@@ -1809,7 +1816,7 @@ function SessionViewContent({
         const current = defaultsRef.current
         if (remote) {
           if (accepted && sequence === picks.sequence && viewMountedRef.current) {
-            onDefaultsChange({ ...current, ...next, ...effort })
+            onDefaultsChange({ ...current, ...next, ...effort, ...speed })
             chosenModelRef.current = next
           }
           return
@@ -1836,7 +1843,11 @@ function SessionViewContent({
               )
               .map((field) => [field, accepted ? pick[field] : picks.confirmed[field]]),
           ) as Partial<typeof before>
-          onDefaultsChange({ ...current, ...patch })
+          onDefaultsChange({
+            ...current,
+            ...patch,
+            ...(switched ? { speed: accepted ? null : speedBefore } : {}),
+          })
         }
       })
     },
@@ -1878,6 +1889,24 @@ function SessionViewContent({
         .catch(() => undefined)
     },
     [sessionId, onDefaultsChange, defaults, hostBlocked, remote, dispatch],
+  )
+
+  const changeSpeed = useCallback(
+    (speed: string | null) => {
+      if (hostBlocked) return
+      const before = defaultsRef.current.speed
+      if (!remote) onDefaultsChange({ ...defaultsRef.current, speed })
+      void dispatch({ type: 'session.update', sessionId, speed }, 'Could not change speed').then(
+        (accepted) => {
+          if (!viewMountedRef.current) return
+          if (remote && accepted) onDefaultsChange({ ...defaultsRef.current, speed })
+          // It can cost more, so the menu never claims a speed the session does not have.
+          if (!remote && !accepted && defaultsRef.current.speed === speed)
+            onDefaultsChange({ ...defaultsRef.current, speed: before })
+        },
+      )
+    },
+    [sessionId, onDefaultsChange, hostBlocked, remote, dispatch],
   )
 
   const changePermissionMode = useCallback(
@@ -2293,6 +2322,11 @@ function SessionViewContent({
                   lockedTo={providerLocked ? defaults.driverKind : null}
                   effort={defaults.effort}
                   onEffortChange={changeEffort}
+                  speed={{
+                    value: defaults.speed ?? null,
+                    onChange: changeSpeed,
+                    disabled: updateReason !== null,
+                  }}
                   disabledReason={updateReason}
                 />
                 <PermissionModeChip
@@ -2374,9 +2408,11 @@ function SessionViewContent({
       defaults.driverKind,
       defaults.modelId,
       defaults.effort,
+      defaults.speed,
       defaults.permissionMode,
       changeModel,
       changeEffort,
+      changeSpeed,
       changePermissionMode,
       telemetry.turnCount,
       providerSwitchable,

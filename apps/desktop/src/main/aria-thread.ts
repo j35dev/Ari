@@ -75,6 +75,7 @@ export class AriaThread {
         driverKind: session.driverKind,
         modelId: session.modelId,
         effort: session.effort,
+        speed: session.speed,
         permissionMode: session.permissionMode,
       })
     })

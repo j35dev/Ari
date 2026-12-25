@@ -56,6 +56,8 @@ export const sessionSchema = z.object({
    * Absent on pre-M34 journals; null means "leave the agent's default".
    */
   effort: z.string().min(1).nullable().optional(),
+  /** A faster speed the model offers; absent or null is the provider's standard speed. */
+  speed: z.string().min(1).nullable().optional(),
   status: sessionStatusSchema,
   /**
    * Sidebar flags (M18.2). Optional on the wire for pre-M18.2 journals;
@@ -95,6 +97,7 @@ export const sessionHierarchySummarySchema = sessionSchema
     createdAt: true,
     permissionMode: true,
     effort: true,
+    speed: true,
     driverKind: true,
     modelId: true,
     status: true,

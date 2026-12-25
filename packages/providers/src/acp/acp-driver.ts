@@ -483,6 +483,7 @@ export async function createAcpAdapter(
   // A reused session already holds the model, mode and effort it last took;
   // only what changed since is sent again.
   const lastApplied = pooled?.applied ?? null
+  let appliedSpeed = lastApplied?.speed ?? null
   try {
     const applied =
       lastApplied && lastApplied.modelId === session.modelId
@@ -531,6 +532,19 @@ export async function createAcpAdapter(
         session.effort ?? null,
         launch.label,
       )
+    const speed = session.speed ?? null
+    const already = pooled ? null : fastModeOption(selectors.configOptions)?.currentValue
+    if (speed !== appliedSpeed || (speed === null && already === 'on')) {
+      if (await applyFastMode(connection, sessionId, selectors.configOptions, speed !== null))
+        appliedSpeed = speed
+      else if (speed !== null)
+        push([
+          {
+            type: 'notice',
+            message: 'Fast mode could not be turned on here, so this ran at standard speed.',
+          },
+        ])
+    }
     if (antigravity) {
       const actualModel = currentModelId(selectors.configOptions)
       if (actualModel !== null && !isAntigravityGeminiModel(actualModel))
@@ -844,6 +858,7 @@ export async function createAcpAdapter(
               modelId: session.modelId,
               permissionMode,
               effort: session.effort ?? null,
+              speed: appliedSpeed,
             },
             lastActivity: Date.now(),
           },
@@ -1384,6 +1399,39 @@ async function applyThoughtLevel(
   await connection.setConfigOption(sessionId, 'reasoning_effort', effort)
 }
 
+/** The Codex adapter's on/off switch, listed only while its model has a fast tier. */
+function fastModeOption(configOptions: AcpConfigOption[]): AcpConfigOption | null {
+  return configOptions.find((option) => option.id === 'fast-mode') ?? null
+}
+
+/**
+ * Sets the switch; false when it is not there or refused to turn on, which never
+ * fails the turn. Failing to turn it off does: that would go on costing more unasked.
+ */
+async function applyFastMode(
+  connection: AcpConnection,
+  sessionId: string,
+  configOptions: AcpConfigOption[],
+  on: boolean,
+): Promise<boolean> {
+  // No switch means standard speed. A kept adapter still remembers an earlier
+  // "on", so that is not recorded as turned off until the switch is back.
+  if (fastModeOption(configOptions) === null) return false
+  try {
+    await connection.setConfigOption(sessionId, 'fast-mode', on ? 'on' : 'off')
+    return true
+  } catch (error) {
+    if (!on) throw error
+    log.warn('acp: fast mode was refused', { error: String(error) })
+    return false
+  }
+}
+
+/** Codex calls its Fast tier `priority`; its adapter can ask for that one only. */
+function needsNativeTier(kind: DriverKind, speed: string | null | undefined): boolean {
+  return kind === 'codex' && !!speed && speed !== 'priority' && speed !== 'fast'
+}
+
 /** Grok's `--effort` is a top-level `grok` flag, before `agent stdio`. */
 export function launchWithEffort(launch: AcpLaunch, effort: string | null): AcpLaunch {
   if (effort === null || effort.length === 0) return launch
@@ -1443,8 +1491,10 @@ export function publishAdvertisedModels(kind: DriverKind, models: CatalogModel[]
  */
 function withKnownEfforts(models: CatalogModel[], known: CatalogModel[]): CatalogModel[] {
   const byId = new Map(known.map((model) => [model.id, model]))
-  return models.map((model) => {
-    const prior = byId.get(model.id)
+  return models.map((advertised) => {
+    const prior = byId.get(advertised.id)
+    // An agent's own list never names speeds, so the probe's stay.
+    const model = prior?.speeds === undefined ? advertised : { ...advertised, speeds: prior.speeds }
     if (model.efforts !== undefined || prior?.efforts === undefined) return model
     return {
       ...model,
@@ -1532,6 +1582,11 @@ export class AcpDriver implements Driver {
     // A prior ACP fallback may still own live native agents. Reuse that
     // process rather than opening the same conversation in a second transport.
     if (this.fallback?.hasLiveSession?.(session.sessionId)) return this.fallback.create(session)
+    if (this.fallback && needsNativeTier(this.kind, session.speed)) {
+      // The app-server takes any tier; the parked adapter must let go of the thread first.
+      await acpSessionPool.release(session.sessionId)
+      return this.fallback.create(session)
+    }
     if (this.launch !== null) {
       try {
         const adapter = await createAcpAdapter(

@@ -86,6 +86,7 @@ export function buildCodexArgs(session: AdapterSession): string[] {
   const args = ['--json', '--skip-git-repo-check']
   if (session.modelId) args.push('--model', session.modelId)
   if (hasEffort(session.effort)) args.push('-c', `model_reasoning_effort=${session.effort}`)
+  if (session.speed) args.push('-c', `service_tier=${session.speed}`)
   // Policy flags belong to the top-level CLI, including when resuming a turn.
   const policy = sandboxFlags(session.permissionMode)
   // `exec resume <id>` continues the thread a queued follow-up belongs to.
@@ -656,6 +657,8 @@ export async function createCodexAppServerAdapter(
     // turn/start's `effort` carries forward to later turns on this thread,
     // which is where the picker's reasoning level has to land.
     ...(hasEffort(session.effort) ? { effort: session.effort } : {}),
+    // A tier also carries forward on the thread, so standard speed is stated.
+    serviceTier: session.speed ?? null,
   }
   const turnIdOf = (result: unknown): string | null => {
     const id = (result as { turn?: { id?: unknown } } | null)?.turn?.id

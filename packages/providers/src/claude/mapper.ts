@@ -96,6 +96,10 @@ export interface NativeLine {
   last_tool_name?: string
   status?: string
   is_backgrounded?: boolean
+  /** The words of a `notification` line. */
+  text?: string
+  fast_mode_state?: 'off' | 'cooldown' | 'on'
+  fast_mode_disabled_reason?: string
   ambient?: boolean
   skip_transcript?: boolean
   run_id?: string

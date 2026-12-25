@@ -94,6 +94,8 @@ export interface AdapterSession {
    * picked one. Absent/null leaves the agent's own default.
    */
   effort?: string | null
+  /** A faster speed this model offers; absent/null is the provider's standard speed. */
+  speed?: string | null
   /** Provider-native session id to resume, when continuing a thread. */
   resumeOf: string | null
   /**

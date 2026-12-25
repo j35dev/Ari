@@ -44,6 +44,7 @@ import {
 import type { TitleStrategy } from '@ari/engine/title'
 import { newTypedId } from '@ari/shared/ids'
 import { createLogger } from '@ari/shared/logger'
+import { offeredSpeed } from '@ari/providers/catalogs'
 import type { DriverRegistry } from '@ari/providers/registry'
 import {
   getProviderCapabilities,
@@ -1352,13 +1353,7 @@ export class Engine {
       const body =
         command !== null
           ? prompt.trim()
-          : [
-              handoff,
-              imageHint,
-              context,
-              inbox?.text ?? null,
-              customizationPrompt(prompt),
-            ]
+          : [handoff, imageHint, context, inbox?.text ?? null, customizationPrompt(prompt)]
               .filter((part) => part !== null)
               .join('\n\n')
       const resolvedAttachments =
@@ -1383,6 +1378,7 @@ export class Engine {
         modelId: session.modelId,
         permissionMode: session.permissionMode,
         effort: session.effort ?? null,
+        speed: offeredSpeed(session.driverKind, session.modelId, session.speed),
         resumeOf,
         ...(resolvedAttachments.length > 0 ? { attachments: resolvedAttachments } : {}),
         ...(slash.kind === 'rpc' ? { command: slash.invocation } : {}),

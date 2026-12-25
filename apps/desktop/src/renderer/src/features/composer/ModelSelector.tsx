@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Search } from 'lucide-react'
+import { Check, ChevronDown, FastForward, Search } from 'lucide-react'
 import type { DriverKind } from '@ari/contracts/common'
 import type { CatalogModelInfo } from '@ari/contracts/rpc'
 import type { RemoteModelCatalog } from '@ari/contracts/remote'
@@ -12,6 +12,7 @@ import { driverLabel } from './agent-mark'
 import { partitionProviders } from './provider-readiness'
 import type { ProviderReadiness } from './provider-readiness'
 import { EffortFooter, effortName, type EffortControl } from './EffortFooter'
+import { SpeedChoice } from '@ari/ui/speed-choice'
 import { ProviderLogo } from '@ari/ui/provider-logo'
 
 export interface SelectorOption {
@@ -108,6 +109,7 @@ export function ModelSelector({
   hostCatalog,
   suggestedModelFor,
   effort,
+  speed,
   disabled = false,
 }: {
   driverKind: DriverKind
@@ -124,6 +126,15 @@ export function ModelSelector({
    * model has none; left out where effort is not set at all.
    */
   effort?: EffortControl | null
+  /**
+   * The chosen speed, null for standard. The row shows only for a model whose
+   * own catalog entry lists a faster one; left out where speed is not set.
+   */
+  speed?: {
+    value: string | null
+    onChange: (speed: string | null) => void
+    disabled?: boolean
+  }
   disabled?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -288,6 +299,12 @@ export function ModelSelector({
     return `${driverKind}:${resolveOfferedModel(pick, list) ?? pick}`
   }, [driverKind, modelId, agentDefaults, catalog, hostCatalog])
   const currentKindLabel = driverLabel(driverKind)
+  const speeds = useMemo(
+    () =>
+      catalog[driverKind]?.find((model) => `${driverKind}:${model.id}` === currentId)?.speeds ?? [],
+    [catalog, driverKind, currentId],
+  )
+  const faster = speeds.find((option) => option.id === speed?.value)
 
   const { ready, withheld } = useMemo(() => partitionProviders(detections), [detections])
 
@@ -628,8 +645,12 @@ export function ModelSelector({
           setActiveKind(lockedTo ?? defaultKind)
           loadCatalogs()
         }}
-        aria-label={`Model: ${currentKindLabel} · ${triggerLabel}`}
-        title={effort ? `${triggerLabel}, ${effortName(effort)} effort` : undefined}
+        aria-label={`Model: ${currentKindLabel} · ${triggerLabel}${faster ? `, ${faster.label} speed` : ''}`}
+        title={
+          effort
+            ? `${triggerLabel}, ${effortName(effort)} effort${faster ? `, ${faster.label} speed` : ''}`
+            : undefined
+        }
         aria-haspopup="listbox"
         disabled={disabled}
         aria-expanded={open}
@@ -643,6 +664,14 @@ export function ModelSelector({
         <span className="min-w-0 flex-1 truncate font-medium text-fg">{triggerLabel}</span>
         {effort && !(effort.resettable && effort.value === null) ? (
           <span className="ari-picker-label shrink-0 text-fg-subtle">{effortName(effort)}</span>
+        ) : null}
+        {faster ? (
+          <FastForward
+            size={11}
+            strokeWidth={1.75}
+            aria-hidden
+            className="shrink-0 fill-current text-fg-subtle"
+          />
         ) : null}
         <ChevronDown
           size={13}
@@ -805,6 +834,17 @@ export function ModelSelector({
             ) : null}
           </div>
           {effort === undefined ? null : <EffortFooter effort={effort} />}
+          {speed === undefined || speeds.length === 0 ? null : (
+            <div className="shrink-0 border-t border-border px-2.5">
+              <SpeedChoice
+                size="compact"
+                options={speeds}
+                selected={speed.value}
+                onSelect={speed.onChange}
+                disabled={speed.disabled ?? false}
+              />
+            </div>
+          )}
         </Popover.Content>
       </Popover>
     </div>

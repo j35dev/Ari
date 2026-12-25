@@ -102,6 +102,8 @@ export function buildClaudeOptions(session: AdapterSession, binaryPath: string):
     ...(session.effort && session.effort !== ACP_PROVIDER_DEFAULT_EFFORT
       ? { effort: session.effort as Options['effort'] }
       : {}),
+    // Session-scoped: the user's own settings files are never written.
+    ...(session.speed === 'fast' ? { settings: { fastMode: true } } : {}),
     ...(session.resumeOf ? { resume: session.resumeOf } : {}),
     systemPrompt: {
       type: 'preset',
@@ -160,6 +162,41 @@ interface Turn {
   interrupted: boolean
   /** Stop ended this reply only; its background agents and shells run on. */
   keptWorkers: boolean
+}
+
+const FAST_MODE_BLOCKED: Record<string, string> = {
+  free: 'this account does not include it',
+  extra_usage_disabled: 'usage credits are turned off for this account',
+  model_not_allowed: 'it is not allowed for this model',
+  not_first_party: 'this provider does not offer it',
+  disabled_by_env: 'it is turned off on this computer',
+  preference: 'it is turned off for this organization',
+  network_error: 'its availability could not be checked',
+}
+
+/**
+ * Says once, not on every turn, why a turn that asked for fast mode did not get
+ * it. Claude Code finishes such a turn at standard speed by itself.
+ */
+function fastModeNotices(): (line: NativeLine) => AgentEvent[] {
+  let said: string | null = null
+  const say = (message: string): AgentEvent[] => {
+    if (message === said) return []
+    said = message
+    return [{ type: 'notice', message }]
+  }
+  return (line) => {
+    // "Fast mode disabled · Out of usage credits" arrives as a notification.
+    if (line.type === 'system' && line.subtype === 'notification')
+      return line.text && /fast mode/i.test(line.text) ? say(line.text) : []
+    if (line.type !== 'result') return []
+    if (line.fast_mode_state === 'cooldown')
+      return say('Fast mode reached its rate limit, so Claude is using standard speed for now.')
+    const reason = line.fast_mode_disabled_reason
+    if (line.fast_mode_state !== 'off' || reason === 'pending') return []
+    const why = reason === undefined ? undefined : FAST_MODE_BLOCKED[reason]
+    return say(`Claude used standard speed: fast mode is not available${why ? `, ${why}` : ''}.`)
+  }
 }
 
 /** Owns one query and reader across results. A turn never awaits query teardown. */
@@ -361,6 +398,8 @@ function openClaudeSession(
     },
   })
 
+  const fastMode = session.speed === 'fast' ? fastModeNotices() : null
+
   async function pump(): Promise<void> {
     try {
       for await (const message of runtime) {
@@ -391,6 +430,7 @@ function openClaudeSession(
         )
           autonomousRunning = true
         let events = [...tasks.observe(native), ...mapper.map(message)]
+        if (fastMode && target) events.unshift(...fastMode(native))
         if (target) {
           stoppedReplyOpen = false
           clearWaitingNotice()
@@ -913,6 +953,7 @@ export class ClaudeDriver implements Driver {
       session.workspacePath,
       session.modelId,
       session.effort ?? null,
+      session.speed ?? null,
       session.permissionMode,
       session.instructions ?? null,
       session.runtimeEnv ?? null,

@@ -113,9 +113,8 @@ export function remoteCatalogProviders(inputs: CatalogInputs): RemoteModelCatalo
             ...(model.contextHint === undefined ? {} : { contextHint: model.contextHint }),
             ...(model.isLegacy === undefined ? {} : { isLegacy: model.isLegacy }),
             ...(model.efforts === undefined ? {} : { efforts: model.efforts }),
-            ...(model.effortsSource === undefined
-              ? {}
-              : { effortsSource: model.effortsSource }),
+            ...(model.effortsSource === undefined ? {} : { effortsSource: model.effortsSource }),
+            ...(model.speeds === undefined ? {} : { speeds: model.speeds }),
           })),
     }
   })

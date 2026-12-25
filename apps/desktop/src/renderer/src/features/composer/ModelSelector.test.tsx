@@ -675,6 +675,86 @@ describe('ModelSelector', () => {
     expect(onChange).toHaveBeenCalledWith({ driverKind: 'claude', modelId: 'opus-4' })
   })
 
+  describe('speed in the same visit', () => {
+    const FAST = { id: 'fast', label: 'Fast', description: 'Billed to usage credits' }
+    const speedCatalog = {
+      providers: [
+        {
+          driverKind: 'codex' as const,
+          installed: true,
+          available: true,
+          models: [
+            { id: 'one', label: 'Model one', speeds: [FAST] },
+            { id: 'two', label: 'Model two', speeds: [FAST, { id: 'ultra', label: 'Ultrafast' }] },
+            { id: 'plain', label: 'Model plain' },
+          ],
+        },
+      ],
+    }
+    function Speeds({ model, chosen }: { model: string; chosen: (speed: string | null) => void }) {
+      const [value, setValue] = useState<string | null>(null)
+      return (
+        <ModelSelector
+          driverKind="codex"
+          modelId={model}
+          hostCatalog={speedCatalog}
+          onChange={() => undefined}
+          effort={null}
+          speed={{
+            value,
+            onChange: (next) => {
+              chosen(next)
+              setValue(next)
+            },
+          }}
+        />
+      )
+    }
+
+    it('starts off, and turns one faster speed on and off from the keyboard', async () => {
+      const user = userEvent.setup()
+      const chosen = vi.fn()
+      render(<Speeds model="one" chosen={chosen} />)
+      const trigger = screen.getByRole('button', { name: /^Model:/ })
+      expect(trigger).not.toHaveAccessibleName(/Fast/)
+      await user.click(trigger)
+      const toggle = screen.getByRole('switch', { name: 'Fast speed' })
+      expect(toggle).not.toBeChecked()
+      expect(chosen).not.toHaveBeenCalled()
+      act(() => toggle.focus())
+      await user.keyboard(' ')
+      expect(chosen).toHaveBeenLastCalledWith('fast')
+      expect(toggle).toBeChecked()
+      expect(trigger).toHaveAccessibleName(/Fast speed/)
+      await user.keyboard('{Enter}')
+      expect(chosen).toHaveBeenLastCalledWith(null)
+    })
+
+    it('offers a short choice where there are two', async () => {
+      const user = userEvent.setup()
+      const chosen = vi.fn()
+      render(<Speeds model="two" chosen={chosen} />)
+      await user.click(screen.getByRole('button', { name: /^Model:/ }))
+      const group = within(screen.getByRole('group', { name: 'Speed' }))
+      expect(group.getByRole('button', { name: 'Standard' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      await user.click(group.getByRole('button', { name: 'Ultrafast' }))
+      expect(chosen).toHaveBeenLastCalledWith('ultra')
+      await user.click(group.getByRole('button', { name: 'Standard' }))
+      expect(chosen).toHaveBeenLastCalledWith(null)
+    })
+
+    it('shows nothing for a model without one', async () => {
+      const user = userEvent.setup()
+      render(<Speeds model="plain" chosen={vi.fn()} />)
+      await user.click(screen.getByRole('button', { name: /^Model:/ }))
+      expect(screen.queryByRole('switch')).toBeNull()
+      expect(screen.queryByRole('group', { name: 'Speed' })).toBeNull()
+    })
+  })
+
   describe('effort in the same visit', () => {
     const levels = (...ids: string[]) =>
       ids.map((id) => ({ id, label: id[0]!.toUpperCase() + id.slice(1) }))

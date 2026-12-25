@@ -9,6 +9,7 @@ import {
   effortsFor,
   MODEL_CATALOGS,
   modelsFor,
+  offeredSpeed,
   modesFor,
   resolveOfferedModel,
   setDynamicEfforts,
@@ -360,6 +361,23 @@ describe('modesFor', () => {
     // The picker filter is the RPC layer's job; the overlay keeps raw data.
     setDynamicModes('codex', { currentId: null, options: [] })
     expect(modesFor('codex')).toEqual({ currentId: null, options: [] })
+  })
+})
+
+describe('offeredSpeed', () => {
+  it('passes a chosen speed only to a model that offers it', () => {
+    const speeds = [{ id: 'fast', label: 'Fast' }]
+    setDynamicModels('claude', 'live', [
+      { id: 'default', label: 'Default', aliases: ['claude-opus-5-5'], speeds },
+      { id: 'sonnet', label: 'Sonnet 5.5' },
+    ])
+    expect(offeredSpeed('claude', 'claude-opus-5-5', 'fast')).toBe('fast')
+    // No pick runs the agent's default row.
+    expect(offeredSpeed('claude', null, 'fast')).toBe('fast')
+    expect(offeredSpeed('claude', 'sonnet', 'fast')).toBeNull()
+    expect(offeredSpeed('claude', 'claude-opus-5-5', 'ultrafast')).toBeNull()
+    expect(offeredSpeed('claude', 'gone', 'fast')).toBeNull()
+    expect(offeredSpeed('claude', 'claude-opus-5-5', undefined)).toBeNull()
   })
 })
 

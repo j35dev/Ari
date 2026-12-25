@@ -255,6 +255,34 @@ describe('Claude SDK driver', () => {
     await reading
     await adapter.dispose()
   })
+  it('asks for fast mode only when the session chose it, for that session alone', () => {
+    expect(buildClaudeOptions({ ...SESSION, speed: 'fast' }, 'claude').settings).toEqual({
+      fastMode: true,
+    })
+    expect(buildClaudeOptions(SESSION, 'claude')).not.toHaveProperty('settings')
+    expect(buildClaudeOptions({ ...SESSION, speed: null }, 'claude')).not.toHaveProperty('settings')
+  })
+  it('says once that fast mode was not used, and never fails the turn for it', async () => {
+    const { driver, queries } = harness()
+    const session = { ...SESSION, speed: 'fast' }
+    const off = { fast_mode_state: 'off', fast_mode_disabled_reason: 'extra_usage_disabled' }
+    const notices: string[][] = []
+    for (const state of [off, off, { fast_mode_state: 'on' }, { fast_mode_state: 'cooldown' }]) {
+      const adapter = await driver.create({ ...session, resumeOf: queries[0] ? 'native' : null })
+      const reading = collect(adapter)
+      if (notices.length === 0) background(queries[0]!)
+      queries[0]!.finish(state)
+      const events = await reading
+      expect(events.at(-1)?.type).toBe('done')
+      expect(events.some((event) => event.type === 'error')).toBe(false)
+      notices.push(events.flatMap((event) => (event.type === 'notice' ? [event.message] : [])))
+      await adapter.dispose()
+    }
+    expect(queries).toHaveLength(1)
+    expect(notices.map((said) => said.length)).toEqual([1, 0, 0, 1])
+    expect(notices[0]![0]).toMatch(/standard speed.*usage credits/)
+    expect(notices[3]![0]).toMatch(/rate limit/)
+  })
   it('keeps the CLI default model and provider-default effort unset', () => {
     const options = buildClaudeOptions(
       { ...SESSION, modelId: 'default', effort: 'provider-default' },
@@ -267,6 +295,7 @@ describe('Claude SDK driver', () => {
     { resumeOf: null },
     { modelId: 'opus' },
     { effort: 'max' },
+    { speed: 'fast' },
     { permissionMode: 'full' as const },
     { runtimeEnv: { CLAUDE_CONFIG_DIR: '/another-account' } },
   ])(

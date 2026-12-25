@@ -7,6 +7,8 @@ export interface NewSessionRequest {
   modelId: string
   /** `null` leaves the choice to the agent or the desktop. */
   effort: string | null
+  /** Absent or null is the provider's standard speed. */
+  speed?: string | null
   permissionMode: PermissionMode | null
   draft: string
   /** How many pictures go with the words; the pictures themselves do not outlast a reload. */
@@ -38,6 +40,7 @@ export function readCreation(
       driverKind: parsed.data.driverKind ?? '',
       modelId: parsed.data.modelId ?? '',
       effort: parsed.data.effort ?? null,
+      ...(parsed.data.speed ? { speed: parsed.data.speed } : {}),
       permissionMode: parsed.data.permissionMode ?? null,
       draft: value.draft,
       ...('pictures' in value && typeof value.pictures === 'number'
@@ -69,6 +72,7 @@ export function writeCreation(
             ...(request.driverKind ? { driverKind: request.driverKind } : {}),
             ...(request.modelId ? { modelId: request.modelId } : {}),
             ...(request.effort === null ? {} : { effort: request.effort }),
+            ...(request.speed ? { speed: request.speed } : {}),
             ...(request.permissionMode === null ? {} : { permissionMode: request.permissionMode }),
             clientCommandId: request.key,
             idempotencyKey: request.key,

@@ -57,6 +57,7 @@ import type { RemoteTerminals } from './remote-terminals'
 import type { RemoteIntegration } from './remote-integration'
 import { ControlFailure, type ChildTask } from '@ari/contracts/agent-control'
 import type { RemoteForkCommand, RemoteForkResult } from './remote-fork'
+import { resolveOfferedModel } from '@ari/providers/catalogs'
 import { remoteCatalogDefaults } from './remote-catalog'
 import type { Project } from '@ari/contracts/project'
 import type {
@@ -611,6 +612,21 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     if (specific.length > 0) return specific
     const provider = (await modelCatalog()).providers.find((row) => row.driverKind === kind)
     return provider?.efforts ?? []
+  }
+
+  /** A faster speed can cost more, so only one the model itself lists is taken. */
+  async function offersSpeed(
+    kind: DriverKind,
+    modelId: string | null,
+    speed: string,
+  ): Promise<boolean> {
+    const provider = (await modelCatalog()).providers.find((row) => row.driverKind === kind)
+    const id = resolveOfferedModel(
+      modelId ?? provider?.defaultModelId ?? 'default',
+      provider?.models ?? [],
+    )
+    const model = provider?.models.find((row) => row.id === id)
+    return model?.speeds?.some((option) => option.id === speed) ?? false
   }
 
   /** The engine takes any effort string, so an id nobody offered is stopped here. */
@@ -1239,6 +1255,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         command.effort,
       )
       if (!selected.ok) return selected
+      if (
+        command.speed &&
+        !(await offersSpeed(command.driverKind, selected.modelId, command.speed))
+      )
+        return refuse('unsupported_capability', 'Selected model does not offer that speed.')
       let selection: { baseSnapshotCommit?: string } = {}
       if (command.workspaceToken && project) {
         try {
@@ -1264,6 +1285,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
             driverKind: command.driverKind,
             modelId: selected.modelId,
             effort: command.effort,
+            ...(command.speed ? { speed: command.speed } : {}),
             permissionMode: command.permissionMode,
             workspaceMode: command.workspaceMode,
           },
@@ -1662,7 +1684,8 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         command.pinned === undefined &&
         command.modelId === undefined &&
         command.permissionMode === undefined &&
-        command.effort === undefined
+        command.effort === undefined &&
+        command.speed === undefined
       ) {
         return { ok: false, code: 'conflict', message: 'no session changes were supplied' }
       }
@@ -1680,6 +1703,19 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           message: 'this provider does not offer that effort level',
         }
       }
+      if (
+        command.speed &&
+        !(await offersSpeed(
+          session.driverKind,
+          command.modelId === undefined ? (session.modelId ?? null) : command.modelId,
+          command.speed,
+        ))
+      )
+        return {
+          ok: false,
+          code: 'unsupported_capability',
+          message: 'this model does not offer that speed',
+        }
       if (command.modelId === null && session.driverKind === 'ari-core') {
         const provider = (await modelCatalog()).providers.find(
           (row) => row.driverKind === 'ari-core',
@@ -1775,6 +1811,13 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       }
     }
 
+    if (command.speed && !(await offersSpeed(driverKind, modelId, command.speed)))
+      return {
+        ok: false,
+        code: 'unsupported_capability',
+        message: 'this model does not offer that speed',
+      }
+
     const sessionId = deps.mintSessionId()
     const now = Date.now()
     await withChatFolder(deps.chats, command.projectId, (projectId) =>
@@ -1786,6 +1829,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         modelId,
         permissionMode: command.permissionMode ?? deps.defaultPermissionMode(),
         ...(command.effort === undefined ? {} : { effort: command.effort }),
+        ...(command.speed === undefined ? {} : { speed: command.speed }),
         status: 'idle',
         createdAt: now,
         updatedAt: now,
@@ -1858,6 +1902,7 @@ function commandToEngine(
         ...(command.modelId === undefined ? {} : { modelId: command.modelId }),
         ...(command.permissionMode === undefined ? {} : { permissionMode: command.permissionMode }),
         ...(command.effort === undefined ? {} : { effort: command.effort }),
+        ...(command.speed === undefined ? {} : { speed: command.speed }),
       }
     case 'approval.respond':
       // The exact option the provider offered. Re-expanding a coarse kind here

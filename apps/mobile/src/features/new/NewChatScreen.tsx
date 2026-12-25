@@ -68,6 +68,7 @@ export function NewChatScreen({
   const [provider, setProvider] = useState(restored?.driverKind ?? '')
   const [model, setModel] = useState(restored?.modelId ?? '')
   const [effort, setEffort] = useState<string | null>(restored?.effort ?? null)
+  const [speed, setSpeed] = useState<string | null>(restored?.speed ?? null)
   const [mode, setMode] = useState<PermissionMode | null>(restored?.permissionMode ?? null)
   const [fitting, setFitting] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -120,6 +121,7 @@ export function NewChatScreen({
       driverKind: provider,
       modelId: model,
       effort,
+      ...(speed === null ? {} : { speed }),
       permissionMode: mode,
       draft: text.trim(),
       ...(pictures.length === 0 ? {} : { pictures: pictures.length }),
@@ -143,6 +145,7 @@ export function NewChatScreen({
           ...(command.modelId === '' ? {} : { modelId: command.modelId }),
           ...(command.permissionMode === null ? {} : { permissionMode: command.permissionMode }),
           ...(command.effort === null ? {} : { effort: command.effort }),
+          ...(command.speed ? { speed: command.speed } : {}),
         },
         command.key,
       )
@@ -365,17 +368,22 @@ export function NewChatScreen({
                   model || (provider === '' ? (app.catalog?.defaults?.modelId ?? '') : ''),
                 )}
                 effort={effort}
+                speed={speed}
                 permissionMode={
                   mode ?? app.catalog?.defaults?.permissionMode ?? DEFAULT_PERMISSION_MODE
                 }
                 disabled={locked}
                 onModel={(nextProvider, nextModel) => {
                   // Levels belong to a provider and model, so a saved one may not carry over.
-                  if (nextProvider !== provider || nextModel !== model) setEffort(null)
+                  if (nextProvider !== provider || nextModel !== model) {
+                    setEffort(null)
+                    setSpeed(null)
+                  }
                   setProvider(nextProvider)
                   setModel(nextModel)
                 }}
                 onEffort={setEffort}
+                onSpeed={setSpeed}
                 onMode={setMode}
               />
             </div>

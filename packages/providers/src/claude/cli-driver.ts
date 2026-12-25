@@ -58,6 +58,7 @@ export function buildClaudeArgs(session: AdapterSession): string[] {
   ]
   if (session.modelId) args.push('--model', session.modelId)
   if (session.effort) args.push('--effort', session.effort)
+  if (session.speed === 'fast') args.push('--settings', '{"fastMode":true}')
   if (session.resumeOf) args.push('--resume', session.resumeOf)
   // Not stored with the conversation, so it is sent on every spawn, resumed or not.
   if (session.instructions) args.push('--append-system-prompt', argvSafeText(session.instructions))
@@ -545,6 +546,7 @@ export class ClaudeCliDriver implements Driver {
       session.workspacePath,
       session.modelId,
       session.effort ?? null,
+      session.speed ?? null,
       session.permissionMode,
       session.instructions ?? null,
       session.runtimeEnv ?? null,

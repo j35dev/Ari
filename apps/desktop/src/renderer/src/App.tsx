@@ -255,6 +255,8 @@ export interface SessionDefaults {
   modelId: string | null
   permissionMode: PermissionMode
   effort: string | null
+  /** A faster speed the model offers; absent or null is standard. */
+  speed?: string | null | undefined
   /** Creates the session as a lead; ordinary sessions leave this off. */
   lead?: boolean
   workspaceMode?: 'auto' | 'isolated' | 'shared'
@@ -568,6 +570,7 @@ function Shell({
         modelId: session.modelId ?? null,
         permissionMode: session.permissionMode ?? defaults.permissionMode,
         effort: session.effort ?? null,
+        speed: session.speed ?? null,
       }
       // The list refreshes often; an unchanged session keeps the same object.
       const previous = listedCache.current.get(session.id)
@@ -577,7 +580,8 @@ function Shell({
           previous.driverKind === next.driverKind &&
           previous.modelId === next.modelId &&
           previous.permissionMode === next.permissionMode &&
-          previous.effort === next.effort
+          previous.effort === next.effort &&
+          previous.speed === next.speed
           ? previous
           : next,
       )

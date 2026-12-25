@@ -382,6 +382,7 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
         driverKind: event.driverKind,
         modelId: event.modelId,
         effort: event.effort,
+        ...(next.session.speed ? { speed: null } : {}),
       }
       next.providerSessionId = null
       next.providerContextSeq = event.seq
@@ -413,6 +414,7 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
         ...(event.modelId !== undefined ? { modelId: event.modelId } : {}),
         ...(event.permissionMode !== undefined ? { permissionMode: event.permissionMode } : {}),
         ...(event.effort !== undefined ? { effort: event.effort } : {}),
+        ...(event.speed !== undefined ? { speed: event.speed } : {}),
         ...(event.title !== undefined ? { title: event.title } : {}),
         ...(event.archived !== undefined ? { archived: event.archived } : {}),
         ...(event.pinned !== undefined ? { pinned: event.pinned } : {}),

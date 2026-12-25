@@ -1833,6 +1833,8 @@ export class AgentControlService {
         driverKind: p.driverKind,
         modelId: selectedModel?.id ?? p.modelId ?? null,
         effort: effortSelection.resolved,
+        // The user's own choice follows a child on the same model, as effort does.
+        ...(sameModel && caller.speed ? { speed: caller.speed } : {}),
         permissionMode,
         status: 'idle',
         createdAt: Date.now(),

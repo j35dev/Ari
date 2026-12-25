@@ -39,6 +39,15 @@ export interface CatalogModel {
   efforts?: CatalogEffort[]
   /** Where `efforts` came from. `fallback` is provisional until the agent answers. */
   effortsSource?: 'agent' | 'fallback'
+  /** Speeds above the provider's standard one, when the agent reports any for this model. */
+  speeds?: CatalogSpeed[]
+}
+
+/** A faster way to run the same model, usually at a higher cost. */
+export interface CatalogSpeed {
+  id: string
+  label: string
+  description?: string
 }
 
 /** Where the current catalog for a kind came from. */
@@ -551,6 +560,23 @@ export function resolveOfferedModel(
 export function modelsFor(kind: DriverKind): CatalogModel[] {
   const models = dynamic.get(kind)?.models ?? snapshotFor(kind) ?? MODEL_CATALOGS[kind]
   return withFallbackEfforts(kind, collapseCatalog(kind, models))
+}
+
+/**
+ * The speed to run a turn at: the session's choice while its model offers it,
+ * else null for the standard speed. A model that does not advertise the choice
+ * is never sent it.
+ */
+export function offeredSpeed(
+  kind: DriverKind,
+  modelId: string | null,
+  speed: string | null | undefined,
+): string | null {
+  if (!speed) return null
+  const models = modelsFor(kind)
+  const id = resolveOfferedModel(modelId ?? agentDefaultModel(kind) ?? 'default', models)
+  const speeds = models.find((model) => model.id === id)?.speeds
+  return speeds?.some((entry) => entry.id === speed) ? speed : null
 }
 
 /**

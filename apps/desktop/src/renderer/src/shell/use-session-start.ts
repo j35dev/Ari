@@ -78,14 +78,15 @@ export function useSessionStart(options: {
         description: recovery.checked
           ? 'The session list is refreshed. The earlier request may still have created a session. Open it from the sidebar, or explicitly start another.'
           : `${recovery.error} The request may have created a session. Check the session list before starting another.`,
-        action: recovery.checked && !recovery.attempt.draft
-          ? { label: 'Start another session', onClick: retry }
-          : {
-              label: 'Check sessions',
-              onClick: () => {
-                void check(recovery)
+        action:
+          recovery.checked && !recovery.attempt.draft
+            ? { label: 'Start another session', onClick: retry }
+            : {
+                label: 'Check sessions',
+                onClick: () => {
+                  void check(recovery)
+                },
               },
-            },
       })
     } else {
       feedback({
@@ -189,6 +190,7 @@ export function useSessionStart(options: {
               modelId: attempt.effective.modelId,
               permissionMode: attempt.effective.permissionMode,
               effort: attempt.effective.effort,
+              speed: attempt.effective.speed ?? null,
             },
           })
           if (!result.accepted) throw new Error(result.reason ?? 'The session setup was refused.')
@@ -203,8 +205,11 @@ export function useSessionStart(options: {
           modelId: attempt.effective.modelId,
           permissionMode: attempt.effective.permissionMode,
           effort: attempt.effective.effort,
+          ...(attempt.effective.speed ? { speed: attempt.effective.speed } : {}),
           ...(attempt.effective.lead ? { lead: true } : {}),
-          ...(attempt.effective.workspaceMode ? { workspaceMode: attempt.effective.workspaceMode } : {}),
+          ...(attempt.effective.workspaceMode
+            ? { workspaceMode: attempt.effective.workspaceMode }
+            : {}),
         })
         if (typeof result?.sessionId !== 'string' || result.sessionId.length === 0)
           throw new Error('Session creation acknowledgement unavailable.')
@@ -225,9 +230,12 @@ export function useSessionStart(options: {
       }
       clearRecovery()
       if (attempt.draft) attempt.intent.dispose()
-      else latest.current.onStarted(
-        sessionId, reusable && !reseeded ? null : attempt.effective, attempt.intent,
-      )
+      else
+        latest.current.onStarted(
+          sessionId,
+          reusable && !reseeded ? null : attempt.effective,
+          attempt.intent,
+        )
       latest.current.refreshSessions()
       return sessionId
     } catch (error) {
@@ -282,18 +290,23 @@ export function useSessionStart(options: {
   return {
     pending,
     canStart,
-    createDraft: useCallback(async (projectId: string, overrides: Partial<SessionDefaults>): Promise<string> => {
-      if (!canStart()) throw new Error('Another session is starting. Wait for it to finish.')
-      const sessionId = await actions.current.run({
-        projectId, effective: { ...latest.current.defaults, ...overrides },
-        // An empty session can still own saved text, images, or a submission
-        // receipt. First Send from a new draft creates its own session scope.
-        allowReuse: false,
-        intent: latest.current.captureIntent(), draft: true,
-      })
-      if (!sessionId) throw new Error('Session creation was not confirmed.')
-      return sessionId
-    }, [canStart]),
+    createDraft: useCallback(
+      async (projectId: string, overrides: Partial<SessionDefaults>): Promise<string> => {
+        if (!canStart()) throw new Error('Another session is starting. Wait for it to finish.')
+        const sessionId = await actions.current.run({
+          projectId,
+          effective: { ...latest.current.defaults, ...overrides },
+          // An empty session can still own saved text, images, or a submission
+          // receipt. First Send from a new draft creates its own session scope.
+          allowReuse: false,
+          intent: latest.current.captureIntent(),
+          draft: true,
+        })
+        if (!sessionId) throw new Error('Session creation was not confirmed.')
+        return sessionId
+      },
+      [canStart],
+    ),
     create: useCallback(
       (projectId: string, overrides?: Partial<SessionDefaults>) => start(projectId, overrides),
       [start],

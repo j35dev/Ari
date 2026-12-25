@@ -76,6 +76,36 @@ describe('probeCodexModelCatalog', () => {
     expect(shutdown).toHaveBeenCalledOnce()
   })
 
+  it('reads each model’s own faster tiers, and none where Codex lists none', async () => {
+    const tiers = [
+      { id: 'priority', name: 'Fast', description: '2x speed, increased usage' },
+      { id: 'tier-x', name: 'Ultrafast' },
+    ]
+    const request = vi.fn(async (method: string) =>
+      method === 'model/list'
+        ? {
+            data: [
+              { model: 'both', serviceTiers: tiers },
+              { model: 'none', serviceTiers: [] },
+              { model: 'old-cli' },
+            ],
+            nextCursor: null,
+          }
+        : {},
+    )
+    const { models } = await probeCodexModelCatalog('/bin/codex', '/workspace', {
+      start: () => ({ request, shutdown: async () => undefined }),
+    })
+    expect(models.map((model) => model.speeds)).toEqual([
+      [
+        { id: 'priority', label: 'Fast', description: '2x speed, increased usage' },
+        { id: 'tier-x', label: 'Ultrafast' },
+      ],
+      undefined,
+      undefined,
+    ])
+  })
+
   it('takes the model and level the Codex config sets over the catalog default', async () => {
     const request = vi.fn(async (method: string) => {
       if (method === 'model/list') {
