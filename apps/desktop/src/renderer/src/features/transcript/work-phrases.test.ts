@@ -20,6 +20,7 @@ describe('liveWorkLabel', () => {
     ['TodoWrite', { todos: [] }, 'Updating the plan'],
     ['Bash', { command: 'cd /d/app && CI=1 npx vitest run a.test.ts' }, 'Running tests'],
     ['Bash', { command: 'pnpm --filter @ari/desktop exec vitest run' }, 'Running tests'],
+    ['Bash', { command: 'pnpm vitest run list' }, 'Running tests'],
     ['Bash', { command: 'pnpm run lint:fix' }, 'Checking the code'],
     ['Bash', { command: 'git -C /d/app commit -m "x"' }, 'Saving changes'],
     ['Bash', { command: 'rg vitest src | head' }, 'Looking through the project'],
@@ -45,6 +46,19 @@ describe('liveWorkLabel', () => {
 })
 
 describe('summaries', () => {
+  it('never says a step that failed worked', () => {
+    const all = (): boolean => true
+    expect(stretchSummary([call('Bash', { command: 'git fetch' })], all)).toBe(
+      'Tried to get the latest code',
+    )
+    // The tests did run, whatever they said.
+    expect(stretchSummary([call('Bash', { command: 'npx vitest' })], all)).toBe('Ran tests')
+    const edits = [call('Edit', { file_path: 'a.ts' }), call('Edit', { file_path: 'b.ts' })]
+    expect(stretchSummary(edits, all)).toBe('Tried to edit files')
+    expect(stretchSummary(edits, (id) => id === edits[0]!.callId)).toBe('Edited 1 file')
+    expect(turnSummary(edits, 4000, false, all)).toBe('Worked for 4s · 2 steps')
+  })
+
   const calls = [
     call('Edit', { file_path: 'src/App.tsx' }),
     call('Edit', { file_path: 'src/App.tsx' }),

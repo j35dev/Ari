@@ -2,7 +2,7 @@ import { splitVisualizations } from '@ari/ui/visualization-markdown'
 import { rowTurnId } from './groupBlocks'
 import { splitMermaid } from './mermaid-parts'
 import { isQuestionCall } from './toolLabels'
-import { liveWorkLabel, stretchSummary, turnSummary } from './work-phrases'
+import { liveWorkLabel, stretchSummary, turnSummary, type Failed } from './work-phrases'
 import type {
   GroupedRow,
   ToolGroupRow,
@@ -162,6 +162,12 @@ function answers(rows: readonly TranscriptRow[]): Set<TranscriptRow> {
 const callsOf = (rows: readonly TranscriptRow[]): TranscriptBlock[] =>
   rows.flatMap((row) => (row.kind === 'tool-group' ? row.calls : []))
 
+/** Which calls in these rows ended in an error. */
+function failedIn(rows: readonly TranscriptRow[]): Failed {
+  const results = rows.flatMap((row) => (row.kind === 'tool-group' ? [row.resultsByCallId] : []))
+  return (id) => id !== undefined && results.some((byId) => byId.get(id)?.isError === true)
+}
+
 const blocksOf = (rows: readonly TranscriptRow[]): TranscriptBlock[] =>
   rows.flatMap((row) =>
     row.kind === 'tool-group' ? row.blocks : row.kind === 'thinking' ? [row] : [],
@@ -212,7 +218,7 @@ function runningSegment(source: TranscriptRow[], turnKey: string, input: CleanIn
             blocksOf(run),
             (id) => results.has(id) && results.get(id)?.isPartial !== true,
           )
-        : stretchSummary(callsOf(run)),
+        : stretchSummary(callsOf(run), failedIn(run)),
     }
     work.push(row)
     if (current && !input.liveInRows) live = row
@@ -256,6 +262,7 @@ function settledSegment(source: TranscriptRow[], turnKey: string, input: CleanIn
         ? Math.max(0, time.endedAt - time.startedAt)
         : null,
       time?.stopped === true,
+      failedIn(source),
     ),
   }
   const folded = new Set<TranscriptRow>(hidden)

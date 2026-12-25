@@ -36,7 +36,13 @@ const COMMAND_KEYS = ['command', 'cmd', 'script'] as const
 interface Phrase {
   live: string
   past: string
+  /** Said of a step that failed, when `past` would claim it worked. */
+  failed?: string
 }
+
+/** Whether the call with this id ended in an error. */
+export type Failed = (callId: string | undefined) => boolean
+const noneFailed: Failed = () => false
 
 /** What a command is for, by the program it starts. Earlier entries win over later ones. */
 const COMMANDS: ReadonlyArray<readonly [RegExp, Phrase]> = [
@@ -50,27 +56,49 @@ const COMMANDS: ReadonlyArray<readonly [RegExp, Phrase]> = [
   ],
   [
     /^(?:(?:npm|pnpm|yarn|bun) (?:i|ci|install|add)|pip3? install|uv (?:add|sync)|brew install|apt(?:-get)? install|winget install|cargo add)\b/,
-    { live: 'Installing packages', past: 'Installed packages' },
+    {
+      live: 'Installing packages',
+      past: 'Installed packages',
+      failed: 'Tried to install packages',
+    },
   ],
   [
     /^(?:vite build|webpack|rollup|esbuild|make|cmake|electron-builder|(?:cargo|go|dotnet|next) build)\b/,
-    { live: 'Building the project', past: 'Built the project' },
+    {
+      live: 'Building the project',
+      past: 'Built the project',
+      failed: 'Tried to build the project',
+    },
   ],
-  [/^git(?: -\S+(?: \S+)?)* commit\b/, { live: 'Saving changes', past: 'Saved changes' }],
-  [/^git(?: -\S+(?: \S+)?)* push\b/, { live: 'Uploading changes', past: 'Uploaded changes' }],
+  [
+    /^git(?: -\S+(?: \S+)?)* commit\b/,
+    { live: 'Saving changes', past: 'Saved changes', failed: 'Tried to save changes' },
+  ],
+  [
+    /^git(?: -\S+(?: \S+)?)* push\b/,
+    { live: 'Uploading changes', past: 'Uploaded changes', failed: 'Tried to upload changes' },
+  ],
   [
     /^git(?: -\S+(?: \S+)?)* (?:fetch|pull|clone)\b/,
-    { live: 'Getting the latest code', past: 'Got the latest code' },
+    {
+      live: 'Getting the latest code',
+      past: 'Got the latest code',
+      failed: 'Tried to get the latest code',
+    },
   ],
   [/^git\b/, { live: 'Checking the project history', past: 'Checked the project history' }],
   [/^gh\b/, { live: 'Checking GitHub', past: 'Checked GitHub' }],
   [
     /^(?:curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm)\b/,
-    { live: 'Fetching from the web', past: 'Fetched from the web' },
+    {
+      live: 'Fetching from the web',
+      past: 'Fetched from the web',
+      failed: 'Tried to fetch from the web',
+    },
   ],
   [
     /^(?:mkdir|mv|cp|rm|touch|new-item|move-item|copy-item|remove-item)\b/,
-    { live: 'Organizing files', past: 'Organized files' },
+    { live: 'Organizing files', past: 'Organized files', failed: 'Tried to organize files' },
   ],
   [
     /^(?:rg|grep|find|fd|findstr|select-string|ls|dir|tree|get-childitem|cat|bat|head|tail|sed|awk|less|wc|type|get-content)\b/,
@@ -89,8 +117,18 @@ const SCRIPTS: ReadonlyArray<readonly [RegExp, Phrase]> = [
     /\b(?:lint|typecheck|type-check|format|verify|check)\b/,
     { live: 'Checking the code', past: 'Checked the code' },
   ],
-  [/\bbuild\b/, { live: 'Building the project', past: 'Built the project' }],
-  [/\b(?:dev|start|serve|preview)\b/, { live: 'Starting the app', past: 'Started the app' }],
+  [
+    /\bbuild\b/,
+    {
+      live: 'Building the project',
+      past: 'Built the project',
+      failed: 'Tried to build the project',
+    },
+  ],
+  [
+    /\b(?:dev|start|serve|preview)\b/,
+    { live: 'Starting the app', past: 'Started the app', failed: 'Tried to start the app' },
+  ],
 ]
 
 const RUNNER =
@@ -106,7 +144,9 @@ function commandPhrase(command: string): Phrase | null {
       .replace(/^(?:[a-z_]\w*=\S*\s+)+/, '')
       .replace(/^(?:sudo|time|env|nice|timeout \S+)\s+/, '')
       .replace(RUNNER, '')
-    const known = COMMANDS.findIndex(([probe]) => probe.test(part))
+    // `pnpm vitest run` starts vitest just as `pnpm exec vitest run` does.
+    const direct = part.replace(/^(?:pnpm|yarn|bun)\s+(?:--?\S+\s+)*/, '')
+    const known = COMMANDS.findIndex(([probe]) => probe.test(part) || probe.test(direct))
     if (known >= 0) {
       if (best === null || known < best.rank) best = { rank: known, phrase: COMMANDS[known]![1] }
       continue
@@ -169,7 +209,12 @@ function stepKind(call: TranscriptBlock): StepKind {
 
 function stepPhrase(call: TranscriptBlock): Phrase {
   const service = connectedService(call)
-  if (isImageGenerationCall(call)) return { live: 'Creating an image', past: 'Created an image' }
+  if (isImageGenerationCall(call))
+    return {
+      live: 'Creating an image',
+      past: 'Created an image',
+      failed: 'Tried to create an image',
+    }
   if (service !== null) {
     if (/browser/i.test(service)) return { live: 'Using the browser', past: 'Used the browser' }
     return { live: `Using ${clip(service)}`, past: `Used ${clip(service)}` }
@@ -179,7 +224,7 @@ function stepPhrase(call: TranscriptBlock): Phrase {
     case 'edit': {
       const path = filePath(call)
       const name = path === null ? 'a file' : clip(pathTail(path))
-      return { live: `Editing ${name}`, past: `Edited ${name}` }
+      return { live: `Editing ${name}`, past: `Edited ${name}`, failed: `Tried to edit ${name}` }
     }
     case 'read': {
       const path = filePath(call)
@@ -238,10 +283,10 @@ export function liveWorkLabel(
 const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 /** How many different files the calls edited. */
-function filesChanged(calls: readonly TranscriptBlock[]): number {
+function filesChanged(calls: readonly TranscriptBlock[], failed: Failed): number {
   const paths = new Set<string>()
   for (const call of calls) {
-    if (stepKind(call) !== 'edit') continue
+    if (stepKind(call) !== 'edit' || failed(call.callId)) continue
     const path = filePath(call)
     if (path !== null) paths.add(path.replaceAll('\\', '/').toLowerCase())
   }
@@ -252,14 +297,24 @@ const ORDER: readonly StepKind[] = ['edit', 'run', 'use', 'search', 'read', 'tod
 const MAX_PHRASES = 2
 
 /** One finished stretch inside a turn still running: "Edited App.tsx, ran 2 commands". */
-export function stretchSummary(calls: readonly TranscriptBlock[]): string {
+export function stretchSummary(
+  calls: readonly TranscriptBlock[],
+  failed: Failed = noneFailed,
+): string {
   if (calls.length === 0) return 'Thought'
+  const outcome = (call: TranscriptBlock): string => {
+    const phrase = stepPhrase(call)
+    return failed(call.callId) ? (phrase.failed ?? phrase.past) : phrase.past
+  }
   const phrases = ORDER.flatMap((kind) => {
     const same = calls.filter((call) => stepKind(call) === kind)
     if (same.length === 0) return []
-    const each = new Set(same.map((call) => stepPhrase(call).past))
+    const each = new Set(same.map(outcome))
     if (each.size === 1) return [...each]
-    if (kind === 'edit') return [`Edited ${count(filesChanged(same) || same.length, 'file')}`]
+    if (kind === 'edit') {
+      const files = filesChanged(same, failed)
+      return [files > 0 ? `Edited ${count(files, 'file')}` : 'Tried to edit files']
+    }
     if (kind === 'read') return [`Read ${count(each.size, 'file')}`]
     if (kind === 'run') return [`Ran ${count(same.length, 'command')}`]
     if (kind === 'use') return [`Used ${count(each.size, 'service')}`]
@@ -284,6 +339,7 @@ export function turnSummary(
   calls: readonly TranscriptBlock[],
   ms: number | null,
   stopped: boolean,
+  failed: Failed = noneFailed,
 ): string {
   const parts: string[] = []
   if (ms !== null)
@@ -293,7 +349,7 @@ export function turnSummary(
   else if (stopped) parts.push('Stopped')
   else if (calls.length === 0) parts.push('Thought')
   if (calls.length > 0) parts.push(count(calls.length, 'step'))
-  const files = filesChanged(calls)
+  const files = filesChanged(calls, failed)
   if (files > 0) parts.push(`${count(files, 'file')} changed`)
   return parts.join(' · ')
 }
