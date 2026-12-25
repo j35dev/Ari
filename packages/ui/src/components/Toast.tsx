@@ -136,7 +136,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={value}>
       {children}
       {createPortal(
-        <div data-toast-viewport className="fixed bottom-14 left-2.5 z-toast flex flex-col gap-2">
+        <div
+          data-toast-viewport
+          className={[
+            'fixed bottom-14 left-2.5 z-toast flex flex-col gap-2',
+            // Too narrow for a sidebar, that corner is the composer's: under the title bar instead.
+            'max-[759px]:bottom-auto max-[759px]:left-auto max-[759px]:right-2.5 max-[759px]:top-[calc(var(--ari-titlebar-height,0px)+0.5rem)]',
+            // A short window fits three; older ones return as those are dismissed.
+            '[@media(max-height:559px)]:[&>:nth-last-child(n+4)]:hidden',
+          ].join(' ')}
+        >
           <AnimatePresence initial={false}>
             {toasts.map((t) => (
               <ToastCard key={t.id} record={t} onDismiss={dismiss} />

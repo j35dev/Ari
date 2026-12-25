@@ -93,11 +93,14 @@ export function ContextMenu({
     window.addEventListener('resize', onClose)
     // Capture phase: a scroll inside the sidebar would otherwise leave the
     // portal menu floating over unrelated rows.
-    window.addEventListener('scroll', onClose, true)
+    const onScroll = (e: Event): void => {
+      if (!ref.current?.contains(e.target as Node)) onClose()
+    }
+    window.addEventListener('scroll', onScroll, true)
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('resize', onClose)
-      window.removeEventListener('scroll', onClose, true)
+      window.removeEventListener('scroll', onScroll, true)
     }
   }, [onClose])
 
@@ -121,7 +124,7 @@ export function ContextMenu({
         style={{ left: position.x, top: position.y, width: MENU_WIDTH }}
         className={cx(
           menu,
-          'ari-enter-pop ari-enter-pop-down fixed z-context origin-top-left overflow-hidden',
+          'ari-enter-pop ari-enter-pop-down ari-scroll fixed z-context max-h-[calc(100vh-1rem)] origin-top-left overflow-y-auto',
         )}
       >
         {items.map((item, index) => {

@@ -91,13 +91,13 @@ export function HeadingProject({
           align="center"
           aria-label="Project"
           onKeyDown={onKeyDown}
-          className="w-64 text-left"
+          className="flex w-64 flex-col text-left"
         >
-          <div ref={listRef}>
+          <div ref={listRef} className="flex min-h-0 flex-col">
             <div
               role="listbox"
               aria-label="Project"
-              className="ari-scroll max-h-[min(20rem,50vh)] overflow-y-auto"
+              className="ari-scroll max-h-80 min-h-0 overflow-y-auto"
             >
               {rows.map((project, index) => (
                 <div key={project.id}>
@@ -120,7 +120,7 @@ export function HeadingProject({
             </div>
             {onNewProject ? (
               <>
-                <div aria-hidden className="mx-1.5 my-1 h-px bg-border" />
+                <div aria-hidden className="mx-1.5 my-1 h-px shrink-0 bg-border" />
                 <PickerOption
                   role="menuitem"
                   label="New project…"

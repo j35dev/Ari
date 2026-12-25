@@ -93,7 +93,8 @@ export type DialogContentProps = Omit<
 }
 
 const SIZE_CLASS: Record<DialogSize, string> = {
-  md: 'w-[min(480px,90vw)] p-5',
+  // A panel taller than the window scrolls inside itself.
+  md: 'ari-scroll max-h-[calc(100vh-2rem)] w-[min(480px,90vw)] overflow-y-auto overscroll-contain p-5',
   // No padding, so content reaches the edge: clip it to the panel's corners.
   lg: 'flex h-[min(680px,86vh)] w-[min(920px,92vw)] flex-col overflow-hidden p-0',
 }

@@ -146,9 +146,9 @@ describe('Select', () => {
     render(<Select options={many} placeholder="Pick" />)
     await user.click(screen.getByRole('button'))
 
-    const listbox = screen.getByRole('listbox')
-    expect(listbox.className).toMatch(/max-h-72/)
-    expect(listbox.className).toMatch(/overflow-y-auto/)
+    const panel = screen.getByRole('listbox').closest<HTMLElement>('.z-popover')
+    expect(panel?.className).toMatch(/overflow-y-auto/)
+    expect(panel?.style.maxHeight).toContain('18.625rem')
   })
 
   it('ignores clicks on disabled options', async () => {

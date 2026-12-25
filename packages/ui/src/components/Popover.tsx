@@ -2,8 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
-import { autoUpdate, flip, offset, shift, useFloating } from '@floating-ui/react-dom'
-import type { Placement } from '@floating-ui/react-dom'
+import { autoUpdate, flip, offset, shift, size, useFloating } from '@floating-ui/react-dom'
+import type { Middleware, Placement } from '@floating-ui/react-dom'
 import { menuInVariants } from '../motion'
 import { useMenuLayer } from '../layer-root'
 import { useOverlayRef } from '../overlay-registry'
@@ -11,8 +11,46 @@ import { useOverlayRef } from '../overlay-registry'
 type Side = 'top' | 'bottom' | 'left' | 'right'
 
 /** The menu look: an object surface on a strong hairline, 4px in from its rows. */
-const PANEL_CHROME = 'rounded-xl border border-border-strong bg-surface-1 p-1 shadow-3'
+const PANEL_CHROME =
+  'ari-scroll overflow-y-auto overscroll-contain rounded-xl border border-border-strong bg-surface-1 p-1 shadow-3'
 type Align = 'start' | 'center' | 'end'
+
+/** Clear space kept between a panel and the window's edges, in px. */
+const EDGE = 8
+/** With less room than this beside its anchor, a panel covers the anchor and takes `COVER_ROOM`. */
+const MIN_ROOM = 240
+const COVER_ROOM = 300
+/** Less room than this marks the panel `data-short`, so its content can fold what is optional. */
+const SHORT_ROOM = 480
+
+/** Panels stop below the title bar: native window buttons paint over anything under them. */
+function collisionPadding() {
+  const root = getComputedStyle(document.documentElement)
+  const titlebar = parseFloat(root.getPropertyValue('--ari-titlebar-height')) || 0
+  return { top: titlebar + EDGE / 2, right: EDGE, bottom: EDGE, left: EDGE }
+}
+
+/**
+ * Keeps the panel inside the window at any size, while it is open too: it takes the side with
+ * room, is no taller than that room, and scrolls. Content reads the room as
+ * `--ari-popover-room` or, one level down, as `max-h-[inherit]`.
+ */
+const stayInWindow: Middleware[] = [
+  flip(() => ({ padding: collisionPadding() })),
+  size(() => ({
+    padding: collisionPadding(),
+    apply({ availableHeight, elements }) {
+      const { top, bottom } = collisionPadding()
+      const most = Math.max(0, window.innerHeight - top - bottom)
+      const room = Math.floor(
+        availableHeight < MIN_ROOM ? Math.min(COVER_ROOM, most) : availableHeight,
+      )
+      elements.floating.style.setProperty('--ari-popover-room', `${room}px`)
+      elements.floating.toggleAttribute('data-short', room < SHORT_ROOM)
+    },
+  })),
+  shift(() => ({ padding: collisionPadding(), crossAxis: true })),
+]
 
 interface PopoverContextValue {
   open: boolean
@@ -179,8 +217,10 @@ export interface PopoverContentProps extends Omit<
   align?: Align
   /** Gap between trigger and panel in px. */
   sideOffset?: number
-  /** Drops the default panel chrome (fill, border, padding) for menus that bring their own. */
+  /** Drops the default panel chrome (fill, border, padding, scrolling) for menus that bring their own. */
   bare?: boolean
+  /** The tallest the panel gets where the window has the room, as a CSS length. */
+  maxHeight?: string
 }
 
 /** Floating panel portaled to the layer root, or to the modal it is in; animates in with the menu-in motion. */
@@ -189,6 +229,7 @@ export function PopoverContent({
   align = 'center',
   sideOffset = 8,
   bare = false,
+  maxHeight,
   className,
   style,
   children,
@@ -202,7 +243,7 @@ export function PopoverContent({
   const { refs, floatingStyles } = useFloating({
     open: ctx.open,
     placement,
-    middleware: [offset(sideOffset), flip(), shift()],
+    middleware: [offset(sideOffset), ...stayInWindow],
     whileElementsMounted: autoUpdate,
     elements: { reference: ctx.anchor },
     // left/top positioning only, so motion owns `transform` for the scale-in.
@@ -224,7 +265,15 @@ export function PopoverContent({
           animate="visible"
           exit="exit"
           variants={menuInVariants}
-          style={{ ...floatingStyles, transformOrigin: transformOriginFor(placement), ...style }}
+          style={{
+            ...floatingStyles,
+            transformOrigin: transformOriginFor(placement),
+            maxWidth: `calc(100vw - ${2 * EDGE}px)`,
+            maxHeight: maxHeight
+              ? `min(${maxHeight}, var(--ari-popover-room, 100vh))`
+              : 'var(--ari-popover-room, 100vh)',
+            ...style,
+          }}
           className={['z-popover', bare ? null : PANEL_CHROME, className].filter(Boolean).join(' ')}
           {...rest}
         >

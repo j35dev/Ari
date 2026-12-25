@@ -156,11 +156,8 @@ export function TextPicker({
           align="start"
           role="listbox"
           aria-label={label}
-          // A long list scrolls inside the menu instead of running off the window.
-          className={cx(
-            menuClassName ?? (described ? 'w-80' : 'w-56'),
-            'ari-scroll max-h-[min(22rem,60vh)] overflow-y-auto',
-          )}
+          maxHeight="22rem"
+          className={menuClassName ?? (described ? 'w-80' : 'w-56')}
         >
           {options.map((option) => (
             <PickerOption

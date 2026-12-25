@@ -116,7 +116,8 @@ export function FocusPill({ service }: { service?: MusicService }) {
           side="top"
           align="end"
           aria-label="Focus"
-          className="w-80 max-h-[min(72vh,32rem)] max-w-[calc(100vw-24px)] overflow-y-auto !p-3"
+          maxHeight="32rem"
+          className="w-80 !p-3"
         >
           <MusicPlayer music={music} adapter={adapter} onControl={runControl} />
           {notice !== null && notice !== music.detail ? (
