@@ -14,6 +14,7 @@ import { getSettingsStore } from './store'
 import { createTray, type TrayHandle } from './tray'
 import { updateTrayStatus } from './tray-status'
 import { createMainWindow } from './window'
+import { createFrontends } from './frontend-window'
 import { handleThemeAssets, registerThemeAssetScheme } from './theme-asset-protocol'
 import { handleWidgets } from './widget-protocol'
 import { handleSharedFiles } from './shared-file-protocol'
@@ -114,8 +115,14 @@ if (!gotLock) {
       // One window owns the whole startup: it stays hidden until the renderer has
       // painted its first frame, which is the launch animation itself, so there
       // is never a separate splash surface to hand over from.
-      mainWindow = createMainWindow()
+      const frontends = await createFrontends((event) => {
+        refreshTray((handle) => handle.setCustomFrontend(event.active !== null))
+        runtime?.publishFrontends(event)
+      })
+      if (quitting) return
+      mainWindow = createMainWindow(frontends.startPage)
       const window = mainWindow
+      frontends.attach(window)
       window.on('close', (event) => {
         if (quitting) return
         event.preventDefault()
@@ -141,10 +148,13 @@ if (!gotLock) {
         if (quitting) return
         log.warn('renderer exited; revealing and reloading Ari', { reason: details.reason })
         showMainWindow()
+        if (frontends.library.crashed(details.reason)) return
         window.webContents.reload()
       })
       window.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
         if (!isMainFrame || code === -3 || quitting) return
+        // Ari's own window is still there when a custom one cannot load.
+        if (frontends.library.failed(`It could not be loaded: ${description} (${code}).`)) return
         void reportStartupFailure('The main window failed to load', `${description} (${code})`)
           .catch(() => undefined)
           .finally(() => app.quit())
@@ -167,7 +177,11 @@ if (!gotLock) {
         startAppUpdateChecks()
       })
       try {
-        tray = createTray(showMainWindow)
+        tray = createTray(showMainWindow, () => {
+          showMainWindow()
+          void frontends.library.restore()
+        })
+        tray.setCustomFrontend(frontends.library.active !== null)
       } catch (error) {
         // A tray failure must not abort RPC startup or leave a hidden process.
         // Without a tray, Close follows the ordinary quit path on every OS.
@@ -188,6 +202,7 @@ if (!gotLock) {
           void widget?.configure(settings)
         },
         backgroundReady: firstPaint,
+        frontends: frontends.library,
       })
       widget = new AriaWidget({
         voice: {

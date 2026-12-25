@@ -45,3 +45,6 @@ new-icon.png
 # Isolated voice utility-process verification profile.
 .voice-smoke/
 /docs/research/aria-voice-checks/
+
+# Built by apps/desktop/frontend.config.ts.
+frontend-dist/

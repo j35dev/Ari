@@ -27,8 +27,7 @@ import {
   type BotPersona,
 } from '@ari/engine/control-preamble'
 import { isBotSession } from '@ari/contracts/bots'
-import { themeAuthoringPrompt } from '@ari/contracts/themes'
-import { widgetAuthoringPrompt } from '@ari/contracts/widgets'
+import { customizationPrompt } from '@ari/contracts/customize'
 import { helmReportRecipient } from '@ari/engine/helm'
 import { isHelmSession } from '@ari/contracts/helm'
 import {
@@ -1358,7 +1357,7 @@ export class Engine {
               imageHint,
               context,
               inbox?.text ?? null,
-              widgetAuthoringPrompt(themeAuthoringPrompt(prompt)),
+              customizationPrompt(prompt),
             ]
               .filter((part) => part !== null)
               .join('\n\n')

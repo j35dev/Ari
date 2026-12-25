@@ -97,12 +97,11 @@ describe('filterSlashCommands', () => {
 
   it('lists Ari’s commands first and disabled ones after runnable ones', () => {
     const names = filterSlashCommands(list, '').map((c) => c.name)
-    expect(names[0]).toBe('ari theme')
+    expect(names[0]).toBe('ari customize')
     expect(names.indexOf('model')).toBeGreaterThan(names.indexOf('usage'))
-    expect(filterSlashCommands(list, 'ari t').map((c) => c.name)).toEqual([
-      'ari theme',
-      'ari triage',
-    ])
+    // The older names are gone from the menu but still find the command.
+    for (const typed of ['ari theme', 'ari widget'])
+      expect(filterSlashCommands(list, typed).map((c) => c.name)).toEqual(['ari customize'])
     expect(filterSlashCommands(list, 'triage').map((c) => c.name)).toEqual(['ari triage'])
   })
 

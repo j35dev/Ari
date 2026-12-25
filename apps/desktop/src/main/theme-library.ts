@@ -40,7 +40,10 @@ export class ThemeLibrary {
     private publish: (event: ThemeLibraryEvent) => void,
     private assets?: ThemeAssetStore,
     /** PNG of the Ari window as the user currently sees it. */
-    private capture?: () => Promise<{ png: Buffer; width: number; height: number }>,
+    private capture?: (size?: {
+      width: number
+      height: number
+    }) => Promise<{ png: Buffer; width: number; height: number }>,
   ) {}
   list(): ThemeLibraryEvent {
     return { themes: this.settings.current.appearance.customThemes ?? [] }
@@ -161,7 +164,7 @@ export class ThemeLibrary {
    * Saves a PNG of the Ari window so an agent can look at its theme. It writes only
    * into THEME_SCREENSHOT_DIR, so it cannot overwrite the user's files.
    */
-  async screenshot(out?: string) {
+  async screenshot(out?: string, size?: { width: number; height: number }) {
     if (!this.capture) throw new Error('Screenshots are unavailable in this runtime.')
     const name =
       out === undefined ? `ari-${Date.now()}.png` : relative(THEME_SCREENSHOT_DIR, resolve(out))
@@ -169,7 +172,7 @@ export class ThemeLibrary {
       throw new Error(
         `--out must be a .png file directly inside ${THEME_SCREENSHOT_DIR}. Leave it out to get a new file there.`,
       )
-    const { png, width, height } = await this.capture()
+    const { png, width, height } = await this.capture(size)
     await mkdir(THEME_SCREENSHOT_DIR, { recursive: true })
     // A link planted in place of the folder or the file would send the write elsewhere.
     if (!(await lstat(THEME_SCREENSHOT_DIR)).isDirectory())

@@ -18,6 +18,8 @@ import {
 import { useEngineSettings } from './useEngineSettings'
 import { ThemeLibrary } from './ThemeLibrary'
 import { WidgetLibrary } from './WidgetLibrary'
+import { FrontendLibrary } from './FrontendLibrary'
+import { CustomizeIntro } from './CustomizeIntro'
 
 const log = createLogger('settings:appearance')
 
@@ -212,8 +214,10 @@ export function AppearanceSettings() {
         <ThemeGroup title="Dark" themes={dark} selectedMode={mode} onSelect={setMode} />
         <ThemeGroup title="Light" themes={light} selectedMode={mode} onSelect={setMode} />
       </SettingsSection>
+      <CustomizeIntro />
       <ThemeLibrary />
       <WidgetLibrary />
+      <FrontendLibrary />
 
       <SettingsSection
         title="Typography"

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { MAX_ATTACHMENTS } from './attachments'
 import { customThemeSchema, customThemeIdSchema } from './themes'
 import { customWidgetSchema, customWidgetIdSchema } from './widgets'
+import { frontendIdSchema, frontendUseSchema } from './frontends'
 import { orchestrationParams } from './orchestration'
 import { driverKindSchema, permissionModeSchema } from './common'
 import { botFactSchema, botIdSchema, botRoutineInputSchema, botSchema } from './bots'
@@ -210,7 +211,19 @@ export const controlParams = {
       idempotencyKey: key,
     })
     .strict(),
-  'theme.screenshot': z.object({ out: z.string().min(1).max(4096).optional() }).strict(),
+  'theme.screenshot': z
+    .object({
+      out: z.string().min(1).max(4096).optional(),
+      /** Lay the window out at this size for the picture. */
+      size: z
+        .object({
+          width: z.number().int().min(320).max(3840),
+          height: z.number().int().min(320).max(2160),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
   'theme.remove': z.object({ id: customThemeIdSchema, idempotencyKey: key }).strict(),
   'theme.preview': z.object({ id: customThemeIdSchema, idempotencyKey: key }).strict(),
   'theme.reset': z.object({ idempotencyKey: key }).strict(),
@@ -219,6 +232,11 @@ export const controlParams = {
   'widget.validate': z.object({ widget: customWidgetSchema }).strict(),
   'widget.install': z.object({ widget: customWidgetSchema, idempotencyKey: key }).strict(),
   'widget.remove': z.object({ id: customWidgetIdSchema, idempotencyKey: key }).strict(),
+  'frontend.guide': z.object({}).strict(),
+  'frontend.list': z.object({}).strict(),
+  'frontend.use': frontendUseSchema.extend({ idempotencyKey: key }).strict(),
+  'frontend.restore': z.object({ idempotencyKey: key }).strict(),
+  'frontend.remove': z.object({ id: frontendIdSchema, idempotencyKey: key }).strict(),
   'providers.list': z.object({}).strict(),
   'app.open': appOpenParamsSchema,
   /** Aria only: the projects it can start and steer work in. */

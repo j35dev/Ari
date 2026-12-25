@@ -111,6 +111,9 @@ function isSafeInvocation(segment: string): boolean {
       ['schema', 'list', 'validate', 'remove', 'reset'].includes(second ?? '') ||
       (second === 'install' && !args.includes('--preview'))
     )
+  // Building runs a source copy's tooling, and using one puts code in the window that can
+  // do what Ari can, so both ask. Going back to Ari's own window only undoes.
+  if (first === 'frontend') return ['guide', 'list', 'restore'].includes(second ?? '')
   // Installing a widget puts a running page in the window, so that asks.
   if (first === 'widget') return ['schema', 'list', 'validate', 'remove'].includes(second ?? '')
   if (first === 'session') return second !== undefined && SESSION.has(second)

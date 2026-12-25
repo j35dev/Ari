@@ -22,6 +22,9 @@ const HELM_BOTS =
 const CLI_PERMISSIONS =
   'Safe Ari commands run without shell permission prompts by default. `ari skill install` and `ari image show` use normal shell permissions. Safe `ari` commands may be chained with `&&` or `||`; trailing `2>&1` and `| head` or `| tail` are allowed. Delegation needs no approval by default; Settings → Permissions can change either policy.'
 
+const CUSTOMIZING =
+  "When asked to customize Ari itself (the user can also type /ari customize), use the lightest level that delivers it. Colors, fonts, wallpaper: a theme; start with `ari theme schema --json`. A small live panel in the sidebar or title bar (weather, GitHub activity, a clock): a widget; start with `ari widget schema --json`. Layout, navigation, new views, different components or a full redesign: a frontend, your edited copy of Ari's window; start with `ari frontend guide`. Never edit the project in this session or Ari's installed files for this, and check the result with `ari frontend screenshot --json`."
+
 export const IMAGE_DISPLAY_GUIDANCE =
   'When the user asks to see a saved screenshot or image in this chat, run `ari image show "<path>"` with the image file from your workspace or system temp folder. Ari attaches the image to your reply. Pass multiple paths to show several images together.'
 
@@ -86,7 +89,7 @@ export function controlPreamble(
           : session.lead === true
             ? leadNote(delivers)
             : parentNote(delivers)
-  const body = `${session.parentSessionId ? brief : `${brief} ${CLI_PERMISSIONS}`} ${LAUNCH_REASONING} When asked to customize Ari's appearance, use the data-only theme library: ari theme schema|list|validate|install|preview|remove|reset. Run ari theme schema --json for the current format. Save a JSON package with ari theme install --file <path> --preview --json; the user keeps or reverts the preview. Do not edit Ari source code to create a personal theme. When asked to add something to the Ari window itself (a weather line, a GitHub activity list, a clock), build a widget: ari widget schema|list|validate|install|remove. Run ari widget schema --json for the format and the guide, then ari widget install --file <path> --json.`
+  const body = `${session.parentSessionId ? brief : `${brief} ${CLI_PERMISSIONS}`} ${LAUNCH_REASONING} ${CUSTOMIZING}`
   const visuals =
     "When a visual helps answer the user, include a top-level `ari-viz` fenced code block containing one JSON object with `version` 1, `type`, `title`, and that type's fields on the same object: `labels` and `series` of `{name, values}` for bar, line, area and radar; `series` of `points` for scatter; `items` of `{label, value}` for pie, donut, treemap, funnel and metrics (a metric can add `trend`, its recent numbers); `xLabels`, `yLabels` and `values` for heatmap; `nodes` and `edges` for graph; `events` for timeline; `tasks` for gantt; `files` of `{path, change, note}` for files, to show where things are or what a change touches; `columns` and `rows` for comparison. Prefer those fields flat. A single top-level `data` object holding only those fields is accepted for older replies; repeating a field in both places is rejected, and extra keys are rejected. Ari renders it inline and matches the active theme automatically. Types: bar, line, area, scatter, pie, donut, radar, heatmap, treemap, funnel, graph, timeline, gantt, metrics, files, comparison. Use real data, label axes and units, and explain assumptions; use a visual only when it improves the answer. Do not put HTML, scripts, or custom colors in the JSON. Run `ari --skill` for the exact data fields and examples."
   if (channel === 'system')

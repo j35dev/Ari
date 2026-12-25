@@ -38,8 +38,7 @@ export function WidgetLibrary() {
     >
       {widgets.length === 0 ? (
         <p className={SETTINGS_HINT_CLASS}>
-          In a chat, try <code className="text-fg">/ari widget weather for Kuala Lumpur</code> or{' '}
-          <code className="text-fg">/ari widget my recent GitHub activity</code>.
+          None yet. Ask for the weather, a clock or your recent GitHub activity.
         </p>
       ) : (
         widgets.map((widget) => (

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Download, Palette, Plus, Trash2, Upload } from 'lucide-react'
+import { Download, Trash2, Upload } from 'lucide-react'
 import { useTheme } from '@ari/ui/theme-provider'
 import { customThemeAssetUrl, resolveCustomTheme } from '@ari/ui/custom-themes'
 import { customThemeSchema, type CustomTheme } from '@ari/contracts/themes'
@@ -148,28 +148,6 @@ export function ThemeLibrary() {
           if (file) void importTheme(file)
         }}
       />
-      <div className="mb-4 flex items-center gap-3 rounded-lg border border-border px-3.5 py-3">
-        <Palette size={18} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden />
-        <div className="min-w-0 flex-1 text-[13px] text-fg-muted">
-          In a chat, try <code className="text-fg">/ari theme neon cyan with sharp corners</code>.
-          <p className="mt-0.5 text-xs text-fg-subtle">
-            Your agent builds the theme; a 30-second preview lets you keep it or revert.
-          </p>
-        </div>
-        <button
-          type="button"
-          className={outlineButton}
-          onClick={() => {
-            void navigator.clipboard.writeText('/ari theme neon cyan with sharp corners').then(
-              () => setNotice('Theme request copied. Paste it into a chat with your agent.'),
-              () => setNotice('Type /ari theme followed by your design idea in a chat.'),
-            )
-          }}
-        >
-          <Plus size={13} aria-hidden />
-          Copy request
-        </button>
-      </div>
       {customThemes.length ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
           {customThemes.map((theme) => (

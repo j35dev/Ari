@@ -10,6 +10,7 @@ import { ToastProvider, useToast } from '@ari/ui/toast'
 import { DictationRecoveryProvider } from './features/speech/DictationRecovery'
 import { SessionImportDialog } from './features/providers'
 import { useUpdateToasts } from './features/providers/use-update-toasts'
+import { useFrontendNotices } from './features/frontends'
 import { focusComposerWhenReady } from './features/onboarding/landing-focus'
 import { useAppUpdateToast } from './features/updates'
 import type {
@@ -3360,11 +3361,12 @@ function RendererMotion({ children }: { children: React.ReactNode }) {
   return <MotionProvider reducedMotion={reducedMotion}>{children}</MotionProvider>
 }
 
-/** Headless: announces provider updates once the toast context exists. */
+/** Headless: announces updates and frontend changes once the toast context exists. */
 function UpdateToastWatcher() {
   useVoicePlayback()
   useUpdateToasts()
   useAppUpdateToast()
+  useFrontendNotices()
   return null
 }
 

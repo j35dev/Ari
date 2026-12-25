@@ -7,10 +7,13 @@ interface ErrorBoundaryProps {
   children: ReactNode
   /** Shown above the retry button; defaults to a generic label. */
   label?: string
+  onCrash?: (error: Error) => void
 }
 
 interface ErrorBoundaryState {
   error: Error | null
+  /** A custom frontend fills the window, so Ari's own is a way out. */
+  custom?: boolean
 }
 
 /**
@@ -27,11 +30,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('[ari] pane crashed:', this.props.label, error, info.componentStack)
+    this.props.onCrash?.(error)
     void rpc
       .invoke('triage.captureError', {
         area: this.props.label ?? 'View',
         message: (error.stack ?? error.message).slice(0, 8000),
       })
+      .catch(() => undefined)
+    void rpc
+      .invoke('frontend.list', {})
+      .then(({ active }) => this.setState({ custom: active !== null }))
       .catch(() => undefined)
   }
 
@@ -56,6 +64,17 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           >
             Try again
           </button>
+          {this.state.custom ? (
+            <button
+              type="button"
+              onClick={() =>
+                void rpc.invoke('frontend.select', { id: null }).catch(() => undefined)
+              }
+              className="rounded-md border border-border bg-surface-1 px-3 py-1.5 text-xs text-fg-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+            >
+              Use Ari’s own window
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() =>

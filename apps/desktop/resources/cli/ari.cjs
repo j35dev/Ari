@@ -665,7 +665,7 @@ function parse(argv) {
     } else throw new Error('Unknown routine command')
   } else
     throw new Error(
-      'Use ari env, ari agents, ari image show <path>, ari projects, ari project <command>, ari sessions, ari session <command>, ari bot <command>, ari routine <command>, or ari --skill',
+      'Use ari env, ari agents, ari image show <path>, ari projects, ari project <command>, ari sessions, ari session <command>, ari bot <command>, ari routine <command>, ari theme <command>, ari widget <command>, ari frontend <command>, or ari --skill',
     )
   return { method, params, flags, timeoutMs }
 }
@@ -729,6 +729,14 @@ function request(method, params, timeoutMs, env = process.env) {
 
 async function main(argv) {
   if (argv[0] === 'triage') return require('./triage.cjs').run(argv.slice(1))
+  if (argv[0] === 'frontend') {
+    const { text, result } = await require('./frontend.cjs').runFrontend(argv.slice(1), request)
+    process.stdout.write(
+      text ?? JSON.stringify({ ok: true, result }, null, argv.includes('--json') ? 0 : 2),
+    )
+    process.stdout.write('\n')
+    return
+  }
   if (argv.length === 1 && argv[0] === '--skill') {
     process.stdout.write(await fs.readFile(skillPath, 'utf8'))
     return

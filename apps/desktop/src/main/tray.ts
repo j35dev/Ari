@@ -7,6 +7,8 @@ export interface TrayHandle extends TrayStatusSink {
   destroy(): void
   isDestroyed(): boolean
   setBackgrounded(backgrounded: boolean): void
+  /** Offers the way back while a custom frontend fills the window. */
+  setCustomFrontend(active: boolean): void
 }
 
 function buildMenu(
@@ -14,6 +16,7 @@ function buildMenu(
   runningCount: number,
   productName: string,
   backgrounded: boolean,
+  onRestoreFrontend: (() => void) | null,
 ) {
   return Menu.buildFromTemplate([
     { label: trayTooltip(runningCount, productName, backgrounded), enabled: false },
@@ -22,6 +25,9 @@ function buildMenu(
       : []),
     { type: 'separator' },
     { label: `Show ${productName}`, click: onShow },
+    ...(onRestoreFrontend
+      ? [{ label: `Use ${productName}’s own window`, click: onRestoreFrontend }]
+      : []),
     {
       label: 'GitHub',
       click: () => {
@@ -39,7 +45,7 @@ function buildMenu(
 }
 
 /** System tray with quick actions; tooltip doubles as a status surface. */
-export function createTray(onShow: () => void): TrayHandle {
+export function createTray(onShow: () => void, onRestoreFrontend?: () => void): TrayHandle {
   const productName = appDisplayName(app.isPackaged)
   const iconPath = trayIconPath(
     process.platform,
@@ -55,9 +61,18 @@ export function createTray(onShow: () => void): TrayHandle {
   const tray = new Tray(trayIcon)
   let runningCount = 0
   let backgrounded = false
+  let customFrontend = false
   const refresh = (): void => {
     tray.setToolTip(trayTooltip(runningCount, productName, backgrounded))
-    tray.setContextMenu(buildMenu(onShow, runningCount, productName, backgrounded))
+    tray.setContextMenu(
+      buildMenu(
+        onShow,
+        runningCount,
+        productName,
+        backgrounded,
+        (customFrontend && onRestoreFrontend) || null,
+      ),
+    )
   }
 
   try {
@@ -73,6 +88,11 @@ export function createTray(onShow: () => void): TrayHandle {
     isDestroyed: () => tray.isDestroyed(),
     setBackgrounded: (value) => {
       backgrounded = value
+      refresh()
+    },
+    setCustomFrontend: (value) => {
+      if (customFrontend === value) return
+      customFrontend = value
       refresh()
     },
     // Menus are immutable once built; rebuilding swaps the status label in.

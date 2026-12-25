@@ -174,6 +174,8 @@ import { createAppUpdater } from './updater'
 import type { UpdateController } from './update-controller'
 import { applyThemeToWindow, registerWindowControls } from './window'
 import { ThemeLibrary } from './theme-library'
+import type { FrontendLibrary } from './frontends'
+import type { FrontendLibraryEvent } from '@ari/contracts/frontends'
 import { WidgetLibrary } from './widget-library'
 import { getThemeAssetStore } from './theme-asset-protocol'
 import { resolveCustomTheme } from '@ari/ui/custom-themes'
@@ -1483,6 +1485,7 @@ export interface EngineHandle {
   registry: DriverRegistry
   shutdown(): Promise<void>
   invoke: (method: string, params?: unknown) => Promise<unknown>
+  publishFrontends: (event: FrontendLibraryEvent) => void
 }
 
 export function openSpeechSettings(contents: WebContents): void {
@@ -1492,6 +1495,33 @@ export function openSpeechSettings(contents: WebContents): void {
   win?.show()
   win?.focus()
   rpcRegistryRef?.publish('app.navigate', { settingsSection: 'speech' } satisfies NavigateFrame)
+}
+
+type Size = { width: number; height: number }
+/** The largest scale at which a layout of this size still fits inside the window. */
+function emulatedScale(win: BrowserWindow, size: Size): number {
+  const [width, height] = win.getContentSize() as [number, number]
+  return Math.min(1, width / size.width, height / size.height)
+}
+/** Lays the page out at another size without touching the user's window. */
+function emulateSize(contents: WebContents, win: BrowserWindow, size: Size): void {
+  contents.enableDeviceEmulation({
+    screenPosition: 'desktop',
+    screenSize: size,
+    viewPosition: { x: 0, y: 0 },
+    deviceScaleFactor: 0,
+    viewSize: size,
+    scale: emulatedScale(win, size),
+  })
+}
+function emulatedArea(win: BrowserWindow, size: Size) {
+  const scale = emulatedScale(win, size)
+  return {
+    x: 0,
+    y: 0,
+    width: Math.round(size.width * scale),
+    height: Math.round(size.height * scale),
+  }
 }
 
 export interface RegisterRpcOptions {
@@ -1505,6 +1535,8 @@ export interface RegisterRpcOptions {
    * Absent means start at once.
    */
   backgroundReady?: Promise<void>
+  /** Agent-built replacements for the window. */
+  frontends?: FrontendLibrary
 }
 
 /** Hard ceiling for `fs.readTextFile` regardless of the requested maxBytes. */
@@ -1574,19 +1606,24 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       options.onSettingsChanged?.(getSettingsStore().current)
     },
     getThemeAssetStore(),
-    async () => {
+    async (size) => {
       const win = BrowserWindow.fromWebContents(contents)
       if (!win || win.isDestroyed()) throw new Error("Ari's window is closed.")
       if (win.isMinimized() || !win.isVisible())
         throw new Error(
           "Ari's window is minimized or hidden. Ask the user to show it, then try again.",
         )
-      // Let a preview requested just before this paint and finish its reveal.
-      await new Promise((resolve) => setTimeout(resolve, 1200))
-      const image = await contents.capturePage()
-      if (image.isEmpty()) throw new Error('The window could not be captured. Try again.')
-      const { width, height } = image.getSize()
-      return { png: image.toPNG(), width, height }
+      if (size) emulateSize(contents, win, size)
+      try {
+        // Let a preview requested just before this paint and finish its reveal.
+        await new Promise((resolve) => setTimeout(resolve, 1200))
+        const image = await contents.capturePage(size ? emulatedArea(win, size) : undefined)
+        if (image.isEmpty()) throw new Error('The window could not be captured. Try again.')
+        const { width, height } = image.getSize()
+        return { png: image.toPNG(), width, height }
+      } finally {
+        if (size && !contents.isDestroyed()) contents.disableDeviceEmulation()
+      }
     },
   )
   const widgetLibrary = new WidgetLibrary(getSettingsStore(), (event) => {
@@ -2227,6 +2264,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         themes: themeLibrary,
         bots: (callerId, method, params) => bots.agentControl(callerId, method, params),
         widgets: widgetLibrary,
+        ...(options.frontends ? { frontends: options.frontends } : {}),
         openApp: (callerId, target, requestId, signal) =>
           appNavigation.open(callerId, target, requestId, signal),
         createProject: async (input, onProgress) => {
@@ -3851,6 +3889,23 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('widget.list', () => widgetLibrary.list())
   r.register('widget.setEnabled', ({ id, enabled }) => widgetLibrary.setEnabled(id, enabled))
   r.register('widget.remove', ({ id }) => widgetLibrary.remove(id))
+  const { frontends } = options
+  if (frontends) {
+    r.register('frontend.list', () => frontends.list())
+    r.register('frontend.ready', ({ problem }) => {
+      frontends.ready(problem)
+      return { ok: true as const }
+    })
+    r.register('frontend.select', async ({ id }) => {
+      if (id === null) return frontends.restore()
+      await frontends.use({ id })
+      return frontends.list()
+    })
+    r.register('frontend.remove', ({ id }) => frontends.remove(id))
+    r.register('frontend.openFolder', async ({ id }) => ({
+      opened: (await shell.openPath(frontends.sourceFolder(id))) === '',
+    }))
+  }
 
   r.register('providers.setupTerminal', ({ kind, methodId }) =>
     openSignInTerminal(async () => {
@@ -4654,6 +4709,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     engine,
     registry: driverRegistry,
     shutdown,
+    publishFrontends: (event) => rpcRegistry.publish('frontends.changed', event),
     invoke: async (method, params) => {
       // Merge-time speech fallbacks; the speech worker owns the real RPC handlers.
       if (!(IPC_METHODS as readonly string[]).includes(method)) {

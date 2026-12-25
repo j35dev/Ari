@@ -70,6 +70,7 @@ export interface AgentRuntimeOptions {
   /** Answers `ari bot …` for the bot whose session calls it. */
   bots?: ControlHost['bots']
   widgets?: ControlHost['widgets']
+  frontends?: ControlHost['frontends']
   ariaEnabled?: () => boolean
   userData: string
   cliPath: string
@@ -223,6 +224,7 @@ async function startControlTransport(
     ...(options.themes === undefined ? {} : { themes: options.themes }),
     ...(options.bots === undefined ? {} : { bots: options.bots }),
     ...(options.widgets === undefined ? {} : { widgets: options.widgets }),
+    ...(options.frontends === undefined ? {} : { frontends: options.frontends }),
     ...(options.effortsForModel === undefined ? {} : { effortsForModel: options.effortsForModel }),
     ...(options.routines === undefined ? {} : { routines: options.routines }),
     ...(options.projects === undefined ? {} : { projects: options.projects }),
