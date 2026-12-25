@@ -326,6 +326,30 @@ export function AppearanceSettings() {
             <option value="terminal">Terminal</option>
           </select>
         </SettingsRow>
+        <SettingsRow
+          label="Agent steps"
+          hint="Clean folds what the agent does into one line you can open. Detailed lists every step as it happens."
+        >
+          <select
+            aria-label="Agent steps"
+            value={settings?.appearance.chatSteps ?? 'clean'}
+            disabled={settings?.appearance.chatStyle === 'terminal'}
+            title={
+              settings?.appearance.chatStyle === 'terminal'
+                ? 'The Terminal chat style always lists every step.'
+                : undefined
+            }
+            className={selectClass}
+            onChange={(event) =>
+              saveAppearance({
+                chatSteps: event.target.value as Settings['appearance']['chatSteps'],
+              })
+            }
+          >
+            <option value="clean">Clean (default)</option>
+            <option value="detailed">Detailed</option>
+          </select>
+        </SettingsRow>
         <div className="ari-appearance-preview px-4 py-3.5" aria-label="Typography preview">
           <p className="mb-2 text-[13px] text-fg-subtle">Preview</p>
           <p className="ari-chat-copy text-fg">A little more room to think.</p>

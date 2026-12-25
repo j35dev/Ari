@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import type { TranscriptRow } from '../transcript/types'
+import type { ViewRow } from '../transcript/types'
 import { FindBar } from './FindBar'
 import { onFindRequested } from './find-requests'
-import { findPattern, findRanges, searchableText } from './find-text'
+import { findPattern, findRanges, matchingKeys } from './find-text'
 
 const MATCH = 'ari-find'
 const ACTIVE = 'ari-find-active'
@@ -27,7 +27,7 @@ export function TranscriptFind({
   onJump,
 }: {
   sessionId: string
-  rows: readonly TranscriptRow[]
+  rows: readonly ViewRow[]
   hidden: boolean
   scrollRef: RefObject<HTMLElement | null>
   /** Holds one child per row, in order. */
@@ -58,9 +58,7 @@ export function TranscriptFind({
   const pattern = useMemo(() => (open ? findPattern(query) : null), [open, query])
   const matches = useMemo(() => {
     if (pattern === null) return []
-    return rows.flatMap((row, index) =>
-      searchableText(row).search(pattern) >= 0 ? [{ key: row.key, index }] : [],
-    )
+    return rows.flatMap((row, index) => matchingKeys(row, pattern).map((key) => ({ key, index })))
   }, [rows, pattern])
   const position = matches.findIndex((match) => match.key === activeKey)
 

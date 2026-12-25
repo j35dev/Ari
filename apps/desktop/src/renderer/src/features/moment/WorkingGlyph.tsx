@@ -68,7 +68,7 @@ export function WorkingGlyph({ label, startedAt, waiting = false }: WorkingGlyph
     <span
       role="img"
       aria-label={fixedLabel ?? 'Agent working'}
-      className="inline-flex items-center gap-2.5"
+      className="flex min-w-0 items-center gap-2.5"
     >
       <FoldMark
         width={20}
@@ -79,14 +79,14 @@ export function WorkingGlyph({ label, startedAt, waiting = false }: WorkingGlyph
       {word.length > 0 ? (
         <span
           key={word}
-          className={`ari-enter-rise text-[13.5px] font-medium ${waiting ? 'text-fg' : phase === undefined ? 'text-fg-subtle' : 'ari-shimmer'}`}
+          className={`ari-enter-rise min-w-0 truncate text-[13.5px] font-medium ${waiting ? 'text-fg' : phase === undefined ? 'text-fg-subtle' : 'ari-shimmer'}`}
         >
           {word}
           {phase === undefined && !waiting ? '…' : null}
         </span>
       ) : null}
       {startedAt != null ? (
-        <span className="text-xs">
+        <span className="shrink-0 text-xs">
           <ElapsedSeconds startedAt={startedAt} />
         </span>
       ) : null}

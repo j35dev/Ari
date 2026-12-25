@@ -81,6 +81,7 @@ export function SubagentView({
   onStop,
   stopping = false,
   chatStyle,
+  chatSteps,
   providerLabel = 'Claude',
 }: {
   parentSession: { id: string; title: string }
@@ -92,6 +93,7 @@ export function SubagentView({
   onStop?: () => void
   stopping?: boolean
   chatStyle?: 'conversation' | 'terminal'
+  chatSteps?: 'clean' | 'detailed'
   providerLabel?: string
 }) {
   const messages = useMemo(
@@ -138,6 +140,7 @@ export function SubagentView({
           messages={messages}
           running={running}
           chatStyle={chatStyle}
+          chatSteps={chatSteps}
           sessionTitle={(id) => (id === parentSession.id ? parentSession.title : undefined)}
           onOpenSession={(id) => {
             if (id === parentSession.id) onBack()

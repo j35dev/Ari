@@ -13,7 +13,7 @@ import {
 import { ArrowDown, ArrowUp, Check, Copy, Maximize2, Pencil } from 'lucide-react'
 import { Skeleton } from '@ari/ui/skeleton'
 import { iconButton, pictureEdge } from '../../lib/recipes'
-import { onTurnStepRequested } from './transcript-requests'
+import { onTurnStepRequested, useEveryStep } from './transcript-requests'
 import { ScaledImage } from '../../lib/ScaledImage'
 import { fileKindOf } from '@ari/ui/file-kinds'
 import { splitFileReferences } from '../../../../shared/prompt-files'
@@ -30,6 +30,8 @@ import { CommandChip } from './CommandChip'
 import { parseSlashCommand } from '@ari/contracts/slash-commands'
 import { splitReplyQuote } from './reply-quote'
 import { ActivityBurst } from './ActivityBurst'
+import { cleanRows, splitQuestions, type CleanView } from './clean-rows'
+import { useSteadyLabel, WorkChevron, WorkLine } from './WorkLine'
 import { TurnDiffCard } from './TurnDiffCard'
 import type { TurnDiffValue } from './types'
 import { DelegationCard } from './DelegationCard'
@@ -51,6 +53,9 @@ import type {
   TranscriptImage,
   TranscriptRow,
   ProviderSwitch,
+  TurnTimes,
+  ViewRow,
+  WorkRow,
 } from './types'
 import type { Message } from '@ari/contracts/message'
 
@@ -63,7 +68,7 @@ const LINE_HEIGHT_PX = 22
  * `auto` remembers the last real size so off-screen rows do not collapse when
  * `content-visibility: auto` skips them.
  */
-function estimateRowSize(row: TranscriptRow): number {
+function estimateRowSize(row: ViewRow): number {
   const known = estimates.get(row)
   if (known !== undefined) return known
   const size = estimateUncached(row)
@@ -72,7 +77,7 @@ function estimateRowSize(row: TranscriptRow): number {
 }
 
 /** Rows keep their identity across flushes, so each is estimated once. */
-const estimates = new WeakMap<TranscriptRow, number>()
+const estimates = new WeakMap<ViewRow, number>()
 const quotes = new WeakMap<Message, string>()
 
 function quoteTextFor(message: Message | undefined): string | undefined {
@@ -90,7 +95,8 @@ function quoteTextFor(message: Message | undefined): string | undefined {
   return quote
 }
 
-function estimateUncached(row: TranscriptRow): number {
+function estimateUncached(row: ViewRow): number {
+  if (row.kind === 'work') return 40
   if (row.kind === 'tool-group') return 30
   if (row.kind === 'turn-diff') return 40
   if (row.kind === 'delegation') return 30 * row.children.length
@@ -115,6 +121,8 @@ function isAgentWake(message: Message): boolean {
   const kind = message.origin?.kind
   return kind === 'completion' || kind === 'question' || kind === 'coordination'
 }
+
+const NO_LINES: ReadonlyMap<string, boolean> = new Map()
 
 /** How long after opening a conversation its growth is layout, not new text. */
 const SETTLE_MS = 800
@@ -153,6 +161,8 @@ export function TranscriptView({
   regenerateDisabled = false,
   running = false,
   chatStyle = 'conversation',
+  chatSteps = 'detailed',
+  turnTimes,
   header,
   onDiffComment,
   onRetryTurnDiff,
@@ -206,6 +216,13 @@ export function TranscriptView({
    */
   running?: boolean
   chatStyle?: 'conversation' | 'terminal'
+  /**
+   * `clean` folds work into one line (see `cleanRows`); `detailed` lists every
+   * step. The terminal style always lists them.
+   */
+  chatSteps?: 'clean' | 'detailed'
+  /** When each turn ran, for how long a finished turn's line says it worked. */
+  turnTimes?: TurnTimes
   /** Surface pinned above the transcript (plan panel); scrolls away with it. */
   header?: React.ReactNode
   /** Review-note loop (M21.1): inline diff comments flow to the composer. */
@@ -238,7 +255,8 @@ export function TranscriptView({
   const groupedRef = useRef<GroupedRow[]>([])
   const client = useSessionClient()
   const transcriptBlocks = useCallback(() => blocksRef.current, [])
-  const rows = useMemo<TranscriptRow[]>(() => {
+  const clean = chatSteps === 'clean' && chatStyle !== 'terminal'
+  const detailedRows = useMemo<TranscriptRow[]>(() => {
     const visible = messages.some(isAgentWake)
       ? messages.filter((message) => !isAgentWake(message))
       : messages
@@ -249,33 +267,103 @@ export function TranscriptView({
       groupedRef.current,
       subagentCalls,
     )
-    return insertProviderSwitchRows(
+    const placed = insertProviderSwitchRows(
       insertDelegationRows(groupedRef.current, delegations ?? []),
       providerSwitches ?? [],
     )
-  }, [messages, turnDiffs, delegations, providerSwitches, subagentCalls, chatStyle])
+    return clean ? splitQuestions(placed) : placed
+  }, [messages, turnDiffs, delegations, providerSwitches, subagentCalls, chatStyle, clean])
   // A task card sits below the burst that spawned it, so while a turn waits on
   // its children the burst is no longer the last row. It is still the row the
   // turn is on, and the one that reads as live.
   const activeIndex = useMemo(() => {
-    for (let i = rows.length - 1; i >= 0; i--)
-      if (rows[i]?.kind !== 'delegation' && rows[i]?.kind !== 'provider-switch') return i
+    for (let i = detailedRows.length - 1; i >= 0; i--)
+      if (detailedRows[i]?.kind !== 'delegation' && detailedRows[i]?.kind !== 'provider-switch')
+        return i
     return -1
-  }, [rows])
-  const activeRow = rows[activeIndex]
+  }, [detailedRows])
+  const activeRow = detailedRows[activeIndex]
   const activeTurnId =
     activeRow && activeRow.kind !== 'delegation' && activeRow.kind !== 'provider-switch'
       ? rowTurnId(activeRow)
       : null
+  // Which of the clean view's lines the reader opened. Switching every step
+  // over starts afresh, so every line follows.
+  const everyStep = useEveryStep()
+  const [opened, setOpened] = useState<{ every: boolean; lines: ReadonlyMap<string, boolean> }>({
+    every: everyStep,
+    lines: new Map(),
+  })
+  const openLines = opened.every === everyStep ? opened.lines : NO_LINES
+  const setLines = useCallback(
+    (entries: ReadonlyArray<readonly [string, boolean]>): void =>
+      setOpened((previous) => ({
+        every: everyStep,
+        lines: new Map([...(previous.every === everyStep ? previous.lines : NO_LINES), ...entries]),
+      })),
+    [everyStep],
+  )
+  const cleanRef = useRef<CleanView | undefined>(undefined)
+  const hasWorking = Boolean(working)
+  const view = useMemo<CleanView | undefined>(() => {
+    cleanRef.current = clean
+      ? cleanRows(
+          detailedRows,
+          {
+            running,
+            activeRow,
+            ...(turnTimes ? { turnTimes } : {}),
+            isOpen: (key) => openLines.get(key) ?? everyStep,
+            liveInRows: !hasWorking,
+          },
+          cleanRef.current,
+        )
+      : undefined
+    return cleanRef.current
+  }, [clean, detailedRows, running, activeRow, turnTimes, openLines, everyStep, hasWorking])
+  const rows: ViewRow[] = view?.rows ?? detailedRows
+  const liveWork = view?.live ?? null
+  const toggleWork = useCallback(
+    (row: WorkRow): void => {
+      // Steps opened while the turn runs stay open when it settles.
+      setLines([
+        [row.key, !row.open],
+        [row.turnKey, !row.open],
+      ])
+      if (row.open || row.live) return
+      // Following the tail would carry the opened line off the top. Let go of
+      // it, unless everything still fits.
+      atBottomRef.current = false
+      setAtBottom(false)
+      requestAnimationFrame(() => {
+        const scroller = scrollRef.current
+        if (!scroller) return
+        if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 1) return
+        atBottomRef.current = true
+        setAtBottom(true)
+      })
+    },
+    [setLines],
+  )
+  // A turn that finishes while the reader is up in it keeps its rows: folding
+  // them would take the page out from under them.
+  const runningKey = view?.runningKey ?? null
+  const [lastRunningKey, setLastRunningKey] = useState(runningKey)
+  if (lastRunningKey !== runningKey) {
+    setLastRunningKey(runningKey)
+    if (lastRunningKey !== null && !atBottom) setLines([[lastRunningKey, true]])
+  }
+  const liveLabel = useSteadyLabel(liveWork?.label ?? null)
   // What the working indicator says: nothing of the reply yet reads as
   // thinking; a live thought says so itself.
   const workingPhase = useMemo<WorkingPhase>(() => {
+    if (liveLabel !== null) return liveLabel
     if (!activeRow || activeRow.kind === 'delegation' || activeRow.kind === 'provider-switch')
       return 'Working'
     if (activeRow.kind === 'thinking') return chatStyle === 'terminal' ? 'Thinking' : null
     if (activeRow.kind === 'markdown') return activeRow.role === 'user' ? 'Thinking' : 'Writing'
     return 'Working'
-  }, [activeRow, chatStyle])
+  }, [activeRow, chatStyle, liveLabel])
   // The last row of each turn, keyed by row key: where its diff card attaches.
   const turnEnds = useMemo(() => {
     const ends = new Map<string, string>()
@@ -283,7 +371,7 @@ export function TranscriptView({
     let lastTurn: string | null = null
     for (const row of rows) {
       if (row.kind === 'delegation' || row.kind === 'provider-switch') continue
-      const turn = rowTurnId(row)
+      const turn = row.kind === 'work' ? row.turnId : rowTurnId(row)
       if (lastKey !== null && lastTurn !== null && turn !== lastTurn) ends.set(lastKey, lastTurn)
       lastKey = row.key
       lastTurn = turn
@@ -329,7 +417,6 @@ export function TranscriptView({
     return row === undefined ? 0 : estimateRowSize(row)
   })
 
-  const hasWorking = Boolean(working)
   // Only a turn seen running here may announce that it finished.
   const ranHereRef = useRef(false)
   if (running) ranHereRef.current = true
@@ -577,14 +664,26 @@ export function TranscriptView({
   const seenRows = seenRowsRef.current
   const freshRows = freshRowsRef.current
   const bornLive = bornLiveRef.current
-  for (const row of rows) {
-    if (historyLoadedRef.current && !hidden && !seenRows.has(row.key)) {
+  const shownKeys = clean ? new Set(rows.map((row) => row.key)) : null
+  for (const row of detailedRows) {
+    // A row folded away when it arrived has nothing to announce when opened.
+    const shown = shownKeys === null || shownKeys.has(row.key)
+    if (shown && historyLoadedRef.current && !hidden && !seenRows.has(row.key)) {
       freshRows.add(row.key)
       bornLive.add(row.key)
     }
     seenRows.add(row.key)
   }
   if (!loading) historyLoadedRef.current = true
+
+  /** Find lands on a message, opening the line it is folded behind. */
+  const mountRow = (key: string): void => {
+    const line = rows.find(
+      (row) => row.kind === 'work' && !row.open && row.rows.some((inner) => inner.key === key),
+    )
+    if (line) setLines([[line.key, true]])
+    lazyRows.mount(key)
+  }
 
   return (
     <GalleryProvider blocks={transcriptBlocks} client={client}>
@@ -599,7 +698,7 @@ export function TranscriptView({
           hidden={hidden}
           scrollRef={scrollRef}
           columnRef={innerRef}
-          mountRow={lazyRows.mount}
+          mountRow={mountRow}
           onJump={stopFollowing}
         />
         {header}
@@ -621,7 +720,7 @@ export function TranscriptView({
               const active =
                 mounted &&
                 running &&
-                (index === activeIndex ||
+                (row === activeRow ||
                   (row.kind === 'tool-group' &&
                     rowTurnId(row) !== null &&
                     rowTurnId(row) === activeTurnId &&
@@ -681,6 +780,7 @@ export function TranscriptView({
                       onRetryTurnDiff={onRetryTurnDiff}
                       onUndoTurn={onUndoTurn}
                       undoDisabled={running}
+                      onToggleWork={toggleWork}
                     />
                   ) : null}
                 </TranscriptRowFrame>
@@ -702,10 +802,24 @@ export function TranscriptView({
           </span>
 
           {working ? (
-            <div className="ari-chat-column flex h-10 items-center" aria-live="polite">
-              <WorkingPhaseContext.Provider value={workingPhase}>
-                {working}
-              </WorkingPhaseContext.Provider>
+            <div className="ari-chat-column relative flex h-10 items-center gap-1.5">
+              <div className="min-w-0" aria-live="polite">
+                <WorkingPhaseContext.Provider value={workingPhase}>
+                  {working}
+                </WorkingPhaseContext.Provider>
+              </div>
+              {liveWork ? (
+                <button
+                  type="button"
+                  onClick={() => toggleWork(liveWork)}
+                  aria-expanded={liveWork.open}
+                  aria-label={`${liveLabel ?? liveWork.label}, ${liveWork.open ? 'hide' : 'show'} steps`}
+                  // The whole line is the target, not only its chevron.
+                  className="shrink-0 rounded-md p-1 text-fg-subtle transition-colors after:absolute after:inset-0 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                >
+                  <WorkChevron open={liveWork.open} />
+                </button>
+              ) : null}
             </div>
           ) : null}
 
@@ -750,15 +864,12 @@ export function TranscriptView({
 }
 
 /** Your side of the conversation: the row that starts a turn. */
-function isPromptRow(row: TranscriptRow): boolean {
+function isPromptRow(row: ViewRow): boolean {
   return (row.kind === 'markdown' || row.kind === 'image') && row.role === 'user'
 }
 
 /** An image and its text are one prompt: only its first row counts as the start. */
-function promptPart(
-  row: TranscriptRow,
-  previous: TranscriptRow | undefined,
-): 'first' | 'more' | undefined {
+function promptPart(row: ViewRow, previous: ViewRow | undefined): 'first' | 'more' | undefined {
   if (!isPromptRow(row)) return undefined
   return previous?.kind === 'image' && isPromptRow(previous) ? 'more' : 'first'
 }
@@ -833,10 +944,11 @@ const TranscriptRowView = memo(function TranscriptRowView({
   onRetryTurnDiff,
   onUndoTurn,
   undoDisabled,
+  onToggleWork,
   sessionTitle,
   onOpenSession,
 }: {
-  row: TranscriptRow
+  row: ViewRow
   modelLabel?: string
   sessionId: string
   sessionTitle?: (id: string) => string | undefined
@@ -846,6 +958,7 @@ const TranscriptRowView = memo(function TranscriptRowView({
   reveal: boolean
   onUndoTurn?: (turnId: string) => Promise<boolean>
   undoDisabled: boolean
+  onToggleWork: (row: WorkRow) => void
   onEditUserMessage?: (text: string) => void
   /** Present only on the newest answer's footer row. */
   onRegenerate?: () => void
@@ -877,6 +990,7 @@ const TranscriptRowView = memo(function TranscriptRowView({
     onRetryTurnDiff,
     onUndoTurn,
     undoDisabled,
+    onToggleWork,
     sessionTitle,
     onOpenSession,
   })
@@ -911,10 +1025,11 @@ function renderRowBody({
   onRetryTurnDiff,
   onUndoTurn,
   undoDisabled,
+  onToggleWork,
   sessionTitle,
   onOpenSession,
 }: {
-  row: TranscriptRow
+  row: ViewRow
   modelLabel?: string
   sessionId: string
   active: boolean
@@ -922,6 +1037,7 @@ function renderRowBody({
   terminal: boolean
   onUndoTurn?: (turnId: string) => Promise<boolean>
   undoDisabled: boolean
+  onToggleWork: (row: WorkRow) => void
   onEditUserMessage?: (text: string) => void
   onRegenerate?: () => void
   onQuote?: (quoted: string) => void
@@ -935,7 +1051,9 @@ function renderRowBody({
 }) {
   return (
     <>
-      {row.kind === 'provider-switch' ? (
+      {row.kind === 'work' ? (
+        <WorkLine row={row} onToggle={onToggleWork} />
+      ) : row.kind === 'provider-switch' ? (
         <ProviderSwitchDivider change={row.switch} modelLabel={modelLabel} />
       ) : row.kind === 'tool-group' ? (
         <ActivityBurst row={row} active={active} terminal={terminal} />

@@ -3,6 +3,7 @@ import { pushMessageParts, type Message, type MessagePart } from '@ari/contracts
 import { applyEvent, initialReadModel } from '@ari/engine/projection'
 import type { MessageFold } from './message-fold'
 import type { TranscriptStore } from './transcript-store'
+import type { TurnTime } from '../transcript/types'
 import { parseSessionViewKey, registerSessionCacheInvalidator } from './session-scope'
 import { compactEventImages, compactMessageImages, ImageBlobs } from './image-blobs'
 
@@ -157,6 +158,7 @@ export class HistoryJournal {
   controls() {
     let model = initialReadModel()
     const settledTurnIds = new Set<string>()
+    const turnTimes = new Map<string, TurnTime>()
     const telemetry = {
       turnCount: 0,
       lastDurationMs: null as number | null,
@@ -175,9 +177,15 @@ export class HistoryJournal {
         case 'turn.started':
           telemetry.turnCount++
           telemetry.startedAt = event.at
+          turnTimes.set(event.turnId, { startedAt: event.at, endedAt: null })
           break
         case 'turn.settled':
           settledTurnIds.add(event.turnId)
+          turnTimes.set(event.turnId, {
+            startedAt: turnTimes.get(event.turnId)?.startedAt ?? null,
+            endedAt: event.at,
+            stopped: event.stopReason === 'interrupted',
+          })
           if (telemetry.startedAt !== null)
             telemetry.lastDurationMs = Math.max(0, event.at - telemetry.startedAt)
           telemetry.startedAt = null
@@ -195,7 +203,7 @@ export class HistoryJournal {
           break
       }
     }
-    return { model, telemetry, settledTurnIds }
+    return { model, telemetry, settledTurnIds, turnTimes }
   }
 
   #append(event: JournalEvent): void {

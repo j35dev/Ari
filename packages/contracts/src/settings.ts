@@ -223,6 +223,8 @@ const savedInterfaceFontSizeSchema = z.preprocess(
 )
 export const chatWidthSchema = z.enum(['focused', 'balanced', 'comfortable', 'wide', 'full'])
 export const chatStyleSchema = z.enum(['conversation', 'terminal'])
+/** How a chat shows what the agent does: folded into one line, or every step listed. */
+export const chatStepsSchema = z.enum(['clean', 'detailed'])
 
 /** The agent CLIs Ari drives; Ari Core is built in and has no connection to configure. */
 export const cliKindSchema = driverKindSchema.exclude(['ari-core'])
@@ -322,6 +324,7 @@ const defaultAppearance = {
   fontSize: 16,
   chatWidth: 'comfortable',
   chatStyle: 'conversation',
+  chatSteps: 'clean',
 } as const
 
 /**
@@ -446,6 +449,7 @@ export const settingsSchema = z.object({
       fontSize: savedInterfaceFontSizeSchema.default(defaultAppearance.fontSize),
       chatWidth: chatWidthSchema.default(defaultAppearance.chatWidth),
       chatStyle: chatStyleSchema.default(defaultAppearance.chatStyle),
+      chatSteps: chatStepsSchema.default(defaultAppearance.chatSteps),
     })
     // A custom theme that was dropped above leaves a built-in theme selected.
     .transform((appearance) => {
@@ -614,6 +618,7 @@ export const settingsUpdateSchema = z.object({
       fontSize: interfaceFontSizeSchema,
       chatWidth: chatWidthSchema,
       chatStyle: chatStyleSchema,
+      chatSteps: chatStepsSchema,
     })
     .partial()
     .optional(),

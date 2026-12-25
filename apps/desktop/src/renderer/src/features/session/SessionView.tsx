@@ -35,7 +35,7 @@ import type { Message } from '@ari/contracts/message'
 import type { Session } from '@ari/contracts/session'
 import { hasProviderContext } from '@ari/contracts/session'
 import { canSwitchProvider, isHelmSession } from '@ari/contracts/helm'
-import type { ProviderSwitch } from '../transcript/types'
+import type { ProviderSwitch, TurnTimes } from '../transcript/types'
 import type {
   CatalogModelInfo,
   SessionCommands,
@@ -192,6 +192,7 @@ interface Telemetry {
   context: { usedTokens: number; windowTokens: number | null } | null
 }
 
+const NO_TURN_TIMES: TurnTimes = new Map()
 const NO_DELEGATIONS: readonly DelegatedChild[] = []
 const NO_CHILD_SESSIONS: SessionSummary[] = []
 
@@ -455,6 +456,7 @@ function SessionViewContent({
   const dismissedErrorTurnIdRef = useRef<string | null>(null)
   const { toast } = useToast()
   const [telemetry, setTelemetry] = useState<Telemetry>(EMPTY_TELEMETRY)
+  const [turnTimes, setTurnTimes] = useState<TurnTimes>(NO_TURN_TIMES)
   const [fileSuggestions, setFileSuggestions] = useState<string[]>([])
   const [slashCommands, setSlashCommands] = useState<SessionCommands | null>(null)
   const [composerSeed, setComposerSeed] = useState<ComposerSeed | null>(null)
@@ -650,6 +652,7 @@ function SessionViewContent({
     errorTurnIdRef.current = null
     dismissedErrorTurnIdRef.current = null
     setTelemetry(EMPTY_TELEMETRY)
+    setTurnTimes(NO_TURN_TIMES)
     setSpawns([])
     setTasks(null)
     stopChildrenKeyRef.current = null
@@ -778,7 +781,7 @@ function SessionViewContent({
             frame.replayOutcome !== 'incomplete',
             (frame as SessionEventFrame & { replayMode?: 'full' | 'resume' }).replayMode,
           )
-          const { model, telemetry } = history.controls()
+          const { model, telemetry, turnTimes } = history.controls()
           // Retry can recover a settlement that never reached the live applier.
           // Derive its banner without replaying notifications or undoing dismissal.
           const failure =
@@ -794,6 +797,7 @@ function SessionViewContent({
               : null,
           )
           setTelemetry(telemetry)
+          setTurnTimes(turnTimes)
           setSubagentRevision((revision) => revision + 1)
           setApprovals(model.pendingApprovals)
           setPendingQuestion(model.pendingInputs.at(-1) ?? null)
@@ -1050,6 +1054,9 @@ function SessionViewContent({
         if (live) {
           setRunning(true)
           activeTurnIdRef.current = event.turnId
+          setTurnTimes((prev) =>
+            new Map(prev).set(event.turnId, { startedAt: event.at, endedAt: null }),
+          )
           setBackground((prev) => ({ ...prev, reporting: false, since: event.at }))
         } else {
           // History, too, lists only the work of the latest turn as finished.
@@ -1069,6 +1076,13 @@ function SessionViewContent({
           setPendingQuestion(null)
           setApprovals(historyJournalRef.current?.controls().model.pendingApprovals ?? [])
           activeTurnIdRef.current = null
+          setTurnTimes((prev) =>
+            new Map(prev).set(event.turnId, {
+              startedAt: prev.get(event.turnId)?.startedAt ?? null,
+              endedAt: event.at,
+              stopped: event.stopReason === 'interrupted',
+            }),
+          )
         }
         setTelemetry((t) => ({
           ...t,
@@ -2412,6 +2426,7 @@ function SessionViewContent({
           onStop={!running && subagentsLive ? stopSubagents : undefined}
           stopping={stoppingSubagents}
           chatStyle={engineSettings?.appearance.chatStyle ?? 'conversation'}
+          chatSteps={engineSettings?.appearance.chatSteps ?? 'clean'}
           providerLabel={nativeProviderLabel}
         />
       ) : null}
@@ -2507,6 +2522,8 @@ function SessionViewContent({
               regenerateDisabled={running || sendPending}
               running={running}
               chatStyle={engineSettings?.appearance.chatStyle ?? 'conversation'}
+              chatSteps={engineSettings?.appearance.chatSteps ?? 'clean'}
+              turnTimes={turnTimes}
               header={<PlanPanel sessionId={sessionId} refreshNonce={planNonce} />}
               onDiffComment={handleDiffComment}
               working={
