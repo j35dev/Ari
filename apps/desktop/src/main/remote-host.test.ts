@@ -1362,7 +1362,12 @@ describe('provider allowance', () => {
         nextExpiresAt: 50_000,
         nextCreditId: 'grant_secret',
         credits: [
-          { expiresAt: 50_000, kind: 'weekly' as const, next: true as const },
+          {
+            expiresAt: 50_000,
+            kind: 'weekly' as const,
+            next: true as const,
+            creditId: 'grant_secret',
+          },
           { expiresAt: null },
         ],
       },
@@ -1386,7 +1391,7 @@ describe('provider allowance', () => {
         { label: 'Weekly', usedPercent: 100, resetsAt: null, resetText: 'Friday' },
       ],
       bankedResets: 2,
-      resets: [{ expiresAt: 50_000, kind: 'weekly', next: true }, { expiresAt: null }],
+      resets: [{ expiresAt: 50_000, kind: 'weekly', next: true, pick: true }, { expiresAt: null }],
       updatedAt: 1_000,
     })
     expect(JSON.stringify(result)).not.toContain('grant_secret')
@@ -1433,7 +1438,7 @@ describe('spending a banked reset from a phone', () => {
     // The account's, like the allowance itself: no project grant is needed.
     const reply = await host.execute(STRANGER, command('usage.redeem', { driverKind: 'claude' }))
 
-    expect(redeemReset).toHaveBeenCalledWith('claude')
+    expect(redeemReset).toHaveBeenCalledWith('claude', undefined)
     expect(reply.ok && remoteRedeemSchema.safeParse(reply.result).success).toBe(true)
     expect(reply).toEqual({
       ok: true,
@@ -1449,6 +1454,18 @@ describe('spending a banked reset from a phone', () => {
       },
     })
     expect(JSON.stringify(reply)).not.toContain('grant_next')
+  })
+
+  it('passes on which reset the phone chose', async () => {
+    const redeemReset = vi.fn(async () => ({
+      ok: true as const,
+      outcome: 'reset' as const,
+      allowance: after,
+    }))
+    const host = hostFor(await tempStore(), fakeEngine(), { redeemReset })
+    const reset = { kind: 'fable', expiresAt: 50_000 }
+    await host.execute(CALLER, command('usage.redeem', { driverKind: 'claude', reset }))
+    expect(redeemReset).toHaveBeenCalledWith('claude', reset)
   })
 
   it('passes on the reason a reset could not be used', async () => {

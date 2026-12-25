@@ -290,6 +290,11 @@ export class ProviderAllowanceReader {
     return read
   }
 
+  /** The last good sample, without waiting on the provider for a newer one. */
+  last(kind: DriverKind, binaryPath: string | null): ProviderAllowance | undefined {
+    return this.#last.get(`${kind}:${binaryPath ?? ''}`)
+  }
+
   /**
    * Waits out a read that started before a redemption, then fetches again.
    * `spent` takes one reset off the remembered bank first, so a failed fetch

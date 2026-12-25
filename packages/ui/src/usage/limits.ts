@@ -115,28 +115,26 @@ export function resetTime(
   }
 }
 
-export interface ResetGroup extends BankedReset {
-  count: number
-}
+export type ResetGroup<T extends BankedReset = BankedReset> = T & { count: number }
 
 /**
  * Banked resets, one entry per kind and expiry: the one that is spent first
  * leads, then the soonest to expire. A provider may list fewer than it counts;
  * the rest stay undated rather than borrowing a date or a kind.
  */
-export function groupResets(
-  listed: readonly BankedReset[] | undefined,
+export function groupResets<T extends BankedReset>(
+  listed: readonly T[] | undefined,
   count: number,
   soonest: number | null = null,
-): ResetGroup[] {
+): ResetGroup<T | BankedReset>[] {
   const at = (reset: BankedReset): number => reset.expiresAt ?? Number.MAX_SAFE_INTEGER
-  const known: BankedReset[] = listed?.length
+  const known: (T | BankedReset)[] = listed?.length
     ? [...listed]
         .sort((a, b) => Number(b.next ?? false) - Number(a.next ?? false) || at(a) - at(b))
         .slice(0, count)
     : Array.from({ length: count }, () => ({ expiresAt: soonest }))
   while (known.length < count) known.push({ expiresAt: null })
-  const groups: ResetGroup[] = []
+  const groups: ResetGroup<T | BankedReset>[] = []
   for (const reset of known) {
     const same = groups.find(
       (group) =>
@@ -148,6 +146,11 @@ export function groupResets(
     else groups.push({ ...reset, count: 1 })
   }
   return groups
+}
+
+/** One name per group, for lists and for which one is being confirmed. */
+export function resetKey(reset: BankedReset): string {
+  return `${reset.kind ?? ''}-${reset.title ?? ''}-${reset.expiresAt ?? 'open'}`
 }
 
 /** What a banked reset is called, and what spending it gives back. */

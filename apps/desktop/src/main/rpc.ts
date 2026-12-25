@@ -15,6 +15,7 @@ import {
 import type * as NodePty from '@lydell/node-pty'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { DriverKind } from '@ari/contracts/common'
+import type { ResetChoice } from '@ari/contracts/usage-reset'
 import { cliKindSchema } from '@ari/contracts/settings'
 import {
   antigravityModels,
@@ -123,7 +124,7 @@ import { RpcRegistry } from './rpc-registry'
 import { AppNavigation } from './app-navigation'
 import { streamSessionReplay } from './session-replay'
 import { fetchAllowanceReading, ProviderAllowanceReader } from './provider-allowance'
-import { resetCreditService } from './reset-credits'
+import { resetCreditId, resetCreditService } from './reset-credits'
 import { searchProjectContent } from './content-search'
 import { SourceControlHost } from './source-control-host'
 import { SourceControlLive } from './source-control-live'
@@ -2728,7 +2729,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
    */
   const redeemReset = async (
     kind: DriverKind,
-    creditId?: string,
+    which: { creditId?: string | undefined; reset?: ResetChoice | undefined } = {},
   ): Promise<RpcResults['providers.consumeResetCredit']> => {
     const detections = await probeAllDetections()
     const row = detections.find((entry) => entry.kind === kind) as Detection | undefined
@@ -2737,6 +2738,15 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     // binary, which is exactly what a provider turned off must not run.
     const unavailable = unavailableReason(kind, row)
     if (unavailable !== null) return { ok: false, error: unavailable }
+    let creditId = which.creditId
+    if (which.reset) {
+      // What the phone shows came from the last reading, so that answers at
+      // once; a reset can be minutes from expiring.
+      creditId =
+        resetCreditId(allowanceReader.last(kind, binaryPath)?.resetCredits, which.reset) ??
+        resetCreditId((await allowanceReader.read(kind, binaryPath)).resetCredits, which.reset)
+      if (!creditId) return { ok: false, error: 'That reset is no longer available.' }
+    }
     const redeemed = await resetCreditService.consume({ kind, binaryPath, creditId })
     if (!redeemed.ok) return { ok: false, error: redeemed.error }
     const allowance = await allowanceReader.reread(kind, binaryPath, redeemed.value === 'reset')
@@ -2791,8 +2801,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         },
         effortsForModel,
         allowance: readAllowance,
-        // No grant id from a phone: the one to spend is looked up here.
-        redeemReset: (kind) => redeemReset(kind),
+        // No grant id from a phone: the one it means is looked up here.
+        redeemReset: (kind, reset) => redeemReset(kind, { reset }),
         accounts: {
           list: (kind) => accounts.list(kind),
           activate: (kind, accountId) => accounts.activate(kind, accountId),
@@ -3605,7 +3615,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   // Usage dashboard feed: per-session rows + totals from the sidecar indexes.
   r.register('usage.summary', async () => getSessionStore().usageSummary())
   r.register('providers.allowance', async ({ kind }) => readAllowance(kind))
-  r.register('providers.consumeResetCredit', ({ kind, creditId }) => redeemReset(kind, creditId))
+  r.register('providers.consumeResetCredit', ({ kind, creditId }) =>
+    redeemReset(kind, { creditId }),
+  )
 
   // Run ccusage on demand. Reuse the daily report and share work if the dialog
   // is closed and reopened before a scan finishes.

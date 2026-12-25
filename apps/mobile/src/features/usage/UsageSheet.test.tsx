@@ -89,9 +89,9 @@ describe('usage sheet', () => {
     expect(weekly?.textContent).toMatch(/Expires (today|tomorrow), .*\d:\d\d/)
     expect(session?.textContent).toContain('5-hour reset')
     expect(unknown?.textContent).toBe('Usage reset')
-    // The provider spends its own next one, so no other row offers it.
+    // None is marked as one to pick, so only the provider's own next one is offered.
     expect(saved(claude).getAllByRole('button')).toHaveLength(1)
-    expect(within(weekly!).getByRole('button', { name: 'Use a Claude Code reset' })).toBeTruthy()
+    expect(within(weekly!).getByRole('button', { name: /^Use .+ for Claude Code$/ })).toBeTruthy()
   })
 
   it('asks only about installed account providers and shows each window', async () => {
@@ -239,14 +239,14 @@ describe('usage sheet on a desktop that offers accounts and resets', () => {
     render(<UsageSheet onClose={() => {}} />)
     const claude = await screen.findByRole('region', { name: 'Claude Code usage' })
 
-    fireEvent.click(within(claude).getByRole('button', { name: 'Use a Claude Code reset' }))
+    fireEvent.click(within(claude).getByRole('button', { name: /^Use .+ for Claude Code$/ }))
     expect(within(claude).getByText(/Use it now\?/)).toBeTruthy()
     expect(app.session.send).not.toHaveBeenCalled()
 
     fireEvent.click(within(claude).getByRole('button', { name: 'Cancel' }))
     expect(app.session.send).not.toHaveBeenCalled()
 
-    fireEvent.click(within(claude).getByRole('button', { name: 'Use a Claude Code reset' }))
+    fireEvent.click(within(claude).getByRole('button', { name: /^Use .+ for Claude Code$/ }))
     fireEvent.click(within(claude).getByRole('button', { name: 'Use reset' }))
 
     expect(app.session.send).toHaveBeenCalledWith({ op: 'usage.redeem', driverKind: 'claude' })
@@ -256,6 +256,44 @@ describe('usage sheet on a desktop that offers accounts and resets', () => {
     expect(app.session.send).toHaveBeenCalledTimes(1)
   })
 
+  it('offers every reset that can be picked, and spends the one that was tapped', async () => {
+    const weekly = Date.now() + HOUR
+    const fable = Date.now() + 48 * HOUR
+    answers['claude'] = allowance({
+      driverKind: 'claude',
+      bankedResets: 2,
+      resets: [
+        { expiresAt: weekly, kind: 'weekly', next: true, pick: true },
+        { expiresAt: fable, kind: 'fable', pick: true },
+      ],
+    })
+    app.session.send.mockResolvedValue({ outcome: 'reset', allowance: answers['claude'] })
+    render(<UsageSheet onClose={() => {}} />)
+    const claude = await screen.findByRole('region', { name: 'Claude Code usage' })
+    const use = (name: string) =>
+      within(claude).getByRole('button', { name: `Use ${name} for Claude Code` })
+
+    fireEvent.click(use('Fable reset'))
+    // Only the tapped row asks; the other keeps its button.
+    expect(use('Weekly reset')).toBeTruthy()
+    fireEvent.click(within(claude).getByRole('button', { name: 'Use reset' }))
+    expect(app.session.send).toHaveBeenLastCalledWith({
+      op: 'usage.redeem',
+      driverKind: 'claude',
+      reset: { kind: 'fable', expiresAt: fable },
+    })
+    await within(claude).findByText('Reset applied.')
+
+    fireEvent.click(use('Weekly reset'))
+    fireEvent.click(within(claude).getByRole('button', { name: 'Use reset' }))
+    expect(app.session.send).toHaveBeenLastCalledWith({
+      op: 'usage.redeem',
+      driverKind: 'claude',
+      reset: { kind: 'weekly', expiresAt: weekly },
+    })
+    await within(claude).findByText('Reset applied.')
+  })
+
   it('reports a reset the provider did not apply, and keeps the count it sent back', async () => {
     app.session.send.mockResolvedValue({
       outcome: 'nothingToReset',
@@ -263,7 +301,7 @@ describe('usage sheet on a desktop that offers accounts and resets', () => {
     })
     render(<UsageSheet onClose={() => {}} />)
     const claude = await screen.findByRole('region', { name: 'Claude Code usage' })
-    fireEvent.click(within(claude).getByRole('button', { name: 'Use a Claude Code reset' }))
+    fireEvent.click(within(claude).getByRole('button', { name: /^Use .+ for Claude Code$/ }))
     fireEvent.click(within(claude).getByRole('button', { name: 'Use reset' }))
 
     expect(await within(claude).findByText(/Nothing to reset/)).toBeTruthy()
@@ -274,7 +312,7 @@ describe('usage sheet on a desktop that offers accounts and resets', () => {
     app.session.send.mockRejectedValue(new Error('Sign in to Claude again on your computer.'))
     render(<UsageSheet onClose={() => {}} />)
     const claude = await screen.findByRole('region', { name: 'Claude Code usage' })
-    fireEvent.click(within(claude).getByRole('button', { name: 'Use a Claude Code reset' }))
+    fireEvent.click(within(claude).getByRole('button', { name: /^Use .+ for Claude Code$/ }))
     fireEvent.click(within(claude).getByRole('button', { name: 'Use reset' }))
 
     expect(

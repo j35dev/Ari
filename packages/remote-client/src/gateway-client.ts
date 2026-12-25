@@ -72,6 +72,8 @@ export interface GatewayClientOptions {
 }
 
 const REQUEST_TIMEOUT_MS = 20_000
+/** Spending a reset waits on the provider, which may need asking more than once. */
+const REDEEM_TIMEOUT_MS = 75_000
 const HEARTBEAT_MS = 10_000
 /** Close code for a stream that stopped answering; reconnecting is expected. */
 export const STALE_STREAM_CODE = 4000
@@ -199,7 +201,11 @@ export class GatewayClient {
     idempotencyKey: string
     [key: string]: unknown
   }): Promise<T> {
-    return this.#post<T>('/command', envelope, true)
+    const timeoutMs =
+      envelope.op === 'usage.redeem'
+        ? Math.max(REDEEM_TIMEOUT_MS, this.#requestTimeoutMs)
+        : this.#requestTimeoutMs
+    return this.#post<T>('/command', envelope, true, timeoutMs)
   }
 
   /**
@@ -300,7 +306,12 @@ export class GatewayClient {
     }
   }
 
-  async #post<T>(path: string, body: unknown, authenticated = false): Promise<T> {
+  async #post<T>(
+    path: string,
+    body: unknown,
+    authenticated = false,
+    timeoutMs = this.#requestTimeoutMs,
+  ): Promise<T> {
     const headers: Record<string, string> = { 'content-type': 'application/json' }
     if (authenticated) {
       const token = this.#token
@@ -311,7 +322,7 @@ export class GatewayClient {
 
     let response: Response
     const timeout = new AbortController()
-    const timer = setTimeout(() => timeout.abort(), this.#requestTimeoutMs)
+    const timer = setTimeout(() => timeout.abort(), timeoutMs)
     try {
       response = await this.#fetch(`${this.#origin}${path}`, {
         method: 'POST',

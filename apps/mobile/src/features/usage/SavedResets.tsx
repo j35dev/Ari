@@ -1,8 +1,8 @@
 import { CalendarDays, Clock3, RotateCcw, Sparkles, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { RemoteAllowance } from '@ari/contracts/remote'
-import type { ResetKind } from '@ari/contracts/usage-reset'
-import { groupResets, resetDeadline, resetWords } from '@ari/ui/usage-limits'
+import type { ResetChoice, ResetKind } from '@ari/contracts/usage-reset'
+import { groupResets, resetDeadline, resetKey, resetWords } from '@ari/ui/usage-limits'
 
 const ICONS: Record<ResetKind, LucideIcon> = {
   session: Clock3,
@@ -13,8 +13,9 @@ const ICONS: Record<ResetKind, LucideIcon> = {
 }
 
 /**
- * The resets an account has saved up: what each refills and until when. The
- * provider picks which one is spent, so only that one, the first, offers it.
+ * The resets an account has saved up: what each refills, until when, and a
+ * button to use it. Where the provider picks which one is spent, only that one,
+ * the first, offers it.
  */
 export function SavedResets({
   row,
@@ -32,11 +33,13 @@ export function SavedResets({
   now: number
   /** False on a desktop too old to spend one for a phone. */
   canUse: boolean
-  confirming: boolean
+  /** The key of the reset being confirmed. */
+  confirming: string | null
   disabled: boolean
-  onAsk: () => void
+  onAsk: (reset: string) => void
   onCancel: () => void
-  onConfirm: () => void
+  /** Without a choice, the provider's next one is spent. */
+  onConfirm: (reset?: ResetChoice) => void
 }): ReactNode {
   const groups = groupResets(row.resets, row.bankedResets)
   return (
@@ -53,9 +56,11 @@ export function SavedResets({
           const words = resetWords(group, name)
           const deadline = resetDeadline(group.expiresAt, now)
           const Icon = group.kind === undefined ? RotateCcw : ICONS[group.kind]
-          const spends = index === 0 && canUse
+          const spends = canUse && (index === 0 || group.pick === true)
+          const key = resetKey(group)
+          const asking = confirming === key
           return (
-            <li key={`${group.kind ?? ''}-${group.title ?? ''}-${group.expiresAt ?? 'open'}`}>
+            <li key={key}>
               <div className="mt-3 flex items-center gap-3">
                 <Icon size={18} strokeWidth={1.8} aria-hidden className="shrink-0 text-fg-muted" />
                 <div className="min-w-0 flex-1">
@@ -78,19 +83,19 @@ export function SavedResets({
                     </p>
                   )}
                 </div>
-                {spends && !confirming && (
+                {spends && !asking && (
                   <button
                     type="button"
                     className="min-h-11 shrink-0 rounded-xl bg-fg/[0.08] px-4 text-[15px] font-medium disabled:opacity-40"
                     disabled={disabled}
-                    aria-label={`Use a ${name} reset`}
-                    onClick={onAsk}
+                    aria-label={`Use ${words.name} for ${name}`}
+                    onClick={() => onAsk(key)}
                   >
                     Use
                   </button>
                 )}
               </div>
-              {spends && confirming && (
+              {spends && asking && (
                 <div className="mb-1 mt-3">
                   <p className="text-[14px] text-fg-muted">
                     Use it now? This cannot be taken back.
@@ -103,7 +108,20 @@ export function SavedResets({
                     >
                       Cancel
                     </button>
-                    <button type="button" className="primary-button flex-1" onClick={onConfirm}>
+                    <button
+                      type="button"
+                      className="primary-button flex-1"
+                      onClick={() =>
+                        onConfirm(
+                          group.pick === true
+                            ? {
+                                expiresAt: group.expiresAt,
+                                ...(group.kind === undefined ? {} : { kind: group.kind }),
+                              }
+                            : undefined,
+                        )
+                      }
+                    >
                       Use reset
                     </button>
                   </div>

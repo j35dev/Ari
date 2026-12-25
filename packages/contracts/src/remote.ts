@@ -9,7 +9,7 @@ import {
 import { attachmentRefSchema, MAX_ATTACHMENTS } from './attachments'
 import { delegationRoleSchema, sessionSchema, sessionSummarySchema } from './session'
 import { messageSchema } from './message'
-import { bankedResetSchema } from './usage-reset'
+import { bankedResetSchema, resetChoiceSchema } from './usage-reset'
 import {
   remoteDesktopCommandSchema,
   remoteDesktopQuerySchema,
@@ -432,7 +432,12 @@ export const remoteCommandEnvelopeSchema = z.discriminatedUnion('op', [
     expectedParentSnapshot: z.string().regex(/^[a-f0-9]{40,64}$/),
   }),
   // The two below act on the user's provider account, not on a session.
-  envelope({ op: z.literal('usage.redeem'), driverKind: driverKindSchema }),
+  envelope({
+    op: z.literal('usage.redeem'),
+    driverKind: driverKindSchema,
+    /** Which reset to spend; only one the desktop marked `pick`. Without it, the provider's next. */
+    reset: resetChoiceSchema.optional(),
+  }),
   envelope({
     op: z.literal('accounts.activate'),
     driverKind: driverKindSchema,

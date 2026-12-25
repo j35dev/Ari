@@ -18,5 +18,13 @@ export const bankedResetSchema = z.object({
   title: z.string().max(80).optional(),
   /** The one the provider spends first, when it says which. */
   next: z.literal(true).optional(),
+  /** This very reset can be asked for. Absent where the provider picks for itself. */
+  pick: z.literal(true).optional(),
 })
 export type BankedReset = z.infer<typeof bankedResetSchema>
+
+/** Names one banked reset by what a screen shows of it, since its id stays on the desktop. */
+export const resetChoiceSchema = z
+  .object({ kind: resetKindSchema.optional(), expiresAt: z.number().finite().nullable() })
+  .strict()
+export type ResetChoice = z.infer<typeof resetChoiceSchema>
