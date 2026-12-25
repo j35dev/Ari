@@ -96,6 +96,7 @@ export async function createFrontends(publish: (event: FrontendLibraryEvent) => 
     attach(window: BrowserWindow) {
       win = window
       const contents = window.webContents
+      contents.on('did-finish-load', () => library.loaded())
       contents.on('console-message', ({ level, message }) => {
         if (level === 'error') library.logged(message)
       })

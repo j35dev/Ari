@@ -71,7 +71,7 @@ export const frontendAuthoringGuide = [
   "A custom frontend is your own version of Ari's whole window: layout, navigation, components, motion, new views. You edit a copy of Ari's real source, so everything that exists can be changed, moved, removed or replaced, and everything you leave alone keeps working.",
   '',
   'Workflow:',
-  "1. `ari frontend create <id> --name \"<Name>\"` copies Ari's source at the installed version and installs what it needs. It returns the folder. This takes a few minutes the first time.",
+  '1. `ari frontend create <id> --name "<Name>"` copies Ari\'s source at the installed version and installs what it needs. It returns the folder. This takes a few minutes the first time.',
   '2. Edit files in that folder with your normal tools. Only the window is replaced, so change apps/desktop/src/renderer and packages/ui. Changes to src/main, src/preload, packages/engine or packages/contracts have no effect: the installed app supplies those.',
   '3. `ari frontend build <id>` builds the window, records your edits as a commit and shows the result in the user’s window. The first time, Ari asks the user to allow it. If the new window does not start, Ari puts the previous one back and the command prints the errors: fix them and build again.',
   '4. `ari frontend screenshot --json` saves a PNG of the window. Open it and look at it honestly. Never tell the user something works because the build passed; look. Then fix what is wrong and build again.',

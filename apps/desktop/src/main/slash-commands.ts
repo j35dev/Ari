@@ -107,10 +107,7 @@ export function routeSlashCommand(
       message:
         '/ari triage starts from the desktop composer, in a session of its own. It was not sent to the provider.',
     }
-  if (
-    invocation === null ||
-    ['ari customize', 'ari theme', 'ari widget'].includes(invocation.name)
-  )
+  if (invocation === null || ['ari customize', 'ari theme', 'ari widget'].includes(invocation.name))
     return { kind: 'prompt' }
   const label = providerLabel(driverKind)
   const entry = findSlashCommand(

@@ -24,7 +24,8 @@ const USAGE = [
 /** The package manager Ari's source pins, so a computer without one can still build. */
 const PNPM = {
   version: '10.29.3',
-  integrity: 'sha512-SY4ftMylqgbB3PJhHm+vxQly/+cYmZjECekN50VmREKY/+Q+bNKs3Hdboap8xeCSqLcFTIEbqMV3D4RpPTPS3A==',
+  integrity:
+    'sha512-SY4ftMylqgbB3PJhHm+vxQly/+cYmZjECekN50VmREKY/+Q+bNKs3Hdboap8xeCSqLcFTIEbqMV3D4RpPTPS3A==',
 }
 const BASE_REF = 'refs/ari/base'
 const OUTPUT_TAIL = 6_000
@@ -124,7 +125,16 @@ async function install(source, tools) {
   await run(
     process.execPath,
     // Only the window is built, so nothing needs the packages' install scripts.
-    [pnpm, 'install', '--frozen-lockfile', '--ignore-scripts', '--filter', 'ari', '--filter', '@ari/desktop...'],
+    [
+      pnpm,
+      'install',
+      '--frozen-lockfile',
+      '--ignore-scripts',
+      '--filter',
+      'ari',
+      '--filter',
+      '@ari/desktop...',
+    ],
     { cwd: source, env: toolEnvironment(), label: 'Installing packages' },
   )
 }
@@ -202,7 +212,9 @@ const commands = {
 
   async build({ id, source, workshop, use }) {
     if (await isRebasing(source))
-      throw new Error(`An update is unfinished. Resolve it and run ari frontend update ${id} --continue.`)
+      throw new Error(
+        `An update is unfinished. Resolve it and run ari frontend update ${id} --continue.`,
+      )
     const desktop = path.join(source, 'apps/desktop')
     if (!(await exists(path.join(desktop, 'node_modules')))) await install(source, workshop.tools)
     say('Building the window…')
@@ -257,12 +269,18 @@ const commands = {
       }
     } else {
       if (await isRebasing(source))
-        throw new Error(`An update is unfinished. Resolve it and run ari frontend update ${id} --continue.`)
+        throw new Error(
+          `An update is unfinished. Resolve it and run ari frontend update ${id} --continue.`,
+        )
       await commit(source, 'Edits before updating Ari')
       const base = (await git(source, ['rev-parse', BASE_REF])).trim()
       const next = await fetchBase(source, workshop)
       if (next === base)
-        return { id, ariVersion: await versionOf(source), next: 'Already on the installed version.' }
+        return {
+          id,
+          ariVersion: await versionOf(source),
+          next: 'Already on the installed version.',
+        }
       // Moved before the rebase: --continue finishes against the new base.
       await git(source, ['update-ref', BASE_REF, next])
       try {
@@ -308,8 +326,7 @@ async function runFrontend(argv, call) {
   const [verb, id, ...rest] = words
   if (!verb || flags.help) return { text: USAGE }
   const needsId = ['create', 'build', 'check', 'use', 'update', 'remove'].includes(verb)
-  if (!needsId && !['guide', 'list', 'restore', 'screenshot'].includes(verb))
-    throw new Error(USAGE)
+  if (!needsId && !['guide', 'list', 'restore', 'screenshot'].includes(verb)) throw new Error(USAGE)
   if (rest.length || (needsId ? !id : id !== undefined))
     throw new Error(needsId ? `frontend ${verb} needs one id` : `frontend ${verb} takes no id`)
   if (needsId && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id))
@@ -327,11 +344,14 @@ async function runFrontend(argv, call) {
     return {
       result: await request('theme.screenshot', {
         ...(flags.size ? { size: parseSize(flags.size) } : {}),
-        ...(flags.out ? { out: path.resolve(os.tmpdir(), 'ari-theme-screenshots', flags.out) } : {}),
+        ...(flags.out
+          ? { out: path.resolve(os.tmpdir(), 'ari-theme-screenshots', flags.out) }
+          : {}),
       }),
     }
   if (verb === 'list') return { result: await request('frontend.list', {}) }
-  if (verb === 'restore') return { result: await request('frontend.restore', { idempotencyKey: key }) }
+  if (verb === 'restore')
+    return { result: await request('frontend.restore', { idempotencyKey: key }) }
   if (verb === 'remove')
     return { result: await request('frontend.remove', { id, idempotencyKey: key }) }
   if (verb === 'use')

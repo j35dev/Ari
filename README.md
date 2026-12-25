@@ -106,9 +106,11 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
   the Global Inbox on desktop or mobile, bring bots together in teams, attach images and documents,
   and install browser playbooks, blueprints, connectors, and skills from the marketplace.
 - **Make it yours.** Choose a bundled or custom theme (**Obsidian** and **Porcelain** are the
-  defaults), bundled variable font, and chat width. Ask an agent to add a live widget to the
-  sidebar or title bar with `/ari widget`. The command palette (<kbd>Ctrl/Cmd</kbd> <kbd>K</kbd>)
-  reaches everything.
+  defaults), bundled variable font, and chat width. Or type `/ari customize` and say what you want:
+  an agent makes you a theme, adds a live widget, or rebuilds the whole window from Ari's own source.
+  Ari goes back by itself if a rebuilt window does not start, and
+  <kbd>Ctrl/Cmd</kbd> <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>T</kbd> always brings the original back.
+  The command palette (<kbd>Ctrl/Cmd</kbd> <kbd>K</kbd>) reaches everything.
 - **Aria.** A shared coordinator chat, is off by default; turn it on in
   **Settings → Aria**. She can answer aloud in a voice that runs on your computer.
 

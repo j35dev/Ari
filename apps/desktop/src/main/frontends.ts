@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readdir, readFile, realpath, rm } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import {
   FRONTEND_MANIFEST,
@@ -13,6 +13,7 @@ import {
   type FrontendWorkshop,
 } from '@ari/contracts/frontends'
 import { createLogger } from '@ari/shared/logger'
+import { writeAtomic } from './marketplace/files'
 
 const log = createLogger('desktop:frontends')
 
@@ -22,6 +23,8 @@ const MAX_FRONTENDS = 24
 /** A window switched to while the user watches; a launch shares the disk with everything else. */
 const SWITCH_READY_MS = 30_000
 const LAUNCH_READY_MS = 60_000
+/** Once every script has run, the page mounts at once or not at all. */
+const LOADED_READY_MS = 10_000
 /** Errors thrown just after the first paint still belong to the report. */
 const SETTLE_MS = 1_500
 /** Two renderer crashes this close together are the frontend's doing. */
@@ -42,12 +45,20 @@ export interface FrontendOptions {
   refs: string[]
   window: FrontendWindow
   publish: (event: FrontendLibraryEvent) => void
-  readyMs?: { switch: number; launch: number; settle: number }
+  readyMs?: ReadyTimes
+}
+
+interface ReadyTimes {
+  switch: number
+  launch: number
+  loaded: number
+  settle: number
 }
 
 /** One attempt to bring a page up, settled by `ready` or `failed`. */
 interface Attempt {
   settle: (problem: string | null) => void
+  loaded?: () => void
   errors: string[]
 }
 
@@ -61,12 +72,13 @@ export class FrontendLibrary {
   #jobs: Promise<unknown> = Promise.resolve()
   #attempt: Attempt | null = null
   #lastCrash = 0
-  readonly #ms: { switch: number; launch: number; settle: number }
+  readonly #ms: ReadyTimes
 
   constructor(private readonly options: FrontendOptions) {
     this.#ms = options.readyMs ?? {
       switch: SWITCH_READY_MS,
       launch: LAUNCH_READY_MS,
+      loaded: LOADED_READY_MS,
       settle: SETTLE_MS,
     }
   }
@@ -237,6 +249,10 @@ export class FrontendLibrary {
   ready(problem?: string): void {
     this.#attempt?.settle(problem ? `It crashed: ${problem}` : null)
   }
+  /** The page's scripts have all run. */
+  loaded(): void {
+    this.#attempt?.loaded?.()
+  }
   /** An error the page logged; kept while it is coming up. */
   logged(message: string): void {
     const errors = this.#attempt?.errors
@@ -279,12 +295,14 @@ export class FrontendLibrary {
   async #await(timeoutMs: number): Promise<{ problem: string | null; errors: string[] }> {
     const errors: string[] = []
     const settled = await new Promise<string | null>((resolve) => {
-      const timer = setTimeout(
-        () => resolve(`It did not finish starting within ${Math.round(timeoutMs / 1000)} seconds.`),
-        timeoutMs,
-      )
+      const giveUp = () => resolve('It did not finish starting.')
+      let timer = setTimeout(giveUp, timeoutMs)
       this.#attempt = {
         errors,
+        loaded: () => {
+          clearTimeout(timer)
+          timer = setTimeout(giveUp, this.#ms.loaded)
+        },
         settle: (problem) => {
           clearTimeout(timer)
           resolve(problem)
@@ -361,10 +379,7 @@ export class FrontendLibrary {
     this.#state = state
     this.options.publish(this.list())
     try {
-      await mkdir(this.options.root, { recursive: true })
-      const draft = `${this.#file}.${process.pid}.tmp`
-      await writeFile(draft, JSON.stringify(state, null, 2), 'utf8')
-      await rename(draft, this.#file)
+      await writeAtomic(this.#file, JSON.stringify(state, null, 2))
     } catch (error) {
       log.warn('the frontend choice could not be saved', { error: String(error) })
     }

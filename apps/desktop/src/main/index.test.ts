@@ -75,7 +75,13 @@ const fixture = await vi.hoisted(async () => {
     windows.push(window)
     return window
   })
-  const createTray = vi.fn((_show: () => void) => tray)
+  const createTray = vi.fn((_show: () => void, _restoreFrontend?: () => void) => tray)
+  const frontends = {
+    active: null as object | null,
+    crashed: vi.fn(() => false),
+    failed: vi.fn(() => false),
+    restore: vi.fn(async () => undefined),
+  }
   const shutdown = vi.fn(async () => undefined)
   const registerRpc = vi.fn((_contents: unknown, _options: unknown) => ({ shutdown }))
   const powerMonitor = new EventEmitter()
@@ -91,6 +97,7 @@ const fixture = await vi.hoisted(async () => {
     tray,
     createWindow,
     createTray,
+    frontends,
     registerRpc,
     shutdown,
     powerMonitor,
@@ -162,6 +169,9 @@ vi.mock('./shared-file-protocol', async (importOriginal) => ({
   ...(await importOriginal<typeof SharedFileProtocolModule>()),
   handleSharedFiles: vi.fn(),
 }))
+vi.mock('./frontend-window', () => ({
+  createFrontends: async () => ({ library: fixture.frontends, startPage: null, attach: vi.fn() }),
+}))
 vi.mock('./window', async (importOriginal) => ({
   ...(await importOriginal<typeof WindowModule>()),
   createMainWindow: fixture.createWindow,
@@ -184,6 +194,9 @@ beforeEach(() => {
   fixture.app.removeAllListeners()
   fixture.powerMonitor.removeAllListeners()
   fixture.windows.length = 0
+  fixture.frontends.active = null
+  fixture.frontends.crashed.mockReturnValue(false)
+  fixture.frontends.failed.mockReturnValue(false)
   fixture.createTray.mockImplementation(() => fixture.tray)
   fixture.tray.isDestroyed.mockReturnValue(false)
   fixture.tray.setBackgrounded.mockImplementation(() => undefined)
@@ -403,6 +416,19 @@ describe('main window lifetime', () => {
     expect(fixture.reportStartupFailure).toHaveBeenCalledWith('Ari failed to start', failure)
     fixture.app.emit('activate')
     expect(fixture.registerRpc).toHaveBeenCalledOnce()
+  })
+
+  it('leaves a custom frontend that crashed or did not load to the frontend library', async () => {
+    const window = await boot()
+    fixture.frontends.crashed.mockReturnValue(true)
+    fixture.frontends.failed.mockReturnValue(true)
+    window.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    window.webContents.emit('did-fail-load', {}, -6, 'ERR_FILE_NOT_FOUND', 'file:///x', true)
+    expect(window.webContents.reload).not.toHaveBeenCalled()
+    expect(fixture.app.quit).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(fixture.createTray).toHaveBeenCalled())
+    fixture.createTray.mock.calls[0]![1]!()
+    expect(fixture.frontends.restore).toHaveBeenCalledOnce()
   })
 
   it('quits on main-frame load failure but ignores aborted navigation and guest failures', async () => {

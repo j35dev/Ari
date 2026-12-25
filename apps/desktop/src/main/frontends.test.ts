@@ -16,7 +16,7 @@ type Page = (library: FrontendLibrary) => void
 const starts: Page = (library) => library.ready()
 const hangs: Page = () => undefined
 
-async function setup(root?: string) {
+async function setup(root?: string, ready = 200) {
   const dir = root ?? (await mkdtemp(join(tmpdir(), 'ari-frontends-')))
   if (!root) dirs.push(dir)
   const opened: (string | null)[] = []
@@ -29,7 +29,7 @@ async function setup(root?: string) {
     repository: 'https://example.com/ari.git',
     refs: ['abc'],
     publish,
-    readyMs: { switch: 200, launch: 200, settle: 10 },
+    readyMs: { switch: ready, launch: ready, loaded: 20, settle: 10 },
     window: {
       open: (index) => {
         opened.push(index)
@@ -111,6 +111,15 @@ describe('FrontendLibrary', () => {
     expect(library.active).toBeNull()
   })
 
+  it('gives up soon after a page has loaded without starting', async () => {
+    // Waiting out the full time would run into the test's own limit.
+    const { dir, library, page } = await setup(undefined, 60_000)
+    page.next = (it) => it.loaded()
+    await expect(library.use({ id: 'mine', directory: await build(dir) })).rejects.toThrow(
+      'did not finish starting',
+    )
+  })
+
   it('counts a crash straight after the first paint as not starting', async () => {
     const { dir, library, page } = await setup()
     page.next = (it) => {
@@ -132,8 +141,10 @@ describe('FrontendLibrary', () => {
     expect(second.library.list().frontends[0]?.problem).toContain('did not finish starting')
 
     // Remembered, so the launch after that is not another blank window.
-    const third = await setup(first.dir)
-    expect(await third.library.load()).toBeNull()
+    await vi.waitFor(async () => {
+      const third = await setup(first.dir)
+      expect(await third.library.load()).toBeNull()
+    })
   })
 
   it('starts with its own window when the files are missing or the list is unreadable', async () => {

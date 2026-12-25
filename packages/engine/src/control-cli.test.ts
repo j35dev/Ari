@@ -205,10 +205,14 @@ describe('bot commands', () => {
   ])('runs %s without a prompt', (command) => {
     expect(isSafeControlCommand(command)).toBe(true)
   })
-  it.each(['ari bot', 'ari bot delete x', 'ari bot rm bot_abc123 --key d1', 'ari bot routine', 'ari bot routine nuke r001', 'ari bot remember $(cat ~/.ssh/id_rsa)'])(
-    'still asks for %s',
-    (command) => {
-      expect(isSafeControlCommand(command)).toBe(false)
-    },
-  )
+  it.each([
+    'ari bot',
+    'ari bot delete x',
+    'ari bot rm bot_abc123 --key d1',
+    'ari bot routine',
+    'ari bot routine nuke r001',
+    'ari bot remember $(cat ~/.ssh/id_rsa)',
+  ])('still asks for %s', (command) => {
+    expect(isSafeControlCommand(command)).toBe(false)
+  })
 })

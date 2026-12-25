@@ -183,7 +183,8 @@ async function startControlTransport(
       `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${quote(options.executable)} ${quote(options.cliPath)} "$@"\n`,
       'utf8',
     )
-  const workspaces = options.workspaces ?? new ManagedWorkspaces(join(options.userData, 'worktrees'))
+  const workspaces =
+    options.workspaces ?? new ManagedWorkspaces(join(options.userData, 'worktrees'))
   const approvals = new DelegationApprovals(engine)
   const workspace = async (session: Session): Promise<string> => {
     const cwd = await engine.workspace(session)

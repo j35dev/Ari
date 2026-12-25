@@ -570,7 +570,8 @@ function parse(argv) {
       method = 'bot.memory.add'
       params = { ...named, text: fact }
     } else if (verb === 'forget') {
-      if (!target || rest.length) throw new Error('bot forget needs one fact id from ari bot memory')
+      if (!target || rest.length)
+        throw new Error('bot forget needs one fact id from ari bot memory')
       method = 'bot.memory.remove'
       params = { ...named, factId: target }
     } else if (verb === 'routine') {
@@ -581,10 +582,14 @@ function parse(argv) {
         params = { ...named }
       } else if (['pause', 'resume', 'remove', 'rm'].includes(target)) {
         if (!id || extra.length) throw new Error(`bot routine ${target} needs one routine id`)
-        method = target === 'pause' || target === 'resume' ? 'bot.routine.setEnabled' : 'bot.routine.remove'
-        params = method === 'bot.routine.remove'
-          ? { ...named, routineId: id }
-          : { ...named, routineId: id, enabled: target === 'resume' }
+        method =
+          target === 'pause' || target === 'resume'
+            ? 'bot.routine.setEnabled'
+            : 'bot.routine.remove'
+        params =
+          method === 'bot.routine.remove'
+            ? { ...named, routineId: id }
+            : { ...named, routineId: id, enabled: target === 'resume' }
       } else if (target === 'add') {
         if (id) throw new Error('bot routine add takes options only')
         if (!flags.name?.trim()) throw new Error('bot routine add needs --name')
@@ -597,7 +602,9 @@ function parse(argv) {
         let schedule
         if (flags.every !== undefined) {
           // A bare number is minutes, like `ari routine add --every`.
-          const match = /^(\d+(?:\.\d+)?)(m|min|h|d)?$/.exec(String(flags.every).trim().toLowerCase())
+          const match = /^(\d+(?:\.\d+)?)(m|min|h|d)?$/.exec(
+            String(flags.every).trim().toLowerCase(),
+          )
           const unit = { m: 60_000, min: 60_000, h: 3_600_000, d: 86_400_000 }
           const everyMs = match ? Math.round(Number(match[1]) * unit[match[2] || 'm']) : NaN
           if (!Number.isFinite(everyMs) || everyMs < 300_000)
@@ -608,9 +615,12 @@ function parse(argv) {
           if (!match || Number(match[1]) > 23 || Number(match[2]) > 59)
             throw new Error('--daily takes a local 24-hour time, such as 09:00')
           const names = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
-          const days = flags.days === undefined
-            ? []
-            : String(flags.days).split(',').map((day) => names.indexOf(day.trim().toLowerCase().slice(0, 3)))
+          const days =
+            flags.days === undefined
+              ? []
+              : String(flags.days)
+                  .split(',')
+                  .map((day) => names.indexOf(day.trim().toLowerCase().slice(0, 3)))
           if (days.includes(-1)) throw new Error('--days takes weekday names, such as mon,wed,fri')
           schedule = {
             kind: 'daily',
@@ -619,7 +629,8 @@ function parse(argv) {
           }
         } else {
           const at = Date.parse(flags.at)
-          if (!Number.isFinite(at)) throw new Error('--at takes a date and time, such as 2026-01-31T09:00')
+          if (!Number.isFinite(at))
+            throw new Error('--at takes a date and time, such as 2026-01-31T09:00')
           schedule = { kind: 'once', at }
         }
         method = 'bot.routine.add'

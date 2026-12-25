@@ -31,8 +31,7 @@ const exists = (path: string) =>
 const separateLibraries = (): Plugin => ({
   name: 'ari:separate-libraries',
   enforce: 'pre',
-  resolveId: (source) =>
-    Object.hasOwn(LIBRARIES, source) ? { id: source, external: true } : null,
+  resolveId: (source) => (Object.hasOwn(LIBRARIES, source) ? { id: source, external: true } : null),
 })
 const output = { paths: (id: string) => (LIBRARIES[id] ? `./lib/${LIBRARIES[id]}.js` : id) }
 
@@ -71,10 +70,7 @@ function prebuiltLibraries(): Plugin {
     async writeBundle() {
       await cp(folder, resolve(outDir, 'assets/lib'), { recursive: true })
       // The app says so when this was made for another version of it.
-      await writeFile(
-        resolve(outDir, FRONTEND_MANIFEST),
-        JSON.stringify({ ariVersion: version }),
-      )
+      await writeFile(resolve(outDir, FRONTEND_MANIFEST), JSON.stringify({ ariVersion: version }))
     },
   }
 }
