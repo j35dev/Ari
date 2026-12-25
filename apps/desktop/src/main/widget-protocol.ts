@@ -55,11 +55,24 @@ export function handleWidgets(appearance: () => Settings['appearance']): void {
   protocol.handle(WIDGET_SCHEME, (request) => widgetResponse(request.url, appearance()))
 }
 
+/** A live page or a mockup: served without network access, unlike the same file opened as a page. */
+function isSealedPage(url: string): boolean {
+  if (!url.startsWith(`${SHARED_FILE_SCHEME}://`)) return false
+  const { searchParams } = new URL(url)
+  return searchParams.has('live') || searchParams.has('mockup')
+}
+
 /**
  * A frame inside the app window may only ever show a widget page or a file shared in chat. Refused at the
  * request, so a widget that points its own frame elsewhere sends nothing.
  */
 export function guardWidgetFrames(contents: WebContents): void {
+  contents.on('will-frame-navigate', (event) => {
+    // Dropping the marker from its own address would get a page the network back.
+    const from = event.initiator?.url
+    if (!event.isMainFrame && from && isSealedPage(from) && !isSealedPage(event.url))
+      event.preventDefault()
+  })
   contents.session.webRequest.onBeforeRequest((details, callback) => {
     callback({
       cancel:
