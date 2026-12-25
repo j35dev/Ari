@@ -26,7 +26,7 @@ const API_BASE = 'https://api.anthropic.com'
 /** Pauses before asking again. The request id is the same, so Claude spends one reset at most. */
 const RETRY_AFTER_MS = [1_000, 3_000]
 /** Past this, another try would outlast the phone that is waiting for the answer. */
-const RETRY_WITHIN_MS = 25_000
+const RETRY_WITHIN_MS = 30_000
 
 /**
  * One idempotency key is kept per reset until the provider reports an outcome.
