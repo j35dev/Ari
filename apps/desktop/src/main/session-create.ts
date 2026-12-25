@@ -54,6 +54,7 @@ async function createInProject(
     permissionMode: params.permissionMode,
     ...(selection?.externalSource ? { externalSource: selection.externalSource } : {}),
     ...(params.effort !== undefined ? { effort: params.effort } : {}),
+    ...(params.speed ? { speed: params.speed } : {}),
     ...(params.lead === true ? { lead: true as const } : {}),
     status: 'idle',
     createdAt: Date.now(),

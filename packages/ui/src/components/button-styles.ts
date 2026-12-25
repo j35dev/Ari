@@ -5,7 +5,7 @@
  */
 
 export const BUTTON_BASE_CLASSES =
-  'inline-flex items-center justify-center gap-2 rounded-md text-[13px] font-medium ari-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring disabled:pointer-events-none disabled:opacity-50'
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-[13px] font-medium ari-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring disabled:pointer-events-none disabled:opacity-50'
 
 /**
  * Ink is the primary action: `primary` is the foreground colour, not the

@@ -25,8 +25,9 @@ export interface PaneWidth {
   }
 }
 
-/** Matches the `max-width: 60vw` both trailing panes are drawn with. */
+/** The limits `.ari-dock-panel` in frame.css draws both trailing panes within. */
 const PANEL_MAX_SHARE = 0.6
+const PANEL_LEAVES = 320
 
 const SIDEBAR: PaneWidthConfig = {
   storageKey: 'ari.sidebar.width',
@@ -64,10 +65,11 @@ const BOT_PANEL: PaneWidthConfig = {
 export function usePaneWidth(config: PaneWidthConfig): PaneWidth {
   const { storageKey, min, max, default: fallback, edge, maxShare } = config
   const clamp = useCallback(
-    (value: number): number => {
+    (value: number, handle?: HTMLElement): number => {
       // Past the drawn limit the handle would have to be dragged back over
       // nothing before the pane moved again.
-      const limit = maxShare ? Math.min(max, window.innerWidth * maxShare) : max
+      const row = handle?.parentElement?.clientWidth || Infinity
+      const limit = maxShare ? Math.min(max, window.innerWidth * maxShare, row - PANEL_LEAVES) : max
       return Math.round(Math.max(min, Math.min(limit, value)))
     },
     [max, maxShare, min],
@@ -98,17 +100,18 @@ export function usePaneWidth(config: PaneWidthConfig): PaneWidth {
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>): void => {
       e.preventDefault()
-      e.currentTarget.setPointerCapture(e.pointerId)
+      const handle = e.currentTarget
+      handle.setPointerCapture(e.pointerId)
       setDragging(true)
       const startX = e.clientX
-      const startWidth = clamp(width)
+      const startWidth = clamp(width, handle)
 
       const onMove = (move: PointerEvent): void => {
         // One update per frame: pointermove fires far faster than we can paint.
         if (frameRef.current !== null) return
         frameRef.current = requestAnimationFrame(() => {
           frameRef.current = null
-          setWidth(clamp(startWidth + sign * (move.clientX - startX)))
+          setWidth(clamp(startWidth + sign * (move.clientX - startX), handle))
         })
       }
       const onUp = (): void => {
@@ -127,7 +130,8 @@ export function usePaneWidth(config: PaneWidthConfig): PaneWidth {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       e.preventDefault()
       const delta = (e.key === 'ArrowRight' ? 16 : -16) * sign
-      setWidth((w) => clamp(clamp(w) + delta))
+      const handle = e.currentTarget
+      setWidth((w) => clamp(clamp(w, handle) + delta, handle))
     },
     [clamp, sign],
   )

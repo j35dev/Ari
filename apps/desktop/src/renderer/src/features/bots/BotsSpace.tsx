@@ -55,7 +55,7 @@ export function BotsSpace({
   return (
     <div
       data-ari-part="bots"
-      className="ari-enter-rise flex min-h-0 min-w-0 flex-1 gap-[var(--ari-frame-gap)]"
+      className="ari-enter-rise ari-dock-row flex min-h-0 min-w-0 flex-1 gap-[var(--ari-frame-gap)]"
     >
       {route.kind === 'new' ? (
         <NewBot

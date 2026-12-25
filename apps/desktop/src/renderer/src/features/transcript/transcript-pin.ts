@@ -1,8 +1,11 @@
 /** Distance from the painted bottom that re-pins after the reader has left. */
 export const REENGAGE_BAND_PX = 70
 
-/** Still treated as the tail while stick-to-bottom is engaged. */
-export const AT_BOTTOM_PX = 1
+/**
+ * Still treated as the tail while stick-to-bottom is engaged. The heights this is measured from
+ * are rounded and the offset is not, so the true tail can read as nearly 2px away.
+ */
+export const AT_BOTTOM_PX = 2
 
 /**
  * Stick-to-bottom pin after a scroll sample.

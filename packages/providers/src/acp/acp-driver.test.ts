@@ -459,6 +459,58 @@ describe('createAcpAdapter', () => {
     await adapter.dispose()
   }, 15000)
 
+  it('turns the Codex adapter’s fast mode on, and off again on the kept connection', async () => {
+    const child = fakeChild()
+    script(child, (method, params, id) =>
+      method === 'session/new'
+        ? {
+            sessionId: 'sess_acp_1',
+            configOptions: [
+              {
+                id: 'fast-mode',
+                name: 'Fast mode',
+                category: 'model_config',
+                type: 'select',
+                currentValue: 'off',
+                options: [{ value: 'off' }, { value: 'on' }],
+              },
+            ],
+          }
+        : THOUGHT_LEVEL_AGENT(method, params, id),
+    )
+    const pool = new AcpSessionPool()
+    const values = () =>
+      child.sent
+        .filter((frame) => frame['method'] === 'session/set_config_option')
+        .map((frame) => frame['params'] as { configId: string; value: string })
+        .filter((params) => params.configId === 'fast-mode')
+        .map((params) => params.value)
+    for (const speed of ['priority', 'priority', null]) {
+      const adapter = await createAcpAdapter(
+        LAUNCH,
+        { ...SESSION, speed },
+        () => child,
+        undefined,
+        [],
+        null,
+        pool,
+      )
+      await collectTypes(adapter)
+      await adapter.dispose()
+    }
+    expect(values()).toEqual(['on', 'off'])
+    await pool.shutdownAll()
+  }, 15000)
+
+  it('runs at standard speed with a notice when the agent has no fast mode', async () => {
+    const child = fakeChild()
+    script(child, THOUGHT_LEVEL_AGENT)
+    const adapter = await createAcpAdapter(LAUNCH, { ...SESSION, speed: 'fast' }, () => child)
+    expect(await collectTypes(adapter)).toContain('notice')
+    expect(child.sent.some((m) => m['method'] === 'session/set_config_option')).toBe(false)
+    await adapter.dispose()
+  }, 15000)
+
   it('re-queries effort from the options a model switch returns', async () => {
     const child = fakeChild()
     script(child, (method, params, id) => {

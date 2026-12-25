@@ -1386,9 +1386,8 @@ describe('Composer slash commands', () => {
     await user.type(input, '/')
     expect(onCommandMenu).toHaveBeenCalledOnce()
     expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
-      expect.stringContaining('/ari theme'),
+      expect.stringContaining('/ari customize'),
       expect.stringContaining('/ari triage'),
-      expect.stringContaining('/ari widget'),
       expect.stringContaining('/compact'),
       expect.stringContaining('/model'),
     ])
@@ -1433,12 +1432,11 @@ describe('Composer slash commands', () => {
     render(<Composer onSend={vi.fn()} commandsNote="Loading the agent’s commands…" />)
     await user.type(screen.getByLabelText('Message'), '/')
     expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
-      expect.stringContaining('/ari theme'),
+      expect.stringContaining('/ari customize'),
       expect.stringContaining('/ari triage'),
-      expect.stringContaining('/ari widget'),
     ])
     expect(screen.getByText('Loading the agent’s commands…')).toBeInTheDocument()
     await user.keyboard('{Tab}')
-    expect(screen.getByLabelText('Message')).toHaveValue('/ari theme ')
+    expect(screen.getByLabelText('Message')).toHaveValue('/ari customize ')
   })
 })

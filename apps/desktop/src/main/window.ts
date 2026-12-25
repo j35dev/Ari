@@ -9,6 +9,7 @@ import { appDisplayName } from './dev-instance'
 import { captionOverflow } from './caption-overflow'
 import { attachAppShellNavigationGuard } from './app-shell-guard'
 import { guardWidgetFrames } from './widget-protocol'
+import { openWindowPage } from './frontend-window'
 import { getSettingsStore } from './store'
 import type { RpcRegistry } from './rpc-registry'
 
@@ -103,7 +104,8 @@ export function applyThemeToWindow(win: BrowserWindow, theme: Theme): void {
   }
 }
 
-export function createMainWindow(): BrowserWindow {
+/** `frontend` is the index.html of a custom frontend; null opens Ari's own window. */
+export function createMainWindow(frontend: string | null = null): BrowserWindow {
   const settings = getSettingsStore().current.window
   const theme = persistedTheme()
   const chrome = themeWindowChrome(theme)
@@ -115,8 +117,8 @@ export function createMainWindow(): BrowserWindow {
     y: settings?.y,
     // A tiling window manager gives a window the space it has. One that insists on more is drawn
     // past its edge, Close button and all.
-    minWidth: process.platform === 'linux' ? 480 : 960,
-    minHeight: process.platform === 'linux' ? 360 : 600,
+    minWidth: 480,
+    minHeight: 360,
     show: false,
     title: appDisplayName(app.isPackaged),
     backgroundColor: chrome.backgroundColor,
@@ -196,11 +198,7 @@ export function createMainWindow(): BrowserWindow {
   attachAppShellNavigationGuard(win.webContents)
   guardWidgetFrames(win.webContents)
 
-  if (process.env['ELECTRON_RENDERER_URL']) {
-    void win.loadURL(process.env['ELECTRON_RENDERER_URL']).catch(() => undefined)
-  } else {
-    void win.loadFile(join(import.meta.dirname, '../renderer/index.html')).catch(() => undefined)
-  }
+  openWindowPage(win, frontend)
 
   // The main lifecycle decides whether the first paint should reveal this
   // window: a Close received during startup must remain hidden.

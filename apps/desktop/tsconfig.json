@@ -9,6 +9,7 @@
   "include": [
     "src",
     "electron.vite.config.ts",
+    "frontend.config.ts",
     "vitest.config.ts",
     "dictation-fixture.config.ts",
     "project-drag-fixture.config.ts"

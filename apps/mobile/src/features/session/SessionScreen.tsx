@@ -298,7 +298,11 @@ function SessionWorkspace({
   }
   /** Model, effort and mode changes are confirmed by re-reading the session, never assumed. */
   function update(
-    change: { modelId: string | null } | { effort: string } | { permissionMode: PermissionMode },
+    change:
+      | { modelId: string | null }
+      | { effort: string }
+      | { speed: string | null }
+      | { permissionMode: PermissionMode },
   ): Promise<void> {
     return Promise.resolve(app.session?.send({ op: 'session.update', sessionId, ...change }))
       .then(async () => {
@@ -380,6 +384,7 @@ function SessionWorkspace({
   const driverKind = snapshot?.session.driverKind
   const modelId = snapshot?.session.modelId ?? ''
   const effort = snapshot?.session.effort ?? null
+  const speed = snapshot?.session.speed ?? null
   const permissionMode = snapshot?.session.permissionMode
   const running = snapshot?.session.status === 'running'
   const canUpdate = can('session.update')
@@ -395,6 +400,7 @@ function SessionWorkspace({
           modelId={modelId}
           modelLabel={modelChipLabel(catalog, driverKind, modelId)}
           effort={effort}
+          speed={speed}
           permissionMode={permissionMode}
           running={running}
           disabled={!canUpdate}
@@ -404,10 +410,11 @@ function SessionWorkspace({
             return latest.current.update({ modelId: next || null })
           }}
           onEffort={(next) => latest.current.update({ effort: next })}
+          onSpeed={(next) => latest.current.update({ speed: next })}
           onMode={(next) => void latest.current.update({ permissionMode: next })}
         />
       ),
-    [driverKind, modelId, effort, permissionMode, running, canUpdate, catalog, bot],
+    [driverKind, modelId, effort, speed, permissionMode, running, canUpdate, catalog, bot],
   )
   const queued = snapshot?.queued ?? NO_QUEUE
   const canSteer = running && can('session.steer.attachments')

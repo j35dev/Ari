@@ -57,6 +57,7 @@
     "./fold-mark": "./src/brand/FoldMark.tsx",
     "./provider-logo": "./src/brand/ProviderLogo.tsx",
     "./effort-slider": "./src/effort/EffortSlider.tsx",
+    "./speed-choice": "./src/effort/SpeedChoice.tsx",
     "./fresh-ink": "./src/motion/fresh-ink.ts"
   },
   "scripts": {

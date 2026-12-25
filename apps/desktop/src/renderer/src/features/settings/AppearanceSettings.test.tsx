@@ -94,11 +94,14 @@ describe('AppearanceSettings', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Interface font' }), 'mono')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Text size' }), '18')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Chat width' }), 'wide')
+    expect(screen.getByRole('combobox', { name: 'Agent steps' })).toHaveValue('clean')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Agent steps' }), 'detailed')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Chat style' }), 'terminal')
     expect(mocks.update.mock.calls.map(([patch]) => patch)).toEqual([
       { appearance: { fontFamily: 'mono' } },
       { appearance: { fontSize: 18 } },
       { appearance: { chatWidth: 'wide' } },
+      { appearance: { chatSteps: 'detailed' } },
       { appearance: { chatStyle: 'terminal' } },
     ])
   })

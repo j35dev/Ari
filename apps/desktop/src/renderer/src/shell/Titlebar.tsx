@@ -70,6 +70,8 @@ export function Titlebar({
 }) {
   const { platform, trailing: captionReserve } = useWindowCaption()
   const [maximized, setMaximized] = useState(false)
+  // The sidebar lies over the stage in a window this narrow, so the stage's controls step aside.
+  const underSidebar = leading !== undefined && !minimal && 'max-[639px]:hidden'
 
   return (
     <header
@@ -80,14 +82,14 @@ export function Titlebar({
       {leading !== undefined && !minimal ? (
         <div
           className={cx('min-w-0 shrink-0', platform === 'darwin' && MACOS_TRAFFIC_LIGHT_PAD)}
-          style={{ width: leadingWidth }}
+          style={{ width: leadingWidth, maxWidth: 'var(--ari-sidebar-room)' }}
         >
           {leading}
         </div>
       ) : null}
       <div
         className={cx(
-          'flex h-full min-w-0 flex-1 items-center',
+          'flex h-full min-w-0 flex-1 items-center justify-end',
           !minimal && 'bg-bg',
           leading !== undefined && !minimal && 'ari-stage-edge',
         )}
@@ -111,103 +113,119 @@ export function Titlebar({
           </div>
         )}
 
-        {projectLabel && !minimal ? (
-          <span
-            aria-label="Session project"
-            title={projectLabel}
-            className="flex min-w-0 max-w-52 shrink-0 items-center pl-4 text-[13px] text-fg-subtle"
-          >
-            <span className="truncate">{projectLabel}</span>
-          </span>
-        ) : null}
-        {sessionLabel && !minimal ? (
-          <span
-            aria-label="Session title"
-            title={sessionLabel}
-            className={cx(
-              'flex min-w-0 items-center gap-2 text-[13px]',
-              projectLabel ? 'pl-2' : 'pl-4',
-            )}
-          >
-            {projectLabel ? (
-              <span aria-hidden className="text-fg-subtle/60">
-                /
-              </span>
-            ) : null}
-            <span className="truncate font-medium text-fg">{sessionLabel}</span>
-          </span>
-        ) : null}
+        {/* Too narrow for the whole path, only its last part shows. */}
+        <div
+          className={cx('@container/place flex h-full min-w-0 flex-1 items-center', underSidebar)}
+        >
+          {projectLabel && !minimal ? (
+            <span
+              aria-label="Session project"
+              title={projectLabel}
+              className={cx(
+                'min-w-0 max-w-52 shrink-0 items-center pl-4 text-[13px] text-fg-subtle',
+                sessionLabel ? 'hidden @[12rem]/place:flex' : 'flex',
+              )}
+            >
+              <span className="truncate">{projectLabel}</span>
+            </span>
+          ) : null}
+          {sessionLabel && !minimal ? (
+            <span
+              aria-label="Session title"
+              title={sessionLabel}
+              className={cx(
+                'flex min-w-0 items-center gap-2 text-[13px]',
+                projectLabel ? 'pl-4 @[12rem]/place:pl-2' : 'pl-4',
+              )}
+            >
+              {projectLabel ? (
+                <span aria-hidden className="hidden text-fg-subtle/60 @[12rem]/place:inline">
+                  /
+                </span>
+              ) : null}
+              <span className="truncate font-medium text-fg">{sessionLabel}</span>
+            </span>
+          ) : null}
 
-        {teamThread && !minimal ? (
-          <button
-            type="button"
-            onClick={teamThread.onOpen}
-            title={`Open the team thread: ${teamThread.title}`}
-            className={cx(textButton, 'ml-1.5 max-w-64')}
-            style={NO_DRAG}
-          >
-            <Users size={14} strokeWidth={1.7} aria-hidden className="shrink-0" />
-            <span className="truncate">{teamThread.title}</span>
-          </button>
-        ) : null}
+          {teamThread && !minimal ? (
+            <button
+              type="button"
+              onClick={teamThread.onOpen}
+              title={`Open the team thread: ${teamThread.title}`}
+              className={cx(textButton, 'ml-1.5 max-w-64')}
+              style={NO_DRAG}
+            >
+              <Users size={14} strokeWidth={1.7} aria-hidden className="shrink-0" />
+              <span className="truncate">{teamThread.title}</span>
+            </button>
+          ) : null}
 
-        {place && place.length > 0 && !minimal ? (
-          <span
-            aria-label="Place"
-            className="flex min-w-0 max-w-80 items-center gap-2 pl-3 text-[13px] text-fg-subtle"
-          >
-            {place.map((name, index) => (
-              <span key={index} className="contents">
-                {index > 0 ? <span aria-hidden>/</span> : null}
+          {place && place.length > 0 && !minimal ? (
+            <span
+              aria-label="Place"
+              className="flex min-w-0 max-w-80 items-center gap-2 pl-3 text-[13px] text-fg-subtle"
+            >
+              {place.map((name, index) => (
                 <span
+                  key={index}
                   className={
-                    index === place.length - 1 ? 'truncate font-medium text-fg' : 'shrink-0'
+                    index === place.length - 1 ? 'contents' : 'hidden @[12rem]/place:contents'
                   }
                 >
-                  {name}
+                  {index > 0 ? (
+                    <span aria-hidden className="hidden @[12rem]/place:inline">
+                      /
+                    </span>
+                  ) : null}
+                  <span
+                    className={
+                      index === place.length - 1 ? 'truncate font-medium text-fg' : 'shrink-0'
+                    }
+                  >
+                    {name}
+                  </span>
                 </span>
-              </span>
-            ))}
-          </span>
-        ) : null}
+              ))}
+            </span>
+          ) : null}
 
-        {placeNote && !minimal ? (
-          <button
-            type="button"
-            onClick={placeNote.onOpen}
-            className={cx(textButton, 'ml-1', placeNote.attention && 'text-warning')}
-            style={NO_DRAG}
-          >
-            {placeNote.text}
-          </button>
-        ) : null}
+          {placeNote && !minimal ? (
+            <button
+              type="button"
+              onClick={placeNote.onOpen}
+              className={cx(textButton, 'ml-1', placeNote.attention && 'text-warning')}
+              style={NO_DRAG}
+            >
+              {placeNote.text}
+            </button>
+          ) : null}
 
-        {machineLabel && !minimal ? (
-          <span
-            aria-label="Session machine"
-            title={machineLabel}
-            className="flex min-w-0 max-w-56 items-center gap-1.5 pl-3 text-sm text-fg-subtle"
-          >
-            <Monitor size={14} strokeWidth={1.7} aria-hidden className="shrink-0" />
-            <span className="truncate">{machineLabel}</span>
-          </span>
-        ) : null}
-
-        <div className="min-w-4 flex-1" />
+          {machineLabel && !minimal ? (
+            <span
+              aria-label="Session machine"
+              title={machineLabel}
+              className="flex min-w-0 max-w-56 items-center gap-1.5 pl-3 text-sm text-fg-subtle"
+            >
+              <Monitor size={14} strokeWidth={1.7} aria-hidden className="shrink-0" />
+              <span className="truncate">{machineLabel}</span>
+            </span>
+          ) : null}
+        </div>
+        <div className={cx('w-4 shrink-0', underSidebar)} />
         {usage && !minimal ? (
-          <div className="mr-1 shrink-0" style={NO_DRAG}>
+          <div className={cx('mr-1 shrink-0', underSidebar)} style={NO_DRAG}>
             {usage}
           </div>
         ) : null}
         {minimal ? null : (
           <WidgetSlot
             slot="titlebar"
-            className="mr-1 flex shrink-0 items-center gap-1"
+            className={cx('mr-1 flex shrink-0 items-center gap-1', underSidebar)}
             style={NO_DRAG}
           />
         )}
         {git ? (
-          <div className="mr-1 shrink-0" style={NO_DRAG}>
+          <div className={cx('mr-1 shrink-0', underSidebar)} style={NO_DRAG}>
             {git}
           </div>
         ) : null}
@@ -218,14 +236,18 @@ export function Titlebar({
             aria-label="New space"
             title="New space (Ctrl+Alt+T)"
             onClick={onNewSpace}
-            className={iconButton}
+            className={cx(iconButton, underSidebar)}
             style={NO_DRAG}
           >
             <SquarePlus size={16} strokeWidth={1.7} aria-hidden />
           </button>
         ) : null}
         {onTogglePanel ? (
-          <nav aria-label="Workspace" className="flex shrink-0 items-center pr-2" style={NO_DRAG}>
+          <nav
+            aria-label="Workspace"
+            className={cx('flex shrink-0 items-center pr-2', underSidebar)}
+            style={NO_DRAG}
+          >
             <button
               type="button"
               aria-label={panelOpen ? 'Close panel' : 'Open panel'}

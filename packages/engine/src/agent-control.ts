@@ -5,6 +5,7 @@ import type { OperationReceipt } from '@ari/contracts/orchestration'
 import { z } from 'zod'
 import { exceedsPermission, permissionModeSchema } from '@ari/contracts/common'
 import { createLogger } from '@ari/shared/logger'
+import type { FrontendUse } from '@ari/contracts/frontends'
 import {
   AGENT_CONTROL_VERSION,
   ControlFailure,
@@ -208,8 +209,8 @@ export interface ControlHost {
     remove(id: string): Promise<unknown>
     preview(id: string): unknown
     reset(): Promise<unknown>
-    /** PNG of the Ari window, so an agent can see its theme. */
-    screenshot(out?: string): Promise<unknown>
+    /** PNG of the Ari window, so an agent can see its work; `size` lays it out at that size. */
+    screenshot(out?: string, size?: { width: number; height: number }): Promise<unknown>
   }
   /** Sandboxed pages shown in the window. They never reach Ari, sessions or files. */
   widgets?: {
@@ -217,6 +218,17 @@ export interface ControlHost {
     list(): unknown
     validate(widget: unknown): unknown
     install(widget: unknown): Promise<unknown>
+    remove(id: string): Promise<unknown>
+  }
+  /**
+   * Builds of the window from an edited copy of its source. They run with the
+   * window's own powers, so the host asks the user before the first one runs.
+   */
+  frontends?: {
+    guide(): unknown
+    list(): unknown
+    use(input: FrontendUse): Promise<unknown>
+    restore(): Promise<unknown>
     remove(id: string): Promise<unknown>
   }
   /** Disabled Aria retains its journal but cannot invoke cross-project powers. */
@@ -786,7 +798,7 @@ export class AgentControlService {
             'bot.update',
           ].includes(method) && parsed.error.issues.some((issue) => issue.path[0] === 'modelId')
             ? 'This command requires --model. Ask the user which model to use.'
-            : method.startsWith('theme.') || method.startsWith('widget.')
+            : /^(?:theme|widget|frontend)\./.test(method)
               ? parsed.error.issues
                   .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
                   .join('; ')
@@ -1145,7 +1157,8 @@ export class AgentControlService {
           }
           case 'theme.screenshot':
             try {
-              return await library.screenshot((raw as ControlParams<'theme.screenshot'>).out)
+              const shot = raw as ControlParams<'theme.screenshot'>
+              return await library.screenshot(shot.out, shot.size)
             } catch (error) {
               throw new ControlFailure(
                 'unavailable',
@@ -1186,6 +1199,40 @@ export class AgentControlService {
           throw new ControlFailure(
             'invalid_request',
             error instanceof Error ? error.message : 'Could not change the widget.',
+          )
+        }
+        break
+      }
+      case 'frontend.guide':
+      case 'frontend.list':
+      case 'frontend.use':
+      case 'frontend.restore':
+      case 'frontend.remove': {
+        const library = this.host.frontends
+        if (!library)
+          throw new ControlFailure(
+            'unsupported',
+            'Custom frontends are unavailable in this runtime.',
+          )
+        try {
+          switch (method) {
+            case 'frontend.guide':
+              return library.guide()
+            case 'frontend.list':
+              return library.list()
+            case 'frontend.use': {
+              const { idempotencyKey: _key, ...input } = raw as ControlParams<'frontend.use'>
+              return await library.use(input)
+            }
+            case 'frontend.restore':
+              return await library.restore()
+            case 'frontend.remove':
+              return await library.remove((raw as ControlParams<'frontend.remove'>).id)
+          }
+        } catch (error) {
+          throw new ControlFailure(
+            'invalid_request',
+            error instanceof Error ? error.message : 'Could not change the frontend.',
           )
         }
         break
@@ -1786,6 +1833,8 @@ export class AgentControlService {
         driverKind: p.driverKind,
         modelId: selectedModel?.id ?? p.modelId ?? null,
         effort: effortSelection.resolved,
+        // The user's own choice follows a child on the same model, as effort does.
+        ...(sameModel && caller.speed ? { speed: caller.speed } : {}),
         permissionMode,
         status: 'idle',
         createdAt: Date.now(),

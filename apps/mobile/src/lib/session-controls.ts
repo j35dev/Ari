@@ -1,5 +1,9 @@
 import type { PermissionMode } from '@ari/contracts/common'
-import type { RemoteEffortOption, RemoteModelCatalog } from '@ari/contracts/remote'
+import type {
+  RemoteEffortOption,
+  RemoteModelCatalog,
+  RemoteSpeedOption,
+} from '@ari/contracts/remote'
 
 export interface ModeChoice {
   value: PermissionMode
@@ -35,6 +39,17 @@ export function effortChoices(
   const id = modelId || entry.defaultModelId
   const own = entry.models.find((model) => model.id === id || model.aliases?.includes(id ?? ''))
   return own?.efforts?.length ? own.efforts : entry.efforts
+}
+
+/** Faster speeds the model in effect offers; none where the desktop lists none. */
+export function speedChoices(
+  catalog: RemoteModelCatalog | null,
+  driverKind: string,
+  modelId = '',
+): RemoteSpeedOption[] {
+  const entry = provider(catalog, driverKind)
+  const id = modelId || (entry?.defaultModelId ?? 'default')
+  return entry?.models.find((model) => model.id === id || model.aliases?.includes(id))?.speeds ?? []
 }
 
 /** The saved level, else the one the agent is using, else the first, as the desktop shows it. */

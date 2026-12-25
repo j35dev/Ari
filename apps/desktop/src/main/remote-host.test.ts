@@ -1667,6 +1667,33 @@ describe('mobile workspace capabilities', () => {
     ])
   })
 
+  it('takes a speed only where the session model offers it', async () => {
+    const store = await tempStore()
+    await store.append('sess_a', sessionCreated('sess_a'))
+    const engine = fakeEngine()
+    const speeds = [{ id: 'fast', label: 'Fast' }]
+    const host = hostFor(store, engine, {
+      listModels: async () => [
+        {
+          driverKind: 'claude',
+          models: [
+            { id: 'model-a', label: 'Model A', speeds },
+            { id: 'model-b', label: 'Model B' },
+          ],
+        },
+      ],
+    })
+    const update = (fields: Record<string, unknown>) =>
+      host.execute(CALLER, command('session.update', { sessionId: 'sess_a', ...fields }))
+    expect(await update({ modelId: 'model-a', speed: 'fast' })).toMatchObject({ ok: true })
+    expect(await update({ speed: null })).toMatchObject({ ok: true })
+    expect(await update({ modelId: 'model-b', speed: 'fast' })).toMatchObject({
+      ok: false,
+      code: 'unsupported_capability',
+    })
+    expect(engine.dispatched).toMatchObject([{ speed: 'fast' }, { speed: null }])
+  })
+
   it('refuses an effort the session provider does not offer', async () => {
     const store = await tempStore()
     await store.append('sess_a', sessionCreated('sess_a'))

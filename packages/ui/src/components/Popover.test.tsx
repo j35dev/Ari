@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Dialog } from './Dialog'
 import { Popover } from './Popover'
 import { Sheet } from './Sheet'
@@ -177,5 +177,92 @@ describe('Popover', () => {
 
     await user.keyboard('{Escape}')
     expect(onModal).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('Popover in a small window', () => {
+  const rect = (left: number, top: number, width: number, height: number): DOMRect =>
+    ({
+      x: left,
+      y: top,
+      left,
+      top,
+      width,
+      height,
+      right: left + width,
+      bottom: top + height,
+    }) as DOMRect
+
+  /** Lays out a 32px trigger at `anchorTop` and a panel wanting 377px of height. */
+  async function openAt(viewport: [number, number], anchorTop: number) {
+    const [width, height] = viewport
+    vi.stubGlobal('innerWidth', width)
+    vi.stubGlobal('innerHeight', height)
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(width)
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(height)
+    const tall = (el: HTMLElement) =>
+      Math.min(377, parseFloat(el.style.getPropertyValue('--ari-popover-room')) || 377)
+    const isPanel = (el: Element) => el.classList.contains('z-popover')
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return isPanel(this) ? 336 : 80
+    })
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return isPanel(this) ? tall(this) : 32
+    })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.tagName === 'BUTTON') return rect(40, anchorTop, 80, 32)
+      if (isPanel(this)) return rect(0, 0, 336, tall(this as HTMLElement))
+      return rect(0, 0, width, height)
+    })
+    render(
+      <Popover>
+        <Popover.Trigger>Models</Popover.Trigger>
+        <Popover.Content side="top" align="start">
+          List
+        </Popover.Content>
+      </Popover>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Models' }))
+    let panel: HTMLElement | null = screen.getByText('List')
+    while (panel && !isPanel(panel)) panel = panel.parentElement
+    if (!panel) throw new Error('no floating panel')
+    const floating = panel
+    await waitFor(() =>
+      expect(floating.style.getPropertyValue('--ari-popover-room')).toMatch(/px$/),
+    )
+    return {
+      room: parseFloat(floating.style.getPropertyValue('--ari-popover-room')),
+      short: floating.hasAttribute('data-short'),
+    }
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('is no taller than the room beside its trigger', async () => {
+    const { room, short } = await openAt([1280, 420], 340)
+    expect(room).toBeLessThanOrEqual(340)
+    expect(room).toBeGreaterThanOrEqual(240)
+    expect(short).toBe(true)
+  })
+
+  it('covers its trigger rather than shrink to nothing, and still fits the window', async () => {
+    const { room } = await openAt([480, 300], 140)
+    expect(room).toBeGreaterThanOrEqual(240)
+    expect(room).toBeLessThanOrEqual(300 - 8)
+  })
+
+  it('is left at its own size in a tall window', async () => {
+    const { room, short } = await openAt([1280, 800], 720)
+    expect(room).toBeGreaterThan(600)
+    expect(short).toBe(false)
   })
 })

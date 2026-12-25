@@ -180,9 +180,9 @@ export function ProvidersView({ onOpenTerminal, onOpenEndpoints }: ProvidersView
   const updating = Object.values(installs).some((state) => state?.outcome === null)
 
   return (
-    <section aria-label="Providers" className="flex flex-col">
-      <div className="mb-[30px] flex items-start justify-between gap-6">
-        <div className="min-w-0">
+    <section aria-label="Providers" className="@container flex flex-col">
+      <div className="mb-[30px] flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+        <div className="min-w-[min(14rem,100%)] flex-1">
           <h1 className={SETTINGS_TITLE_CLASS}>Providers</h1>
           <p className={SETTINGS_LEAD_CLASS}>
             Choose which agents Ari uses and which install of each it runs.
@@ -225,8 +225,8 @@ export function ProvidersView({ onOpenTerminal, onOpenEndpoints }: ProvidersView
         </p>
       )}
 
-      <div className="grid overflow-hidden rounded-xl border border-border bg-surface-1 md:grid-cols-[16rem_minmax(0,1fr)]">
-        <div className="border-b border-border md:border-b-0 md:border-r">
+      <div className="grid overflow-hidden rounded-xl border border-border bg-surface-1 @[36rem]:grid-cols-[16rem_minmax(0,1fr)]">
+        <div className="border-b border-border @[36rem]:border-b-0 @[36rem]:border-r">
           <ProviderList
             rows={rows}
             selected={selected}

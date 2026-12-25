@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ExternalLink,
@@ -13,6 +13,7 @@ import {
 import { fileDisplayTitle, fileKindOf } from '@ari/ui/file-kinds'
 import { EASE_OUT_EXPO } from '@ari/ui/motion'
 import { openOverlays } from '@ari/ui/overlay-registry'
+import { Tabs } from '@ari/ui/tabs'
 import { cx, iconButton, iconButtonActive } from '../../lib/recipes'
 import { FileKindIcon, fileTint } from '../shared-files/file-visuals'
 import {
@@ -20,6 +21,9 @@ import {
   openSharedFile,
   type OpenedSharedFile,
 } from '../shared-files/shared-file-store'
+import { mockupUrl } from '../shared-files/mockup-devices'
+import { useSharedFile } from '../shared-files/use-shared-file'
+import { mockupProblem } from '../shared-files/MockupViewer'
 import { closeSite, useOpenedSite } from './media-viewer-store'
 import './media-viewer.css'
 
@@ -50,20 +54,93 @@ export function SiteStage({ activeSessionId }: { activeSessionId: string | null 
   }, [activeSessionId])
   return (
     <AnimatePresence>
-      {site ? <Stage key={`${site.path}:${site.modifiedAt}`} file={site} /> : null}
+      {site ? (
+        site.mockup ? (
+          <MockupStage key={`${site.path}:${site.modifiedAt}`} file={site} mockup={site.mockup} />
+        ) : (
+          <Stage key={`${site.path}:${site.modifiedAt}`} file={site} />
+        )
+      ) : null}
     </AnimatePresence>
   )
 }
 
-function Stage({ file }: { file: OpenedSharedFile }) {
+/** One design of a set, with the others a button away in the dock. */
+function MockupStage({
+  file,
+  mockup: { set, index: first, device },
+}: {
+  file: OpenedSharedFile
+  mockup: NonNullable<OpenedSharedFile['mockup']>
+}) {
+  const [index, setIndex] = useState(first)
+  const page = set.mockups[index]
+  const path = page?.path ?? file.path
+  const found = useSharedFile(path, file.sessionId ?? null)
+  const name = page?.name ?? file.name
+  return (
+    <Stage
+      file={{
+        ...file,
+        ...(found.found === true ? found : { path, name }),
+        title: set.title ? `${set.title}: ${name}` : name,
+      }}
+      start={device === 'desktop' ? 'fill' : device}
+      pageUrl={found.found === true ? mockupUrl(found.url) : null}
+      problem={mockupProblem(path, found)}
+      tabs={
+        set.mockups.length > 1 ? (
+          <Tabs
+            value={String(index)}
+            onValueChange={(value) => setIndex(Number(value))}
+            className="ari-site-tabs min-w-0 overflow-x-auto"
+          >
+            <Tabs.List aria-label="Designs">
+              {set.mockups.map((entry, at) => (
+                <Tabs.Tab
+                  key={at}
+                  value={String(at)}
+                  aria-controls={undefined}
+                  className="rounded-full!"
+                >
+                  <span className="max-w-40 truncate">{entry.name}</span>
+                </Tabs.Tab>
+              ))}
+            </Tabs.List>
+          </Tabs>
+        ) : null
+      }
+    />
+  )
+}
+
+function Stage({
+  file,
+  start = 'fill',
+  pageUrl = file.url,
+  problem = null,
+  tabs = null,
+}: {
+  file: OpenedSharedFile
+  /** The width it opens at. */
+  start?: Viewport
+  /** Where the page runs, when not at the file's own address; null while unknown. */
+  pageUrl?: string | null
+  /** Why there is no page to show. */
+  problem?: string | null
+  /** Other pages to go to, in place of the title. */
+  tabs?: ReactNode
+}) {
   const title = file.title ?? fileDisplayTitle(file.name)
   const info = fileKindOf(file.name)
   const sessionId = file.sessionId ?? null
-  const [viewport, setViewport] = useState<Viewport>('fill')
+  const [viewport, setViewport] = useState<Viewport>(start)
   const [reloads, setReloads] = useState(0)
-  const [loaded, setLoaded] = useState(false)
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
   const [idle, setIdle] = useState(false)
   const closeRef = useRef<HTMLButtonElement | null>(null)
+  const pageKey = `${pageUrl}:${reloads}`
+  const loaded = loadedKey === pageKey || problem !== null
   const width = VIEWPORTS.find((entry) => entry.id === viewport)?.width ?? null
 
   useEffect(() => {
@@ -108,14 +185,24 @@ function Stage({ file }: { file: OpenedSharedFile }) {
           data-fill={width === null || undefined}
           style={{ width: width ?? '100%' }}
         >
-          <iframe
-            key={reloads}
-            src={file.url}
-            title={title}
-            sandbox="allow-scripts allow-forms"
-            onLoad={() => setLoaded(true)}
-            className="absolute inset-0 size-full border-0 bg-white"
-          />
+          {problem !== null ? (
+            <p
+              role="status"
+              className="absolute inset-0 grid place-items-center bg-bg px-6 text-center text-sm text-fg-subtle"
+            >
+              {problem}
+            </p>
+          ) : pageUrl !== null ? (
+            <iframe
+              key={pageKey}
+              src={pageUrl}
+              title={title}
+              sandbox="allow-scripts allow-forms"
+              onLoad={() => setLoadedKey(pageKey)}
+              className="absolute inset-0 size-full border-0 bg-white"
+              style={file.mockup ? { colorScheme: 'light' } : undefined}
+            />
+          ) : null}
           {!loaded ? (
             <div className="absolute inset-0 animate-pulse bg-fg/[0.04]" aria-hidden />
           ) : null}
@@ -134,20 +221,24 @@ function Stage({ file }: { file: OpenedSharedFile }) {
           onPointerEnter={() => setIdle(false)}
           onPointerLeave={() => setIdle(true)}
         >
-          <span
-            className={cx(
-              'grid size-7 shrink-0 place-items-center rounded-full',
-              fileTint(info.kind),
-            )}
-          >
-            <FileKindIcon kind={info.kind} size={14} />
-          </span>
-          <span
-            className="min-w-0 max-w-[16rem] truncate pl-1 pr-2 text-[13px] font-medium text-fg"
-            title={file.path}
-          >
-            {title}
-          </span>
+          {tabs ?? (
+            <>
+              <span
+                className={cx(
+                  'grid size-7 shrink-0 place-items-center rounded-full',
+                  fileTint(info.kind),
+                )}
+              >
+                <FileKindIcon kind={info.kind} size={14} />
+              </span>
+              <span
+                className="min-w-0 max-w-[16rem] truncate pl-1 pr-2 text-[13px] font-medium text-fg"
+                title={file.path}
+              >
+                {title}
+              </span>
+            </>
+          )}
           <Divider />
           <div role="radiogroup" aria-label="Page width" className="flex items-center gap-0.5">
             {VIEWPORTS.map((entry) => (
@@ -173,10 +264,7 @@ function Stage({ file }: { file: OpenedSharedFile }) {
           <DockButton
             label="Reload"
             icon={RotateCw}
-            onClick={() => {
-              setLoaded(false)
-              setReloads((count) => count + 1)
-            }}
+            onClick={() => setReloads((count) => count + 1)}
           />
           <DockButton
             label="Move to side panel"

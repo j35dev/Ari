@@ -68,3 +68,8 @@
 .ari-site-dock[data-idle]:not(:hover):not(:focus-within) {
   opacity: 0.42;
 }
+
+/* Many designs scroll within the dock instead of widening it. */
+.ari-site-tabs {
+  scrollbar-width: none;
+}

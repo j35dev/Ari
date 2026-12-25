@@ -78,6 +78,7 @@
     "electron": "^43.4.1",
     "electron-builder": "^26.15.3",
     "electron-vite": "^5.0.0",
+    "esbuild": "0.28.2",
     "magic-string": "^1.4.5",
     "mermaid": "^13.0.0",
     "pdfjs-dist": "^6.5.438",

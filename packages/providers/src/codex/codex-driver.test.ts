@@ -50,6 +50,10 @@ describe('buildCodexArgs', () => {
     expect(args[args.length - 1]).toBe('-')
   })
 
+  it('passes a chosen speed as the service tier', () => {
+    expect(buildCodexArgs({ ...base, speed: 'priority' })).toContain('service_tier=priority')
+  })
+
   it('omits the reasoning override when no level was picked', () => {
     expect(buildCodexArgs(base)).not.toContain('-c')
     expect(buildCodexArgs({ ...base, effort: null })).not.toContain('-c')

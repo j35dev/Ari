@@ -1,4 +1,4 @@
-import type { TranscriptRow } from '../transcript/types'
+import type { ViewRow } from '../transcript/types'
 
 /** Text a reader sees that is not part of the message. */
 const CHROME = 'button, svg, .sr-only, .ari-code-header'
@@ -12,14 +12,14 @@ export function findPattern(query: string): RegExp | null {
   return new RegExp(escaped.join('\\s+'), 'giu')
 }
 
-const cache = new WeakMap<TranscriptRow, string>()
+const cache = new WeakMap<ViewRow, string>()
 
 /**
  * What a message row shows, near enough to search without rendering it: rows
  * far from the viewport have no DOM. Tool calls and thinking are folded away,
  * so a match inside them could not be shown and is not counted.
  */
-export function searchableText(row: TranscriptRow): string {
+export function searchableText(row: ViewRow): string {
   if (row.kind !== 'markdown' && row.kind !== 'error-note' && row.kind !== 'notice') return ''
   const known = cache.get(row)
   if (known !== undefined) return known
@@ -33,6 +33,14 @@ export function searchableText(row: TranscriptRow): string {
       : raw
   cache.set(row, text)
   return text
+}
+
+/** The messages in a row that match: itself, or those folded behind a closed line of work. */
+export function matchingKeys(row: ViewRow, pattern: RegExp): string[] {
+  const candidates = row.kind !== 'work' ? [row] : row.open ? [] : row.rows
+  return candidates
+    .filter((candidate) => searchableText(candidate).search(pattern) >= 0)
+    .map((candidate) => candidate.key)
 }
 
 /** Where `pattern` occurs in an element's shown text, crossing inline markup but not blocks. */

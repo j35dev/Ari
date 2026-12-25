@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Search } from 'lucide-react'
+import { Check, ChevronDown, FastForward, Search } from 'lucide-react'
 import type { DriverKind } from '@ari/contracts/common'
 import type { CatalogModelInfo } from '@ari/contracts/rpc'
 import type { RemoteModelCatalog } from '@ari/contracts/remote'
@@ -12,6 +12,7 @@ import { driverLabel } from './agent-mark'
 import { partitionProviders } from './provider-readiness'
 import type { ProviderReadiness } from './provider-readiness'
 import { EffortFooter, effortName, type EffortControl } from './EffortFooter'
+import { SpeedChoice } from '@ari/ui/speed-choice'
 import { ProviderLogo } from '@ari/ui/provider-logo'
 
 export interface SelectorOption {
@@ -108,6 +109,7 @@ export function ModelSelector({
   hostCatalog,
   suggestedModelFor,
   effort,
+  speed,
   disabled = false,
 }: {
   driverKind: DriverKind
@@ -124,6 +126,15 @@ export function ModelSelector({
    * model has none; left out where effort is not set at all.
    */
   effort?: EffortControl | null
+  /**
+   * The chosen speed, null for standard. The row shows only for a model whose
+   * own catalog entry lists a faster one; left out where speed is not set.
+   */
+  speed?: {
+    value: string | null
+    onChange: (speed: string | null) => void
+    disabled?: boolean
+  }
   disabled?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -288,6 +299,12 @@ export function ModelSelector({
     return `${driverKind}:${resolveOfferedModel(pick, list) ?? pick}`
   }, [driverKind, modelId, agentDefaults, catalog, hostCatalog])
   const currentKindLabel = driverLabel(driverKind)
+  const speeds = useMemo(
+    () =>
+      catalog[driverKind]?.find((model) => `${driverKind}:${model.id}` === currentId)?.speeds ?? [],
+    [catalog, driverKind, currentId],
+  )
+  const faster = speeds.find((option) => option.id === speed?.value)
 
   const { ready, withheld } = useMemo(() => partitionProviders(detections), [detections])
 
@@ -612,7 +629,8 @@ export function ModelSelector({
       </button>
     ) : null
 
-  const noteClasses = 'border-t border-border px-2.5 py-2 text-[11px] leading-4 text-fg-subtle'
+  const noteClasses =
+    'shrink-0 border-t border-border px-2.5 py-2 text-[11px] leading-4 text-fg-subtle'
 
   return (
     <div ref={setAnchor} className="relative min-w-8">
@@ -627,8 +645,12 @@ export function ModelSelector({
           setActiveKind(lockedTo ?? defaultKind)
           loadCatalogs()
         }}
-        aria-label={`Model: ${currentKindLabel} · ${triggerLabel}`}
-        title={effort ? `${triggerLabel}, ${effortName(effort)} effort` : undefined}
+        aria-label={`Model: ${currentKindLabel} · ${triggerLabel}${faster ? `, ${faster.label} speed` : ''}`}
+        title={
+          effort
+            ? `${triggerLabel}, ${effortName(effort)} effort${faster ? `, ${faster.label} speed` : ''}`
+            : undefined
+        }
         aria-haspopup="listbox"
         disabled={disabled}
         aria-expanded={open}
@@ -642,6 +664,14 @@ export function ModelSelector({
         <span className="min-w-0 flex-1 truncate font-medium text-fg">{triggerLabel}</span>
         {effort && !(effort.resettable && effort.value === null) ? (
           <span className="ari-picker-label shrink-0 text-fg-subtle">{effortName(effort)}</span>
+        ) : null}
+        {faster ? (
+          <FastForward
+            size={11}
+            strokeWidth={1.75}
+            aria-hidden
+            className="shrink-0 fill-current text-fg-subtle"
+          />
         ) : null}
         <ChevronDown
           size={13}
@@ -668,9 +698,9 @@ export function ModelSelector({
           onKeyDown={onMenuKeyDown}
           // The menu surface: rows sit 4px in from the edge, and so do the
           // hairlines between the search, the agents and the list.
-          className="flex w-[21rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border-strong bg-surface-1 p-1 shadow-3"
+          className="group/menu ari-scroll flex w-[21rem] flex-col overflow-x-hidden overflow-y-auto rounded-xl border border-border-strong bg-surface-1 p-1 shadow-3"
         >
-          <div className="relative border-b border-border">
+          <div className="relative shrink-0 border-b border-border">
             <Search
               size={13}
               aria-hidden
@@ -721,14 +751,17 @@ export function ModelSelector({
                       setActiveKind(provider.kind)
                       setQuery('')
                     }}
-                    className={`flex h-8 shrink-0 items-center justify-center gap-2 rounded-md transition-colors duration-[var(--ari-dur-fast)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring motion-reduce:transition-none ${
+                    // Many agents narrow their tabs rather than push the last ones out.
+                    className={`flex h-8 min-w-6 items-center justify-center gap-2 rounded-md transition-colors duration-[var(--ari-dur-fast)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring motion-reduce:transition-none ${
                       isCurrent
                         ? 'bg-fg/9 px-2.5 text-fg'
                         : 'w-8 text-fg-muted hover:bg-fg/6 hover:text-fg'
                     }`}
                   >
                     <ProviderLogo kind={provider.kind} />
-                    <span className={isCurrent ? 'text-[13px]' : 'sr-only'}>{provider.label}</span>
+                    <span className={isCurrent ? 'min-w-0 truncate text-[13px]' : 'sr-only'}>
+                      {provider.label}
+                    </span>
                   </button>
                 )
               })}
@@ -736,66 +769,82 @@ export function ModelSelector({
           ) : null}
 
           {/* A fixed height: switching agents must not make the panel jump. With
-              one agent there is nothing to switch, so the panel fits its list. */}
+              one agent there is nothing to switch, so the panel fits its list. In a short
+              window this is the part that gives way, and the notes scroll with the models. */}
           <div
-            ref={listRef}
-            className={`ari-scroll overflow-y-auto pt-1 ${lockedTo === null ? 'h-[15.5rem]' : 'max-h-[15.5rem]'}`}
+            className={`ari-scroll flex min-h-12 flex-col group-data-short/menu:overflow-y-auto ${lockedTo === null ? 'group-data-short/menu:h-[15.5rem]' : 'group-data-short/menu:max-h-[15.5rem]'}`}
           >
-            {searching ? (
-              <div id={listboxId} role="listbox" aria-label="Search results">
-                {visibleCount === 0
-                  ? emptyState
-                  : results.map((group) => (
-                      <div key={group.kind} role="presentation" className="pb-1">
-                        <p className="flex h-7 items-center gap-2 px-2.5 text-xs text-fg-subtle">
-                          <ProviderLogo kind={group.kind} />
-                          <span>{group.label}</span>
-                        </p>
-                        {group.options.map((opt, i) => optionRow(opt, group.start + i))}
-                      </div>
-                    ))}
-              </div>
-            ) : (
-              <>
-                <div id={listboxId} role="listbox" aria-label="Models">
+            <div
+              ref={listRef}
+              className={`ari-scroll overflow-y-auto pt-1 group-data-short/menu:h-auto group-data-short/menu:max-h-none group-data-short/menu:shrink-0 group-data-short/menu:overflow-visible ${lockedTo === null ? 'h-[15.5rem]' : 'max-h-[15.5rem]'}`}
+            >
+              {searching ? (
+                <div id={listboxId} role="listbox" aria-label="Search results">
                   {visibleCount === 0
                     ? emptyState
-                    : paneModels.map((opt, index) => (
-                        <Fragment key={opt.id}>
-                          {index === currentCount ? olderToggle : null}
-                          {optionRow(opt, index)}
-                        </Fragment>
+                    : results.map((group) => (
+                        <div key={group.kind} role="presentation" className="pb-1">
+                          <p className="flex h-7 items-center gap-2 px-2.5 text-xs text-fg-subtle">
+                            <ProviderLogo kind={group.kind} />
+                            <span>{group.label}</span>
+                          </p>
+                          {group.options.map((opt, i) => optionRow(opt, group.start + i))}
+                        </div>
                       ))}
                 </div>
-                {showLegacy ? null : olderToggle}
-              </>
-            )}
+              ) : (
+                <>
+                  <div id={listboxId} role="listbox" aria-label="Models">
+                    {visibleCount === 0
+                      ? emptyState
+                      : paneModels.map((opt, index) => (
+                          <Fragment key={opt.id}>
+                            {index === currentCount ? olderToggle : null}
+                            {optionRow(opt, index)}
+                          </Fragment>
+                        ))}
+                  </div>
+                  {showLegacy ? null : olderToggle}
+                </>
+              )}
+            </div>
+
+            {!searching && fallbackLabel !== null && paneKind !== null ? (
+              <div className={`flex items-start gap-3 ${noteClasses}`}>
+                <span className="min-w-0 flex-1">
+                  {driverLabel(paneKind)} has not reported its own models — this is {fallbackLabel}.
+                  It may not accept every entry.
+                </span>
+                <button
+                  type="button"
+                  onClick={loadCatalogs}
+                  aria-label="Refresh models from the agent"
+                  className="shrink-0 font-medium text-fg-muted transition-colors duration-[var(--ari-dur-fast)] hover:text-fg focus-visible:text-fg focus-visible:outline-none motion-reduce:transition-none"
+                >
+                  Refresh
+                </button>
+              </div>
+            ) : null}
+
+            {lockedTo === null && withheld.length > 0 ? (
+              <div className={noteClasses}>
+                <p className="pb-0.5 font-medium text-fg-muted">Not shown</p>
+                {withheldNote}
+              </div>
+            ) : null}
           </div>
-
-          {!searching && fallbackLabel !== null && paneKind !== null ? (
-            <div className={`flex items-start gap-3 ${noteClasses}`}>
-              <span className="min-w-0 flex-1">
-                {driverLabel(paneKind)} has not reported its own models — this is {fallbackLabel}.
-                It may not accept every entry.
-              </span>
-              <button
-                type="button"
-                onClick={loadCatalogs}
-                aria-label="Refresh models from the agent"
-                className="shrink-0 font-medium text-fg-muted transition-colors duration-[var(--ari-dur-fast)] hover:text-fg focus-visible:text-fg focus-visible:outline-none motion-reduce:transition-none"
-              >
-                Refresh
-              </button>
-            </div>
-          ) : null}
-
-          {lockedTo === null && withheld.length > 0 ? (
-            <div className={noteClasses}>
-              <p className="pb-0.5 font-medium text-fg-muted">Not shown</p>
-              {withheldNote}
-            </div>
-          ) : null}
           {effort === undefined ? null : <EffortFooter effort={effort} />}
+          {speed === undefined || speeds.length === 0 ? null : (
+            <div className="shrink-0 border-t border-border px-2.5">
+              <SpeedChoice
+                size="compact"
+                options={speeds}
+                selected={speed.value}
+                onSelect={speed.onChange}
+                disabled={speed.disabled ?? false}
+              />
+            </div>
+          )}
         </Popover.Content>
       </Popover>
     </div>

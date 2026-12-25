@@ -4,11 +4,11 @@ import { AnimatePresence, motion } from 'motion/react'
 import { menuInVariants } from '@ari/ui/motion'
 import { layerRoot } from '@ari/ui/layer-root'
 import { useOverlayRef } from '@ari/ui/overlay-registry'
-import { cx, menu } from '../../lib/recipes'
+import { cx, menu, popupPlace } from '../../lib/recipes'
 
 /** The hairline between the parts of a project popup. */
 export function PopupRule() {
-  return <div aria-hidden className="mx-1.5 my-1 h-px bg-border" />
+  return <div aria-hidden className="mx-1.5 my-1 h-px shrink-0 bg-border" />
 }
 
 /** The panel the New session popup uses, for making and naming projects. */
@@ -84,7 +84,7 @@ function Panel({
           event.preventDefault()
           ;(event.shiftKey ? stops.at(-1) : stops[0])?.focus()
         }}
-        className={cx(menu, 'mt-[12vh] h-fit w-[min(440px,90vw)] overflow-hidden')}
+        className={cx(menu, popupPlace, 'w-[min(440px,90vw)]')}
       >
         {children}
       </motion.div>

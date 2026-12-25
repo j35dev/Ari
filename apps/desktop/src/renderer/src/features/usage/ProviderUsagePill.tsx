@@ -198,7 +198,7 @@ export function ProviderUsagePill({
             <span
               className={`flex items-baseline gap-1 tabular-nums ${outdated ? 'opacity-60' : ''}`}
             >
-              <span>{limitName(primary.label).short}</span>
+              <span className="hidden @[36rem]:inline">{limitName(primary.label).short}</span>
               <span
                 className={near ? LEVEL_TEXT[limitLevel(primary.usedPercent)] : 'text-fg-muted'}
               >
@@ -217,9 +217,9 @@ export function ProviderUsagePill({
         <Popover.Content
           align="end"
           aria-label="Provider usage"
-          className="w-80 max-w-[calc(100vw-24px)] !p-0"
+          className="flex w-80 flex-col !p-0"
         >
-          <div className="flex items-center gap-2 px-3.5 pb-1 pt-2.5">
+          <div className="flex shrink-0 items-center gap-2 px-3.5 pb-1 pt-2.5">
             <span className="text-[13px] font-medium text-fg">Usage</span>
             <p
               aria-live="polite"
@@ -247,7 +247,7 @@ export function ProviderUsagePill({
               />
             </button>
           </div>
-          <div className="max-h-[min(70vh,560px)] overflow-y-auto px-3.5 pb-1">
+          <div className="max-h-[560px] min-h-0 overflow-y-auto px-3.5 pb-1">
             {shown.map((row) => {
               const name = NAMES[row.kind] ?? row.kind
               const old = stale(row, now)

@@ -70,6 +70,7 @@ export interface AgentRuntimeOptions {
   /** Answers `ari bot …` for the bot whose session calls it. */
   bots?: ControlHost['bots']
   widgets?: ControlHost['widgets']
+  frontends?: ControlHost['frontends']
   ariaEnabled?: () => boolean
   userData: string
   cliPath: string
@@ -182,7 +183,8 @@ async function startControlTransport(
       `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${quote(options.executable)} ${quote(options.cliPath)} "$@"\n`,
       'utf8',
     )
-  const workspaces = options.workspaces ?? new ManagedWorkspaces(join(options.userData, 'worktrees'))
+  const workspaces =
+    options.workspaces ?? new ManagedWorkspaces(join(options.userData, 'worktrees'))
   const approvals = new DelegationApprovals(engine)
   const workspace = async (session: Session): Promise<string> => {
     const cwd = await engine.workspace(session)
@@ -223,6 +225,7 @@ async function startControlTransport(
     ...(options.themes === undefined ? {} : { themes: options.themes }),
     ...(options.bots === undefined ? {} : { bots: options.bots }),
     ...(options.widgets === undefined ? {} : { widgets: options.widgets }),
+    ...(options.frontends === undefined ? {} : { frontends: options.frontends }),
     ...(options.effortsForModel === undefined ? {} : { effortsForModel: options.effortsForModel }),
     ...(options.routines === undefined ? {} : { routines: options.routines }),
     ...(options.projects === undefined ? {} : { projects: options.projects }),

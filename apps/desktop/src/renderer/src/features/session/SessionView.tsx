@@ -35,7 +35,7 @@ import type { Message } from '@ari/contracts/message'
 import type { Session } from '@ari/contracts/session'
 import { hasProviderContext } from '@ari/contracts/session'
 import { canSwitchProvider, isHelmSession } from '@ari/contracts/helm'
-import type { ProviderSwitch } from '../transcript/types'
+import type { ProviderSwitch, TurnTimes } from '../transcript/types'
 import type {
   CatalogModelInfo,
   SessionCommands,
@@ -192,6 +192,7 @@ interface Telemetry {
   context: { usedTokens: number; windowTokens: number | null } | null
 }
 
+const NO_TURN_TIMES: TurnTimes = new Map()
 const NO_DELEGATIONS: readonly DelegatedChild[] = []
 const NO_CHILD_SESSIONS: SessionSummary[] = []
 
@@ -285,6 +286,8 @@ export interface SessionDefaults {
   permissionMode: PermissionMode
   /** Harness thought/reasoning level; null leaves the agent's default. */
   effort: string | null
+  /** A faster speed the model offers; absent or null is standard. */
+  speed?: string | null | undefined
 }
 
 /**
@@ -455,6 +458,7 @@ function SessionViewContent({
   const dismissedErrorTurnIdRef = useRef<string | null>(null)
   const { toast } = useToast()
   const [telemetry, setTelemetry] = useState<Telemetry>(EMPTY_TELEMETRY)
+  const [turnTimes, setTurnTimes] = useState<TurnTimes>(NO_TURN_TIMES)
   const [fileSuggestions, setFileSuggestions] = useState<string[]>([])
   const [slashCommands, setSlashCommands] = useState<SessionCommands | null>(null)
   const [composerSeed, setComposerSeed] = useState<ComposerSeed | null>(null)
@@ -650,6 +654,7 @@ function SessionViewContent({
     errorTurnIdRef.current = null
     dismissedErrorTurnIdRef.current = null
     setTelemetry(EMPTY_TELEMETRY)
+    setTurnTimes(NO_TURN_TIMES)
     setSpawns([])
     setTasks(null)
     stopChildrenKeyRef.current = null
@@ -778,7 +783,7 @@ function SessionViewContent({
             frame.replayOutcome !== 'incomplete',
             (frame as SessionEventFrame & { replayMode?: 'full' | 'resume' }).replayMode,
           )
-          const { model, telemetry } = history.controls()
+          const { model, telemetry, turnTimes } = history.controls()
           // Retry can recover a settlement that never reached the live applier.
           // Derive its banner without replaying notifications or undoing dismissal.
           const failure =
@@ -794,6 +799,7 @@ function SessionViewContent({
               : null,
           )
           setTelemetry(telemetry)
+          setTurnTimes(turnTimes)
           setSubagentRevision((revision) => revision + 1)
           setApprovals(model.pendingApprovals)
           setPendingQuestion(model.pendingInputs.at(-1) ?? null)
@@ -918,6 +924,7 @@ function SessionViewContent({
             modelId: m.session.modelId,
             permissionMode: m.session.permissionMode,
             effort: m.session.effort ?? null,
+            speed: m.session.speed ?? null,
           })
         })
         .catch(() => {
@@ -960,6 +967,7 @@ function SessionViewContent({
             driverKind: event.driverKind,
             modelId: event.modelId,
             effort: event.effort,
+            speed: null,
           })
         break
       case 'child.session.spawned': {
@@ -1050,6 +1058,9 @@ function SessionViewContent({
         if (live) {
           setRunning(true)
           activeTurnIdRef.current = event.turnId
+          setTurnTimes((prev) =>
+            new Map(prev).set(event.turnId, { startedAt: event.at, endedAt: null }),
+          )
           setBackground((prev) => ({ ...prev, reporting: false, since: event.at }))
         } else {
           // History, too, lists only the work of the latest turn as finished.
@@ -1069,6 +1080,13 @@ function SessionViewContent({
           setPendingQuestion(null)
           setApprovals(historyJournalRef.current?.controls().model.pendingApprovals ?? [])
           activeTurnIdRef.current = null
+          setTurnTimes((prev) =>
+            new Map(prev).set(event.turnId, {
+              startedAt: prev.get(event.turnId)?.startedAt ?? null,
+              endedAt: event.at,
+              stopped: event.stopReason === 'interrupted',
+            }),
+          )
         }
         setTelemetry((t) => ({
           ...t,
@@ -1762,6 +1780,9 @@ function SessionViewContent({
       const switchProvider =
         switched && (remote || (providerSwitchable && hasProviderContext(providerContext)))
       const effort = switched && (remote || providerSwitchable) ? { effort: null } : {}
+      // The engine drops it too: a speed belongs to its provider.
+      const speedBefore = defaultsRef.current.speed
+      const speed = switched ? { speed: null } : {}
       const before = {
         driverKind: defaultsRef.current.driverKind,
         modelId: defaultsRef.current.modelId,
@@ -1782,7 +1803,7 @@ function SessionViewContent({
       const sequence = ++picks.sequence
       picks.pending++
       if (!switchProvider && !remote) {
-        onDefaultsChange({ ...defaultsRef.current, ...next, ...effort })
+        onDefaultsChange({ ...defaultsRef.current, ...next, ...effort, ...speed })
       }
       void dispatch(
         switchProvider
@@ -1795,7 +1816,7 @@ function SessionViewContent({
         const current = defaultsRef.current
         if (remote) {
           if (accepted && sequence === picks.sequence && viewMountedRef.current) {
-            onDefaultsChange({ ...current, ...next, ...effort })
+            onDefaultsChange({ ...current, ...next, ...effort, ...speed })
             chosenModelRef.current = next
           }
           return
@@ -1822,7 +1843,11 @@ function SessionViewContent({
               )
               .map((field) => [field, accepted ? pick[field] : picks.confirmed[field]]),
           ) as Partial<typeof before>
-          onDefaultsChange({ ...current, ...patch })
+          onDefaultsChange({
+            ...current,
+            ...patch,
+            ...(switched ? { speed: accepted ? null : speedBefore } : {}),
+          })
         }
       })
     },
@@ -1864,6 +1889,24 @@ function SessionViewContent({
         .catch(() => undefined)
     },
     [sessionId, onDefaultsChange, defaults, hostBlocked, remote, dispatch],
+  )
+
+  const changeSpeed = useCallback(
+    (speed: string | null) => {
+      if (hostBlocked) return
+      const before = defaultsRef.current.speed
+      if (!remote) onDefaultsChange({ ...defaultsRef.current, speed })
+      void dispatch({ type: 'session.update', sessionId, speed }, 'Could not change speed').then(
+        (accepted) => {
+          if (!viewMountedRef.current) return
+          if (remote && accepted) onDefaultsChange({ ...defaultsRef.current, speed })
+          // It can cost more, so the menu never claims a speed the session does not have.
+          if (!remote && !accepted && defaultsRef.current.speed === speed)
+            onDefaultsChange({ ...defaultsRef.current, speed: before })
+        },
+      )
+    },
+    [sessionId, onDefaultsChange, hostBlocked, remote, dispatch],
   )
 
   const changePermissionMode = useCallback(
@@ -2279,6 +2322,11 @@ function SessionViewContent({
                   lockedTo={providerLocked ? defaults.driverKind : null}
                   effort={defaults.effort}
                   onEffortChange={changeEffort}
+                  speed={{
+                    value: defaults.speed ?? null,
+                    onChange: changeSpeed,
+                    disabled: updateReason !== null,
+                  }}
                   disabledReason={updateReason}
                 />
                 <PermissionModeChip
@@ -2360,9 +2408,11 @@ function SessionViewContent({
       defaults.driverKind,
       defaults.modelId,
       defaults.effort,
+      defaults.speed,
       defaults.permissionMode,
       changeModel,
       changeEffort,
+      changeSpeed,
       changePermissionMode,
       telemetry.turnCount,
       providerSwitchable,
@@ -2412,6 +2462,7 @@ function SessionViewContent({
           onStop={!running && subagentsLive ? stopSubagents : undefined}
           stopping={stoppingSubagents}
           chatStyle={engineSettings?.appearance.chatStyle ?? 'conversation'}
+          chatSteps={engineSettings?.appearance.chatSteps ?? 'clean'}
           providerLabel={nativeProviderLabel}
         />
       ) : null}
@@ -2507,6 +2558,8 @@ function SessionViewContent({
               regenerateDisabled={running || sendPending}
               running={running}
               chatStyle={engineSettings?.appearance.chatStyle ?? 'conversation'}
+              chatSteps={engineSettings?.appearance.chatSteps ?? 'clean'}
+              turnTimes={turnTimes}
               header={<PlanPanel sessionId={sessionId} refreshNonce={planNonce} />}
               onDiffComment={handleDiffComment}
               working={
@@ -2893,7 +2946,7 @@ export function PermissionModeChip({
         />
       </button>
       <Popover open={open} onOpenChange={setOpen} anchor={anchor}>
-        <Popover.Content side="top" align="start" className="w-72 overflow-hidden">
+        <Popover.Content side="top" align="start" className="w-72">
           <div ref={menuRef} role="listbox" aria-label="Permission mode" onKeyDown={onMenuKeyDown}>
             {entries.map((m) => (
               <PickerOption

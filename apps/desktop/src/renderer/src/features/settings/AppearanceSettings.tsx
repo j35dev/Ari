@@ -18,6 +18,8 @@ import {
 import { useEngineSettings } from './useEngineSettings'
 import { ThemeLibrary } from './ThemeLibrary'
 import { WidgetLibrary } from './WidgetLibrary'
+import { FrontendLibrary } from './FrontendLibrary'
+import { CustomizeIntro } from './CustomizeIntro'
 
 const log = createLogger('settings:appearance')
 
@@ -212,8 +214,10 @@ export function AppearanceSettings() {
         <ThemeGroup title="Dark" themes={dark} selectedMode={mode} onSelect={setMode} />
         <ThemeGroup title="Light" themes={light} selectedMode={mode} onSelect={setMode} />
       </SettingsSection>
+      <CustomizeIntro />
       <ThemeLibrary />
       <WidgetLibrary />
+      <FrontendLibrary />
 
       <SettingsSection
         title="Typography"
@@ -320,6 +324,30 @@ export function AppearanceSettings() {
           >
             <option value="conversation">Conversation</option>
             <option value="terminal">Terminal</option>
+          </select>
+        </SettingsRow>
+        <SettingsRow
+          label="Agent steps"
+          hint="Clean folds what the agent does into one line you can open. Detailed lists every step as it happens."
+        >
+          <select
+            aria-label="Agent steps"
+            value={settings?.appearance.chatSteps ?? 'clean'}
+            disabled={settings?.appearance.chatStyle === 'terminal'}
+            title={
+              settings?.appearance.chatStyle === 'terminal'
+                ? 'The Terminal chat style always lists every step.'
+                : undefined
+            }
+            className={selectClass}
+            onChange={(event) =>
+              saveAppearance({
+                chatSteps: event.target.value as Settings['appearance']['chatSteps'],
+              })
+            }
+          >
+            <option value="clean">Clean (default)</option>
+            <option value="detailed">Detailed</option>
           </select>
         </SettingsRow>
         <div className="ari-appearance-preview px-4 py-3.5" aria-label="Typography preview">

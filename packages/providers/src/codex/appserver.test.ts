@@ -578,6 +578,8 @@ describe('codex app-server adapter', () => {
     })
     // No level picked: the agent keeps its own default.
     expect(child.sent[2]?.['params']).not.toHaveProperty('effort')
+    // Standard speed is stated: a tier set earlier would stay on the thread.
+    expect(child.sent[2]?.['params']).toHaveProperty('serviceTier', null)
 
     expect(events[0]).toEqual({ type: 'session-ref', ref: 'thr_68b2' })
     expect(events[events.length - 1]?.type).toBe('done')
@@ -591,7 +593,7 @@ describe('codex app-server adapter', () => {
     serve(child, standardServer())
     const adapter = await createCodexAppServerAdapter(
       '/bin/codex',
-      { ...SESSION, effort: 'high' },
+      { ...SESSION, effort: 'high', speed: 'priority' },
       () => child,
     )
 
@@ -603,7 +605,7 @@ describe('codex app-server adapter', () => {
     await drained
 
     const turnStart = child.sent.find((frame) => frame['method'] === 'turn/start')
-    expect(turnStart?.['params']).toMatchObject({ effort: 'high' })
+    expect(turnStart?.['params']).toMatchObject({ effort: 'high', serviceTier: 'priority' })
   }, 10_000)
 
   it('resumes threads via thread/resume when resumeOf is set', async () => {

@@ -10,6 +10,8 @@
     "./slack": "./src/slack.ts",
     "./themes": "./src/themes.ts",
     "./widgets": "./src/widgets.ts",
+    "./frontends": "./src/frontends.ts",
+    "./customize": "./src/customize.ts",
     "./visualization": "./src/visualization.ts",
     "./orchestration-presentation": "./src/orchestration-presentation.ts",
     "./coordination": "./src/coordination.ts",

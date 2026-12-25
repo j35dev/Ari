@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseSharedFiles, splitVisualizations } from './markdown'
+import { parseMockups, parseSharedFiles, splitVisualizations } from './markdown'
 import { fileDisplayTitle, fileKindOf } from '../files/file-kinds'
 
 const body = '{"type":"metrics","title":"Count","items":[{"label":"Count","value":2}]}'
@@ -82,6 +82,46 @@ describe('ari-file blocks', () => {
       { path: 'y.wav' },
     ])
     expect(parseSharedFiles('{"path": ')).toEqual([])
+  })
+
+  it('reads mockups with their names and devices', () => {
+    expect(
+      parseMockups(
+        '{"title":"Habits","device":"tablet","mockups":[{"name":"Calm","path":"a.html"},{"path":"out/big_type.html"},"c.html",{"name":"no path"}]}',
+      ),
+    ).toEqual({
+      title: 'Habits',
+      devices: ['tablet'],
+      mockups: [
+        { name: 'Calm', path: 'a.html' },
+        { name: 'big type', path: 'out/big_type.html' },
+        { name: 'c', path: 'c.html' },
+      ],
+    })
+    expect(parseMockups('{"mockups":{"Calm":"a.html","Bold":"b.html"}}')?.mockups).toEqual([
+      { name: 'Calm', path: 'a.html' },
+      { name: 'Bold', path: 'b.html' },
+    ])
+    const devices = (device: string) =>
+      parseMockups(`{"device":${device},"mockups":["a.html"]}`)?.devices
+    expect(devices('["desktop","phone","desktop"]')).toEqual(['desktop', 'phone'])
+    expect(devices('"watch"')).toEqual(['phone'])
+  })
+
+  it('leaves other blocks and unfinished mockups alone', () => {
+    expect(parseMockups('{"path":"a.html","live":true}')).toBeNull()
+    expect(parseMockups('a.html')).toBeNull()
+    expect(parseMockups('{"mockups":[]}')).toBeNull()
+    expect(parseMockups('{"mockups":[{"name":"Calm","pa')).toBeNull()
+  })
+
+  it('counts each mockup as a shared file, so anything else can list them', () => {
+    expect(
+      parseSharedFiles('{"title":"Habits","mockups":[{"name":"Calm","path":"a.html"},"b.html"]}'),
+    ).toEqual([
+      { path: 'a.html', title: 'Habits: Calm' },
+      { path: 'b.html', title: 'Habits: b' },
+    ])
   })
 })
 

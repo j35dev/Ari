@@ -91,7 +91,7 @@ export function MachinePicker({
           align="start"
           role="menu"
           aria-label="Execution machines"
-          className="w-72 overflow-hidden"
+          className="w-72"
         >
           <PickerOption
             role="menuitem"

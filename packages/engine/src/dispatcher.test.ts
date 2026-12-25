@@ -96,6 +96,18 @@ describe('decideCommand', () => {
     },
   )
 
+  it('keeps a chosen speed on its provider and drops it with the provider', () => {
+    const update = (model: ReturnType<typeof modelWithSession>, change: object) =>
+      previewDispatch(
+        model,
+        decideCommand(model, { type: 'session.update', sessionId: session.id, ...change }, ids),
+      )
+    const fast = update(modelWithSession(), { speed: 'fast' })
+    expect(fast.session?.speed).toBe('fast')
+    expect(update(fast, { modelId: 'other' }).session?.speed).toBe('fast')
+    expect(update(fast, { driverKind: 'opencode', modelId: 'x' }).session?.speed).toBeNull()
+  })
+
   it('keeps same-provider model changes and initial ordinary provider choices on session.update', () => {
     const initial = decideCommand(
       modelWithSession(),

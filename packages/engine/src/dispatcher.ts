@@ -235,6 +235,12 @@ export function decideCommand(
         ...(command.modelId !== undefined ? { modelId: command.modelId } : {}),
         ...(command.permissionMode !== undefined ? { permissionMode: command.permissionMode } : {}),
         ...(command.effort !== undefined ? { effort: command.effort } : {}),
+        // One provider's speeds mean nothing to another, and may cost more there.
+        ...(command.speed !== undefined
+          ? { speed: command.speed }
+          : switched && model.session.speed
+            ? { speed: null }
+            : {}),
         ...(command.title !== undefined ? { title: command.title } : {}),
         ...(command.archived !== undefined ? { archived: command.archived } : {}),
         ...(command.pinned !== undefined ? { pinned: command.pinned } : {}),
@@ -259,7 +265,17 @@ function providerSwitch(
 ): UnstampedJournalEvent[] {
   const { driverKind, modelId, effort } = next
   if (driverKind === model.session?.driverKind || !sessionHasContext(model))
-    return [{ type: 'session.updated', driverKind, modelId, effort }]
+    return [
+      {
+        type: 'session.updated',
+        driverKind,
+        modelId,
+        effort,
+        ...(driverKind !== model.session?.driverKind && model.session?.speed
+          ? { speed: null }
+          : {}),
+      },
+    ]
   return [
     {
       type: 'session.provider.switched',

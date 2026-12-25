@@ -78,14 +78,13 @@ describe('SessionCommandCache', () => {
 
   it('answers the menu with Ari’s commands first and says when the list is pending', () => {
     const pending = sessionCommands('opencode', null, false)
-    expect(pending.commands.map((c) => c.name)).toEqual(['ari theme', 'ari triage', 'ari widget'])
+    expect(pending.commands.map((c) => c.name)).toEqual(['ari customize', 'ari triage'])
     expect(pending.complete).toBe(false)
     expect(pending.note).toContain('after its first reply')
     const known = sessionCommands('codex', [entry('goal', { run: 'rpc' })], true)
-    expect(known.commands.map((c) => c.name).slice(0, 4)).toEqual([
-      'ari theme',
+    expect(known.commands.map((c) => c.name).slice(0, 3)).toEqual([
+      'ari customize',
       'ari triage',
-      'ari widget',
       'goal',
     ])
     expect(known.commands.some((c) => c.name === 'model' && c.run === 'unsupported')).toBe(true)
@@ -194,7 +193,7 @@ describe('engine slash command turns', () => {
       const listed = await h.engine.slashCommands('s')
       expect(listed.complete).toBe(true)
       expect(listed.commands.map((c) => c.name)).toEqual(
-        expect.arrayContaining(['ari theme', 'compact', 'goal', 'model']),
+        expect.arrayContaining(['ari customize', 'compact', 'goal', 'model']),
       )
       await h.send('/goal ship the beta')
       expect(h.created[1]?.command).toEqual({ name: 'goal', args: 'ship the beta' })

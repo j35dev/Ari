@@ -1,5 +1,5 @@
 import type { EffortCatalog } from '../acp/thought'
-import type { CatalogModel } from '../catalogs'
+import type { CatalogModel, CatalogSpeed } from '../catalogs'
 import { AppServerConnection } from './appserver-connection'
 
 interface CatalogTransport {
@@ -16,6 +16,8 @@ interface ModelEntry {
   isDefault?: unknown
   defaultReasoningEffort?: unknown
   supportedReasoningEfforts?: unknown
+  /** Tiers above standard; their ids are what `serviceTier` takes. */
+  serviceTiers?: unknown
 }
 
 interface ModelListResult {
@@ -98,6 +100,7 @@ export async function probeCodexModelCatalog(
       if (typeof id !== 'string' || id.length === 0 || seenModels.has(id)) continue
       seenModels.add(id)
       const modelEfforts = rowEfforts(effortCatalog(entry, null))
+      const speeds = speedsOf(entry)
       models.push({
         id,
         label:
@@ -110,6 +113,7 @@ export async function probeCodexModelCatalog(
         ...(modelEfforts !== undefined
           ? { efforts: modelEfforts, effortsSource: 'agent' as const }
           : {}),
+        ...(speeds.length > 0 ? { speeds } : {}),
       })
     }
 
@@ -169,6 +173,23 @@ async function readConfiguredDefaults(
   } catch {
     return { model: null, effort: null }
   }
+}
+
+function speedsOf(entry: ModelEntry): CatalogSpeed[] {
+  if (!Array.isArray(entry.serviceTiers)) return []
+  return entry.serviceTiers.flatMap((value: unknown) => {
+    const tier = (value ?? {}) as { id?: unknown; name?: unknown; description?: unknown }
+    if (typeof tier.id !== 'string' || tier.id.length === 0 || tier.id === 'default') return []
+    return [
+      {
+        id: tier.id,
+        label: typeof tier.name === 'string' && tier.name.length > 0 ? tier.name : tier.id,
+        ...(typeof tier.description === 'string' && tier.description.length > 0
+          ? { description: tier.description }
+          : {}),
+      },
+    ]
+  })
 }
 
 function rowEfforts(catalog: EffortCatalog): CatalogModel['efforts'] {

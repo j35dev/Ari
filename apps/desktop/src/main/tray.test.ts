@@ -85,6 +85,23 @@ describe('tray image construction', () => {
     expect(handle.isDestroyed()).toBe(true)
   })
 
+  it('offers Ari’s own window only while a custom one is on', () => {
+    vi.stubGlobal('process', { ...process, resourcesPath: '/resources' })
+    const restore = vi.fn()
+    const handle = createTray(vi.fn(), restore)
+    const item = () =>
+      vi
+        .mocked(Menu.buildFromTemplate)
+        .mock.calls.at(-1)![0]
+        .find((entry) => entry.label?.includes('own window'))
+    expect(item()).toBeUndefined()
+    handle.setCustomFrontend(true)
+    Reflect.apply(item()!.click!, undefined, [])
+    expect(restore).toHaveBeenCalledOnce()
+    handle.setCustomFrontend(false)
+    expect(item()).toBeUndefined()
+  })
+
   it('destroys a partially initialized tray when menu setup fails', () => {
     vi.stubGlobal('process', { ...process, resourcesPath: '/resources' })
     vi.mocked(Menu.buildFromTemplate).mockImplementationOnce(() => {

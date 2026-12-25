@@ -29,7 +29,7 @@ export const slashCommandRunSchema = z.enum(['prompt-text', 'rpc', 'app', 'unsup
 export type SlashCommandRun = z.infer<typeof slashCommandRunSchema>
 
 export const slashCommandSchema = z.object({
-  /** Without the leading slash. Ari's own commands may hold a space (`ari theme`). */
+  /** Without the leading slash. Ari's own commands may hold a space (`ari customize`). */
   name: z.string().min(1).max(200),
   description: z.string().max(2_000),
   /** e.g. `<file>` or `[objective|clear|pause|resume]`; null when it takes none. */
@@ -49,11 +49,13 @@ export const slashCommandListSchema = z.array(slashCommandSchema).max(1_000)
 /** Ari's own commands, offered in every session. The engine expands them. */
 export const ARI_SLASH_COMMANDS: readonly SlashCommand[] = Object.freeze([
   {
-    name: 'ari theme',
-    description: 'Design a custom theme for Ari',
-    argumentHint: '<design idea>',
+    name: 'ari customize',
+    description: 'Change how Ari looks and works: a theme, a widget, or a whole new layout',
+    argumentHint: '<what you want>',
     source: 'ari',
     run: 'prompt-text',
+    // Both still work when typed; they lead straight to that kind of change.
+    aliases: ['ari theme', 'ari widget'],
   },
   {
     name: 'ari triage',
@@ -61,13 +63,6 @@ export const ARI_SLASH_COMMANDS: readonly SlashCommand[] = Object.freeze([
     argumentHint: '[Ari issue]',
     source: 'ari',
     run: 'app',
-  },
-  {
-    name: 'ari widget',
-    description: 'Add a widget to the Ari window, such as weather or GitHub activity',
-    argumentHint: '<what it shows>',
-    source: 'ari',
-    run: 'prompt-text',
   },
 ])
 
@@ -144,7 +139,7 @@ export interface SlashInvocation {
 
 // `$name` is how Codex names skills; its ACP adapter lists them that way.
 const SLASH_RE = /^\/(\$?[A-Za-z0-9][\w:.@-]*)(?:[ \t]+([\s\S]*))?$/
-const ARI_RE = /^\/ari[ \t]+(theme|widget|triage)(?:[ \t]+([\s\S]*))?$/i
+const ARI_RE = /^\/ari[ \t]+(customize|theme|widget|triage)(?:[ \t]+([\s\S]*))?$/i
 
 /**
  * Reads a message that is a slash command: `/name` at the very start, then

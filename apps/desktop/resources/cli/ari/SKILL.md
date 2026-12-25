@@ -60,7 +60,76 @@ not repeat the title. Use Ari's colors so it fits the theme, for example
 change updates them in place. Without `live`, an HTML file is a card that opens
 as a full page.
 
-## Custom Ari themes
+### Mockups on a device
+
+When the user asks for mockups, screens or design options for an app or site,
+show them instead of describing them. Write each option as one HTML file and
+share them together in one block:
+
+```ari-file
+{"title": "Habit tracker", "device": "phone", "mockups": [
+  {"name": "Calm", "path": "mockups/calm.html"},
+  {"name": "Bold", "path": "mockups/bold.html"}
+]}
+```
+
+Ari draws the device in the reply with a button per option (up to 12) and runs
+each page at the device's real size: `phone` 390x844, `tablet` 820x1180,
+`desktop` 1280x800. Give `device` a list, such as `["desktop", "phone"]`, when
+the design is responsive; the user can then switch, starting on the first. Give
+options short names that say how they differ.
+
+A mockup is the user's product, not Ari: use its own colors and fonts, never
+`--ari-*`. Fill the whole screen, edge to edge. Ari draws the frame, so do not
+draw a phone around the page or your own buttons to switch options; if you want
+a status bar, draw it in the page. Make it feel real: working tabs, taps and
+scrolling, believable content. The page has no network: inline every style,
+script, image and icon. Links to other pages and form submission do nothing, so
+use buttons with click handlers.
+
+## Customizing Ari
+
+When the user asks to change Ari itself (including `/ari customize <request>`),
+pick the lightest level that fully delivers it, and combine levels when needed:
+
+1. **Theme**: colors, fonts, wallpaper, corner shapes, small CSS touches.
+2. **Widget**: one small live panel in the sidebar or title bar.
+3. **Frontend**: layout, navigation, behavior, new views, or a full redesign.
+
+A redesign, or "make it work like <another app>", is a frontend: do not deliver a
+recolor. `/ari theme <brief>` and `/ari widget <brief>` still go straight to
+their level. Never edit the source code of the user's installed Ari, or an Ari
+checkout they are working in, for any of this.
+
+### Custom frontends
+
+```sh
+ari frontend guide
+ari frontend create focus-mode --name "Focus mode"
+ari frontend build focus-mode --json
+ari frontend screenshot --size 640x480 --json
+ari frontend check focus-mode
+ari frontend update focus-mode
+ari frontend list --json
+ari frontend use focus-mode
+ari frontend restore
+ari frontend remove focus-mode
+```
+
+Read `guide` before anything else. `create` makes a separate copy of the source
+of Ari's window at the installed version and installs its packages; it needs git
+and a network, and the first one takes a few minutes. Edit that copy, then
+`build` shows it in the window. The user allows a new frontend in a dialog the
+first time. If a build does not start, Ari goes back to the previous window and
+returns the errors: fix them and build again. After Ari updates, `update` moves
+the edits onto the new version; resolve any conflicts it lists, then run it
+again with `--continue`.
+
+The user can always leave with Settings → Appearance → Your frontends, the tray
+menu, or Ctrl/⌘+Alt+Shift+T. Only the window changes: sessions, agents and
+settings stay as they are. `remove` deletes the source too, so ask first.
+
+### Custom themes
 
 When the user asks for a personal Ari theme (including `/ari theme <brief>`),
 create a version 1 theme package with the API below. Do not edit Ari's source
@@ -101,7 +170,7 @@ already stored under the same names are kept); use a new `custom:<slug>` ID for
 a new design. The protected Reset theme control and Ctrl/⌘+Alt+Shift+T restore
 Obsidian.
 
-## Custom Ari widgets
+### Custom widgets
 
 When the user wants something added to the Ari window itself (including
 `/ari widget <brief>`): weather, GitHub activity, a clock, a status light. Build
@@ -126,8 +195,8 @@ variables, so use those instead of fixed colors.
 `install` asks the user's permission, then the widget shows at once; installing
 the same ID replaces it. Check it with `ari theme screenshot --json` and fix
 what looks wrong. The user turns widgets off or removes them in Settings →
-Appearance → Your widgets. To restyle or hide parts Ari already has, use a
-theme. A widget that belongs to one theme goes in that theme's `widgets` list
+Appearance → Your widgets. To restyle parts Ari already has, use a theme; to
+move or replace them, use a frontend. A widget that belongs to one theme goes in that theme's `widgets` list
 instead; a widget installed here stays across every theme.
 
 ## Explicit app navigation (current Aria only)

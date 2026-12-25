@@ -85,3 +85,64 @@
     0 1px 3px rgb(0 0 0 / 0.25),
     0 8px 24px rgb(0 0 0 / 0.12);
 }
+
+/* Mockups: a slim, flat device around a page. The body stays dark in every
+   theme, as the hardware is; a hairline keeps its edge on a dark chat. */
+.ari-mockup-device {
+  flex: none;
+  overflow: hidden;
+  background: #111113;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ari-fg) 18%, transparent);
+}
+
+.ari-mockup-device[data-mockup-device='desktop'] {
+  background: transparent;
+}
+
+.ari-mockup-bar {
+  background: color-mix(in oklab, var(--ari-bg) 92%, var(--ari-fg));
+}
+
+.ari-mockup-bar > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ari-fg) 18%, transparent);
+}
+
+/* A design not in front keeps its size, state and scroll place, but is not drawn. */
+.ari-mockup-page:not([data-active]) {
+  visibility: hidden;
+  content-visibility: hidden;
+}
+
+/* On the design's white paper, so fixed ink rather than the theme's. Sized for
+   the device's own pixels, which are drawn smaller. */
+.ari-mockup-problem {
+  gap: 8px;
+  padding: 0 32px;
+  background: #fafafa;
+  color: #52525b;
+  font-size: 20px;
+}
+
+.ari-mockup-problem > p {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.ari-mockup-problem > p + p {
+  color: #8b8b94;
+  font-size: 16px;
+}
+
+.ari-mockup-loading {
+  background: #f1f1f3;
+}
+
+/* Touch has no pointer to wait for: a finger reaches the page at once. */
+@media (hover: none) {
+  .ari-mockup-shield {
+    display: none;
+  }
+}

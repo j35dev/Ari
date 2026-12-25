@@ -176,7 +176,7 @@ function SelectListbox({
         activeIndex >= 0 ? `${idBase}-option-${options[activeIndex]?.value}` : undefined
       }
       onKeyDown={handleKeyDown}
-      className="ari-scroll max-h-72 overflow-y-auto overscroll-contain focus-visible:outline-none"
+      className="focus-visible:outline-none"
     >
       {options.map((option, index) => {
         const selected = option.value === selectedValue
@@ -275,7 +275,7 @@ export function Select({
         </span>
         <ChevronDownIcon />
       </Popover.Trigger>
-      <Popover.Content side="bottom" align="start">
+      <Popover.Content side="bottom" align="start" maxHeight="18.625rem">
         <SelectListbox
           options={options}
           selectedValue={current}

@@ -119,14 +119,14 @@ function Menu({
       >
         {button}
       </Popover.Trigger>
-      <Popover.Content side="bottom" align="start" sideOffset={4} bare>
+      <Popover.Content side="bottom" align="start" sideOffset={4} maxHeight="34rem" bare>
         <div
           ref={list}
           role="menu"
           aria-label={label}
           onKeyDown={moveFocus}
           className={cx(
-            'ari-scroll max-h-[min(70vh,34rem)] overflow-y-auto rounded-[10px] border border-border-strong bg-surface-1 p-[5px] shadow-3',
+            'ari-scroll max-h-[inherit] overflow-y-auto rounded-[10px] border border-border-strong bg-surface-1 p-[5px] shadow-3',
             width,
           )}
         >

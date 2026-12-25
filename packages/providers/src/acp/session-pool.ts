@@ -32,7 +32,12 @@ export interface PooledAcpSession {
   folder: AcpUpdateFolder
   selectors: { configOptions: AcpConfigOption[]; availableModes: { id?: string; name?: string }[] }
   /** What was last applied to the agent session, so a later turn re-sends only changes. */
-  applied: { modelId: string | null; permissionMode: PermissionMode; effort: string | null }
+  applied: {
+    modelId: string | null
+    permissionMode: PermissionMode
+    effort: string | null
+    speed: string | null
+  }
   lastActivity: number
 }
 

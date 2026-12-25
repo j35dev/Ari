@@ -172,6 +172,7 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
 
   return (
     <div
+      className="flex min-h-0 flex-col"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -219,7 +220,7 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
           ref={listRef}
           role="listbox"
           aria-label="New project"
-          className="ari-scroll flex max-h-[360px] flex-col gap-px overflow-y-auto"
+          className="ari-scroll flex max-h-[360px] min-h-0 flex-col gap-px overflow-y-auto"
         >
           <div {...rowProps(0)} style={{ height: 48 }} aria-disabled={name === null}>
             <span aria-hidden className={mark}>

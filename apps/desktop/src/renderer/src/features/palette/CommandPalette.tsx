@@ -5,7 +5,7 @@ import { Search } from 'lucide-react'
 import { menuInVariants } from '@ari/ui/motion'
 import { layerRoot } from '@ari/ui/layer-root'
 import { useOverlayRef } from '@ari/ui/overlay-registry'
-import { cx } from '../../lib/recipes'
+import { cx, popupPlace } from '../../lib/recipes'
 import { matchCommands } from './match'
 import type { PaletteCommand } from './useCommands'
 
@@ -13,8 +13,10 @@ import type { PaletteCommand } from './useCommands'
  * The floating surface the palette and project search share: one rounded
  * object, centred, above a scrim. See docs/design/ari-design-language.md.
  */
-export const PALETTE_SURFACE_CLASS =
-  'mx-4 mt-[12vh] flex h-fit w-full max-w-[640px] flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface-1 shadow-3'
+export const PALETTE_SURFACE_CLASS = cx(
+  popupPlace,
+  'mx-4 w-full max-w-[640px] rounded-2xl border border-border-strong bg-surface-1 shadow-3',
+)
 
 /** 48px input row: icon, bare input, and a hairline under it. */
 export const PALETTE_INPUT_ROW_CLASS =
@@ -181,7 +183,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
               ref={listRef}
               role="listbox"
               aria-label="Commands"
-              className="ari-scroll max-h-[360px] overflow-auto p-1.5"
+              className="ari-scroll max-h-[360px] min-h-0 overflow-auto p-1.5"
             >
               {results.map((command, index) => {
                 const active = index === activeIndex

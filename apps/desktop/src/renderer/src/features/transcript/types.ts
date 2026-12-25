@@ -17,6 +17,38 @@ export interface TranscriptImage {
 /** Rows the virtualizer renders: plain blocks, collapsed tool runs, turn diffs, delegated work. */
 export type TranscriptRow = GroupedRow | DelegationRow | ProviderSwitchRow
 
+/**
+ * One line standing for work in the clean chat view: a stretch of steps while
+ * the turn runs, or everything a finished turn did before its answer.
+ */
+export interface WorkRow {
+  kind: 'work'
+  key: string
+  /** The key its turn's line has once the turn settles. */
+  turnKey: string
+  turnId: string | null
+  /** The detailed rows it stands for; open, they follow it. */
+  rows: TranscriptRow[]
+  live: boolean
+  open: boolean
+  label: string
+}
+
+/** What the transcript puts on the page: the detailed rows, or the clean view of them. */
+export type ViewRow = TranscriptRow | WorkRow
+
+export interface TurnTime {
+  /** Null when the journal in hand does not reach back to its start. */
+  startedAt: number | null
+  /** Null while it runs. */
+  endedAt: number | null
+  /** The user stopped it. */
+  stopped?: boolean
+}
+
+/** When each turn ran, by turn id. */
+export type TurnTimes = ReadonlyMap<string, TurnTime>
+
 export type ProviderSwitch = Extract<JournalEvent, { type: 'session.provider.switched' }>
 
 export interface ProviderSwitchRow {

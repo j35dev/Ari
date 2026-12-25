@@ -6,6 +6,7 @@ import { applyCachedTheme } from '@ari/ui/theme-provider'
 // vendored woff2 files unbundled in production builds.
 import '@ari/ui/fonts'
 import { App } from './App'
+import { FrontendReady, reportWindowCrash } from './features/frontends'
 import { rememberLaunchLook } from './features/moment/launch-look'
 import { applyCachedAppearance } from './lib/appearance'
 import { ErrorBoundary } from './shell/ErrorBoundary'
@@ -34,8 +35,9 @@ warmCueAudio()
 
 createRoot(container).render(
   <StrictMode>
-    <ErrorBoundary label="Ari">
+    <ErrorBoundary label="Ari" onCrash={reportWindowCrash}>
       <App />
+      <FrontendReady />
     </ErrorBoundary>
   </StrictMode>,
 )

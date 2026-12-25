@@ -92,6 +92,8 @@ export default defineConfig({
     worker: { format: 'es' },
     build: {
       minify: 'esbuild',
+      // The window's security policy has no data: fonts, so a small font must stay a file.
+      assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
       rollupOptions: {
         input: {
           index: resolve('src/renderer/index.html'),

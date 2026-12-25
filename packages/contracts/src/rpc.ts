@@ -28,6 +28,7 @@ import {
   type ThemeLibraryEvent,
 } from './themes'
 import { customWidgetIdSchema, type WidgetLibraryEvent } from './widgets'
+import { frontendIdSchema, type FrontendLibraryEvent } from './frontends'
 export { sessionSummarySchema } from './session'
 import type { SessionSummary } from './session'
 export type { SessionSummary } from './session'
@@ -278,6 +279,7 @@ export const sessionCreateParamsSchema = z.object({
   modelId: z.string().nullable(),
   permissionMode: permissionModeSchema,
   effort: z.string().min(1).nullable().optional(),
+  speed: z.string().min(1).nullable().optional(),
   lead: z.boolean().optional(),
   /** Auto isolates a new root when its project folder is occupied. */
   workspaceMode: z.enum(['auto', 'isolated', 'shared']).optional(),
@@ -358,6 +360,7 @@ export type PickedElement = z.infer<typeof pickedElementSchema>
 export const streamNames = [
   'themes.changed',
   'widgets.changed',
+  'frontends.changed',
   'projects.changed',
   'speech.progress',
   'orchestration.changed',
@@ -677,6 +680,15 @@ export const catalogEffortSchema = z.object({
 })
 export type CatalogEffortInfo = z.infer<typeof catalogEffortSchema>
 
+/** One speed a model offers above its provider's standard one. */
+export const catalogSpeedSchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().min(1),
+  /** What it gives and costs, in the provider's terms. */
+  description: z.string().optional(),
+})
+export type CatalogSpeedInfo = z.infer<typeof catalogSpeedSchema>
+
 /** One model entry in a driver's picker catalog. */
 export const catalogModelSchema = z.object({
   id: z.string().min(1),
@@ -693,6 +705,8 @@ export const catalogModelSchema = z.object({
   efforts: z.array(catalogEffortSchema).optional(),
   /** `fallback` is a provisional static guess, not the agent's own answer. */
   effortsSource: z.enum(['agent', 'fallback']).optional(),
+  /** Faster speeds this model accepts; absent when it has only the standard one. */
+  speeds: z.array(catalogSpeedSchema).optional(),
 })
 export type CatalogModelInfo = z.infer<typeof catalogModelSchema>
 
@@ -1083,6 +1097,12 @@ export const rpcParams = {
   'widget.list': z.object({}).strict(),
   'widget.setEnabled': z.object({ id: customWidgetIdSchema, enabled: z.boolean() }).strict(),
   'widget.remove': z.object({ id: customWidgetIdSchema }).strict(),
+  'frontend.list': z.object({}).strict(),
+  /** The window came up, or crashed on the way. A custom frontend that does not come up is taken back out. */
+  'frontend.ready': z.object({ problem: z.string().max(2000).optional() }).strict(),
+  'frontend.select': z.object({ id: frontendIdSchema.nullable() }).strict(),
+  'frontend.remove': z.object({ id: frontendIdSchema }).strict(),
+  'frontend.openFolder': z.object({ id: frontendIdSchema }).strict(),
   // A null cwd asks the desktop host to start a local shell in its home directory.
   'terminal.create': z.object({ id: z.string().min(1), cwd: z.string().min(1).nullable() }),
   'terminal.write': z.object({ id: z.string().min(1), data: z.string() }),
@@ -1746,6 +1766,11 @@ export interface RpcResults
   'widget.list': WidgetLibraryEvent
   'widget.setEnabled': WidgetLibraryEvent
   'widget.remove': WidgetLibraryEvent
+  'frontend.list': FrontendLibraryEvent
+  'frontend.ready': { ok: true }
+  'frontend.select': FrontendLibraryEvent
+  'frontend.remove': FrontendLibraryEvent
+  'frontend.openFolder': { opened: boolean }
   'terminal.create': { created: boolean }
   'providers.setupTerminal':
     { ok: true; id: string; cwd: string; title: string } | { ok: false; error: string }

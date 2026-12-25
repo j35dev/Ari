@@ -229,6 +229,7 @@ describe('SettingsStore', () => {
       fontSize: 16,
       chatWidth: 'comfortable',
       chatStyle: 'conversation',
+      chatSteps: 'clean',
     })
     await store.update({
       appearance: {
@@ -237,6 +238,7 @@ describe('SettingsStore', () => {
         fontSize: 17,
         chatWidth: 'full',
         chatStyle: 'terminal',
+        chatSteps: 'detailed',
       },
     })
     await store.update({ appearance: { themeId: 'porcelain', mode: 'porcelain' } })
@@ -247,6 +249,7 @@ describe('SettingsStore', () => {
       fontSize: 17,
       chatWidth: 'full',
       chatStyle: 'terminal',
+      chatSteps: 'detailed',
     })
     await expect(store.update({ appearance: { fontSize: 200 as 16 } })).rejects.toThrow()
     expect(store.current.appearance.fontSize).toBe(17)

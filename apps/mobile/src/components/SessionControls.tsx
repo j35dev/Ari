@@ -1,10 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ChevronDown, PencilLine, ShieldCheck, Zap } from 'lucide-react'
+import { ChevronDown, FastForward, PencilLine, ShieldCheck, Zap } from 'lucide-react'
 import type { PermissionMode } from '@ari/contracts/common'
 import type { RemoteEffortOption } from '@ari/contracts/remote'
 import { ProviderLogo } from '@ari/ui/provider-logo'
 import { useApp } from '../lib/app-state'
-import { effortChoices, effortLabel, modeChoices, modeLabel } from '../lib/session-controls'
+import {
+  effortChoices,
+  effortLabel,
+  modeChoices,
+  modeLabel,
+  speedChoices,
+} from '../lib/session-controls'
 import { ModelPicker } from './ModelPicker'
 import { OptionSheet } from './OptionSheet'
 
@@ -21,6 +27,7 @@ export function SessionControls({
   modelId,
   modelLabel,
   effort,
+  speed = null,
   permissionMode,
   picked,
   running = false,
@@ -28,6 +35,7 @@ export function SessionControls({
   fixedProvider = false,
   onModel,
   onEffort,
+  onSpeed,
   onMode,
 }: {
   /** The agent in effect, whose levels and modes are offered. */
@@ -35,6 +43,8 @@ export function SessionControls({
   modelId: string
   modelLabel: string | null
   effort: string | null
+  /** Null is the provider's standard speed. */
+  speed?: string | null
   permissionMode: PermissionMode
   /** The agent the user chose; '' while the computer's default stands. Omitted, `driverKind`. */
   picked?: string
@@ -45,12 +55,17 @@ export function SessionControls({
   /** A promise, when given, lasts until the session itself shows the change. */
   onModel: (driverKind: string, modelId: string) => void | Promise<void>
   onEffort: (effort: string) => void | Promise<void>
+  onSpeed?: (speed: string | null) => void | Promise<void>
   onMode: (mode: PermissionMode) => void
 }): ReactNode {
   const app = useApp()
   const [open, setOpen] = useState<'model' | 'mode' | null>(null)
   /** A choice on its way to the computer, shown as made until the session itself says so. */
-  const [asked, setAsked] = useState<{ effort?: string; modelId?: string } | null>(null)
+  const [asked, setAsked] = useState<{
+    effort?: string
+    modelId?: string
+    speed?: string | null
+  } | null>(null)
   const inModel = asked?.modelId ?? modelId
   const inEffort = asked?.effort ?? effort
   const show = (choice: NonNullable<typeof asked>, done: void | Promise<void>): void => {
@@ -65,6 +80,9 @@ export function SessionControls({
   const reported = effortChoices(app.catalog, driverKind, inUse)
   const modes = modeChoices(app.catalog, driverKind)
   const efforts = reported === null ? [] : (answers.get(about) ?? reported)
+  const speeds = onSpeed === undefined ? [] : speedChoices(app.catalog, driverKind, inUse)
+  const inSpeed = asked?.speed === undefined ? speed : asked.speed
+  const faster = speeds.find((option) => option.id === inSpeed)
   const session = app.session
   useEffect(() => {
     if (open !== 'model' || session === null || !session.supports('models.efforts')) return
@@ -93,13 +111,16 @@ export function SessionControls({
         <button
           type="button"
           className="control-chip min-w-0 pl-3 pr-2"
-          aria-label={`Model: ${name}${level === null ? '' : `, effort: ${level}`}`}
+          aria-label={`Model: ${name}${level === null ? '' : `, effort: ${level}`}${faster ? `, ${faster.label} speed` : ''}`}
           disabled={disabled}
           onClick={() => setOpen('model')}
         >
           {driverKind !== '' && <ProviderLogo kind={driverKind} size={14} />}
           <span className="truncate text-fg">{name}</span>
           {level !== null && <span className="shrink-0 max-[374px]:hidden">{level}</span>}
+          {faster && (
+            <FastForward size={12} aria-hidden className="shrink-0 fill-current text-fg-subtle" />
+          )}
           <ChevronDown
             size={13}
             aria-hidden
@@ -134,6 +155,15 @@ export function SessionControls({
               null,
             onSelect: (next) => show({ effort: next }, onEffort(next)),
           }}
+          {...(onSpeed === undefined
+            ? {}
+            : {
+                speeds: {
+                  options: speeds,
+                  selected: faster?.id ?? null,
+                  onSelect: (next) => show({ speed: next }, onSpeed(next)),
+                },
+              })}
           {...(running ? { locked: 'The model can change once this turn is done.' } : {})}
           onClose={() => setOpen(null)}
           onSelect={(driver, model) => show({ modelId: model }, onModel(driver, model))}

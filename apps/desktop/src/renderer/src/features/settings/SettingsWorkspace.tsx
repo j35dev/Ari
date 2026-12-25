@@ -17,6 +17,7 @@ import {
   MessageSquare,
   Palette,
   Plug,
+  RotateCcw,
   Shield,
   SlidersHorizontal,
   Smartphone,
@@ -152,10 +153,13 @@ export function SettingsWorkspace({
 
   return (
     <LeaveGuardContext.Provider value={guard}>
-      <div className="flex h-full min-h-0 flex-1 bg-surface-0">
-        <aside className="flex w-[232px] shrink-0 flex-col px-2.5 pb-2.5 pt-3">
-          <h2 className="px-2.5 pb-1 text-sm font-semibold text-fg">Settings</h2>
-          <div className="pb-2 pt-2">
+      <div className="@container/settings flex h-full min-h-0 flex-1 bg-surface-0">
+        {/* Too narrow for the list and a page, the list keeps its icons. */}
+        <aside className="flex w-14 shrink-0 flex-col px-2.5 pb-2.5 pt-3 @[36rem]/settings:w-[232px]">
+          <h2 className="px-2.5 pb-1 text-sm font-semibold text-fg @max-[36rem]/settings:sr-only">
+            Settings
+          </h2>
+          <div className="hidden pb-2 pt-2 @[36rem]/settings:block">
             <SettingsSearch onJump={handleSearchJump} />
           </div>
           <nav
@@ -165,9 +169,19 @@ export function SettingsWorkspace({
             {NAV_GROUPS.map(({ group, entries }, index) => (
               <div
                 key={group ?? `ungrouped-${index}`}
-                className={group ? 'mt-4' : index > 0 ? 'mt-auto pt-4' : undefined}
+                className={
+                  group
+                    ? 'mt-2 @[36rem]/settings:mt-4'
+                    : index > 0
+                      ? 'mt-auto pt-2 @[36rem]/settings:pt-4'
+                      : undefined
+                }
               >
-                {group ? <p className={`mb-1 px-2.5 ${sectionLabel}`}>{group}</p> : null}
+                {group ? (
+                  <p className={`mb-1 px-2.5 ${sectionLabel} @max-[36rem]/settings:sr-only`}>
+                    {group}
+                  </p>
+                ) : null}
                 <ul className="flex flex-col gap-0.5">
                   {entries.map((entry) => {
                     const Icon: LucideIcon = entry.icon
@@ -177,11 +191,14 @@ export function SettingsWorkspace({
                         <button
                           type="button"
                           aria-current={selected ? 'page' : undefined}
+                          title={entry.label}
                           onClick={() => setSection(entry.id)}
                           className={cx(NAV_ROW, selected ? rowSelected : NAV_ROW_IDLE)}
                         >
                           <Icon size={16} strokeWidth={1.7} className="shrink-0" aria-hidden />
-                          <span className="truncate">{entry.label}</span>
+                          <span className="truncate @max-[36rem]/settings:sr-only">
+                            {entry.label}
+                          </span>
                         </button>
                       </li>
                     )
@@ -191,8 +208,19 @@ export function SettingsWorkspace({
             ))}
           </nav>
           {onOpenSetup && (
-            <button type="button" onClick={onOpenSetup} className={cx(row, 'mt-1 shrink-0')}>
-              Run setup again
+            <button
+              type="button"
+              title="Run setup again"
+              onClick={onOpenSetup}
+              className={cx(row, 'mt-1 shrink-0')}
+            >
+              <RotateCcw
+                size={16}
+                strokeWidth={1.7}
+                className="shrink-0 @[36rem]/settings:hidden"
+                aria-hidden
+              />
+              <span className="@max-[36rem]/settings:sr-only">Run setup again</span>
             </button>
           )}
         </aside>

@@ -36,7 +36,7 @@ export function DictationText({
       data-dictation-live
       aria-hidden="true"
       style={{ minHeight }}
-      className="ari-composer-mention-overlay relative max-h-[260px] overflow-hidden whitespace-pre-wrap break-words px-[18px] pb-1.5 pt-4 text-fg [scrollbar-gutter:stable]"
+      className="ari-composer-mention-overlay relative max-h-[min(260px,45cqh)] overflow-hidden whitespace-pre-wrap break-words px-[18px] pb-1.5 pt-4 text-fg [scrollbar-gutter:stable]"
     >
       {before}
       {inserted.slice(0, at)}

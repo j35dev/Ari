@@ -199,6 +199,11 @@ const MIN_HEIGHT = 48
 const CENTERED_MIN_HEIGHT = 88
 const MAX_HEIGHT = 260
 
+/** Scrolls a draft only once it is taller than the field, whose CSS cap follows the pane's height. */
+function fitScrolling(el: HTMLTextAreaElement): void {
+  el.style.overflowY = el.scrollHeight > el.clientHeight + 1 ? 'auto' : 'hidden'
+}
+
 /**
  * The running-turn placeholder. A send during a live turn is journalled to the
  * queue rather than dispatched, so the field says so instead of promising a
@@ -434,7 +439,7 @@ export function Composer({
       return
     }
     el.style.height = `${Math.min(Math.max(el.scrollHeight, floor), MAX_HEIGHT)}px`
-    el.style.overflowY = el.scrollHeight > MAX_HEIGHT ? 'auto' : 'hidden'
+    fitScrolling(el)
     syncOverlayScroll()
   }, [syncOverlayScroll, centered])
 
@@ -456,6 +461,8 @@ export function Composer({
     let lastWidth = -1
     const widthObserver = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width
+      // A shorter window lowers the field's cap without changing its width.
+      fitScrolling(el)
       if (width === undefined || width === lastWidth) return
       lastWidth = width
       remeasure()
@@ -1171,18 +1178,12 @@ export function Composer({
             disabled={disabled}
             rows={1}
             aria-label="Message"
-            className={`ari-composer-field block max-h-[260px] w-full resize-none bg-transparent px-[18px] pb-1.5 pt-4 leading-relaxed text-fg placeholder:text-fg-subtle focus:outline-none disabled:opacity-50 [scrollbar-gutter:stable] ${speaking ? 'absolute inset-x-0 top-0 opacity-0' : ''}`}
+            className={`ari-composer-field block max-h-[min(260px,45cqh)] w-full resize-none bg-transparent px-[18px] pb-1.5 pt-4 leading-relaxed text-fg placeholder:text-fg-subtle focus:outline-none disabled:opacity-50 [scrollbar-gutter:stable] ${speaking ? 'absolute inset-x-0 top-0 opacity-0' : ''}`}
           />
-          {/^\/ari\s+theme(?:\s|$)/i.test(text) && !commandMenuOpen && (
+          {/^\/ari\s+(?:customi[sz]e|theme|widget)(?:\s|$)/i.test(text) && !commandMenuOpen && (
             <p className="px-[18px] pb-2 text-xs text-fg-subtle">
-              Your agent will build a theme for your library. Try /ari theme followed by a design
-              idea.
-            </p>
-          )}
-          {/^\/ari\s+widget(?:\s|$)/i.test(text) && !commandMenuOpen && (
-            <p className="px-[18px] pb-2 text-xs text-fg-subtle">
-              Your agent will add a widget to this window. Say what it should show, such as the
-              weather in your city or your GitHub activity.
+              Say how Ari should look or work: a color theme, a weather widget, or a whole new
+              layout. Your agent builds it and shows it to you.
             </p>
           )}
           {/^\/ari[ \t]+triage(?:[ \t]|$)/i.test(text) && !commandMenuOpen && (
@@ -1292,7 +1293,8 @@ export function Composer({
                   bare
                   role="menu"
                   aria-label="Stashed prompts"
-                  className="ari-scroll max-h-72 w-80 overflow-y-auto rounded-xl border border-border-strong bg-surface-1 p-1 shadow-3"
+                  maxHeight="18rem"
+                  className="ari-scroll w-80 overflow-y-auto rounded-xl border border-border-strong bg-surface-1 p-1 shadow-3"
                 >
                   {recoveries.length > 0 ? (
                     <>
