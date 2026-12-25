@@ -117,8 +117,8 @@ export function createMainWindow(frontend: string | null = null): BrowserWindow 
     y: settings?.y,
     // A tiling window manager gives a window the space it has. One that insists on more is drawn
     // past its edge, Close button and all.
-    minWidth: process.platform === 'linux' ? 480 : 960,
-    minHeight: process.platform === 'linux' ? 360 : 600,
+    minWidth: 480,
+    minHeight: 360,
     show: false,
     title: appDisplayName(app.isPackaged),
     backgroundColor: chrome.backgroundColor,
