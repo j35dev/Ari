@@ -229,8 +229,13 @@ describe('account allowance windows', () => {
       nextExpiresAt: Date.parse('2026-10-01T00:00:00Z'),
       nextCreditId: 'grant_a',
       credits: [
-        { expiresAt: Date.parse('2026-10-01T00:00:00Z'), kind: 'weekly', next: true },
-        { expiresAt: Date.parse('2026-11-15T00:00:00Z') },
+        {
+          creditId: 'grant_a',
+          expiresAt: Date.parse('2026-10-01T00:00:00Z'),
+          kind: 'weekly',
+          next: true,
+        },
+        { creditId: 'grant_c', expiresAt: Date.parse('2026-11-15T00:00:00Z') },
       ],
     })
     expect(parseClaudeResetCredits({ eligible: false, grants: [] }, now)).toBeNull()

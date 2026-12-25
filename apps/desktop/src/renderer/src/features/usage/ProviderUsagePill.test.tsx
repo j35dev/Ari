@@ -483,7 +483,7 @@ describe('provider allowance pill', () => {
     expect(hook.result.current.rows[0]?.resetCredits?.availableCount).toBe(1)
   })
 
-  it('says which limit each saved reset refills, and spends the provider’s own next one', async () => {
+  it('says which limit each saved reset refills, and spends the one that was picked', async () => {
     const now = Date.now()
     invoke.mockImplementation(async (method: string) => {
       if (method === 'providers.detect') return [{ kind: 'claude', installed: true }]
@@ -493,10 +493,11 @@ describe('provider allowance pill', () => {
           availableCount: 3,
           nextExpiresAt: now + 3 * 86_400_000,
           credits: [
-            { expiresAt: now + 3 * 86_400_000, kind: 'session' },
-            { expiresAt: now + 17 * 86_400_000, kind: 'weekly', next: true },
-            { expiresAt: now + 17 * 86_400_000, kind: 'weekly', next: true },
+            { creditId: 'five', expiresAt: now + 3 * 86_400_000, kind: 'session' },
+            { creditId: 'week', expiresAt: now + 17 * 86_400_000, kind: 'weekly', next: true },
+            { creditId: 'week', expiresAt: now + 17 * 86_400_000, kind: 'weekly', next: true },
           ],
+          nextCreditId: 'week',
         },
       }
     })
@@ -511,7 +512,18 @@ describe('provider allowance pill', () => {
     expect(weekly).toHaveTextContent(/Expires .*\d:\d\d/)
     expect(session).toHaveTextContent('5-hour reset')
     expect(session).toHaveTextContent('Refills your 5-hour limit')
-    expect(weekly).toContainElement(screen.getByRole('button', { name: 'Use reset for Claude' }))
+    expect(weekly).toContainElement(
+      screen.getByRole('button', { name: 'Use Weekly reset for Claude' }),
+    )
+    const useSession = screen.getByRole('button', { name: 'Use 5-hour reset for Claude' })
+    expect(session).toContainElement(useSession)
+    fireEvent.click(useSession)
+    await wait(600)
+    fireEvent.click(screen.getByRole('button', { name: 'Use one Claude reset' }))
+    expect(invoke).toHaveBeenCalledWith('providers.consumeResetCredit', {
+      kind: 'claude',
+      creditId: 'five',
+    })
   })
 
   it('names the reset of each limit, with its day and how long is left', async () => {

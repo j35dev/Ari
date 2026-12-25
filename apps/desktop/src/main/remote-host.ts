@@ -32,6 +32,7 @@ import { runningBackgroundTasks } from '@ari/contracts/background-task'
 import { withChatFolder, type ChatFolders } from './chat-folders'
 import { descendantIds } from './subtree-ids'
 import { REMOTE_BOT_OPERATIONS } from '@ari/contracts/remote'
+import type { ResetChoice } from '@ari/contracts/usage-reset'
 import {
   executeRemoteBot,
   isRemoteBotCommand,
@@ -199,11 +200,12 @@ function remoteAllowance(kind: DriverKind, allowance: ProviderAllowance): Remote
       ? {
           resets: allowance.resetCredits.credits
             .slice(0, 50)
-            .map(({ expiresAt, kind: refills, title, next }) => ({
+            .map(({ expiresAt, kind: refills, title, next, creditId }) => ({
               expiresAt,
               ...(refills ? { kind: refills } : {}),
               ...(title ? { title } : {}),
               ...(next ? { next } : {}),
+              ...(creditId ? { pick: true as const } : {}),
             })),
         }
       : {}),
@@ -255,7 +257,10 @@ export interface RemoteHostDeps {
   /** The account allowance the desktop's own usage pill reads; never throws. */
   allowance?: (kind: DriverKind) => Promise<ProviderAllowance>
   /** Spends one banked reset of the account a provider runs as, as the usage pill's button does. */
-  redeemReset?: (kind: DriverKind) => Promise<RpcResults['providers.consumeResetCredit']>
+  redeemReset?: (
+    kind: DriverKind,
+    reset?: ResetChoice,
+  ) => Promise<RpcResults['providers.consumeResetCredit']>
   /** A provider's accounts and the switch between them. Signing one in is not offered remotely. */
   accounts?: {
     list: (kind: DriverKind) => Promise<ProviderAccountsResult>
@@ -1528,7 +1533,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           code: 'unsupported_capability',
           message: 'Using a reset is not available on this desktop.',
         }
-      const redeemed = await deps.redeemReset(command.driverKind)
+      const redeemed = await deps.redeemReset(command.driverKind, command.reset)
       if (!redeemed.ok) return { ok: false, code: 'conflict', message: redeemed.error }
       return {
         ok: true,

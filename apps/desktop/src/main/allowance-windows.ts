@@ -5,7 +5,7 @@ import {
   codexResetCreditsSchema,
   grokAllowanceSchema,
 } from '@ari/contracts/rpc'
-import type { ProviderAllowance, ProviderResetCredits } from '@ari/contracts/rpc'
+import type { BankedCredit, ProviderAllowance, ProviderResetCredits } from '@ari/contracts/rpc'
 import type { BankedReset, ResetKind } from '@ari/contracts/usage-reset'
 
 type Windows = ProviderAllowance['windows']
@@ -314,14 +314,12 @@ export function parseClaudeResetCredits(
             grant.ends_at && isFutureTimestamp(grant.ends_at, nowMs)
               ? Date.parse(grant.ends_at)
               : null
-          return Array.from(
-            { length: grant.resets_left },
-            (): BankedReset => ({
-              expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
-              ...(grant.kind ? { kind: grant.kind } : {}),
-              ...(grant.id === next.id ? { next: true } : {}),
-            }),
-          )
+          return Array.from({ length: grant.resets_left }, (): BankedCredit => ({
+            creditId: grant.id,
+            expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
+            ...(grant.kind ? { kind: grant.kind } : {}),
+            ...(grant.id === next.id ? { next: true } : {}),
+          }))
         })
         .sort(
           (left, right) =>

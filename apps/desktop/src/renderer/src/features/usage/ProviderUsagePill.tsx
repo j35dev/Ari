@@ -118,7 +118,9 @@ export function ProviderUsagePill({
     useProviderAllowance(sessionId, kind)
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
-  const [confirm, setConfirm] = useState<{ kind: string; armed: boolean } | null>(null)
+  const [confirm, setConfirm] = useState<{ kind: string; reset: string; armed: boolean } | null>(
+    null,
+  )
   const [workingKind, setWorkingKind] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ kind: string; text: string; failed: boolean } | null>(null)
   useEffect(() => {
@@ -154,12 +156,12 @@ export function ProviderUsagePill({
         : 2
   const shown = [...rows].sort((a, b) => rank(a) - rank(b))
 
-  async function useReset(row: ProviderAllowance) {
+  async function useReset(row: ProviderAllowance, creditId?: string) {
     const parsed = driverKindSchema.safeParse(row.kind)
     if (!parsed.success) return
     setWorkingKind(row.kind)
     setNotice(null)
-    const result = await consumeReset(parsed.data, row.resetCredits?.nextCreditId)
+    const result = await consumeReset(parsed.data, creditId ?? row.resetCredits?.nextCreditId)
     setNotice({
       kind: row.kind,
       text: result.ok ? OUTCOME_TEXT[result.value] : result.error,
@@ -302,16 +304,16 @@ export function ProviderUsagePill({
                     row={row}
                     name={name}
                     now={now}
-                    confirming={confirm?.kind === row.kind}
+                    confirming={confirm?.kind === row.kind ? confirm.reset : null}
                     armed={confirm?.armed === true}
                     working={workingKind === row.kind}
                     notice={notice?.kind === row.kind && !notice.failed ? notice.text : null}
-                    onAsk={() => {
-                      setConfirm({ kind: row.kind, armed: false })
+                    onAsk={(reset) => {
+                      setConfirm({ kind: row.kind, reset, armed: false })
                       setNotice(null)
                     }}
                     onCancel={() => setConfirm(null)}
-                    onConfirm={() => void useReset(row)}
+                    onConfirm={(creditId) => void useReset(row, creditId)}
                   />
                   {notice?.kind === row.kind && notice.failed ? (
                     <p role="status" className="mt-2 text-xs text-fg-muted">

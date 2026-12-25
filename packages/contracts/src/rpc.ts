@@ -91,13 +91,18 @@ export interface SessionCommands {
   note: string | null
 }
 
+/** A banked reset on the desktop, with the id that spends this one and not another. */
+export interface BankedCredit extends BankedReset {
+  creditId?: string
+}
+
 /** Banked rate-limit resets the signed-in account can redeem. */
 export interface ProviderResetCredits {
   availableCount: number
   /** Epoch ms of the soonest expiry, when the provider reports one. */
   nextExpiresAt: number | null
   /** One entry per reset, soonest first. Omitted when the provider sent only a count. */
-  credits?: BankedReset[]
+  credits?: BankedCredit[]
   /** Claude grant id. Codex redeems by idempotency key and omits this. */
   nextCreditId?: string
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RemoteAccounts, RemoteAllowance, RemoteRedeem } from '@ari/contracts/remote'
+import type { ResetChoice } from '@ari/contracts/usage-reset'
 import { useApp } from './app-state'
 
 const REFRESH_MS = 60_000
@@ -39,8 +40,8 @@ export function useAllowance(): {
   refresh: () => Promise<void>
   /** Resolves to why the switch did not happen, or null when it did. */
   switchAccount: (driverKind: string, accountId: string) => Promise<string | null>
-  /** Resolves to a sentence about what happened to the reset. */
-  redeem: (driverKind: string) => Promise<{ ok: boolean; text: string }>
+  /** Spends the reset named, or the provider's next; resolves to a sentence about what happened. */
+  redeem: (driverKind: string, reset?: ResetChoice) => Promise<{ ok: boolean; text: string }>
 } {
   const app = useApp()
   const session = app.session
@@ -140,10 +141,14 @@ export function useAllowance(): {
   )
 
   const redeem = useCallback(
-    async (driverKind: string): Promise<{ ok: boolean; text: string }> => {
+    async (driverKind: string, reset?: ResetChoice): Promise<{ ok: boolean; text: string }> => {
       if (session === null) return { ok: false, text: 'Not connected to your computer.' }
       try {
-        const result = (await session.send({ op: 'usage.redeem', driverKind })) as RemoteRedeem
+        const result = (await session.send({
+          op: 'usage.redeem',
+          driverKind,
+          ...(reset === undefined ? {} : { reset }),
+        })) as RemoteRedeem
         setRows((previous) => ({ ...previous, [driverKind]: result.allowance }))
         return { ok: true, text: REDEEMED[result.outcome] }
       } catch (failed) {
@@ -156,9 +161,7 @@ export function useAllowance(): {
   return {
     kinds: key === '' ? [] : key.split(','),
     rows,
-    accounts: Object.fromEntries(
-      Object.entries(accounts).filter(([, list]) => list.length > 1),
-    ),
+    accounts: Object.fromEntries(Object.entries(accounts).filter(([, list]) => list.length > 1)),
     refreshing,
     canRedeem: session?.supports('usage.redeem') === true,
     refresh,

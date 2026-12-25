@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 import type { RemoteAllowance } from '@ari/contracts/remote'
+import type { ResetChoice } from '@ari/contracts/usage-reset'
 import { LEVEL_BAR, LEVEL_TEXT } from '@ari/ui/usage-gauge'
 import { limitLevel, limitName, resetTime } from '@ari/ui/usage-limits'
 import { providerName } from '../../components/ModelPicker'
@@ -88,8 +89,8 @@ export function UsageSheet({
   const [now, setNow] = useState(Date.now)
   /** The provider an action is running for; one at a time keeps the sheet honest. */
   const [working, setWorking] = useState<string | null>(null)
-  /** The provider whose reset is one tap from being spent. */
-  const [confirming, setConfirming] = useState<string | null>(null)
+  /** The reset that is one tap from being spent. */
+  const [confirming, setConfirming] = useState<{ kind: string; reset: string } | null>(null)
   const [notes, setNotes] = useState<Record<string, { ok: boolean; text: string }>>({})
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 15_000)
@@ -113,10 +114,10 @@ export function UsageSheet({
     setWorking(null)
   }
 
-  const spend = async (kind: string): Promise<void> => {
+  const spend = async (kind: string, reset?: ResetChoice): Promise<void> => {
     setWorking(kind)
     setConfirming(null)
-    note(kind, await redeem(kind))
+    note(kind, await redeem(kind, reset))
     setWorking(null)
   }
 
@@ -232,14 +233,14 @@ export function UsageSheet({
                   name={name}
                   now={now}
                   canUse={canRedeem}
-                  confirming={confirming === kind}
+                  confirming={confirming?.kind === kind ? confirming.reset : null}
                   disabled={busy}
-                  onAsk={() => {
+                  onAsk={(reset) => {
                     note(kind, null)
-                    setConfirming(kind)
+                    setConfirming({ kind, reset })
                   }}
                   onCancel={() => setConfirming(null)}
-                  onConfirm={() => void spend(kind)}
+                  onConfirm={(reset) => void spend(kind, reset)}
                 />
               )}
               {notes[kind] !== undefined && (

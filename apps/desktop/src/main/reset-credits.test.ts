@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { err, ok } from '@ari/shared/result'
 import type { ResetCreditClient } from './reset-credits'
-import { createResetCreditService } from './reset-credits'
+import { createResetCreditService, resetCreditId } from './reset-credits'
 
 function client(overrides: Partial<ResetCreditClient> = {}): ResetCreditClient {
   return {
@@ -22,6 +22,8 @@ function client(overrides: Partial<ResetCreditClient> = {}): ResetCreditClient {
     }),
     fetchJson: vi.fn(async () => ({ status: 200, json: {} })),
     codexRequest: vi.fn(async () => ({ outcome: 'reset' })),
+    renewLogin: vi.fn(async () => undefined),
+    wait: vi.fn(async () => undefined),
     newKey: () => 'key-1',
     ...overrides,
   }
@@ -76,33 +78,113 @@ describe('reset credits', () => {
     expect(calls).toBe(1)
   })
 
-  it('claims the displayed Claude grant and keeps the request id when unconfirmed', async () => {
-    const bodies: unknown[] = []
-    const fetchJson = vi.fn(async (_url: string, init: { body?: string }) => {
-      bodies.push(init.body ? JSON.parse(init.body) : null)
-      return {
-        status: 200,
-        json: { result: bodies.length === 1 ? 'unavailable' : 'reset' },
-      }
-    })
-    const service = createResetCreditService(
-      client({
-        newKey: () => 'request-1',
-        fetchJson,
+  /** Answers each claim in turn, the last one for good, and records what was asked. */
+  function claims(...answers: ({ status: number; json: unknown } | Error)[]) {
+    const bodies: { grant_id: string; request_id: string }[] = []
+    let key = 0
+    const overrides = {
+      newKey: () => `request-${++key}`,
+      fetchJson: vi.fn(async (_url: string, init: { body?: string }) => {
+        const answer = answers[Math.min(bodies.length, answers.length - 1)]
+        bodies.push(JSON.parse(init.body ?? '{}') as { grant_id: string; request_id: string })
+        if (answer instanceof Error || !answer) throw answer ?? new Error('no answer')
+        return answer
       }),
-    )
-    await expect(
-      service.consume({ kind: 'claude', binaryPath: 'claude', creditId: 'grant_a' }),
-    ).resolves.toEqual(
-      err('Claude could not confirm the reset. If you are still limited in a moment, try again.'),
-    )
-    await expect(
-      service.consume({ kind: 'claude', binaryPath: 'claude', creditId: 'grant_b' }),
-    ).resolves.toEqual(ok('reset'))
+    }
+    return { bodies, overrides }
+  }
+  const said = (result: string, reason?: string) => ({ status: 200, json: { result, reason } })
+  const use = (creditId: string) => ({ kind: 'claude' as const, binaryPath: 'claude', creditId })
+
+  it.each([
+    ['no answer', new Error('timed out')],
+    ['a server error', { status: 503, json: null }],
+    ['an unsettled claim', said('unavailable', 'reset_unconfirmed')],
+  ])('asks again by itself, under the same request id, after %s', async (_name, first) => {
+    const { bodies, overrides } = claims(first, said('reset'))
+    const service = createResetCreditService(client(overrides))
+    await expect(service.consume(use('grant_a'))).resolves.toEqual(ok('reset'))
     expect(bodies).toEqual([
       { program: 'cedar_ember', grant_id: 'grant_a', request_id: 'request-1' },
       { program: 'cedar_ember', grant_id: 'grant_a', request_id: 'request-1' },
     ])
+  })
+
+  it('stops after three tries and keeps the request id for that reset alone', async () => {
+    const { bodies, overrides } = claims({ status: 500, json: null })
+    const service = createResetCreditService(client(overrides))
+    await expect(service.consume(use('grant_a'))).resolves.toEqual(
+      err('Claude could not use the reset (error 500).'),
+    )
+    expect(bodies).toHaveLength(3)
+    await service.consume(use('grant_b'))
+    await service.consume(use('grant_a'))
+    expect(new Set(bodies.map((body) => `${body.grant_id} ${body.request_id}`))).toEqual(
+      new Set(['grant_a request-1', 'grant_b request-2']),
+    )
+  })
+
+  it('has an expired login renewed and asks once more with the new one', async () => {
+    let token = 'old'
+    const tokens: (string | undefined)[] = []
+    const base = client()
+    const service = createResetCreditService(
+      client({
+        readText: async (path) =>
+          path.endsWith('.credentials.json')
+            ? JSON.stringify({ claudeAiOauth: { accessToken: token } })
+            : base.readText(path),
+        renewLogin: async () => {
+          token = 'new'
+        },
+        fetchJson: async (_url, init) => {
+          tokens.push(init.headers['authorization'])
+          return token === 'old' ? { status: 401, json: null } : said('reset')
+        },
+      }),
+    )
+    await expect(service.consume(use('grant_a'))).resolves.toEqual(ok('reset'))
+    expect(tokens).toEqual(['Bearer old', 'Bearer new'])
+  })
+
+  it('asks for a sign-in once when the login cannot be renewed', async () => {
+    const { bodies, overrides } = claims({ status: 401, json: null })
+    const service = createResetCreditService(client(overrides))
+    await expect(service.consume(use('grant_a'))).resolves.toEqual(
+      err('Sign in to Claude again to use a reset.'),
+    )
+    expect(bodies).toHaveLength(1)
+  })
+
+  it('says when the reset expired before it was used', async () => {
+    const { overrides } = claims(said('ineligible', 'expired'))
+    const service = createResetCreditService(client(overrides))
+    await expect(service.consume(use('grant_a'))).resolves.toEqual(err('That reset has expired.'))
+  })
+
+  it('does not answer a tap on one reset with the outcome of another', async () => {
+    const { bodies, overrides } = claims(said('reset'))
+    const service = createResetCreditService(client(overrides))
+    const first = service.consume(use('grant_a'))
+    const again = service.consume(use('grant_a'))
+    const other = service.consume(use('grant_b'))
+    await expect(other).resolves.toEqual(err('Another reset is being used. Try again in a moment.'))
+    await expect(Promise.all([first, again])).resolves.toEqual([ok('reset'), ok('reset')])
+    expect(bodies.map((body) => body.grant_id)).toEqual(['grant_a'])
+  })
+
+  it('finds the reset a phone named by what it refills and when it expires', () => {
+    const bank = {
+      availableCount: 2,
+      nextExpiresAt: 5,
+      credits: [
+        { creditId: 'grant_week', kind: 'weekly' as const, expiresAt: 5 },
+        { creditId: 'grant_fable', kind: 'fable' as const, expiresAt: 5 },
+      ],
+    }
+    expect(resetCreditId(bank, { kind: 'fable', expiresAt: 5 })).toBe('grant_fable')
+    expect(resetCreditId(bank, { kind: 'fable', expiresAt: 6 })).toBeUndefined()
+    expect(resetCreditId(null, { expiresAt: null })).toBeUndefined()
   })
 
   it('does not bank a second key after Claude answers with a cooldown', async () => {
@@ -153,7 +235,7 @@ describe('reset credits', () => {
       }),
     )
     await expect(service.consume({ kind: 'claude', binaryPath: 'claude' })).resolves.toEqual(
-      err('Could not use the reset.'),
+      err('Could not read your saved resets. Try again.'),
     )
     bankDown = false
     await expect(service.consume({ kind: 'claude', binaryPath: 'claude' })).resolves.toEqual(

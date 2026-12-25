@@ -7,6 +7,8 @@ import { buildShellSpawnArgs, needsWindowsShell } from '@ari/providers/spawn-cli
 import type { DriverKind } from '@ari/contracts/common'
 import { resetCreditOutcomeSchema } from '@ari/contracts/rpc'
 import type { ProviderResetCredits, ResetCreditOutcome } from '@ari/contracts/rpc'
+import type { ResetChoice } from '@ari/contracts/usage-reset'
+import { withClaudeQuery } from '@ari/providers/claude'
 import { AppServerConnection } from '@ari/providers/codex/appserver-connection'
 import { createLogger } from '@ari/shared/logger'
 import { err, mapErr, ok, type Result } from '@ari/shared/result'
@@ -21,10 +23,14 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/
 const ORG_ID = /^[A-Za-z0-9_-]{1,80}$/
 const PROGRAM = 'cedar_ember'
 const API_BASE = 'https://api.anthropic.com'
+/** Pauses before asking again. The request id is the same, so Claude spends one reset at most. */
+const RETRY_AFTER_MS = [1_000, 3_000]
+/** Past this, another try would outlast the phone that is waiting for the answer. */
+const RETRY_WITHIN_MS = 25_000
 
 /**
- * One idempotency key is kept per account until the provider reports an
- * outcome. A timeout retries the same attempt instead of spending a second credit.
+ * One idempotency key is kept per reset until the provider reports an outcome.
+ * A timeout retries the same attempt instead of spending a second credit.
  */
 interface Attempt {
   key: string
@@ -44,6 +50,9 @@ export interface ResetCreditClient {
     init: { method: string; headers: Record<string, string>; body?: string; timeoutMs: number },
   ): Promise<{ status: number; json: unknown }>
   codexRequest(binaryPath: string, method: string, params: unknown): Promise<unknown>
+  /** Has the Claude CLI renew its own expired login; Ari never writes that file. */
+  renewLogin(binaryPath: string | null): Promise<void>
+  wait(ms: number): Promise<void>
   newKey(): string
 }
 
@@ -197,7 +206,28 @@ const defaultClient: ResetCreditClient = {
       await connection.shutdown()
     }
   },
+  async renewLogin(binaryPath) {
+    await withClaudeQuery(
+      binaryPath ?? 'claude',
+      homedir(),
+      { ...process.env, ...providerEnvironment('claude') },
+      (runtime) =>
+        runtime.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
+      15_000,
+    )
+  },
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   newKey: randomUUID,
+}
+
+/** The id behind the reset a screen named, when the bank still holds it. */
+export function resetCreditId(
+  bank: ProviderResetCredits | null | undefined,
+  choice: ResetChoice,
+): string | undefined {
+  return bank?.credits?.find(
+    (credit) => credit.kind === choice.kind && credit.expiresAt === choice.expiresAt,
+  )?.creditId
 }
 
 /** Reads Claude's bank. Any failure is "no resets" so the usage bars still render. */
@@ -213,12 +243,25 @@ export async function readClaudeResetCredits(
     { method: 'GET', headers: claudeHeaders(token, version), timeoutMs: 10_000 },
   )
   if (status !== 200 || !json || typeof json !== 'object') {
-    throw new Error('Claude reset bank unread')
+    throw new Error(`Claude reset bank unread (HTTP ${status})`)
   }
   return parseClaudeResetCredits((json as Record<string, unknown>)['cedar_ember'], client.now())
 }
 
-function mapClaudeResult(result: string): Redeemed {
+/** A code from Claude's answer, safe to log; anything else it sent is not repeated. */
+function answerCode(json: unknown, field: 'result' | 'reason'): string {
+  const value =
+    json && typeof json === 'object' ? (json as Record<string, unknown>)[field] : undefined
+  return typeof value === 'string' && /^[a-z_]{1,40}$/.test(value) ? value : ''
+}
+
+function mapClaudeResult(result: string, reason: string): Redeemed {
+  if (result === 'ineligible' && reason === 'expired')
+    return refused('That reset has expired.', false)
+  if (result === 'ineligible' && reason === 'paused')
+    return refused('Claude has paused that reset. Try again later.', false)
+  if (result === 'ineligible' && reason === 'not_next_grant')
+    return refused('Claude wants another of your resets used first.', false)
   switch (result) {
     case 'reset':
       return ok('reset')
@@ -242,7 +285,10 @@ function mapClaudeResult(result: string): Redeemed {
 
 export function createResetCreditService(client: ResetCreditClient = defaultClient) {
   const pending = new Map<string, Attempt>()
-  const inflight = new Map<string, Promise<Result<ResetCreditOutcome, string>>>()
+  const inflight = new Map<
+    string,
+    { creditId: string | undefined; run: Promise<Result<ResetCreditOutcome, string>> }
+  >()
 
   async function redeemCodex(binaryPath: string, key: string): Promise<Redeemed> {
     let raw: unknown
@@ -262,8 +308,64 @@ export function createResetCreditService(client: ResetCreditClient = defaultClie
     return parsed.success ? ok(parsed.data) : refused('Codex could not use the reset.', true)
   }
 
+  /** Asks Claude to spend one reset, again if the answer never came or settled nothing. */
+  async function claimClaude(
+    url: string,
+    body: string,
+    login: { token: string; version: string },
+    binaryPath: string | null,
+  ): Promise<Redeemed> {
+    const started = client.now()
+    let token = login.token
+    let renewed = false
+    for (let attempt = 0; ; attempt++) {
+      let answer: { status: number; json: unknown } | null = null
+      try {
+        answer = await client.fetchJson(url, {
+          method: 'POST',
+          headers: { ...claudeHeaders(token, login.version), 'content-type': 'application/json' },
+          body,
+          timeoutMs: 25_000,
+        })
+      } catch (error) {
+        log.warn(`Claude reset got no answer: ${error instanceof Error ? error.name : 'unknown'}`)
+      }
+      const result = answerCode(answer?.json, 'result')
+      const reason = answerCode(answer?.json, 'reason')
+      if (answer && result !== 'reset') {
+        log.warn(
+          `Claude did not apply a reset: HTTP ${answer.status} ${result || 'no result'} ${reason}`.trim(),
+        )
+      }
+      if (answer?.status === 401 && !renewed) {
+        renewed = true
+        await client.renewLogin(binaryPath).catch(() => log.warn('Claude login was not renewed'))
+        const next = await readAccessToken(client)
+        if (next && next !== token) {
+          token = next
+          continue
+        }
+      }
+      if (answer?.status === 401 || answer?.status === 403) {
+        return refused('Sign in to Claude again to use a reset.', false)
+      }
+      if (answer?.status === 429) {
+        return refused('Claude is rate limiting resets. Try again soon.', false)
+      }
+      const redeemed: Redeemed = !answer
+        ? refused('Claude did not answer. Try the reset again.', true)
+        : answer.status === 200
+          ? mapClaudeResult(result, reason)
+          : refused(`Claude could not use the reset (error ${answer.status}).`, true)
+      if (redeemed.ok || !redeemed.error.retainKey) return redeemed
+      const pause = RETRY_AFTER_MS[attempt]
+      if (pause === undefined || client.now() - started > RETRY_WITHIN_MS) return redeemed
+      await client.wait(pause)
+    }
+  }
+
   async function redeemClaude(
-    accountKey: string,
+    pendingKey: string,
     attempt: Attempt,
     binaryPath: string | null,
   ): Promise<Redeemed> {
@@ -274,68 +376,41 @@ export function createResetCreditService(client: ResetCreditClient = defaultClie
     if (!creditId) {
       creditId = (await readClaudeResetCredits(client, binaryPath))?.nextCreditId
       if (!creditId) return ok('noCredit')
-      pending.set(accountKey, { ...attempt, creditId })
+      pending.set(pendingKey, { ...attempt, creditId })
     }
     if (!GRANT_ID.test(creditId) || !REQUEST_ID.test(attempt.key)) {
       return refused('That reset credit is not valid.', false)
     }
     const organization = await readOrganization(client)
     if (!organization) return refused('Sign in to Claude again to use a reset.', false)
-    let response: { status: number; json: unknown }
-    try {
-      response = await client.fetchJson(
-        `${API_BASE}/api/organizations/${encodeURIComponent(organization)}/reset_rate_limits`,
-        {
-          method: 'POST',
-          headers: { ...claudeHeaders(token, version), 'content-type': 'application/json' },
-          body: JSON.stringify({
-            program: PROGRAM,
-            grant_id: creditId,
-            request_id: attempt.key,
-          }),
-          timeoutMs: 25_000,
-        },
-      )
-    } catch (error) {
-      log.debug('Claude reset failed', {
-        error: error instanceof Error ? error.name : 'UnknownError',
-      })
-      return refused('Claude could not use the reset.', true)
-    }
-    if (response.status === 429) {
-      return refused('Claude is rate limiting resets. Try again soon.', false)
-    }
-    if (response.status === 401 || response.status === 403) {
-      return refused('Sign in to Claude again to use a reset.', false)
-    }
-    if (response.status !== 200) return refused('Claude could not use the reset.', true)
-    const result =
-      response.json && typeof response.json === 'object'
-        ? (response.json as Record<string, unknown>)['result']
-        : undefined
-    return mapClaudeResult(typeof result === 'string' ? result : '')
+    return claimClaude(
+      `${API_BASE}/api/organizations/${encodeURIComponent(organization)}/reset_rate_limits`,
+      JSON.stringify({ program: PROGRAM, grant_id: creditId, request_id: attempt.key }),
+      { token, version },
+      binaryPath,
+    )
   }
 
   async function redeem(
-    accountKey: string,
+    pendingKey: string,
     input: ConsumeResetCreditInput,
   ): Promise<Result<ResetCreditOutcome, string>> {
-    let attempt = pending.get(accountKey) ?? { key: client.newKey() }
-    if (!attempt.creditId && input.creditId) attempt = { ...attempt, creditId: input.creditId }
-    pending.set(accountKey, attempt)
+    const attempt = pending.get(pendingKey) ?? {
+      key: client.newKey(),
+      ...(input.creditId ? { creditId: input.creditId } : {}),
+    }
+    pending.set(pendingKey, attempt)
     let redeemed: Redeemed
     try {
       redeemed =
         input.kind === 'codex'
           ? await redeemCodex(input.binaryPath ?? '', attempt.key)
-          : await redeemClaude(accountKey, attempt, input.binaryPath)
+          : await redeemClaude(pendingKey, attempt, input.binaryPath)
     } catch (error) {
-      log.debug('Reset redemption failed', {
-        error: error instanceof Error ? error.name : 'UnknownError',
-      })
-      redeemed = refused('Could not use the reset.', false)
+      log.warn(`Reset not sent: ${error instanceof Error ? error.message : 'unknown error'}`)
+      redeemed = refused('Could not read your saved resets. Try again.', false)
     }
-    if (redeemed.ok || !redeemed.error.retainKey) pending.delete(accountKey)
+    if (redeemed.ok || !redeemed.error.retainKey) pending.delete(pendingKey)
     return mapErr(redeemed, (failure) => failure.message)
   }
 
@@ -357,11 +432,15 @@ export function createResetCreditService(client: ResetCreditClient = defaultClie
       const key = account.value
       if (!key) return Promise.resolve(ok('noCredit'))
       const existing = inflight.get(key)
-      if (existing) return existing
-      const run = redeem(key, input).finally(() => {
-        if (inflight.get(key) === run) inflight.delete(key)
-      })
-      inflight.set(key, run)
+      // Two taps on one reset are one redemption; a tap on another waits its turn.
+      if (existing)
+        return existing.creditId === input.creditId
+          ? existing.run
+          : Promise.resolve(err('Another reset is being used. Try again in a moment.'))
+      const run = redeem(`${key}/${input.creditId ?? 'next'}`, input).finally(() =>
+        inflight.delete(key),
+      )
+      inflight.set(key, { creditId: input.creditId, run })
       return run
     },
   }
