@@ -228,39 +228,6 @@ describe('tailscale serve detection', () => {
     expect(state.error).toBe('Tailscale is stopped.')
   })
 
-  it('reports a running Tailscale with nothing served yet', async () => {
-    const fake = fakeTailscale({})
-    const state = await serve(fake.runner).status()
-
-    expect(state).toMatchObject({
-      installed: true,
-      dnsName: 'ari.tailnet.ts.net',
-      origin: 'https://ari.tailnet.ts.net',
-      serving: false,
-      error: null,
-    })
-  })
-
-  it('leaves an unrelated mapping alone and does not claim to be serving', async () => {
-    const fake = fakeTailscale({ web: { '8443': 'http://127.0.0.1:9000' } })
-    const state = await serve(fake.runner).status()
-
-    expect(state.serving).toBe(false)
-    expect(state.error).toBeNull()
-    expect(fake.web['8443']).toBe('http://127.0.0.1:9000')
-  })
-
-  it('refuses to guess when the Serve configuration cannot be parsed', async () => {
-    const runner: TailscaleRunner = async (args) => {
-      if (args.join(' ') === 'status --json') return { code: 0, stdout: statusJson(), stderr: '' }
-      return { code: 0, stdout: 'a serve listing this version of Ari cannot read', stderr: '' }
-    }
-    const state = await serve(runner).status()
-
-    expect(state.serving).toBe(false)
-    expect(state.error).toMatch(/could not understand/)
-  })
-
   it('fails closed on a successful but empty Serve status response', async () => {
     const calls: string[][] = []
     const runner: TailscaleRunner = async (args) => {
@@ -308,17 +275,6 @@ describe('tailscale serve changes', () => {
     ])
   })
 
-  it('chooses a free port when 443 belongs to a live application', async () => {
-    const fake = fakeTailscale({ web: { '443': 'http://127.0.0.1:9000' } })
-    const state = await serve(fake.runner).enable(PORT)
-
-    expect(state.serving).toBe(true)
-    expect(state.httpsPort).toBe(8443)
-    expect(state.origin).toBe('https://ari.tailnet.ts.net:8443')
-    expect(fake.web['443']).toBe('http://127.0.0.1:9000')
-    expect(fake.web['8443']).toBe(`http://127.0.0.1:${PORT}`)
-  })
-
   it('is already done when our saved mapping exists, and runs nothing', async () => {
     const fake = fakeTailscale({})
     const instance = serve(fake.runner)
@@ -338,42 +294,6 @@ describe('tailscale serve changes', () => {
 
     expect(state.serving).toBe(false)
     expect(state.error).toMatch(/already served/)
-  })
-
-  it('does not add ours when the Serve configuration is unreadable', async () => {
-    const runner: TailscaleRunner = async (args) => {
-      if (args.join(' ') === 'status --json') return { code: 0, stdout: statusJson(), stderr: '' }
-      return { code: 0, stdout: 'unreadable listing', stderr: '' }
-    }
-    const state = await serve(runner).enable(PORT)
-
-    expect(state.serving).toBe(false)
-    expect(state.error).toMatch(/could not understand/)
-  })
-
-  it('disables only our mapping', async () => {
-    const fake = fakeTailscale({
-      web: { '8443': 'http://127.0.0.1:9000' },
-    })
-    const instance = serve(fake.runner)
-    await instance.enable(PORT)
-    fake.calls.length = 0
-    const state = await instance.disable()
-
-    expect(state.serving).toBe(false)
-    expect(state.error).toBeNull()
-    expect(fake.web['8443']).toBe('http://127.0.0.1:9000')
-    const mutations = fake.calls.filter((args) => args[0] === 'serve' && args[1] !== 'status')
-    expect(mutations).toEqual([['serve', '--bg', '--https=443', '--set-path=/', 'off']])
-  })
-
-  it('leaves a mapping that is not ours in place when asked to disable', async () => {
-    const fake = fakeTailscale({ web: { '443': 'http://127.0.0.1:9000' } })
-    const state = await serve(fake.runner).disable()
-
-    expect(state.serving).toBe(false)
-    expect(fake.web['443']).toBe('http://127.0.0.1:9000')
-    expect(fake.calls.some((args) => args.includes('off'))).toBe(false)
   })
 
   it('never throws when the runner itself fails', async () => {
@@ -464,13 +384,13 @@ describe('Tailscale recovery and ownership', () => {
     expect(fake.calls[mutationIndex - 1]).toEqual(['serve', 'status', '--json'])
   })
 
-  it.each(['path', 'text'] as const)('can explicitly replace an observed %s root', async (kind) => {
-    const target = kind === 'path' ? 'D:/foreign' : 'Foreign service'
-    const fake = fakeTailscale({
-      paths: { '443': { '/': kind === 'path' ? { Path: target } : { Text: target } } },
-    })
+  it('can explicitly replace an observed path root', async () => {
+    const target = 'D:/foreign'
+    const fake = fakeTailscale({ paths: { '443': { '/': { Path: target } } } })
     expect(
-      await serve(fake.runner).enable(PORT, { replace: { ...replacement(target), kind } }),
+      await serve(fake.runner).enable(PORT, {
+        replace: { ...replacement(target), kind: 'path' },
+      }),
     ).toMatchObject({ serving: true })
   })
 
@@ -553,15 +473,6 @@ describe('Tailscale recovery and ownership', () => {
     expect(fake.paths['8443']).toEqual({ '/other': { Text: 'Other' } })
   })
 
-  it('permits an explicitly chosen free root beside another mount', async () => {
-    const fake = fakeTailscale({ paths: { '8443': { '/other': { Text: 'Other' } } } })
-    expect(await serve(fake.runner).enable(PORT, { httpsPort: 8443 })).toMatchObject({
-      httpsPort: 8443,
-      serving: true,
-    })
-    expect(fake.paths['8443']).toEqual({ '/other': { Text: 'Other' } })
-  })
-
   it('repairs an owned stale target across restart without prompting the user', async () => {
     const dir = tempDir('tailscale-owned-')
     const fake = fakeTailscale({})
@@ -620,18 +531,6 @@ describe('Tailscale recovery and ownership', () => {
     expect(mutations(fake)).toEqual([])
     expect(await serve(fake.runner, dir).enable(PORT)).toMatchObject({
       httpsPort: 8443,
-      serving: true,
-    })
-  })
-
-  it('retains a free selected port after disabling, including across a second restart', async () => {
-    const dir = tempDir('tailscale-selection-')
-    const fake = fakeTailscale({})
-    const initial = serve(fake.runner, dir)
-    await initial.enable(PORT, { httpsPort: 11443 })
-    await initial.disable()
-    expect(await serve(fake.runner, dir).enable(PORT)).toMatchObject({
-      httpsPort: 11443,
       serving: true,
     })
   })

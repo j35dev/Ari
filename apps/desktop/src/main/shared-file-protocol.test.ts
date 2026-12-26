@@ -16,7 +16,7 @@ describe('shared file protocol', () => {
     folder = await mkdtemp(join(tmpdir(), 'ari-shared-file-'))
   })
   afterEach(async () => {
-    await rm(folder, { recursive: true, force: true })
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
 
   it('names a token, not the path, and keeps one address per file', async () => {

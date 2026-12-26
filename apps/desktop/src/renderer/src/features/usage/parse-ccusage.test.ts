@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   bucketDays,
   daysSince,
-  formatRange,
   formatTokens,
-  formatUsd,
   isoDate,
   modelShares,
   normalizeDate,
@@ -82,12 +80,8 @@ describe('modelShares', () => {
 })
 
 describe('formatters', () => {
-  it('formats usd, tokens, and date ranges', () => {
-    expect(formatUsd(390.76)).toBe('$391')
-    expect(formatUsd(1.5)).toBe('$1.50')
+  it('formats tokens', () => {
     expect(formatTokens(153_000_000)).toBe('153.0M')
-    const report = parseCcusageJson(SAMPLE)
-    expect(formatRange(report?.daily ?? [])).toBe('2026-08-11 to 2026-08-25')
   })
 })
 

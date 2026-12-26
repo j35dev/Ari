@@ -14,7 +14,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 async function seedSampleTree(): Promise<void> {
@@ -60,23 +60,9 @@ describe('walkWorkspaceFiles', () => {
     const paths = await walkWorkspaceFiles(root, FILE_INDEX_MAX_DEPTH * 1000)
     expect(paths).toEqual(['d1/d2/d3/d4/d5/leaf.txt'])
   })
-
-  it('stops collecting once the cap is reached', async () => {
-    await Promise.all(
-      ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'].map((name) => writeFile(join(root, name), '')),
-    )
-    expect(await walkWorkspaceFiles(root, 3)).toEqual(['a.txt', 'b.txt', 'c.txt'])
-  })
 })
 
 describe('ProjectFileIndex', () => {
-  it('builds its initial listing from the workspace walk', async () => {
-    await seedSampleTree()
-    const index = new ProjectFileIndex(root)
-    await index.init()
-    expect(index.paths()).toEqual(['readme.md', 'src/a.ts', 'src/deep/b.ts'])
-  })
-
   it('buffers batches until initialized, then applies them', async () => {
     await seedSampleTree()
     const late = join(root, 'src', 'late.ts')

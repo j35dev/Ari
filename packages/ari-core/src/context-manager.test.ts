@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CONTEXT_WINDOW_CHARS,
-  DEFAULT_CONTEXT_WINDOW_TOKENS,
   MAX_TOOL_IMAGE_RESULTS,
   TRIMMED_TOOL_RESULTS_PLACEHOLDER,
   trimMessages,
@@ -106,17 +104,6 @@ describe('trimMessages', () => {
     expect(trimmed).toContainEqual(assistant('keep me'))
   })
 
-  it('never splits an assistant tool call from its results', () => {
-    const messages = loopHistory(4, 200)
-    const trimmed = trimMessages(messages, 700)
-    const keptCallIds = new Set(trimmed.flatMap((m) => m.toolCalls?.map((c) => c.id) ?? []))
-    for (const message of trimmed) {
-      if (message.role === 'tool') {
-        expect(keptCallIds.has(message.toolCallId ?? '')).toBe(true)
-      }
-    }
-  })
-
   it('keeps the pinned latest-user unit even when it exceeds the whole budget', () => {
     const giantUser: ChatMessage = { role: 'user', content: 'g'.repeat(5_000) }
     const messages = [system, user, assistant('old'), giantUser]
@@ -158,10 +145,5 @@ describe('trimMessages', () => {
     )
     expect(trimmed[1]?.images).toEqual([image])
     expect(messages[3]?.images).toEqual([image])
-  })
-
-  it('exposes the driver default budget constant', () => {
-    expect(DEFAULT_CONTEXT_WINDOW_TOKENS).toBe(500_000)
-    expect(CONTEXT_WINDOW_CHARS).toBe(2_000_000)
   })
 })

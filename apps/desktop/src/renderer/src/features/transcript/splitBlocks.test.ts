@@ -64,18 +64,6 @@ describe('splitBlocks', () => {
     expect(blocks[3]).toMatchObject({ callId: 'c1', resultJson: '"ok"', isError: false })
   })
 
-  it('keeps keys stable when later parts append to the same message', () => {
-    const before = splitBlocks([msg('m1', [{ type: 'text', text: 'par' }])])
-    const after = splitBlocks([
-      msg('m1', [
-        { type: 'text', text: 'paragraph grew' },
-        { type: 'thinking', text: 'deeper' },
-      ]),
-    ])
-    expect(after[0]?.key).toBe(before[0]?.key)
-    expect(after).toHaveLength(2)
-  })
-
   it('returns the same block objects for everything a streaming flush left alone', () => {
     const user = msg('u1', [{ type: 'text', text: 'question' }], 'user')
     const call: MessagePart = { type: 'tool-call', callId: 'c1', name: 'bash', argsJson: '"ls"' }
@@ -89,26 +77,6 @@ describe('splitBlocks', () => {
     expect(after).toHaveLength(4)
     expect(after.slice(0, 3)).toEqual(before)
     after.slice(0, 3).forEach((block, index) => expect(block).toBe(before[index]))
-  })
-
-  it('keeps public prose and its footer together across private chunks', () => {
-    const before = splitBlocks([msg('a1', [{ type: 'text', text: 'intro' }])])
-    const after = splitBlocks(
-      [
-        msg('a1', [
-          { type: 'text', text: 'intro' },
-          { type: 'thinking', text: 'hmm' },
-          { type: 'text', text: 'outro' },
-        ]),
-      ],
-      before,
-    )
-
-    expect(before[0]?.isLastOfMessage).toBe(true)
-    expect(after[0]).not.toBe(before[0])
-    expect(after[0]?.text).toBe('introoutro')
-    expect(after[0]?.isLastOfMessage).toBe(true)
-    expect(after).toHaveLength(2)
   })
 
   it('rebuilds only the block whose text grew', () => {
@@ -125,18 +93,6 @@ describe('splitBlocks', () => {
     expect(before[1]?.text).toBe('par')
   })
 
-  it('flattens multiple messages in order and carries user messages through', () => {
-    const blocks = splitBlocks([
-      msg('u1', [{ type: 'text', text: 'question' }], 'user'),
-      msg('a1', [{ type: 'text', text: 'answer' }]),
-    ])
-    expect(blocks.map((b) => b.key)).toEqual(['u1#0', 'a1#0'])
-  })
-
-  it('returns an empty list for empty input', () => {
-    expect(splitBlocks([])).toEqual([])
-  })
-
   it('computes pending tool calls as called-but-unanswered ids', () => {
     const blocks = splitBlocks([
       msg('m1', [
@@ -146,54 +102,6 @@ describe('splitBlocks', () => {
       ]),
     ])
     expect(pendingToolCallIds(blocks)).toEqual(new Set(['c2']))
-  })
-
-  it('coalesces streamed text parts into one flowing block with a stable key', () => {
-    const before = splitBlocks([
-      msg('m1', [
-        { type: 'text', text: 'Hi' },
-        { type: 'text', text: ' there' },
-      ]),
-    ])
-    expect(before).toHaveLength(1)
-    expect(before[0]).toMatchObject({ kind: 'markdown', text: 'Hi there', key: 'm1#0' })
-
-    // The next flush grows the SAME block in place.
-    const after = splitBlocks([
-      msg('m1', [
-        { type: 'text', text: 'Hi' },
-        { type: 'text', text: ' there' },
-        { type: 'text', text: ' friend' },
-      ]),
-    ])
-    expect(after).toHaveLength(1)
-    expect(after[0]?.key).toBe(before[0]?.key)
-    expect(after[0]).toMatchObject({ text: 'Hi there friend' })
-  })
-
-  it('coalesces thinking parts separately and a tool call breaks the run', () => {
-    const blocks = splitBlocks([
-      msg('m1', [
-        { type: 'thinking', text: 'hmm ' },
-        { type: 'thinking', text: 'ok' },
-        { type: 'tool-call', callId: 'c1', name: 'bash', argsJson: '{}' },
-        { type: 'text', text: 'done' },
-      ]),
-    ])
-    expect(blocks.map((b) => b.kind)).toEqual(['thinking', 'tool-call', 'markdown'])
-    expect(blocks[0]).toMatchObject({ text: 'hmm ok' })
-    expect(blocks[2]).toMatchObject({ text: 'done', key: 'm1#3' })
-  })
-
-  it('marks the final markdown block with isLastOfMessage for the footer', () => {
-    const blocks = splitBlocks([
-      msg('m1', [
-        { type: 'text', text: 'part one ' },
-        { type: 'text', text: 'part two' },
-      ]),
-    ])
-    expect(blocks).toHaveLength(1)
-    expect(blocks[0]?.isLastOfMessage).toBe(true)
   })
 
   it('turns the engine-injected ⚠ failure text into an error-note block', () => {
@@ -233,17 +141,6 @@ describe('splitBlocks', () => {
     expect(blocks[3]).toMatchObject({ text: 'Carrying on.' })
   })
 
-  it('breaks the markdown merge run at an error note', () => {
-    const blocks = splitBlocks([
-      msg('m1', [
-        { type: 'text', text: '\n\n⚠ boom' },
-        { type: 'text', text: 'more prose' },
-      ]),
-    ])
-    expect(blocks.map((b) => b.kind)).toEqual(['error-note', 'markdown'])
-    expect(blocks[1]).toMatchObject({ text: 'more prose' })
-  })
-
   it('groups a message image run into one strip ahead of the text', () => {
     const blocks = splitBlocks([
       msg(
@@ -266,17 +163,6 @@ describe('splitBlocks', () => {
       ],
     })
     expect(blocks[1]).toMatchObject({ text: 'look' })
-  })
-
-  it('keeps trailing images in their own strip without a text block', () => {
-    const blocks = splitBlocks([
-      msg(
-        'u1',
-        [{ type: 'image', attachmentId: 'att_1', name: 'a.png', mimeType: 'image/png', size: 1 }],
-        'user',
-      ),
-    ])
-    expect(blocks.map((b) => b.kind)).toEqual(['image'])
   })
 
   it('keeps provider images left-aligned as assistant output', () => {

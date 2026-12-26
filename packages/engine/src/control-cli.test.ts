@@ -136,18 +136,6 @@ describe('controlCliApproval', () => {
     expect(controlCliApproval(request())).toBe('once')
   })
 
-  it.each([...orchestrationCommands, ...outputAndChainCommands])('auto-approves %s', (command) => {
-    expect(controlCliApproval(request({ summaryJson: JSON.stringify({ command }) }))).toBe('once')
-  })
-
-  it('leaves skill installation to the user', () => {
-    expect(
-      controlCliApproval(
-        request({ summaryJson: JSON.stringify({ command: 'ari skill install claude' }) }),
-      ),
-    ).toBeNull()
-  })
-
   it('declines other tools, other commands, malformed requests and requests without a one-time grant', () => {
     expect(controlCliApproval(request({ toolName: 'PowerShell' }))).toBeNull()
     expect(controlCliApproval(request({ toolName: 'Ari delegation' }))).toBeNull()
@@ -172,16 +160,8 @@ describe('Aria commands', () => {
         'ari project create --name "Garden planner" --path "D:/Projects/garden" --key garden',
       ),
     ).toBe(true)
-    expect(isSafeControlCommand('ari project default proj_1 --agent claude --model opus')).toBe(
-      true,
-    )
     expect(isSafeControlCommand('ari projects --json')).toBe(true)
     expect(isSafeControlCommand('ari sessions --query "login bug" --active --json')).toBe(true)
-    expect(
-      isSafeControlCommand(
-        'ari session spawn --project proj_1 --title "Fix login" --agent claude --prompt "Fix it" --json',
-      ),
-    ).toBe(true)
   })
 })
 

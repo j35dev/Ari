@@ -18,7 +18,7 @@ it('compares physical aliases and nested folders without matching sibling prefix
     expect(await workspacesOverlap(folder, join(dir, 'repository'))).toBe(false)
     expect(await workspacesOverlap(folder, join(dir, 'another-worktree'))).toBe(false)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 

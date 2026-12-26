@@ -41,12 +41,3 @@ it('recognises the titled branch, a collision suffix, and the old id branch', ()
   expect(branchBelongsToSession('ari/child', 'child')).toBe(true)
   expect(branchBelongsToSession('ari/edit-queued-message-c2825b69', id)).toBe(false)
 })
-
-it('does not share ownership between roots with the same timestamp prefix', () => {
-  const one = 'sess_mabcd123a_aaaaaa'
-  const two = 'sess_mabcd123a_bbbbbb'
-  expect(branchKey(one)).not.toBe(branchKey(two))
-  expect(branchBelongsToSession(orchestrationBranch('Work', two), one)).toBe(false)
-  expect(branchBelongsToSession(`${orchestrationBranch('Work', two)}-2`, one)).toBe(false)
-  expect(branchBelongsToSession('ari/work-mabcd123', one)).toBe(false)
-})

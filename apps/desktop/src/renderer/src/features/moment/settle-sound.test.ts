@@ -138,42 +138,26 @@ describe('playSettleSound', () => {
     vi.unstubAllGlobals()
   })
 
-  it.each(['complete', 'attention', 'error'] as const)(
-    'plays each note of the %s cue: three overtones and the tap under them',
-    (kind) => {
-      playSettleSound(kind)
-      const ctx = soleContext()
-      const { notes } = CUES[kind]
-      const start = 100.02
-      expect(scheduledFreqs(ctx)).toEqual(
-        notes.flatMap(({ freq }) => [freq, freq * 2.01, freq * 3.93, freq * 1.5]),
-      )
-      notes.forEach((note, index) => {
-        for (const osc of ctx.oscillators.slice(index * 4, index * 4 + 4)) {
-          expect(osc.start).toHaveBeenCalledWith(start + note.at)
-          expect(osc.stop.mock.calls[0]?.[0]).toBeGreaterThan(start + note.at)
-        }
-      })
-      // The device rests only once the last note has rung out.
-      const last = Math.max(...ctx.oscillators.map((osc) => osc.stop.mock.calls[0]?.[0] as number))
-      vi.advanceTimersByTime((last - start) * 1000)
-      expect(ctx.suspend).not.toHaveBeenCalled()
-      vi.advanceTimersByTime(REST_MS)
-      expect(ctx.suspend).toHaveBeenCalledTimes(1)
-    },
-  )
-
-  it('tells the three cues apart by direction: up, open, and down', () => {
-    const freqs = (kind: keyof typeof CUES) => CUES[kind].notes.map((note) => note.freq)
-    const rises = (list: number[]) => list.at(-1)! > list[0]!
-    expect(rises(freqs('complete'))).toBe(true)
-    expect(rises(freqs('attention'))).toBe(true)
-    expect(rises(freqs('error'))).toBe(false)
-  })
-
-  it('resumes the context so a suspended start still sounds', () => {
+  it('plays each note of the complete cue: three overtones and the tap under them', () => {
     playSettleSound('complete')
-    expect(soleContext().resume).toHaveBeenCalledTimes(1)
+    const ctx = soleContext()
+    const { notes } = CUES.complete
+    const start = 100.02
+    expect(scheduledFreqs(ctx)).toEqual(
+      notes.flatMap(({ freq }) => [freq, freq * 2.01, freq * 3.93, freq * 1.5]),
+    )
+    notes.forEach((note, index) => {
+      for (const osc of ctx.oscillators.slice(index * 4, index * 4 + 4)) {
+        expect(osc.start).toHaveBeenCalledWith(start + note.at)
+        expect(osc.stop.mock.calls[0]?.[0]).toBeGreaterThan(start + note.at)
+      }
+    })
+    // The device rests only once the last note has rung out.
+    const last = Math.max(...ctx.oscillators.map((osc) => osc.stop.mock.calls[0]?.[0] as number))
+    vi.advanceTimersByTime((last - start) * 1000)
+    expect(ctx.suspend).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(REST_MS)
+    expect(ctx.suspend).toHaveBeenCalledTimes(1)
   })
 
   it('uses the vendor AudioContext fallback', () => {

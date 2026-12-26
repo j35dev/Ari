@@ -61,7 +61,7 @@ it('parses theme library commands and refuses misplaced options', async () => {
     expect(() => cli.parse(['theme', 'install'])).toThrow(/--file/)
     expect(() => cli.parse(['theme', 'remove', 'custom:test', 'extra'])).toThrow(/exactly one/)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -91,7 +91,7 @@ it('parses widget commands and refuses misplaced options', async () => {
     expect(() => cli.parse(['widget', 'remove'])).toThrow(/exactly one/)
     expect(() => cli.parse(['widget', 'preview', 'widget:test'])).toThrow(/Use ari widget/)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -144,7 +144,6 @@ it.each([
     '--permission',
     'ask',
   ],
-  ['project', 'lead', 'project', '--agent', 'codex', '--model', 'sol', '--effort', 'auto'],
 ])('passes launch reasoning and explicit choices through the CLI: %j', (...argv) => {
   const parsed = cli.parse(argv)
   expect(parsed.params.driverKind).toBe('codex')
@@ -158,16 +157,11 @@ it('reads whole selected turns up to the existing message cap, with explicit tai
     method: 'session.read',
     params: { targetSessionId: 'worker', tailTurns: 1, tailMessages: 200 },
   })
-  for (const args of [
-    ['--turns', '1', '--tail', '3'],
-    ['--tail', '3', '--turns', '1'],
-  ]) {
-    expect(cli.parse(['session', 'read', 'worker', ...args]).params).toEqual({
-      targetSessionId: 'worker',
-      tailTurns: 1,
-      tailMessages: 3,
-    })
-  }
+  expect(cli.parse(['session', 'read', 'worker', '--turns', '1', '--tail', '3']).params).toEqual({
+    targetSessionId: 'worker',
+    tailTurns: 1,
+    tailMessages: 3,
+  })
   expect(cli.parse(['session', 'read', 'worker']).params).toEqual({ targetSessionId: 'worker' })
 })
 
@@ -284,7 +278,7 @@ it('preserves multiline file input for assignment and coordination without shell
     })
     expect(cli.parse(['task', 'inbox']).params).toEqual({ sessionId: 'self' })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 

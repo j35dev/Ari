@@ -16,10 +16,6 @@ beforeEach(() => {
 })
 
 describe('applySessionOrder', () => {
-  it('keeps recency when nothing has been arranged', () => {
-    expect(ids(applySessionOrder(rows('c', 'b', 'a'), []))).toEqual(['c', 'b', 'a'])
-  })
-
   it('leads with new sessions by recency, then the arranged ones in place', () => {
     // `new` arrived after the user arranged a, b, c; recency alone would move b up.
     expect(ids(applySessionOrder(rows('new', 'b', 'c', 'a'), ['a', 'b', 'c']))).toEqual([

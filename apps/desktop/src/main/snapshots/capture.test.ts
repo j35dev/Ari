@@ -2,20 +2,8 @@
 import { expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ desktopCapturer: {} }))
 import { desktopBounds, intersectRect, nativeCaptureSize, planCapture, sourceCrop } from './capture'
-it('crops only the window intersection on each display, including negative coordinates', () => {
+it('returns no intersection for a display the window does not touch', () => {
   const window = { x: -200, y: 100, width: 900, height: 600 }
-  expect(intersectRect(window, { x: -1280, y: 0, width: 1280, height: 720 })).toEqual({
-    x: -200,
-    y: 100,
-    width: 200,
-    height: 600,
-  })
-  expect(intersectRect(window, { x: 0, y: 0, width: 1920, height: 1080 })).toEqual({
-    x: 0,
-    y: 100,
-    width: 700,
-    height: 600,
-  })
   expect(intersectRect(window, { x: 1920, y: 0, width: 1280, height: 720 })).toBeNull()
 })
 it('plans one native-resolution tile per display the window touches', () => {

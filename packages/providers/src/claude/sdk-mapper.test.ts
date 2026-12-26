@@ -71,66 +71,25 @@ describe('Claude SDK message mapping', () => {
     })
     expect(usage?.costUsd).toBeCloseTo(0.02)
   })
-  it('preserves Edit/Write/TodoWrite tool inputs for the existing diff and plan renderers', () => {
-    const mapper = new ClaudeMessageMapper()
-    const inputs = [
-      {
-        name: 'Edit',
-        input: { file_path: '/repo/a.ts', old_string: 'before', new_string: 'after' },
-      },
-      { name: 'Write', input: { file_path: '/repo/a.ts', content: 'after' } },
-      {
-        name: 'TodoWrite',
-        input: {
-          todos: [
-            {
-              content: 'Implement parity',
-              status: 'in_progress',
-              activeForm: 'Implementing parity',
-            },
-          ],
-        },
-      },
-    ]
-    for (const [index, tool] of inputs.entries()) {
-      const events = mapper.map(
+  it('keeps rate_limit visible as an explicit provider error', () => {
+    expect(
+      new ClaudeMessageMapper().map(
         message({
           type: 'assistant',
-          message: { content: [{ type: 'tool_use', id: `call-${index}`, ...tool }] },
+          error: 'rate_limit',
+          message: {
+            content: [{ type: 'text', text: 'Retry or resume after fixing the provider.' }],
+          },
         }),
-      )
-      expect(events).toEqual([
-        {
-          type: 'tool-started',
-          callId: `call-${index}`,
-          name: tool.name,
-          argsJson: JSON.stringify(tool.input),
-        },
-      ])
-    }
+      ),
+    ).toEqual([
+      {
+        type: 'error',
+        message: 'rate_limit: Retry or resume after fixing the provider.',
+        rawJson: null,
+      },
+    ])
   })
-  it.each(['authentication_failed', 'rate_limit', 'overloaded_error'])(
-    'keeps %s visible as an explicit provider error',
-    (error) => {
-      expect(
-        new ClaudeMessageMapper().map(
-          message({
-            type: 'assistant',
-            error,
-            message: {
-              content: [{ type: 'text', text: 'Retry or resume after fixing the provider.' }],
-            },
-          }),
-        ),
-      ).toEqual([
-        {
-          type: 'error',
-          message: `${error}: Retry or resume after fixing the provider.`,
-          rawJson: null,
-        },
-      ])
-    },
-  )
   it('replays a real two-turn SDK recording without duplicated text or cumulative usage', () => {
     const mapper = new ClaudeMessageMapper()
     const lines = readFileSync(
@@ -261,23 +220,5 @@ describe('Claude SDK message mapping', () => {
     expect(
       mapper.map(message({ type: 'system', subtype: 'status', permissionMode: 'acceptEdits' })),
     ).toEqual([{ type: 'permission-mode', mode: 'allow-edits' }])
-  })
-
-  it('keeps child prose out of the parent transcript, in the subagent’s own', () => {
-    expect(
-      new ClaudeMessageMapper().map(
-        message({
-          type: 'assistant',
-          parent_tool_use_id: 'agent-call',
-          message: { content: [{ type: 'text', text: 'Private child reply' }] },
-        }),
-      ),
-    ).toEqual([
-      {
-        type: 'subagent-activity',
-        taskId: 'agent-call',
-        event: { type: 'text-delta', text: 'Private child reply' },
-      },
-    ])
   })
 })

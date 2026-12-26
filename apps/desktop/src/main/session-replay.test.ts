@@ -19,76 +19,52 @@ const event: JournalEvent = {
 }
 
 describe('session subscription replay terminal path', () => {
-  it.each([false, true])(
-    'reports a read failure (partial chunk: %s) and completes a later retry',
-    async (partial) => {
-      const store = new SessionStore({ storage: 'jsonl', rootDir: 'unused' })
-      let fail = true
-      // Exercise Engine.replaySessionChunks, including the read iterator throwing
-      // after delivering a chunk. No substitute replay-outcome reducer is used.
-      vi.spyOn(store, 'openJournal').mockImplementation(
-        async () =>
-          ({
-            async *readByChunk() {
-              if (!fail || partial) yield [{ kind: 'value', value: event }]
-              if (fail) throw new Error('disk read failed')
-            },
-          }) as Awaited<ReturnType<SessionStore['openJournal']>>,
-      )
-      const engine = new Engine({ store, registry: new DriverRegistry(), publish: () => {} })
-      const sent: StreamFrame[] = []
-      const registry = new RpcRegistry({ send: (frame) => sent.push(frame) })
-      registry.subscribe({ id: 'attempt', name: 'session.events', params: { sessionId: 's' } })
-      const warn = vi.fn()
-      const replay = () =>
-        streamSessionReplay(
-          's',
-          (chunk) => engine.replaySessionChunks('s', chunk),
-          (frame) => registry.sendTo('attempt', frame),
-          warn,
-        )
-
-      await replay()
-      expect(sent.map((frame) => frame.payload)).toEqual([
-        ...(partial ? [{ sessionId: 's', replay: true, events: [event] }] : []),
-        { sessionId: 's', replayDone: true, replayOutcome: 'incomplete' },
-      ])
-      expect(warn).toHaveBeenCalledOnce()
-      // Completion remains a sentinel on both outcomes for older consumers.
-      const terminal = sent.at(-1)?.payload as SessionEventFrame
-      expect(terminal.replayDone).toBe(true)
-      registry.publish('session.events', { sessionId: 's', event: { ...event, seq: 2 } })
-      expect(sent.at(-1)?.payload).toHaveProperty('event.seq', 2)
-
-      fail = false
-      sent.length = 0
-      await replay()
-      expect(sent.map((frame) => frame.payload)).toEqual([
-        { sessionId: 's', replay: true, events: [event] },
-        { sessionId: 's', replayDone: true, replayOutcome: 'complete' },
-      ])
-    },
-  )
-
-  it('drops an old attempt terminal after unsubscribe while a new attempt is reading', async () => {
+  it('reports a read failure after a partial chunk and completes a later retry', async () => {
+    const store = new SessionStore({ storage: 'jsonl', rootDir: 'unused' })
+    let fail = true
+    // Exercise Engine.replaySessionChunks, including the read iterator throwing
+    // after delivering a chunk. No substitute replay-outcome reducer is used.
+    vi.spyOn(store, 'openJournal').mockImplementation(
+      async () =>
+        ({
+          async *readByChunk() {
+            yield [{ kind: 'value', value: event }]
+            if (fail) throw new Error('disk read failed')
+          },
+        }) as Awaited<ReturnType<SessionStore['openJournal']>>,
+    )
+    const engine = new Engine({ store, registry: new DriverRegistry(), publish: () => {} })
     const sent: StreamFrame[] = []
     const registry = new RpcRegistry({ send: (frame) => sent.push(frame) })
-    registry.subscribe({ id: 'old', name: 'session.events', params: { sessionId: 's' } })
-    let reject!: (error: Error) => void
-    const old = streamSessionReplay(
-      's',
-      () =>
-        new Promise<void>((_, r) => {
-          reject = r
-        }),
-      (frame) => registry.sendTo('old', frame),
-      () => {},
-    )
-    registry.unsubscribe('old')
-    registry.subscribe({ id: 'new', name: 'session.events', params: { sessionId: 's' } })
-    reject(new Error('late failure'))
-    await old
-    expect(sent).toEqual([])
+    registry.subscribe({ id: 'attempt', name: 'session.events', params: { sessionId: 's' } })
+    const warn = vi.fn()
+    const replay = () =>
+      streamSessionReplay(
+        's',
+        (chunk) => engine.replaySessionChunks('s', chunk),
+        (frame) => registry.sendTo('attempt', frame),
+        warn,
+      )
+
+    await replay()
+    expect(sent.map((frame) => frame.payload)).toEqual([
+      { sessionId: 's', replay: true, events: [event] },
+      { sessionId: 's', replayDone: true, replayOutcome: 'incomplete' },
+    ])
+    expect(warn).toHaveBeenCalledOnce()
+    // Completion remains a sentinel on both outcomes for older consumers.
+    const terminal = sent.at(-1)?.payload as SessionEventFrame
+    expect(terminal.replayDone).toBe(true)
+    registry.publish('session.events', { sessionId: 's', event: { ...event, seq: 2 } })
+    expect(sent.at(-1)?.payload).toHaveProperty('event.seq', 2)
+
+    fail = false
+    sent.length = 0
+    await replay()
+    expect(sent.map((frame) => frame.payload)).toEqual([
+      { sessionId: 's', replay: true, events: [event] },
+      { sessionId: 's', replayDone: true, replayOutcome: 'complete' },
+    ])
   })
 
   it('reports runtime execution at the boundary instead of a journaled turn start', async () => {

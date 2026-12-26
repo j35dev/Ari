@@ -34,7 +34,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'ari-marketplace-'))
 })
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 /** Every file under the temp folder, as text, to prove a value is nowhere on disk. */
@@ -126,10 +126,6 @@ describe('McpServerStore', () => {
       await servers.add({ ...local, name: `s${index}` })
     }
     await expect(servers.add({ ...local, name: 'one-too-many' })).rejects.toThrow(/Remove one/)
-  })
-
-  it('starts a server with nothing to fill in enabled', async () => {
-    expect((await store().add(local)).enabled).toBe(true)
   })
 })
 

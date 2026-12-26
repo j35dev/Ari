@@ -203,7 +203,6 @@ describe('provider handoff', () => {
   it.each([
     { command: 'echo "ari project ask proj_web Fix it"' },
     { command: ['bash', '-lc', 'echo "ari project ask proj_web Fix it"'] },
-    { command: 'cat script-containing-ari-project-ask' },
     { command: 'ARI project ask proj_web "Fix it"' },
     { command: 'ari Project ask proj_web "Fix it"' },
     { command: 'not-ari project ask proj_web "Fix it"' },

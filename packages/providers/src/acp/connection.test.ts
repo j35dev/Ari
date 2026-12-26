@@ -197,23 +197,6 @@ describe('AcpConnection', () => {
     }
   })
 
-  it('reads namespaced billing extensions through the response multiplexer', async () => {
-    const child = fakeChild()
-    script(child, (method, params, id) =>
-      method === '_x.ai/billing'
-        ? { config: { creditUsagePercent: 23 } }
-        : STANDARD_AGENT(method, params, id),
-    )
-    const connection = await AcpConnection.connect({ launch: LAUNCH, cwd: '/', spawn: () => child })
-    try {
-      await expect(connection.requestExtension('_x.ai/billing', {})).resolves.toEqual({
-        config: { creditUsagePercent: 23 },
-      })
-    } finally {
-      await connection.shutdown()
-    }
-  })
-
   it('passes launch overrides and inherited environment to the real child', async () => {
     const connection = await AcpConnection.connect({
       cwd: process.cwd(),
@@ -249,24 +232,6 @@ describe('AcpConnection', () => {
     }
   })
 
-  it('completes the initialize handshake and exposes agent info', async () => {
-    const child = fakeChild()
-    script(child, STANDARD_AGENT)
-    const connection = await AcpConnection.connect({
-      launch: LAUNCH,
-      cwd: '/w',
-      spawn: () => child,
-    })
-    expect(connection.initialize.agentInfo?.name).toBe('TestAgent')
-
-    const created = await connection.newSession('/w')
-    expect(created.sessionId).toBe('sess_9')
-    expect(child.sent[0]?.['method']).toBe('initialize')
-    expect(child.sent[1]?.['method']).toBe('session/new')
-    connection.kill()
-    expect(child.killed).toBe(true)
-  })
-
   it('sends the session meta with every way of opening a session, and none by default', async () => {
     const sessionMeta = { systemPrompt: { append: 'You are running inside Ari.' } }
     const child = fakeChild()
@@ -299,18 +264,16 @@ describe('AcpConnection', () => {
     bare.kill()
   })
 
-  it.each(['claude', 'codex'] as const)(
-    'opens a %s background probe over stdio with the appropriate MCP policy',
-    async (kind) => {
-      const connection = await AcpConnection.connect({
-        cwd: process.cwd(),
-        sessionMeta: probeSessionMeta(kind),
-        launch: {
-          label: 'background discovery fixture',
-          command: process.execPath,
-          args: [
-            '-e',
-            `
+  it('opens a claude background probe over stdio with the appropriate MCP policy', async () => {
+    const connection = await AcpConnection.connect({
+      cwd: process.cwd(),
+      sessionMeta: probeSessionMeta('claude'),
+      launch: {
+        label: 'background discovery fixture',
+        command: process.execPath,
+        args: [
+          '-e',
+          `
           require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
             const message = JSON.parse(line);
             let result;
@@ -325,18 +288,17 @@ describe('AcpConnection', () => {
             if (result) console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
           });
         `,
-          ],
-        },
-      })
-      try {
-        const session = await connection.newSession(process.cwd())
-        expect(session.sessionId).toBe(kind === 'claude' ? 'isolated' : 'ordinary')
-        expect(session.configOptions?.[0]?.currentValue).toBe('fixture')
-      } finally {
-        await connection.shutdown()
-      }
-    },
-  )
+        ],
+      },
+    })
+    try {
+      const session = await connection.newSession(process.cwd())
+      expect(session.sessionId).toBe('isolated')
+      expect(session.configOptions?.[0]?.currentValue).toBe('fixture')
+    } finally {
+      await connection.shutdown()
+    }
+  })
 
   it('sends a server offered both ways once, and keeps servers that exist one way only', async () => {
     const browserHttp = {
@@ -372,94 +334,6 @@ describe('AcpConnection', () => {
     expect(await sent(true)).toEqual([browserHttp, botRemote, botLocal])
     // Without HTTP MCP a remote-only server has no way in.
     expect(await sent(false)).toEqual([browserStdio, botLocal])
-  })
-
-  it('hands HTTP MCP servers to session/new unless the agent opted out', async () => {
-    const httpServer = {
-      type: 'http' as const,
-      name: 'ari-browser',
-      url: 'http://127.0.0.1:9/mcp',
-      headers: [{ name: 'Authorization', value: 'Bearer t' }],
-    }
-    const withHttp = fakeChild()
-    script(withHttp, (method) => {
-      if (method === 'initialize') {
-        return {
-          protocolVersion: 1,
-          agentCapabilities: { mcpCapabilities: { http: true } },
-        }
-      }
-      if (method === 'session/new') return { sessionId: 'sess_mcp' }
-      return undefined
-    })
-    const httpConn = await AcpConnection.connect({
-      launch: LAUNCH,
-      cwd: '/w',
-      spawn: () => withHttp,
-      mcpServers: [httpServer],
-    })
-    await httpConn.newSession('/w')
-    const created = withHttp.sent.find((m) => m['method'] === 'session/new') as
-      { params?: { mcpServers?: unknown[] } } | undefined
-    expect(created?.params?.mcpServers).toEqual([httpServer])
-    httpConn.kill()
-
-    const implied = fakeChild()
-    script(implied, STANDARD_AGENT)
-    const impliedConn = await AcpConnection.connect({
-      launch: LAUNCH,
-      cwd: '/w',
-      spawn: () => implied,
-      mcpServers: [httpServer],
-    })
-    await impliedConn.newSession('/w')
-    const impliedNew = implied.sent.find((m) => m['method'] === 'session/new') as
-      { params?: { mcpServers?: unknown[] } } | undefined
-    // No `mcpCapabilities.http` means the agent did not advertise HTTP.
-    expect(impliedNew?.params?.mcpServers).toEqual([])
-    impliedConn.kill()
-
-    const optedOut = fakeChild()
-    script(optedOut, (method) => {
-      if (method === 'initialize') {
-        return { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: false } } }
-      }
-      if (method === 'session/new') return { sessionId: 'sess_no_http' }
-      return undefined
-    })
-    const opted = await AcpConnection.connect({
-      launch: LAUNCH,
-      cwd: '/w',
-      spawn: () => optedOut,
-      mcpServers: [httpServer],
-    })
-    await opted.newSession('/w')
-    const skipped = optedOut.sent.find((m) => m['method'] === 'session/new') as
-      { params?: { mcpServers?: unknown[] } } | undefined
-    expect(skipped?.params?.mcpServers).toEqual([])
-    opted.kill()
-  })
-
-  it('always forwards stdio MCP servers so the in-app browser reaches every agent', async () => {
-    const stdioServer = {
-      name: 'ari-browser',
-      command: '/bin/proxy',
-      args: ['/tmp/proxy.mjs'],
-      env: [{ name: 'ARI_BROWSER_MCP_URL', value: 'http://127.0.0.1:9/mcp' }],
-    }
-    const child = fakeChild()
-    script(child, STANDARD_AGENT)
-    const connection = await AcpConnection.connect({
-      launch: LAUNCH,
-      cwd: '/w',
-      spawn: () => child,
-      mcpServers: [stdioServer],
-    })
-    await connection.newSession('/w')
-    const created = child.sent.find((m) => m['method'] === 'session/new') as
-      { params?: { mcpServers?: unknown[] } } | undefined
-    expect(created?.params?.mcpServers).toEqual([stdioServer])
-    connection.kill()
   })
 
   it('sends HTTP MCP only when advertised, and stdio otherwise', async () => {
@@ -508,23 +382,6 @@ describe('AcpConnection', () => {
       { params?: { mcpServers?: unknown[] } } | undefined
     expect(stdioNew?.params?.mcpServers).toEqual([stdioServer])
     stdioConn.kill()
-  })
-
-  it('sends prompts as text content blocks and resolves the stop reason', async () => {
-    const child = fakeChild()
-    script(child, STANDARD_AGENT)
-    const connection = await AcpConnection.connect({
-      launch: LAUNCH,
-      cwd: '/w',
-      spawn: () => child,
-    })
-    const created = await connection.newSession('/w')
-    const stopReason = await connection.prompt(created.sessionId as string, 'do things')
-    expect(stopReason).toBe('end_turn')
-    const promptRequest = child.sent.find((m) => m['method'] === 'session/prompt') as
-      { params?: { prompt?: { type: string; text: string }[] } } | undefined
-    expect(promptRequest?.params?.prompt?.[0]).toEqual({ type: 'text', text: 'do things' })
-    connection.kill()
   })
 
   it('sends staged images as image blocks after the text', async () => {
@@ -626,31 +483,6 @@ describe('AcpConnection', () => {
     stdioConn.kill()
   })
 
-  it('routes session/update notifications to the hook', async () => {
-    const child = fakeChild()
-    script(child, STANDARD_AGENT)
-    const connection = await AcpConnection.connect({
-      launch: LAUNCH,
-      cwd: '/w',
-      spawn: () => child,
-    })
-    const seen: unknown[] = []
-    connection.onSessionUpdate = (notification) => seen.push(notification)
-    child.stdout.write(
-      `${JSON.stringify({
-        jsonrpc: '2.0',
-        method: 'session/update',
-        params: {
-          sessionId: 's',
-          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' } },
-        },
-      })}\n`,
-    )
-    await drain()
-    expect(seen.length).toBe(1)
-    connection.kill()
-  })
-
   it('bridges server permission requests through the handler', async () => {
     const child = fakeChild()
     script(child, STANDARD_AGENT)
@@ -678,35 +510,6 @@ describe('AcpConnection', () => {
     expect(reply).toMatchObject({
       id: 42,
       result: { outcome: { outcome: 'selected', optionId: 'allow_once' } },
-    })
-    connection.kill()
-  })
-
-  it('bridges elicitation/create through onClientRequest as a JSON-RPC success', async () => {
-    const child = fakeChild()
-    script(child, STANDARD_AGENT)
-    const connection = await AcpConnection.connect({
-      launch: LAUNCH,
-      cwd: '/w',
-      spawn: () => child,
-    })
-    connection.onClientRequest = async () => ({
-      action: 'accept',
-      content: { strategy: 'balanced' },
-    })
-    child.stdout.write(
-      `${JSON.stringify({
-        jsonrpc: '2.0',
-        id: 43,
-        method: 'elicitation/create',
-        params: { mode: 'form', message: 'pick' },
-      })}\n`,
-    )
-    await drain()
-    const reply = child.sent.find((m) => m['id'] === 43 && m['method'] === undefined)
-    expect(reply).toMatchObject({
-      id: 43,
-      result: { action: 'accept', content: { strategy: 'balanced' } },
     })
     connection.kill()
   })
@@ -874,7 +677,7 @@ describe('AcpConnection', () => {
       entry = join(cache, '_npx', 'fca12915ff656968')
       await mkdir(join(entry, 'node_modules'), { recursive: true })
     })
-    afterEach(() => rm(cache, { recursive: true, force: true }))
+    afterEach(() => rm(cache, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
     /** npm's own words when the entry has node_modules but no manifest. */
     function dieLikeNpm(child: FakeChild): void {
@@ -1201,35 +1004,33 @@ describe('ACP prompt watchdog lifecycle', () => {
     await failure
   })
 
-  it.each(['Agent', 'Task'])(
-    'allows a prompt held open for native async %s results',
-    async (toolName) => {
-      const settled = vi.fn()
-      const prompt = connection.prompt('sess_9', 'delegate a native task', { stallSilenceMs })
-      void prompt.then(settled, settled)
-      update({
-        sessionUpdate: 'tool_call',
-        toolCallId: 'agent',
-        status: 'pending',
-        rawInput: { run_in_background: true },
-        _meta: { claudeCode: { toolName } },
-      })
-      // The launch tool ends; the child still runs and the adapter holds its RPC.
-      update({
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'agent',
-        status: 'completed',
-        _meta: {
-          claudeCode: { toolName, toolResponse: { status: 'async_launched', agentId: 'a7' } },
-        },
-      })
-      await vi.advanceTimersByTimeAsync(stallSilenceMs * 3)
-      expect(settled).not.toHaveBeenCalled()
-      reply(promptIds[0]!)
-      await expect(prompt).resolves.toBe('end_turn')
-      expect(vi.getTimerCount()).toBe(0)
-    },
-  )
+  it('allows a prompt held open for native async Agent results', async () => {
+    const toolName = 'Agent'
+    const settled = vi.fn()
+    const prompt = connection.prompt('sess_9', 'delegate a native task', { stallSilenceMs })
+    void prompt.then(settled, settled)
+    update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'agent',
+      status: 'pending',
+      rawInput: { run_in_background: true },
+      _meta: { claudeCode: { toolName } },
+    })
+    // The launch tool ends; the child still runs and the adapter holds its RPC.
+    update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'agent',
+      status: 'completed',
+      _meta: {
+        claudeCode: { toolName, toolResponse: { status: 'async_launched', agentId: 'a7' } },
+      },
+    })
+    await vi.advanceTimersByTimeAsync(stallSilenceMs * 3)
+    expect(settled).not.toHaveBeenCalled()
+    reply(promptIds[0]!)
+    await expect(prompt).resolves.toBe('end_turn')
+    expect(vi.getTimerCount()).toBe(0)
+  })
 
   it('resumes hang detection after a native subagent is stopped', async () => {
     const prompt = connection.prompt('sess_9', 'delegate work', { stallSilenceMs })

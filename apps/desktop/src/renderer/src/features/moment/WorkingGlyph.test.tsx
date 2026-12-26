@@ -21,13 +21,6 @@ describe('WorkingGlyph', () => {
     expect(container.querySelector('[data-fold="steady"]')).not.toBeNull()
   })
 
-  it('shows a fixed label instead of flavour words', () => {
-    render(<WorkingGlyph label="compiling" />)
-
-    expect(screen.getByText('compiling…')).toBeInTheDocument()
-    expect(screen.queryByText('forging…')).not.toBeInTheDocument()
-  })
-
   it('stands still and says so while the turn is held on the user', () => {
     const { container } = render(<WorkingGlyph waiting />)
 

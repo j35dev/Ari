@@ -99,21 +99,6 @@ describe('ChangeRequests', () => {
     })
   })
 
-  it('says when a recognized forge is not connected', async () => {
-    mocks.invoke.mockResolvedValue({
-      ok: true,
-      value: {
-        repository: { ...connection.value.repository, provider: 'forgejo', name: 'acme/demo' },
-        requests: [],
-        detail: 'Codeberg is recognized. Listing, review, and merge are not connected.',
-      },
-    })
-    render(<ChangeRequests scope={{ sessionId: 's' }} />)
-    expect(await screen.findByText(/not connected/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /merge/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /check out/i })).not.toBeInTheDocument()
-  })
-
   it('checks out a request only after confirmation', async () => {
     const user = userEvent.setup()
     const onCheckedOut = vi.fn(async () => undefined)

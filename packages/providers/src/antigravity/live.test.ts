@@ -71,7 +71,7 @@ it.skipIf(!process.env['ARI_REAL_AGY'])(
     } finally {
       await adapter?.dispose()
       await acpSessionPool.shutdownAll()
-      await rm(cwd, { recursive: true, force: true })
+      await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   },
   120_000,

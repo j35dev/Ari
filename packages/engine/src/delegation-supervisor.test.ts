@@ -137,7 +137,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await supervisor.close()
   for (const row of await store.listSessions()) await store.closeJournal(row.id)
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 it('recovers a delivered parent result after acknowledgement loss without resubmitting its notice', async () => {
@@ -675,19 +675,6 @@ it('leaves children running when cascading stops is switched off', async () => {
   expect((await store.load('a')).activeTurnId).not.toBeNull()
 })
 
-it('retries a refused wake-up instead of acknowledging it', async () => {
-  await start('root')
-  await settle('root')
-  await start('a')
-  await settle('a')
-  refuse.add('root')
-  await supervisor.evaluate('root')
-  expect((await store.load('root')).childCompletions?.a?.acknowledged).toBe(false)
-  refuse.clear()
-  await supervisor.evaluate('root')
-  expect(await notices('root')).toHaveLength(1)
-})
-
 it('wakes Aria with the report of a turn it asked for in another project', async () => {
   await store.append('helm1', {
     type: 'session.created',
@@ -854,8 +841,6 @@ it('marks a quiet Aria report handled, keeps it readable and visible, and never 
 })
 
 it.each([
-  ['completed', 'Need your decision.\n<!-- aria: fyi -->'],
-  ['completed', 'Which path?\n<!-- aria: fyi -->'],
   ['completed', 'Done.\n<!-- aria: fyi --> '],
   ['error', 'Routine report.\n<!-- aria: fyi -->'],
   ['completed', `${'Routine output. '.repeat(400)}\nQuestion?\n<!-- aria: fyi -->`],

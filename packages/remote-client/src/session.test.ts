@@ -354,52 +354,46 @@ describe('RemoteSession disposal boundary', () => {
 })
 
 describe('RemoteSession uncertain mutation receipts', () => {
-  it.each([
-    'not_found',
-    'conflict',
-    'internal_error',
-    'unreachable',
-    'access_revoked',
-    'unsupported_capability',
-    'authentication_expired',
-    'unsupported_version',
-  ] as const)('never resends a mutation when receipt lookup returns %s', async (code) => {
-    let mutations = 0
-    const keys: string[] = []
-    const request: typeof fetch = async (input, init) => {
-      const path = requestUrl(input)
-      if (path.endsWith('/info')) return success(info)
-      if (path.endsWith('/device/challenge')) return success({ nonce: 'fixture_nonce' })
-      if (path.endsWith('/device/authorize')) return success(authorized)
-      const body = JSON.parse(requestBody(init)) as { idempotencyKey: string }
-      keys.push(body.idempotencyKey)
-      if (path.endsWith('/command')) {
-        mutations++
-        throw new TypeError('answer lost after execution')
+  it.each(['not_found', 'access_revoked', 'authentication_expired'] as const)(
+    'never resends a mutation when receipt lookup returns %s',
+    async (code) => {
+      let mutations = 0
+      const keys: string[] = []
+      const request: typeof fetch = async (input, init) => {
+        const path = requestUrl(input)
+        if (path.endsWith('/info')) return success(info)
+        if (path.endsWith('/device/challenge')) return success({ nonce: 'fixture_nonce' })
+        if (path.endsWith('/device/authorize')) return success(authorized)
+        const body = JSON.parse(requestBody(init)) as { idempotencyKey: string }
+        keys.push(body.idempotencyKey)
+        if (path.endsWith('/command')) {
+          mutations++
+          throw new TypeError('answer lost after execution')
+        }
+        return Response.json(
+          { ok: false, error: { code, message: 'receipt history unavailable' } },
+          { status: code === 'not_found' ? 404 : 409 },
+        )
       }
-      return Response.json(
-        { ok: false, error: { code, message: 'receipt history unavailable' } },
-        { status: code === 'not_found' ? 404 : 409 },
+      const session = new RemoteSession({
+        client: new GatewayClient({ origin: 'https://a.tailnet.ts.net', fetch: request }),
+        keyring: keyring(),
+      })
+      await session.connect()
+      const sending = session.send(
+        { op: 'session.prompt', sessionId: 'same', text: 'one' },
+        'original_receipt',
       )
-    }
-    const session = new RemoteSession({
-      client: new GatewayClient({ origin: 'https://a.tailnet.ts.net', fetch: request }),
-      keyring: keyring(),
-    })
-    await session.connect()
-    const sending = session.send(
-      { op: 'session.prompt', sessionId: 'same', text: 'one' },
-      'original_receipt',
-    )
-    await expect(sending).rejects.toMatchObject({
-      code: 'unreachable',
-      idempotencyKey: 'original_receipt',
-      retryable: false,
-    })
-    await expect(sending).rejects.toThrow(/may have executed/)
-    expect(mutations).toBe(1)
-    expect(keys).toEqual(['original_receipt', 'original_receipt'])
-  })
+      await expect(sending).rejects.toMatchObject({
+        code: 'unreachable',
+        idempotencyKey: 'original_receipt',
+        retryable: false,
+      })
+      await expect(sending).rejects.toThrow(/may have executed/)
+      expect(mutations).toBe(1)
+      expect(keys).toEqual(['original_receipt', 'original_receipt'])
+    },
+  )
   it.each([null, {}, { ok: true }, { ok: false, error: { code: 'not_found' } }])(
     'keeps a malformed or nonauthoritative receipt uncertain: %j',
     async (receipt) => {

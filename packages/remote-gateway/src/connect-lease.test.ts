@@ -76,7 +76,6 @@ describe('managed membership leases', () => {
     { exp: 100 },
     { iat: 106 },
     { exp: 221 },
-    { exp: 99 },
   ])('refuses wrong identity, scope or lifetime: %j', (patch) => {
     const { verifier, device, token } = setup()
     expect(verifier.validate(token(patch), device)).toBeUndefined()

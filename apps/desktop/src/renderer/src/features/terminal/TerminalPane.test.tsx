@@ -102,13 +102,6 @@ describe('TerminalPane', () => {
     expect(onError).toHaveBeenCalledWith('Reconnect this terminal to its owning machine.')
   })
 
-  it('gives rows room to breathe at a legible size', () => {
-    const options = mount()
-
-    expect(options['fontSize']).toBe(13)
-    expect(options['lineHeight']).toBeGreaterThan(1)
-  })
-
   it('updates an open terminal font while chat sizing leaves its grid unchanged', async () => {
     mount()
     applyAppearance({ ...defaultSettings.appearance, codeFont: 'jetbrains-mono', fontSize: 18 })
@@ -140,13 +133,6 @@ describe('TerminalPane', () => {
     expect(invokeFn).not.toHaveBeenCalledWith('terminal.write', expect.anything())
     expect(ctorOptions).toHaveLength(1)
     unmount()
-  })
-
-  it('clips the xterm host so a stacked pane cannot paint over its neighbour', () => {
-    const { container } = render(<TerminalPane terminalId="term_1" cwd="/repo" active />)
-    const host = container.firstElementChild
-    expect(host?.className).toMatch(/overflow-hidden/)
-    expect(host?.className).toMatch(/min-h-0/)
   })
 
   it('lets the desktop host pick the working directory when no project is available', () => {

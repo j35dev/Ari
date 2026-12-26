@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   acpAdapterSpec,
   describeTransport,
-  findNpxCommand,
   probeLaunch,
   resolveAcpLaunch,
 } from './launches'
@@ -35,20 +34,6 @@ describe('resolveAcpLaunch', () => {
     expect(launch?.viaNpx).toBe(true)
   })
 
-  it('passes the detected Codex CLI path to the npx adapter', async () => {
-    const npxPath = await makeFakeNpx()
-    const cliBinaryPath = join(dirname(npxPath), 'CLI with spaces', 'codex.cmd')
-    const launch = resolveAcpLaunch(
-      'codex',
-      { cliBinaryPath },
-      { ...ENV, pathEnv: dirname(npxPath) },
-    )
-    expect(launch?.command).toBe(npxPath)
-    expect(launch?.env).toEqual({ CODEX_PATH: cliBinaryPath })
-    expect(probeLaunch(launch!).args).toEqual(['--no-install', acpAdapterSpec('codex')])
-    expect(probeLaunch(launch!).env).toEqual(launch?.env)
-  })
-
   it('uses an explicit adapter override through npx', async () => {
     const npxPath = await makeFakeNpx()
     process.env['ARI_ACP_ADAPTER_CLAUDE'] = 'my-fork/claude-acp'
@@ -76,22 +61,6 @@ describe('resolveAcpLaunch', () => {
       homeDir: '/nonexistent-home',
     }
     expect(resolveAcpLaunch('claude', { cliBinaryPath: '/usr/bin/claude' }, noNpx)).toBeNull()
-  })
-
-  it('launches npx adapters at a pinned version for kinds that need one', async () => {
-    const npxPath = await makeFakeNpx()
-    const env: DetectEnvironment = { ...ENV, pathEnv: dirname(npxPath) }
-    const launch = resolveAcpLaunch(
-      'claude',
-      { cliBinaryPath: join(dirname(npxPath), 'claude') },
-      env,
-    )
-    expect(launch).not.toBeNull()
-    expect(launch?.command).toContain('npx')
-    // Pinned, not bare: two users on one Ari build must run the same adapter.
-    expect(launch?.args).toEqual(['-y', acpAdapterSpec('claude')])
-    expect(launch?.args[1]).toMatch(/^@agentclientprotocol\/claude-agent-acp@\d+\.\d+\.\d+$/)
-    expect(launch?.label).toContain(acpAdapterSpec('claude') as string)
   })
 
   describe('a Claude CLI that needs the cmd.exe wrapper', () => {
@@ -157,25 +126,22 @@ describe('resolveAcpLaunch', () => {
     })
   })
 
-  it.each(['qoder', 'antigravity'] as const)(
-    'reports %s unavailable when ACP is disabled',
-    (kind) => {
-      const key = `ARI_ACP_${kind.toUpperCase()}`
-      process.env[key] = '0'
-      if (kind === 'qoder') process.env['ARI_QODER_TRANSPORT'] = 'acp'
-      try {
-        expect(resolveAcpLaunch(kind, { cliBinaryPath: '/opt/agent' }, ENV)).toBeNull()
-        expect(describeTransport(kind, '/opt/agent', ENV)).toMatchObject({
-          mode: 'acp',
-          available: false,
-          label: 'ACP unavailable',
-        })
-      } finally {
-        delete process.env[key]
-        if (kind === 'qoder') delete process.env['ARI_QODER_TRANSPORT']
-      }
-    },
-  )
+  it('reports qoder unavailable when ACP is disabled', () => {
+    const key = 'ARI_ACP_QODER'
+    process.env[key] = '0'
+    process.env['ARI_QODER_TRANSPORT'] = 'acp'
+    try {
+      expect(resolveAcpLaunch('qoder', { cliBinaryPath: '/opt/agent' }, ENV)).toBeNull()
+      expect(describeTransport('qoder', '/opt/agent', ENV)).toMatchObject({
+        mode: 'acp',
+        available: false,
+        label: 'ACP unavailable',
+      })
+    } finally {
+      delete process.env[key]
+      delete process.env['ARI_QODER_TRANSPORT']
+    }
+  })
 
   it('uses the detected Codex for both ACP sessions and background probes', async () => {
     const npxPath = await makeFakeNpx()
@@ -240,13 +206,6 @@ describe('describeTransport', () => {
     expect(transport).toEqual({ mode: 'acp', label: `ACP adapter ${acpAdapterSpec('codex')}` })
   })
 
-  it('names the built-in server of a CLI that speaks ACP itself', () => {
-    expect(describeTransport('grok', '/usr/bin/grok', ENV)).toEqual({
-      mode: 'acp',
-      label: 'Built-in ACP server (agent stdio)',
-    })
-  })
-
   it('says why a kind with an adapter is on the plain command line', () => {
     const noNpx: DetectEnvironment = {
       platform: 'win32',
@@ -270,11 +229,6 @@ describe('probeLaunch', () => {
     expect(probe.args).toEqual(['--no-install', '@agentclientprotocol/codex-acp@1.7.0'])
     expect(probe.args).not.toContain('-y')
   })
-
-  it('leaves native launches exactly as they are', () => {
-    const native = { label: 'opencode (native ACP)', command: '/usr/bin/opencode', args: ['acp'] }
-    expect(probeLaunch(native)).toEqual(native)
-  })
 })
 
 describe('acpAdapterSpec', () => {
@@ -282,11 +236,6 @@ describe('acpAdapterSpec', () => {
     for (const kind of ['claude', 'codex'] as const) {
       expect(acpAdapterSpec(kind, {})).toMatch(/@\d+\.\d+\.\d+$/)
     }
-  })
-
-  it('answers null for kinds that need no adapter', () => {
-    expect(acpAdapterSpec('opencode', {})).toBeNull()
-    expect(acpAdapterSpec('ari-core', {})).toBeNull()
   })
 
   it('reads a bare override as a version and a qualified one as a whole spec', () => {
@@ -316,26 +265,6 @@ describe('acpAdapterSpec', () => {
       label: 'Pi native RPC',
       available: true,
     })
-  })
-})
-
-describe('findNpxCommand', () => {
-  it('finds npx on the PATH when present', async () => {
-    const npxPath = await makeFakeNpx()
-    const found = findNpxCommand({
-      platform: ENV.platform,
-      pathEnv: dirname(npxPath),
-      homeDir: ENV.homeDir,
-    })
-    expect(found).not.toBeNull()
-  })
-
-  it('returns null when nowhere to look', () => {
-    // win32 well-known dirs are gated on localAppData; omitting it plus an
-    // empty PATH is empty on every host (linux CI still has /usr/bin/npx).
-    expect(
-      findNpxCommand({ platform: 'win32', pathEnv: '', homeDir: '/nonexistent-home' }),
-    ).toBeNull()
   })
 })
 

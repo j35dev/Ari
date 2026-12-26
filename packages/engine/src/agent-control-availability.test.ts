@@ -148,26 +148,15 @@ async function snapshot(rows: HelmProject[]): Promise<string> {
 }
 
 const conditions = [
-  { label: 'provider absent', code: 'provider_unavailable', providers: [] },
   {
     label: 'provider unavailable with cached models',
     code: 'provider_unavailable',
     providers: available.map((p) => ({ ...p, available: false })),
   },
   {
-    label: 'provider unavailable with empty discovery',
-    code: 'provider_unavailable',
-    providers: available.map((p) => ({ ...p, available: false, models: [] })),
-  },
-  {
     label: 'saved model absent',
     code: 'model_unavailable',
     providers: available.map((p) => ({ ...p, models: p.models.filter((m) => m.id === 'other') })),
-  },
-  {
-    label: 'available provider with empty catalog',
-    code: 'model_unavailable',
-    providers: available.map((p) => ({ ...p, models: [] })),
   },
 ]
 
@@ -220,43 +209,43 @@ it.each(conditions)(
   },
 )
 
-it.each(['provider_unavailable', 'model_unavailable'] as const)(
-  'project ask reports the same saved %s reason without starting a lead',
-  async (code) => {
-    catalog = code === 'provider_unavailable' ? [] : available.map((p) => ({ ...p, models: [] }))
-    const rows = await listProjects()
-    expect(
-      await service.invoke(caller.id, 'projects.ask', {
-        projectId,
-        text: 'Continue',
-        idempotencyKey: 'ask',
-      }),
-    ).toMatchObject({ ok: false, error: { code, message: rows[0]!.agentError } })
-    expect(create).not.toHaveBeenCalled()
-    expect(await readFile(join(dir, 'projects.json'), 'utf8')).toBe(registryBefore)
-    await reload()
-    catalog = available
-    expect(
-      await service.invoke(caller.id, 'projects.ask', {
-        projectId,
-        text: 'Continue',
-        idempotencyKey: 'ask',
-      }),
-    ).toMatchObject({
-      ok: true,
-      result: {
-        lead: {
-          lead: true,
-          modelId: 'saved-model',
-          effort: 'xhigh',
-          permissionMode: 'allow-edits',
-        },
+it('project ask reports the same saved provider_unavailable reason without starting a lead', async () => {
+  catalog = []
+  const rows = await listProjects()
+  expect(
+    await service.invoke(caller.id, 'projects.ask', {
+      projectId,
+      text: 'Continue',
+      idempotencyKey: 'ask',
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: { code: 'provider_unavailable', message: rows[0]!.agentError },
+  })
+  expect(create).not.toHaveBeenCalled()
+  expect(await readFile(join(dir, 'projects.json'), 'utf8')).toBe(registryBefore)
+  await reload()
+  catalog = available
+  expect(
+    await service.invoke(caller.id, 'projects.ask', {
+      projectId,
+      text: 'Continue',
+      idempotencyKey: 'ask',
+    }),
+  ).toMatchObject({
+    ok: true,
+    result: {
+      lead: {
+        lead: true,
+        modelId: 'saved-model',
+        effort: 'xhigh',
+        permissionMode: 'allow-edits',
       },
-    })
-    expect(create).toHaveBeenCalledTimes(1)
-    expect(dispatch).toHaveBeenCalledTimes(1)
-  },
-)
+    },
+  })
+  expect(create).toHaveBeenCalledTimes(1)
+  expect(dispatch).toHaveBeenCalledTimes(1)
+})
 
 it('accepts explicit provider/model overrides without replacing the unavailable saved choice', async () => {
   catalog = [

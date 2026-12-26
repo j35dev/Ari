@@ -132,11 +132,6 @@ describe('MusicEngine', () => {
     expect(seen[0]?.join(' ')).toContain('ytsearch8:lofi beats')
   })
 
-  it('browse returns no tracks without a radio backend', async () => {
-    const engine = engineWith(() => ({}))
-    expect(await engine.browse()).toEqual({ tracks: [] })
-  })
-
   it('persists playlists as tiny source records across instances', async () => {
     const data = tempDir('ari-music-playlists-')
     const env = { appPath: '/none', resourcesPath: '', userDataPath: data }

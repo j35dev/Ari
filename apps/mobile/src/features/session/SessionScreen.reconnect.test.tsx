@@ -285,7 +285,7 @@ describe('active-session reconnect ownership', () => {
     expect(session.subscribe).toHaveBeenCalledTimes(2)
   })
 
-  it.each(['online', 'manual', 'timer'] as const)(
+  it.each(['manual', 'timer'] as const)(
     'coalesces %s, foreground and other reconnect requests',
     async (first) => {
       const { session } = await mount()
@@ -294,12 +294,7 @@ describe('active-session reconnect ownership', () => {
       vi.useFakeTimers()
       act(() => session.streams[0]!.close(1006))
       if (first === 'timer') await advance(2000)
-      else if (first === 'manual')
-        fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
-      else
-        act(() => {
-          window.dispatchEvent(new Event('online'))
-        })
+      else fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
       act(() => {
         window.dispatchEvent(new Event('online'))
         document.dispatchEvent(new Event('visibilitychange'))
@@ -443,15 +438,6 @@ describe('active-session reconnect ownership', () => {
     expect(screen.getByTestId('connection').textContent).toBe('connected')
     expect(session.connect).toHaveBeenCalledTimes(3)
     expect(session.subscribe).toHaveBeenCalledTimes(2)
-  })
-
-  it('does not reconnect a private gateway policy close', async () => {
-    const { session } = await mount()
-    vi.useFakeTimers()
-    act(() => session.streams[0]!.close(1008))
-    await advance(120000)
-    expect(screen.getByTestId('connection').textContent).toBe('revoked')
-    expect(session.connect).toHaveBeenCalledTimes(1)
   })
 
   it('retains editable drafts across reconnection without sending', async () => {

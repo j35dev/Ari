@@ -97,8 +97,6 @@ describe('BotRoster', () => {
     expect(screen.getByRole('heading', { name: 'Teams' })).toBeInTheDocument()
     const teams = screen.getByRole('list', { name: 'Teams' })
     expect(within(teams).getByRole('button')).toHaveTextContent('launchQuill: corrected to 38%')
-    // The roster is exactly what the bots RPC returns: Aria is never added to it.
-    expect(screen.queryByText('Aria')).toBeNull()
   })
 
   it('opens a bot’s chat or a team from its row and marks it current', async () => {

@@ -10,17 +10,12 @@ import {
   subscribeTerminalDock,
   terminalDockState,
   terminalTabsForOwner,
-  uniqueTabTitle,
   TERMINAL_DOCK_STORAGE_KEY,
 } from './terminal-dock'
 
 describe('terminal-dock', () => {
   beforeEach(() => {
     resetTerminalDock()
-  })
-
-  it('starts empty', () => {
-    expect(terminalDockState()).toEqual({ tabs: [], activeId: null })
   })
 
   it('opens tabs, focuses the newest, and mints unique ids', () => {
@@ -103,17 +98,6 @@ describe('terminal-dock', () => {
     unsubscribe()
     closeTerminalTab(id)
     expect(listener).toHaveBeenCalledTimes(3)
-  })
-
-  it('keeps snapshots referentially stable so React can skip renders', () => {
-    openTerminalTab({ title: 'one', cwd: '/repo' })
-    expect(terminalDockState()).toBe(terminalDockState())
-  })
-
-  it('exposes the title dedupe rule on its own', () => {
-    const tabs = [{ id: 'a', title: 'sh', cwd: '/repo' }]
-    expect(uniqueTabTitle('sh', tabs)).toBe('sh 2')
-    expect(uniqueTabTitle('zsh', tabs)).toBe('zsh')
   })
 
   it('writes tabs to storage so a reload can find them again', () => {

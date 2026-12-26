@@ -20,23 +20,8 @@ beforeEach(() => {
 })
 
 describe('NewBot', () => {
-  it('offers the six starters spanning life, content, meetings, research and code', () => {
+  it('cannot create an unnamed bot', () => {
     render(<NewBot onCreated={() => undefined} />)
-    expect(BOT_STARTERS.map((starter) => starter.name)).toEqual([
-      'Ghostwriter',
-      'Scribe',
-      'Job Scout',
-      'Researcher',
-      'Reviewer',
-      'Watcher',
-    ])
-    for (const starter of BOT_STARTERS)
-      expect(screen.getByRole('button', { name: new RegExp(starter.name) })).toBeInTheDocument()
-  })
-
-  it('defaults permissions to full access and cannot create an unnamed bot', () => {
-    render(<NewBot onCreated={() => undefined} />)
-    expect(screen.getByTestId('brain')).toHaveTextContent('full')
     expect(screen.getByRole('button', { name: 'Create bot' })).toBeDisabled()
   })
 

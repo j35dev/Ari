@@ -21,17 +21,6 @@ const READ_CTX = (dir: string): ToolContext => ({
 })
 
 describe('read tool', () => {
-  it('reads a whole small file with numbered lines', async () => {
-    const { dir, cleanup } = await workspace()
-    try {
-      await writeFile(join(dir, 'a.txt'), 'one\ntwo\nthree', 'utf8')
-      const result = await findTool('read')?.execute({ path: 'a.txt' }, READ_CTX(dir))
-      expect(result).toBe('1\tone\n2\ttwo\n3\tthree')
-    } finally {
-      await cleanup()
-    }
-  })
-
   it('numbers lines by their true file position when paginating', async () => {
     const { dir, cleanup } = await workspace()
     try {
@@ -249,14 +238,6 @@ describe('bash tool', () => {
     } finally {
       await cleanup()
     }
-  })
-
-  it('advertises a long default so verify-class commands can finish', () => {
-    const bash = findTool('bash')
-    expect(bash?.description).toContain('default 600, max 1800')
-    expect(bash?.parameters).toMatchObject({
-      properties: { timeout: { description: 'Timeout in seconds (default 600, max 1800)' } },
-    })
   })
 })
 

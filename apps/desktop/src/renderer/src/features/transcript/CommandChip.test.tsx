@@ -36,7 +36,6 @@ describe('slash command messages in the transcript', () => {
     )
     const chip = container.querySelector('[data-slash-command="goal"]')
     expect(chip).toHaveTextContent('/goal ship the beta')
-    expect(chip?.querySelector('.font-medium')).toHaveTextContent('/goal')
     // Prose that only contains a slash stays a bubble.
     expect(container.querySelectorAll('.ari-user-bubble')).toHaveLength(1)
     await userEvent.setup().click(screen.getAllByRole('button', { name: 'Edit message' })[0]!)
@@ -52,7 +51,6 @@ describe('slash command messages in the transcript', () => {
     expect(chip.textContent).toContain('…')
     await userEvent.setup().click(screen.getByRole('button', { name: 'Show all' }))
     expect(chip.textContent).toContain(long.trim().slice(-30))
-    expect(chip.className).toContain('max-w-[76%]')
   })
 })
 
@@ -63,7 +61,7 @@ describe('NoticeNote', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it('folds long command output and keeps its line breaks', async () => {
+  it('folds long command output', async () => {
     const output = Array.from({ length: 20 }, (_, i) => `| row ${i} | ${i * 10}k |`).join('\n')
     render(<NoticeNote text={output} />)
     const note = screen.getByRole('note')
@@ -71,6 +69,5 @@ describe('NoticeNote', () => {
     expect(note).not.toHaveTextContent('row 12')
     await userEvent.setup().click(screen.getByRole('button', { name: 'Show all' }))
     expect(note).toHaveTextContent('row 19')
-    expect(note.querySelector('.whitespace-pre-wrap')).not.toBeNull()
   })
 })

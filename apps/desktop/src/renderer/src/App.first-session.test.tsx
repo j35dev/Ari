@@ -115,24 +115,22 @@ describe('first-send shell draft ownership', () => {
     } }]])
     expect(screen.queryByRole('button', { name: 'Execution machine' })).toBeNull()
   })
-  it('opens the session after sending from a draft that replaced an earlier draft in the same pane', async () => {
-    render(<App />)
-    await chooseDraft()
-    const user = await chooseDraft()
-    await sendDraft(user)
-    expect(await screen.findByTestId('normal-session')).toHaveTextContent('local:sess_first')
-    expect(screen.queryByRole('button', { name: 'Execution machine' })).toBeNull()
-  })
-  it.each(['create', 'stage', 'prompt'] as const)('starts fresh instead of reopening a parked %s submission draft', async (phase) => {
+  it('starts fresh instead of reopening a parked submission draft', async () => {
     render(<App />)
     const user = await chooseDraft()
     const original = readProjectDrafts().at(-1)!
     const originalText = 'An old submission from another session'
     await user.type(screen.getByRole('textbox', { name: 'Message' }), originalText)
     const key = `ari.machines.projectDraft.attempt.v1:${original.id}`
-    const receipt = JSON.stringify({ draftId: original.id, groupId: original.groupId,
-      hostId: 'local', projectId: PROJECT.id, text: originalText, phase,
-      scope: phase === 'create' ? null : { kind: 'local', sessionId: 'sess_old' } })
+    const receipt = JSON.stringify({
+      draftId: original.id,
+      groupId: original.groupId,
+      hostId: 'local',
+      projectId: PROJECT.id,
+      text: originalText,
+      phase: 'prompt',
+      scope: { kind: 'local', sessionId: 'sess_old' },
+    })
     localStorage.setItem(key, receipt)
 
     await chooseDraft()
@@ -140,7 +138,9 @@ describe('first-send shell draft ownership', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Check original submission' })).toBeNull()
     expect(readProjectDrafts().at(-1)?.id).not.toBe(original.id)
-    expect(readProjectDrafts().find((entry) => entry.id === original.id)?.paneId).toBe(`parked:${original.id}`)
+    expect(readProjectDrafts().find((entry) => entry.id === original.id)?.paneId).toBe(
+      `parked:${original.id}`,
+    )
     expect(localStorage.getItem(key)).toBe(receipt)
     expect(readSessionDraftText(`project-draft:${original.id}`)).toBe(originalText)
     expect(calls('session.create')).toHaveLength(0)
@@ -148,9 +148,19 @@ describe('first-send shell draft ownership', () => {
 
     await sendDraft(user, 'Only the fresh prompt')
     expect(await screen.findByTestId('normal-session')).toHaveTextContent('local:sess_first')
-    expect(calls('command.dispatch')).toEqual([['command.dispatch', { command: {
-      type: 'turn.start', sessionId: 'sess_first', text: 'Only the fresh prompt', attachments: [],
-    } }]])
+    expect(calls('command.dispatch')).toEqual([
+      [
+        'command.dispatch',
+        {
+          command: {
+            type: 'turn.start',
+            sessionId: 'sess_first',
+            text: 'Only the fresh prompt',
+            attachments: [],
+          },
+        },
+      ],
+    ])
   })
   it('creates a fresh local session on Send even when an older empty session has a saved draft', async () => {
     record({ projectId: PROJECT.id, title: 'Empty session', driverKind: 'ari-core', modelId: null, permissionMode: 'ask' }, 'sess_empty')

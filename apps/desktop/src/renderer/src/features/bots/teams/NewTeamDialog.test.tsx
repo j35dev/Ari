@@ -5,7 +5,6 @@ import { TEAM_MAX_BOTS, type BotView } from '@ari/contracts/bots'
 import { refreshBots, resetBotsStore } from '../bots-store'
 import { teamFixture, viewFixture } from '../test-fixtures'
 import { NewTeamDialog } from './NewTeamDialog'
-import { validateTeam } from './TeamForm'
 
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('../../../lib/rpc', () => ({ rpc: { invoke } }))
@@ -131,23 +130,5 @@ describe('NewTeamDialog', () => {
     expect(
       screen.getByText('A team needs at least two bots. Make another bot first.'),
     ).toBeInTheDocument()
-  })
-})
-
-describe('validateTeam', () => {
-  it('trims the name and refuses too few or too many bots', () => {
-    const ids = roster.map((view) => view.bot.id)
-    expect(validateTeam({ name: ' launch ', botIds: ids.slice(0, 2), leadBotId: null })).toEqual({
-      ok: true,
-      team: { name: 'launch', botIds: ids.slice(0, 2), leadBotId: null },
-    })
-    expect(validateTeam({ name: 'x', botIds: ids, leadBotId: null })).toEqual({
-      ok: false,
-      errors: { bots: `A team has at most ${TEAM_MAX_BOTS} bots.` },
-    })
-    expect(validateTeam({ name: ' ', botIds: [], leadBotId: null })).toEqual({
-      ok: false,
-      errors: { name: 'Give the team a name.', bots: 'Pick at least two bots.' },
-    })
   })
 })

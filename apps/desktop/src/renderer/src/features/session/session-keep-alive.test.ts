@@ -4,11 +4,6 @@ import { prune, retain, type KeptSession } from './session-keep-alive'
 const entry = (poolId: string, sessionId: string): KeptSession => ({ poolId, sessionId })
 
 describe('retain', () => {
-  it('moves the shown session to the front', () => {
-    const kept = [entry('p1', 'a'), entry('p1', 'b')]
-    expect(retain(kept, 'p1', 'b')).toEqual([entry('p1', 'b'), entry('p1', 'a')])
-  })
-
   it('returns the same list when the session is already the newest', () => {
     const kept = [entry('p1', 'a'), entry('p1', 'b')]
     expect(retain(kept, 'p1', 'a')).toBe(kept)

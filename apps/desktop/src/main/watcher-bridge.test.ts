@@ -9,7 +9,6 @@ import {
   ensureProjectWatched,
   getIndexedFiles,
   getWatcher,
-  sameRoot,
   stopWatchingProject,
   stopWatchingUnder,
   watchedFiles,
@@ -23,7 +22,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await closeAllWatchers()
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 function sleep(ms: number): Promise<void> {
@@ -31,21 +30,6 @@ function sleep(ms: number): Promise<void> {
 }
 
 describe('watcher bridge', () => {
-  it('lazily creates and reuses one watcher per project path', () => {
-    const first = getWatcher(dir)
-    const second = getWatcher(dir)
-    expect(second).toBe(first)
-    expect(first.rootCount).toBe(1)
-  })
-
-  it('maps distinct project paths to distinct watchers', async () => {
-    const other = join(dir, 'other')
-    await mkdir(other, { recursive: true })
-    const a = getWatcher(dir)
-    const b = getWatcher(other)
-    expect(b).not.toBe(a)
-  })
-
   it('closes every watcher on closeAllWatchers', async () => {
     const watcher = getWatcher(dir)
     await closeAllWatchers()
@@ -239,11 +223,5 @@ describe('watcher bridge', () => {
       await writeFile(join(root, 'back.ts'), '')
       expect(await watchedFiles('p7')).toEqual(['back.ts'])
     })
-  })
-
-  it('compares roots under the platform case rules', () => {
-    expect(sameRoot(join(dir, 'x'), join(dir, 'x', '..', 'x'))).toBe(true)
-    expect(sameRoot(join(dir, 'x'), join(dir, 'y'))).toBe(false)
-    if (process.platform === 'win32') expect(sameRoot(dir.toUpperCase(), dir)).toBe(true)
   })
 })

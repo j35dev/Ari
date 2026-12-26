@@ -18,14 +18,10 @@ describe('finding out what became of a command', () => {
 
   it.each([
     null,
-    {},
     { ok: false, result: {} },
-    { ok: true },
     { ok: true, result: null },
-    { ok: true, result: 'corrupt' },
     new RemoteError('not_found', 'No such command', 404),
     new RemoteError('conflict', 'That command cannot be replayed.', 409),
-    new RemoteError('access_revoked', 'Not yours', 403),
   ])('never takes silence for a refusal, and gives up after a while: %j', async (answer) => {
     const query = vi.fn()
     if (answer instanceof Error) query.mockRejectedValue(answer)

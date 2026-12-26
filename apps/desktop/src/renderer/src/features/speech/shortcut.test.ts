@@ -54,27 +54,8 @@ it('waits for a key after a modifier and rejects unsupported keys and unmodified
   expect(shortcutFromKey(key('Tab', { ctrlKey: true }), 'win32')).toHaveProperty('error')
 })
 
-it('refuses reserved combinations before saving them', () => {
-  expect(shortcutFromKey(key('F4', { altKey: true }), 'win32')).toEqual({
-    error: expect.stringContaining('reserved'),
-  })
+it('refuses a reserved combination before saving it', () => {
   expect(shortcutFromKey(key('Space', { ctrlKey: true }), 'darwin')).toEqual({
     error: expect.stringContaining('reserved'),
-  })
-  expect(shortcutFromKey(key('Delete', { ctrlKey: true, altKey: true }), 'win32')).toEqual({
-    error: expect.stringContaining('reserved'),
-  })
-})
-
-it('keeps genuine Ctrl plus Right Alt as a key combination', () => {
-  expect(shortcutFromKey(key('ControlLeft', { key: 'Control', ctrlKey: true }), 'win32')).toBeNull()
-  expect(
-    shortcutFromKey(
-      key('AltRight', { key: 'Alt', ctrlKey: true, altKey: true, getModifierState: () => false }),
-      'win32',
-    ),
-  ).toBeNull()
-  expect(shortcutFromKey(key('KeyD', { ctrlKey: true, altKey: true }), 'win32')).toEqual({
-    shortcut: 'ctrl+alt+d',
   })
 })

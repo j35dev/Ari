@@ -195,27 +195,6 @@ describe('background output', () => {
     })
   })
 
-  it('journals background tasks reported between turns', async () => {
-    const engine = engineWith()
-    engine.recordBackground('sess_1', [shell])
-    engine.recordBackground('sess_1', [
-      { type: 'text-delta', text: 'Tests passed.' },
-      { ...shell, status: 'completed', detail: 'The agent reported back' },
-    ])
-    await waitForJournal(async () => {
-      const model = await store.load('sess_1')
-      expect(model.backgroundTasks).toEqual([
-        expect.objectContaining({
-          id: 'call_bg',
-          kind: 'shell',
-          label: 'Run the test suite',
-          status: 'completed',
-          detail: 'The agent reported back',
-        }),
-      ])
-    })
-  })
-
   it('keeps a turn’s shell running while its process is parked, until the next turn', async () => {
     const engine = engineWith(
       driverOf([

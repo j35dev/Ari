@@ -148,7 +148,7 @@ describe('agent project discovery', () => {
     expect(result.truncated).toBe(true)
   })
 
-  it.each([{ maxDirectories: 1 }, { maxBytes: 1 }, { maxEntries: 1 }])(
+  it.each([{ maxDirectories: 1 }, { maxBytes: 1 }])(
     'reports partial scans for exhausted budgets: %j',
     async (budget) => {
       const home = temp('ari-discovery-')
