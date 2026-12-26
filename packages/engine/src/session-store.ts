@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { stat } from 'node:fs/promises'
 import { journalEventSchema, type JournalEvent } from '@ari/contracts/events'
+import { pushMessageParts, type MessagePart } from '@ari/contracts/message'
 import { isHelmSession } from '@ari/contracts/helm'
 import { createLogger } from '@ari/shared/logger'
 import type { ParsedLine } from '@ari/shared/jsonl'
@@ -43,6 +44,21 @@ const SAVE_INTERVAL_MS = 250
 const MAX_RETRY_MS = 30_000
 
 /**
+ * A reply seen from its first event. Its row may fall behind the saved events
+ * while it grows: an agent turn is one message, and rewriting all of it on
+ * every save wrote gigabytes over a long turn.
+ */
+interface GrowingReply {
+  /** The event that began it, where a store that finds the row stale rebuilds from. */
+  from: number
+  turnId: string | null
+  /** Size of its saved row; 0 before the first. */
+  row: number
+  /** Size of the events saved since that row. */
+  behind: number
+}
+
+/**
  * Conversations and their current state are materialized in SQLite, like T3 Code.
  * Compressed, batched event history retains exact replay cursors and operational receipts.
  * Live text never waits for a database write; control transitions commit before publication.
@@ -56,6 +72,7 @@ export class SessionStore extends LegacySessionStore {
   readonly #pending = new Map<string, JournalEvent[]>()
   readonly #writes = new Map<string, Promise<void>>()
   readonly #changed = new Map<string, Set<string>>()
+  readonly #growing = new Map<string, Map<string, GrowingReply>>()
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Sessions whose last save failed; cleared by the next successful save. */
   readonly #failures = new Map<string, { error: Error; attempts: number }>()
@@ -116,6 +133,7 @@ export class SessionStore extends LegacySessionStore {
       )
         throw new Error('Conversation identity or sequence is invalid')
       this.#diagnostics.set(id, JSON.parse(row.diagnostics_json) as ReplayDiagnostics)
+      if (row.behind_json) await this.#rebuildReplies(id, model, row.behind_json)
       this.#models.set(id, model)
       return model
     }
@@ -166,6 +184,51 @@ export class SessionStore extends LegacySessionStore {
       return model
     }
     return initialReadModel()
+  }
+
+  /**
+   * Replies whose rows the app stopped too early to bring up to date. They are
+   * read from history alone, since an older build may have added to the row.
+   */
+  async #rebuildReplies(id: string, model: SessionReadModel, behind: string): Promise<void> {
+    const starts = JSON.parse(behind) as Record<string, number>
+    const replies = new Map<string, MessagePart[]>(
+      Object.keys(starts).map((messageId) => [messageId, []]),
+    )
+    const fromSeq = Math.min(...Object.values(starts))
+    try {
+      for (let afterId = 0; ;) {
+        const batches = await this.#database!.history(id, afterId, false, fromSeq)
+        if (!batches.length) break
+        for (const batch of batches) {
+          for (const value of JSON.parse(batch.json) as unknown[]) {
+            const event = journalEventSchema.safeParse(value).data
+            const parts = event?.type === 'assistant.parts.appended' && replies.get(event.messageId)
+            if (parts) pushMessageParts(parts, event.parts)
+          }
+          afterId = batch.id
+        }
+      }
+    } catch (error) {
+      // A reply cut short is better than a conversation that cannot be opened.
+      log.error('stale replies could not be rebuilt', { sessionId: id, error: String(error) })
+      return
+    }
+    const growing = new Map<string, GrowingReply>()
+    for (const message of model.messages) {
+      const parts = replies.get(message.id)
+      if (!parts) continue
+      message.parts = parts
+      // Counted as fully behind, so the scheduled save writes it.
+      growing.set(message.id, {
+        from: starts[message.id]!,
+        turnId: message.turnId,
+        row: 1,
+        behind: 1,
+      })
+    }
+    this.#growing.set(id, growing)
+    this.#schedule(id)
   }
 
   override async exists(id: string): Promise<boolean> {
@@ -226,6 +289,12 @@ export class SessionStore extends LegacySessionStore {
       if (stamped.type === 'assistant.parts.appended') {
         const message = post.messages.find((entry) => entry.id === stamped.messageId)
         if (message) this.#lastPart.set(id, { messageId: message.id, parts: message.parts.length })
+        if (post.messages.length > model.messages.length) {
+          const growing = this.#growing.get(id) ?? new Map<string, GrowingReply>()
+          const turnId = model.activeTurnId
+          growing.set(stamped.messageId, { from: stamped.seq, turnId, row: 0, behind: 0 })
+          this.#growing.set(id, growing)
+        }
       }
       const changed = this.#changed.get(id) ?? new Set<string>()
       if (stamped.type === 'assistant.parts.appended') changed.add(stamped.messageId)
@@ -287,9 +356,19 @@ export class SessionStore extends LegacySessionStore {
     for (let attempt = 0; attempt < 2; attempt++) {
       const snapshot = await this.#serial(id, async () => {
         // A legacy conversation is imported on first open, as a replay would.
-        if (!this.#models.has(id) && !(await database.head(id))) await this.#model(id)
+        // One with stale rows is loaded too, which rebuilds them.
+        if (!this.#models.has(id) && (await database.head(id))?.behind_json !== null)
+          await this.#model(id)
         await this.#flush(id)
-        return database.snapshot(id)
+        const saved = await database.snapshot(id)
+        if (saved && 'messages' in saved)
+          for (const [messageId, reply] of this.#growing.get(id) ?? []) {
+            if (!reply.behind) continue
+            const { messages } = this.#models.get(id)!
+            const index = messages.findIndex((message) => message.id === messageId)
+            saved.messages[index] = JSON.stringify(messages[index])
+          }
+        return saved
       })
       if (!snapshot || !('stale' in snapshot)) return snapshot
       await this.#rebuildControls(id)
@@ -332,7 +411,7 @@ export class SessionStore extends LegacySessionStore {
       if (this.#closing) return
       // Freeze one batch under the state lock, then release it while SQLite writes.
       void this.#serial(id, () => {
-        if (!this.#writes.has(id)) void this.#startSave(id)
+        if (!this.#writes.has(id)) void this.#startSave(id, 'due')
         return Promise.resolve()
       }).catch((error: unknown) =>
         log.error('conversation save could not start', { error: String(error) }),
@@ -341,13 +420,42 @@ export class SessionStore extends LegacySessionStore {
     timer.unref()
     this.#timers.set(id, timer)
   }
-  #startSave(id: string): Promise<void> | undefined {
+  /**
+   * Replies whose stale row is due: their turn is over and nothing is being
+   * added, or as much was saved since as the row holds, so that the rows of a
+   * reply cost at most twice its events.
+   */
+  #dueReplies(id: string, all = false): string[] {
+    const active = this.#models.get(id)?.activeTurnId
+    const changed = this.#changed.get(id)
+    return [...(this.#growing.get(id) ?? [])].flatMap(([messageId, reply]) => {
+      const over = reply.turnId !== active && !changed?.has(messageId)
+      return reply.behind && (all || over || reply.behind >= reply.row) ? [messageId] : []
+    })
+  }
+  /** A control event never waits for a stale row: those are written only if `rows` asks. */
+  #startSave(id: string, rows?: 'due' | 'all'): Promise<void> | undefined {
+    const events = this.#pending.get(id) ?? []
+    const saved = savedEvents(events, this.#notes.get(id))
+    const growing = this.#growing.get(id)
+    for (const [index, event] of events.entries()) {
+      const reply = event.type === 'assistant.parts.appended' && growing?.get(event.messageId)
+      if (reply) reply.behind += saved[index]!.json.length
+    }
+    const write = new Set(rows ? this.#dueReplies(id, rows === 'all') : [])
+    for (const messageId of this.#changed.get(id) ?? [])
+      if (!growing?.get(messageId)?.row) write.add(messageId)
+    // The timer stays: it may be the one that brings a stale row up to date.
+    if (!events.length && !write.size) return
     const timer = this.#timers.get(id)
     if (timer) clearTimeout(timer)
     this.#timers.delete(id)
-    const events = this.#pending.get(id)
-    if (!events?.length) return
     const model = this.#models.get(id)!
+    const behind = [...(growing ?? [])].flatMap(([messageId, reply]) =>
+      reply.behind && !write.has(messageId) ? [[messageId, reply.from] as const] : [],
+    )
+    const messages = savedMessages(model.messages, write)
+    const written = messages.map((message) => ({ id: message.id, size: message.json.length }))
     const commit = {
       sessionId: id,
       created: JSON.stringify(model.session),
@@ -355,8 +463,9 @@ export class SessionStore extends LegacySessionStore {
       index: JSON.stringify(entryFrom(model, 0)),
       diagnostics: JSON.stringify(this.replayDiagnostics(id)),
       lastSeq: model.lastSeq,
-      events: savedEvents(events, this.#notes.get(id)),
-      messages: savedMessages(model.messages, this.#changed.get(id)),
+      events: saved,
+      messages,
+      behind: behind.length ? JSON.stringify(Object.fromEntries(behind)) : null,
     }
     const notes = this.#notes.get(id)
     const changed = this.#changed.get(id)
@@ -369,6 +478,10 @@ export class SessionStore extends LegacySessionStore {
       .then(
         () => {
           this.#failures.delete(id)
+          for (const { id: messageId, size } of written) {
+            const reply = growing?.get(messageId)
+            if (reply) Object.assign(reply, { row: size, behind: 0 })
+          }
         },
         (error: unknown) => {
           // Put the batch back ahead of anything appended since, so the next
@@ -390,7 +503,7 @@ export class SessionStore extends LegacySessionStore {
       .finally(() => {
         if (this.#writes.get(id) === saving) this.#writes.delete(id)
         // At most one write per session is retained; subsequent deltas keep coalescing.
-        if (!this.#closing && this.#pending.get(id)?.length)
+        if (!this.#closing && (this.#pending.get(id)?.length || this.#dueReplies(id).length))
           this.#schedule(id, this.#retryDelay(id))
       })
     return saving
@@ -402,9 +515,9 @@ export class SessionStore extends LegacySessionStore {
       ? SAVE_INTERVAL_MS
       : Math.min(SAVE_INTERVAL_MS * 2 ** (attempts - 1), MAX_RETRY_MS)
   }
-  async #flush(id: string): Promise<void> {
+  async #flush(id: string, rows?: 'all'): Promise<void> {
     for (;;) {
-      const saving = this.#writes.get(id) ?? this.#startSave(id)
+      const saving = this.#writes.get(id) ?? this.#startSave(id, rows)
       if (!saving) return
       try {
         await saving
@@ -484,8 +597,9 @@ export class SessionStore extends LegacySessionStore {
   }
   override async closeJournal(id: string): Promise<void> {
     if (!this.#database) return super.closeJournal(id)
-    await this.flush(id)
+    await this.#serial(id, () => this.#flush(id, 'all'))
     this.#models.delete(id)
+    this.#growing.delete(id)
     this.#history.delete(id)
   }
   override replayDiagnostics(id: string): ReplayDiagnostics {
@@ -638,6 +752,7 @@ export class SessionStore extends LegacySessionStore {
     this.#failures.delete(id)
     this.#notes.delete(id)
     this.#lastPart.delete(id)
+    this.#growing.delete(id)
   }
   async close(): Promise<void> {
     if (this.#closing) return
@@ -645,8 +760,8 @@ export class SessionStore extends LegacySessionStore {
     try {
       await Promise.all([...this.#operations.values()].map((work) => work.catch(() => undefined)))
       await Promise.allSettled(this.#writes.values())
-      for (const id of [...this.#pending.keys()])
-        await this.flush(id).catch((error: unknown) =>
+      for (const id of new Set([...this.#pending.keys(), ...this.#growing.keys()]))
+        await this.#serial(id, () => this.#flush(id, 'all')).catch((error: unknown) =>
           log.error('conversation could not be saved before closing', {
             sessionId: id,
             error: String(error),
