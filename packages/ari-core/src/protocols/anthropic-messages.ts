@@ -70,9 +70,10 @@ export interface AnthropicChatRequest {
   signal?: AbortSignal
   reasoningEffort?: string | null
   /**
-   * Attach `cache_control: { type: 'ephemeral' }` to the system prompt and the
-   * final tool definition, so repeated rounds of one turn reuse the cached
-   * prefix. Opt-in: older models reject `cache_control`.
+   * Attach `cache_control: { type: 'ephemeral' }` to the system prompt, the
+   * final tool definition and the newest user turns, so each round reads the
+   * conversation so far from the cache instead of paying for it again. Opt-in:
+   * older models reject `cache_control`.
    */
   cache?: boolean
 }
@@ -128,6 +129,46 @@ function toolsBody(tools: AnthropicToolSpec[] | undefined, cache: boolean): unkn
 }
 
 /**
+ * User turns that carry a breakpoint. The newest one writes this request's
+ * prefix; the one before it is where the previous request wrote, so its entry
+ * is found however many blocks this round added. With the system prompt and
+ * the tools that makes four, the most the API accepts in one request.
+ */
+const CACHED_USER_TURNS = 2
+
+type WireBlock = AnthropicContentBlock & { cache_control?: { type: 'ephemeral' } }
+
+/** Blocks that can hold a breakpoint: never thinking, never an empty text block. */
+function holdsBreakpoint(block: WireBlock): boolean {
+  if (block.type === 'text') return block.text.length > 0
+  return block.type === 'image' || block.type === 'tool_use' || block.type === 'tool_result'
+}
+
+/**
+ * Wire form of the conversation. A cached request sends plain text as a block,
+ * so a turn's bytes stay the same once the breakpoint has moved past it. The
+ * caller's messages are the stored history: they are copied, never marked.
+ */
+function messagesBody(messages: AnthropicMessage[], cache: boolean): AnthropicMessage[] {
+  if (!cache) return messages.map((m) => ({ role: m.role, content: m.content }))
+  const body = messages.map((m): { role: AnthropicMessage['role']; content: WireBlock[] } => ({
+    role: m.role,
+    content: typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content,
+  }))
+  let left = CACHED_USER_TURNS
+  for (const message of body.toReversed()) {
+    if (left === 0) break
+    if (message.role !== 'user') continue
+    const at = message.content.findLastIndex(holdsBreakpoint)
+    const block = message.content[at]
+    if (block === undefined) continue
+    message.content = message.content.with(at, { ...block, cache_control: { type: 'ephemeral' } })
+    left--
+  }
+  return body
+}
+
+/**
  * Streams one Anthropic completion, yielding normalized AgentEvents.
  * `message_start` carries input tokens, `message_delta` output tokens, and
  * `message_stop` terminates the stream. Text and thinking deltas stream live;
@@ -156,7 +197,7 @@ export async function* streamChatAnthropic(
         model: request.model,
         max_tokens: thinking ? thinking.budget_tokens + 4096 : 8192,
         system: systemBody(request.system, request.cache ?? false),
-        messages: request.messages.map((m) => ({ role: m.role, content: m.content })),
+        messages: messagesBody(request.messages, request.cache ?? false),
         stream: true,
         thinking: thinking !== null ? thinking : undefined,
         tools: toolsBody(request.tools, request.cache ?? false),
