@@ -66,9 +66,9 @@ export class SessionStore extends LegacySessionStore {
   readonly #notes = new Map<string, Map<number, EventNote>>()
   /** Per session, the transcript part written last: where a delegation card goes. */
   readonly #lastPart = new Map<string, TranscriptAnchor>()
+  #closing = false
   /** Never stale: every write loads the full model first, and that one is read instead. */
   readonly #outlines = new Map<string, SessionOutline>()
-  #closing = false
 
   constructor(options: SessionStoreOptions) {
     super(options)
@@ -189,7 +189,7 @@ export class SessionStore extends LegacySessionStore {
   }
   /**
    * The session without its transcript, or null when there is none. Costs its
-   * saved state rather than its messages, and never becomes the cached model.
+   * saved state rather than its messages, and leaves the session unopened.
    */
   async loadOutline(id: string): Promise<SessionOutline | null> {
     if (!this.#database) {
@@ -202,21 +202,17 @@ export class SessionStore extends LegacySessionStore {
       const known = this.#outlines.get(id)
       if (known) return known
       const row = await this.#database!.outline(id)
-      let outline: SessionOutline
-      if (row) {
-        outline = parseConversationOutline({
-          ...(JSON.parse(row.state_json) as Record<string, unknown>),
-          asks: JSON.parse(row.asks_json) as unknown,
-        })
-        if (outline.session?.id !== id || outline.lastSeq !== row.last_seq)
-          throw new Error('Conversation identity or sequence is invalid')
-      } else {
-        // A conversation from before SQLite is imported, once, as opening it would.
+      if (!row) {
+        // From before SQLite: imported as opening it would, and it stays open.
         const model = await this.#model(id)
-        this.#models.delete(id)
-        if (!model.session) return null
-        outline = outlineOf(model)
+        return model.session ? outlineOf(model) : null
       }
+      const outline = parseConversationOutline({
+        ...(JSON.parse(row.state_json) as Record<string, unknown>),
+        asks: JSON.parse(row.asks_json) as unknown,
+      })
+      if (outline.session?.id !== id || outline.lastSeq !== row.last_seq)
+        throw new Error('Conversation identity or sequence is invalid')
       this.#outlines.set(id, outline)
       return outline
     })
@@ -523,8 +519,8 @@ export class SessionStore extends LegacySessionStore {
     if (!this.#database) return super.closeJournal(id)
     await this.flush(id)
     this.#models.delete(id)
-    this.#outlines.delete(id)
     this.#history.delete(id)
+    this.#outlines.delete(id)
   }
   override replayDiagnostics(id: string): ReplayDiagnostics {
     return this.#database
