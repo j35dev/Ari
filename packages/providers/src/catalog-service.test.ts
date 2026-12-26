@@ -15,6 +15,7 @@ import {
 } from './catalogs'
 import {
   CatalogService,
+  DEFAULT_REGISTRY_URL,
   PROBE_RETRY_DELAYS_MS,
   REFRESH_TTL_MS,
   REGISTRY_PROVIDER,
