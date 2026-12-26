@@ -87,7 +87,8 @@ export interface WorkspaceWatcherEvents {
    * Debounced batch of changed paths (added / modified / removed), deduplicated
    * and sorted. Fires at most once per {@link WATCHER_DEBOUNCE_MS} of quiet.
    * A folder that was moved or removed can be named itself: what was under it
-   * is gone, and files under it now are named in the same batch.
+   * is gone, and files under it now are named in the same batch. A name need not
+   * exist: macOS names a change to the root itself like a child of the same name.
    */
   onChange: (paths: string[]) => void
   /**

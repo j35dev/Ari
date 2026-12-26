@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceWatcher } from './watcher'
 
@@ -11,12 +11,17 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
 }
 
-/** Collects onChange batches; `next` fails if no batch lands within 1s. */
+/**
+ * Collects onChange batches; `next` fails if no batch lands within 1s. macOS
+ * names a changed root after itself, as if it lay inside; that name is left out.
+ */
 class BatchCollector {
   readonly batches: string[][] = []
   #notify: (() => void) | null = null
 
-  push(paths: string[]): void {
+  push(batch: string[]): void {
+    const paths = batch.filter((path) => basename(path) !== basename(dirname(path)))
+    if (paths.length === 0) return
     this.batches.push(paths)
     const notify = this.#notify
     this.#notify = null
