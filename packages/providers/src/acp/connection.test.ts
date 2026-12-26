@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, link, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AcpAuthRequiredError,
   AcpConnection,
@@ -1358,4 +1358,83 @@ describe('acpPromptStallMs', () => {
     expect(acpPromptStallMs('nonsense')).toBe(1_200_000)
     expect(acpPromptStallMs('-5')).toBe(1_200_000)
   })
+})
+
+describe.runIf(process.platform === 'win32')('a native Windows agent', () => {
+  let dir: string
+  let command: string
+  let script: string
+
+  beforeAll(async () => {
+    // The agent reports its folder by its long name, whatever TEMP says.
+    dir = await realpath(await mkdtemp(join(tmpdir(), 'ari agent ')))
+    // Any single-file CLI: node under a name, and a path, that need quoting.
+    command = join(dir, 'süper agent & co (x86).exe')
+    await link(process.execPath, command).catch(() => copyFile(process.execPath, command))
+    script = join(dir, 'agent.mjs')
+    await writeFile(
+      script,
+      `
+      import { createInterface } from 'node:readline'
+      const [mode, ...rest] = process.argv.slice(2)
+      if (mode === 'refuse') {
+        console.error('error: licence expired')
+        process.exit(3)
+      }
+      createInterface({ input: process.stdin }).on('line', (line) => {
+        const { id } = JSON.parse(line)
+        const seen = { pid: process.pid, parent: process.ppid, cwd: process.cwd(), pwd: process.env.PWD, rest }
+        console.log(JSON.stringify({ jsonrpc: '2.0', id, result: { protocolVersion: 1, agentInfo: { name: JSON.stringify(seen) } } }))
+      })
+      // Outlives its stdin, as an agent busy with a tool call does.
+      setInterval(() => {}, 1000)
+      `,
+    )
+  }, 60_000)
+
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  })
+
+  const connect = (...args: string[]): Promise<AcpConnection> =>
+    AcpConnection.connect({
+      launch: { label: 'native agent', command, args: [script, ...args] },
+      cwd: dir,
+    })
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  // Windows blocks whoever starts a process until it has checked the executable.
+  it('is started by another process, with its arguments and folder intact', async () => {
+    const args = ['two words', 'a & b | c > d', '%PATH%', 'say "hi"', 'C:\\end\\', '中文']
+    const connection = await connect('serve', ...args)
+    try {
+      const seen = JSON.parse(connection.initialize.agentInfo?.name ?? '{}') as Record<
+        string,
+        unknown
+      >
+      expect(seen['parent']).not.toBe(process.pid)
+      expect(seen).toMatchObject({ cwd: dir, pwd: dir, rest: args })
+    } finally {
+      await connection.shutdown()
+    }
+  }, 30_000)
+
+  it('is gone after shutdown even when it ignores the end of its input', async () => {
+    const connection = await connect('serve')
+    const { pid } = JSON.parse(connection.initialize.agentInfo?.name ?? '{}') as { pid: number }
+    expect(alive(pid)).toBe(true)
+    await connection.shutdown()
+    expect(alive(pid)).toBe(false)
+  }, 30_000)
+
+  it('reports its own last words when it quits during the handshake', async () => {
+    await expect(connect('refuse')).rejects.toThrow(/licence expired/)
+  }, 30_000)
 })
