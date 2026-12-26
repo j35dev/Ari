@@ -42,6 +42,7 @@ import { Engine } from './engine'
 import { RemoteService } from './remote'
 import { filePushStorage, RemotePush } from './remote-push'
 import { MachinesService } from './machines'
+import { SSH_ROUTE_AUDIENCE } from '@ari/contracts/route-auth'
 import { registerMachinesRpc, subscribeMachineStream } from './machines-rpc'
 import {
   BotService,
@@ -71,7 +72,7 @@ import { RemoteConnectService } from './remote-connect'
 import { forkRemoteSession } from './remote-fork'
 import { catalogEfforts, catalogModes, remoteCatalogProviders } from './remote-catalog'
 import { cachedEffortLookup } from './remote-efforts'
-import { resolveSecretBox, safeStorageBox } from './secret-box'
+import { hostSecretBox, resolveSecretBox, safeStorageBox } from './secret-box'
 import { RemoteOrigins } from './remote-origins'
 import { TailscaleServe, type TailscaleState } from './tailscale'
 import { TailscaleFunnel } from './tailscale-funnel'
@@ -1484,6 +1485,7 @@ type NodePtyModule = Pick<typeof NodePty, 'spawn'>
 export interface EngineHandle {
   engine: Engine
   registry: DriverRegistry
+  remote: RemoteService
   shutdown(): Promise<void>
   invoke: (method: string, params?: unknown) => Promise<unknown>
   publishFrontends: (event: FrontendLibraryEvent) => void
@@ -1536,6 +1538,9 @@ export interface RegisterRpcOptions {
    * Absent means start at once.
    */
   backgroundReady?: Promise<void>
+  /** `ari host serve`: no screen to notify on, and reached over SSH alone. */
+  host?: boolean
+  onSessionEvent?: (sessionId: string, event: JournalEvent) => void
   /** Agent-built replacements for the window. */
   frontends?: FrontendLibrary
 }
@@ -1786,7 +1791,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   const liveNotifications = new Map<string, Notification>()
   const notifier = new SessionNotifier({
     store: getSessionStore(),
-    enabled: () => getSettingsStore().current.notifications.desktop && Notification.isSupported(),
+    enabled: () =>
+      options.host !== true &&
+      getSettingsStore().current.notifications.desktop &&
+      Notification.isSupported(),
     // On macOS the app outlives its window; a destroyed webContents throws on
     // use, and with nothing on screen nobody is looking.
     focused: () =>
@@ -1825,6 +1833,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   })
   const publishSessionEvent = (sessionId: string, event: JournalEvent): void => {
     voiceTurn.observe(event)
+    options.onSessionEvent?.(sessionId, event)
     const payload: SessionEventFrame = { sessionId, event }
     // A pane subscribes to one session; the shell's feeds name none and get
     // them all. Without the filter every pane received every running
@@ -2827,7 +2836,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           version: () => ({
             ariVersion: app.getVersion(),
             protocolVersion: 1,
-            hostingMode: 'desktop',
+            hostingMode: options.host === true ? 'headless' : 'desktop',
             update: {
               supported: false,
               reason: 'Remote update execution is unavailable.',
@@ -2884,9 +2893,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         // front of the loopback listener; until then the panel says so rather
         // than showing a QR code that would resolve to the phone itself.
         clientOrigin: () => origins.clientOrigin(),
-        allowedOrigins: () => origins.allowedOrigins(),
+        allowedOrigins: () =>
+          options.host === true ? [SSH_ROUTE_AUDIENCE] : origins.allowedOrigins(),
         routeSigning: {
           secretBox: () => {
+            if (options.host === true) return hostSecretBox(app.getPath('userData'))
             if (!safeStorage.isEncryptionAvailable()) return null
             if (
               process.platform === 'linux' &&
@@ -2896,6 +2907,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
             return safeStorageBox(safeStorage)
           },
           servedOrigins: () => {
+            if (options.host === true) return [SSH_ROUTE_AUDIENCE]
             const state = origins.state()
             return state.serving && state.owned === true && state.origin ? [state.origin] : []
           },
@@ -3083,7 +3095,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   const remoteReady = getSettingsStore()
     .load()
     .then(async (settings) => {
-      if (stopping || !settings.remote.enabled) return
+      // A host starts its own listener, and never opens Tailscale or a link.
+      if (stopping || options.host === true || !settings.remote.enabled) return
       remoteStarting = true
       await remote.start(settings.remote.port)
       if (stopping) {
@@ -4720,6 +4733,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   return {
     engine,
     registry: driverRegistry,
+    remote,
     shutdown,
     publishFrontends: (event) => rpcRegistry.publish('frontends.changed', event),
     invoke: async (method, params) => {

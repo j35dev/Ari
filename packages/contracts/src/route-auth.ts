@@ -113,3 +113,11 @@ export function routeSigningText(payload: HostRouteManifest | RouteProof | Route
     p.expiresAt,
   ])
 }
+
+/**
+ * The audience of a computer reached through SSH. The address someone types is
+ * an alias in their own SSH config, which the host cannot know, so the host
+ * signs this one name for every SSH route. `.invalid` never resolves: no
+ * network address can claim it, and the pinned host key still tells hosts apart.
+ */
+export const SSH_ROUTE_AUDIENCE = 'http://ssh.ari.invalid'

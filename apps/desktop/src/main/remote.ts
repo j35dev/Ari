@@ -8,7 +8,11 @@ import {
   type RemoteModelCatalog,
 } from '@ari/contracts/remote'
 import type { PhoneLinkState, RemoteDeviceView, RemoteState } from '@ari/contracts/rpc'
-import { PairingService, type PersistedPairing } from '@ari/remote-gateway/pairing'
+import {
+  PairingService,
+  type PairingResult,
+  type PersistedPairing,
+} from '@ari/remote-gateway/pairing'
 import {
   createRemoteGateway,
   type RemoteGateway,
@@ -715,6 +719,20 @@ export class RemoteService {
     )
     if (!result.ok) log.warn('pairing approval refused', { code: result.code })
     return this.#changed()
+  }
+
+  /** The same decisions for a caller that must be told whether one took effect. */
+  decide(
+    invitationId: string,
+    decision: { approve: false } | { approve: true; code: string; allowTerminal: boolean },
+  ): PairingResult<object> {
+    const pairing = this.#gateway?.pairing
+    if (pairing === undefined) return { ok: false, code: 'not_found' }
+    const result = decision.approve
+      ? pairing.approve(invitationId, decision.code, [], decision.allowTerminal)
+      : pairing.deny(invitationId)
+    this.#changed()
+    return result
   }
 
   deny(invitationId: string): RemoteState {

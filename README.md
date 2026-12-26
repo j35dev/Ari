@@ -97,7 +97,8 @@ turns any OpenAI-, Anthropic- or Ollama-compatible endpoint into an agent too.
   Choose from nine models that run on your computer; downloads can be paused and resumed.
 - **Sub-agents you can follow.** Native sub-agents and delegated child sessions get their own
   transcripts instead of a wall of nested output.
-- **Machines.** Pair another computer over Tailscale and run projects, agents and terminals there.
+- **Machines.** Pair another computer over Tailscale or SSH and run projects, agents and terminals
+  there. A Linux server needs [no screen](#a-linux-server-as-a-machine).
 - **Teams.** Work with teammates and the agents each of them brings in shared threads with a task
   board. Host the open-source team server from Ari in one click, share it over a Cloudflare tunnel,
   or run it always-on with Docker; agents stay on each member's own machine.
@@ -260,6 +261,45 @@ completions, failures, and requests that need you.
 
 See [`apps/mobile/README.md`](./apps/mobile/README.md) for installing the app on your phone and
 for what to check when a connection fails.
+
+## A Linux server as a machine
+
+Ari can run on a Linux server that has no screen, and you use it from the Ari on your own computer
+over SSH. Nothing on the server is opened to the network.
+
+**On the server**, install the `.deb` and `xvfb`, then start the host as an ordinary user:
+
+```sh
+sudo apt install ./Ari-<version>.deb xvfb
+alias ari-host='ELECTRON_RUN_AS_NODE=1 /opt/Ari/ari /opt/Ari/resources/agent-cli/ari.cjs host'
+ari-host serve --port 8787          # stays in the foreground
+ari-host project add ~/my-project   # in another terminal: what the other computer will see
+```
+
+**On your computer**, check that `ssh my-server` signs in without asking for a password. Then open
+**Settings → Machines**, enter `ssh://my-server` (or `ssh://user@host:port`) and press **Add
+computer**. Ari shows a confirmation code and waits.
+
+**Back on the server**, compare the code and approve it:
+
+```sh
+ari-host devices --json
+ari-host approve --invitation <id> --code <code> --allow-terminal --json
+```
+
+Leave out `--allow-terminal` to keep terminals off. `ari-host deny --invitation <id>` refuses, and
+`ari-host status --json` says whether the host is ready and how many sessions are working or waiting.
+
+- Ari uses your own SSH client and config, including aliases, keys and `ProxyCommand`. It never
+  changes how host keys are checked.
+- After the connection is lost or Ari restarts, press **Reconnect**. Ari does not reconnect over SSH
+  by itself, because that could start a server you stopped on purpose.
+- The host keeps its data in `~/.ari-host`. A container that forbids user namespaces also needs
+  `ARI_HOST_NO_SANDBOX=1`, which turns off the browser sandbox.
+- Under systemd, set `KillMode=mixed` so that the host can close its sessions before its virtual
+  display goes away.
+
+See [`docs/design/machines-ssh.md`](./docs/design/machines-ssh.md) for how it works.
 
 ## Ari Triage
 

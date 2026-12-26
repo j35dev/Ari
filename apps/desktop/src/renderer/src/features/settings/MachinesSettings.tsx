@@ -117,7 +117,7 @@ export function MachinesSettings({
   return (
     <SettingsPage
       title="Machines"
-      description="Run projects, agents and terminals on another computer over your private Tailscale network."
+      description="Run projects, agents and terminals on another computer, over your private Tailscale network or SSH."
     >
       <div className="space-y-8">
         <SettingsSection title="Add a computer">
@@ -132,9 +132,9 @@ export function MachinesSettings({
             }}
           >
             <Input
-              aria-label="Tailnet URL or pairing link"
+              aria-label="Tailnet URL, pairing link or SSH address"
               className="min-w-0 flex-1 font-mono text-[13px]"
-              placeholder="https://workstation.your-tailnet.ts.net"
+              placeholder="https://workstation.your-tailnet.ts.net or ssh://my-server"
               value={address}
               onChange={(event) => setAddress(event.target.value)}
               autoComplete="off"
@@ -148,6 +148,13 @@ export function MachinesSettings({
               Add computer
             </Button>
           </form>
+          {/^\s*ssh:/i.test(address) && (
+            <p className={cx('px-4 py-3', SETTINGS_HINT_CLASS)}>
+              Ari connects with your own SSH settings, so <code>ssh</code> to this address must work
+              in a terminal without asking for a password. The other computer must be running an Ari
+              host. You then approve this computer there.
+            </p>
+          )}
           <SettingsRow
             label="Find computers on your tailnet"
             hint="Lists computers running Ari. Nothing pairs until you add one."
@@ -264,7 +271,8 @@ export function MachinesSettings({
                 <div className="min-w-0">
                   <p className={SETTINGS_LABEL_CLASS}>No remote computers yet</p>
                   <p className={cx('mt-0.5', SETTINGS_HINT_CLASS)}>
-                    Add the Tailscale address shown in Settings, Phone on the host.
+                    Add the Tailscale address shown in Settings, Phone on the host, or the SSH
+                    address of a Linux machine running an Ari host.
                   </p>
                 </div>
               </div>
@@ -362,6 +370,7 @@ function MachineCard({
   }, [machine.id, machine.status, onChanged])
 
   const status = STATUS[machine.status]
+  const overSsh = machine.routes[0]?.kind === 'ssh'
   const version = inventory?.version?.ariVersion ?? machine.identity?.ariVersion
   const facts = [
     version ? `Ari ${version}` : 'Version unavailable',
@@ -528,16 +537,19 @@ function MachineCard({
                 onChange={(event) => setDisplayName(event.target.value)}
               />
             </label>
-            <label className="min-w-40 flex-1 text-xs text-fg-subtle">
-              Pairing code from host
-              <Input
-                className="mt-1 w-full font-mono"
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                placeholder="ABCD-EFGH"
-                maxLength={64}
-              />
-            </label>
+            {/* Over SSH, Ari asks the host for the invitation itself. */}
+            {!overSsh && (
+              <label className="min-w-40 flex-1 text-xs text-fg-subtle">
+                Pairing code from host
+                <Input
+                  className="mt-1 w-full font-mono"
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  placeholder="ABCD-EFGH"
+                  maxLength={64}
+                />
+              </label>
+            )}
             <Button type="submit" variant="primary" disabled={busy || !displayName.trim()}>
               Request pairing
             </Button>
@@ -552,7 +564,9 @@ function MachineCard({
                 : `Pairing ${pairing.status}`}
             </p>
             <p className={cx('mt-0.5', SETTINGS_HINT_CLASS)}>
-              Compare this code on the host, then approve this computer in Settings, Phone.
+              {overSsh
+                ? 'Compare this code with the one shown for the host, then approve this computer there.'
+                : 'Compare this code on the host, then approve this computer in Settings, Phone.'}
               {pairing?.expiresAt
                 ? ` Expires ${new Date(pairing.expiresAt).toLocaleTimeString()}.`
                 : ''}
@@ -693,7 +707,7 @@ function MachineCard({
                   aria-label={`New route for ${machine.name}`}
                   value={routeAddress}
                   onChange={(event) => setRouteAddress(event.target.value)}
-                  placeholder="https://machine.tailnet.ts.net"
+                  placeholder={overSsh ? 'ssh://my-server' : 'https://machine.tailnet.ts.net'}
                 />
                 <Button type="submit" size="sm" disabled={busy || !routeAddress.trim()}>
                   Add route

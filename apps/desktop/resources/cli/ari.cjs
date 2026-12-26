@@ -739,6 +739,11 @@ function request(method, params, timeoutMs, env = process.env) {
 }
 
 async function main(argv) {
+  if (argv[0] === 'host') {
+    // Set, not forced: a pipe still has to drain the answer.
+    process.exitCode = await require('./host.cjs').runHost(argv.slice(1))
+    return
+  }
   if (argv[0] === 'triage') return require('./triage.cjs').run(argv.slice(1))
   if (argv[0] === 'frontend') {
     const { text, result } = await require('./frontend.cjs').runFrontend(argv.slice(1), request)

@@ -1,3 +1,4 @@
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
   machineIdentitySchema,
@@ -126,6 +127,7 @@ export class MachinesService {
       .find((row) => row.routes.some((item) => item.origin === route.origin))
     if (previous !== undefined) {
       if (invitationId !== undefined) this.#invitations.set(previous.id, invitationId)
+      if (route.kind === 'ssh') return this.#pairOverSsh(previous.id)
       return this.#view(previous)
     }
     let identity: MachineIdentity | null = null
@@ -133,11 +135,17 @@ export class MachinesService {
     try {
       identity = await this.#probe(route)
     } catch (failure) {
+      // An address that never answered over SSH is a typo or a host to start;
+      // saving it would only leave a computer that cannot be paired.
+      if (route.kind === 'ssh') {
+        this.#network.release(route)
+        throw failure
+      }
       error = publicFailure(failure)
     }
     this.#assertOpen()
     if (
-      invitationId !== undefined &&
+      (invitationId !== undefined || route.kind === 'ssh') &&
       identity?.machineId !== undefined &&
       this.#registry
         .list()
@@ -146,10 +154,12 @@ export class MachinesService {
             saved.hostKey?.hostId === identity.machineId &&
             !saved.routes.some((item) => item.origin === route.origin),
         )
-    )
+    ) {
+      this.#releaseRoute(route)
       throw new Error(
-        'This pairing link uses an unknown address for a saved computer. Use Add route on that computer instead.',
+        'This address belongs to a computer that is already saved. Use Add route on that computer instead.',
       )
+    }
     const row = this.#registry.add(
       name?.trim() || identity?.name || `Legacy Ari · ${new URL(route.origin).hostname}`,
       route,
@@ -174,7 +184,16 @@ export class MachinesService {
       allowTerminal: false,
     })
     this.#changed()
+    if (route.kind === 'ssh' && this.#views.get(row.id)?.status === 'unpaired')
+      return this.#pairOverSsh(row.id)
     return this.#view(this.#registry.get(row.id))
+  }
+  /** SSH can fetch the invitation itself, so adding the address already asks to pair. */
+  async #pairOverSsh(machineId: string): Promise<MachineView> {
+    const view = await this.connect(machineId)
+    if (view.status !== 'unpaired') return view
+    await this.pair({ machineId, displayName: `Ari on ${hostname()}`.slice(0, 80) })
+    return this.#view(this.#registry.get(machineId))
   }
 
   async discover(): Promise<MachineDiscovery[]> {
@@ -259,6 +278,12 @@ export class MachinesService {
     let invitationId = params.invitationId ?? this.#invitations.get(params.machineId)
     if (params.code !== undefined)
       invitationId = await connection.session.resolvePairingCode(params.code)
+    if (invitationId === undefined && connection.route.kind === 'ssh') {
+      invitationId = await this.#network.invite(connection.route)
+      this.#ensureActive(params.machineId, connection)
+      // Two requests can meet here; the first one owns the pairing.
+      if (connection.pairing !== undefined) return this.pairStatus(params.machineId)
+    }
     if (invitationId === undefined)
       throw new Error('Paste a pairing link or enter the code shown on the host computer.')
     this.#invitations.delete(params.machineId)
@@ -296,9 +321,9 @@ export class MachinesService {
                 : 'error',
           confirmationCode: null,
           expiresAt: null,
-          error: publicFailure(error),
+          error: publicFailure(pairingFailure(error)),
         })
-        this.#failed(params.machineId, error)
+        this.#failed(params.machineId, pairingFailure(error))
       })
       .finally(() => {
         if (this.#active(params.machineId, connection)) connection.pairing = undefined
@@ -418,7 +443,7 @@ export class MachinesService {
       new URL(row.credentialOrigin).protocol === 'https:' &&
       new URL(route.origin).protocol !== 'https:'
     )
-      throw new Error('An HTTPS computer credential cannot be used over HTTP.')
+      throw new Error('A computer paired over HTTPS can only use HTTPS routes.')
     const options = await this.#network.clientOptions(route)
     const pin = this.#pin(row)!
     await verifyRoute(new GatewayClient(options), pin)
@@ -469,14 +494,26 @@ export class MachinesService {
     })
     this.#routeMembershipChanged(machineId, row.routes, result.routes)
     this.#changed()
+    this.#releaseRoute(route)
     return this.#view(result)
   }
-  /** Called on focus/network changes by the renderer, and automatically every minute. */
+  /**
+   * Called for one computer on request, and for all of them every minute. The
+   * minute check leaves a disconnected SSH computer alone: its ProxyCommand may
+   * start a paid machine that was stopped on purpose, so only a person or an
+   * operation reconnects it.
+   */
   async precheck(machineId?: string): Promise<MachineView[]> {
     this.#assertOpen()
     const rows = machineId === undefined ? this.#registry.list() : [this.#registry.get(machineId)]
     for (const row of rows) {
       if (this.#walks.has(row.id)) continue
+      if (
+        machineId === undefined &&
+        this.#connections.get(row.id)?.session.usable !== true &&
+        row.routes.some((route) => route.kind === 'ssh')
+      )
+        continue
       let checking = this.#prechecks.get(row.id)
       if (checking === undefined) {
         checking = this.#precheck(row.id).finally(() => this.#prechecks.delete(row.id))
@@ -566,7 +603,7 @@ export class MachinesService {
     if (info.routeIdentity === undefined) return
     const manifest = await verifyHostManifest(
       await connection.client.routeManifest(),
-      connection.route.origin,
+      connection.client.origin,
       row.identity?.machineId,
       this.#pin(row),
     )
@@ -575,6 +612,7 @@ export class MachinesService {
     for (const origin of manifest.payload.routes) {
       try {
         const route = parseMachineAddress(origin, this.#deps.allowLoopback).route
+        if (route.kind === 'ssh') continue
         if (
           new URL(row.credentialOrigin).protocol === 'https:' &&
           new URL(origin).protocol !== 'https:'
@@ -644,7 +682,17 @@ export class MachinesService {
     this.#invitations.delete(machineId)
     this.#changed()
     await revocation
+    for (const route of record.routes) this.#releaseRoute(route)
     return { removed }
+  }
+
+  /** Ends an SSH process that no saved computer uses any more. */
+  #releaseRoute(route: MachineRoute): void {
+    if (
+      !this.#disposed &&
+      !this.#registry.list().some((row) => row.routes.some((item) => item.origin === route.origin))
+    )
+      this.#network.release(route)
   }
 
   async #revokeRemoved(record: MachineRecord, credential: DesktopMachineCredential): Promise<void> {
@@ -817,6 +865,7 @@ export class MachinesService {
     this.#pendingRouteAttempts.clear()
     this.#routeGenerations.clear()
     this.#connections.clear()
+    this.#network.dispose()
   }
 
   async #connection(machineId: string): Promise<Connection> {
@@ -1025,7 +1074,7 @@ export class MachinesService {
   }
   async #probe(route: MachineRoute): Promise<MachineIdentity> {
     const options = await this.#network.clientOptions(route)
-    const response = await options.fetch!(`${route.origin}/api/identity`, {
+    const response = await options.fetch!(`${options.origin}/api/identity`, {
       method: 'GET',
       redirect: 'error',
     })
@@ -1266,6 +1315,18 @@ function publicFailure(error: unknown): string {
     : error instanceof Error && !/ENOENT|EACCES|EPERM|[A-Z]:\\/i.test(error.message)
       ? error.message
       : 'This computer connection could not be opened.'
+}
+/** The session names a decision briefly; a person reads it beside the computer. */
+function pairingFailure(error: unknown): unknown {
+  if (!(error instanceof RemoteError)) return error
+  if (error.code === 'pairing_denied')
+    return new RemoteError(error.code, 'The host denied this computer. Ask to pair again.')
+  if (error.code === 'invitation_expired')
+    return new RemoteError(
+      error.code,
+      'Nobody approved this computer in time. Ask to pair again, then approve it on the host.',
+    )
+  return error
 }
 function machineStatus(state: ConnectionState): MachineView['status'] {
   if (state === 'connected') return 'connected'

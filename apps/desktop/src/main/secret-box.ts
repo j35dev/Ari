@@ -152,6 +152,15 @@ export function resolveSecretBox(options: ResolveSecretBoxOptions): SecretBox {
 }
 
 /**
+ * The key that seals a host's signing identity. A server has no password
+ * keyring to unlock, and one that is only sometimes unlocked would make the
+ * identity unreadable, so a host always uses a file only its user can read.
+ */
+export function hostSecretBox(profile: string): SecretBox {
+  return aesGcmSecretBox(loadOrCreateKeyFile(join(profile, 'secrets', 'host.key')))
+}
+
+/**
  * One-time migration for endpoints.json written by pre-encryption builds:
  * every apiKeyCipher that fails to decrypt is treated as legacy plaintext,
  * re-encrypted in place, and the file rewritten atomically. Idempotent —
