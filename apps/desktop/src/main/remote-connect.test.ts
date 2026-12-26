@@ -11,7 +11,8 @@ const services: RemoteConnectService[] = []
 afterEach(async () => {
   for (const service of services.splice(0)) await service.stop()
   vi.useRealTimers()
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 async function harness() {

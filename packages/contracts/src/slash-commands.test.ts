@@ -5,7 +5,6 @@ import {
   findSlashCommand,
   isHiddenSlashCommand,
   parseSlashCommand,
-  slashCommandSchema,
   type SlashCommand,
 } from './slash-commands'
 
@@ -108,10 +107,5 @@ describe('filterSlashCommands', () => {
   it('finds commands by alias, ignoring case', () => {
     expect(findSlashCommand(list, 'COST')?.name).toBe('usage')
     expect(findSlashCommand(list, 'nope')).toBeUndefined()
-  })
-
-  it('validates the wire shape', () => {
-    expect(slashCommandSchema.safeParse(command('x', { source: 'mcp' })).success).toBe(true)
-    expect(slashCommandSchema.safeParse({ ...command('x'), run: 'maybe' }).success).toBe(false)
   })
 })

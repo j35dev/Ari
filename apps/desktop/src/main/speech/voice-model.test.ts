@@ -12,7 +12,7 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'ari-voice-'))
   await mkdir(join(root, model.card.id))
 })
-afterEach(() => rm(root, { recursive: true, force: true }))
+afterEach(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 const place = async (name: string, size: number) => {
   const path = join(root, model.card.id, name)
   await writeFile(path, '')

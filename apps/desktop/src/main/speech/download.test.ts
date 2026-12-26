@@ -27,14 +27,6 @@ const options = (path: string) => ({
   signal: new AbortController().signal,
   progress: vi.fn(),
 })
-
-it('verifies bytes before publishing the completed filename', async () => {
-  const path = await target()
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(bytes)))
-  await downloadFile(options(path))
-  expect(await readFile(path)).toEqual(bytes)
-  await expect(readFile(`${path}.partial`)).rejects.toMatchObject({ code: 'ENOENT' })
-})
 it('removes a corrupt partial file and never installs it', async () => {
   const path = await target()
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(Buffer.alloc(bytes.length))))

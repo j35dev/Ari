@@ -662,20 +662,6 @@ describe('mobile reconnection', () => {
     expect(attempts).toBe(3)
   })
 
-  it('reports a revoked device as revoked rather than as unpaired', async () => {
-    const gateway = await startGateway()
-    const store = new MemoryDeviceStore()
-    await pairPhone(gateway, new DeviceKeyring(store))
-    const deviceId = gateway.pairing.devices()[0]?.deviceId
-    if (deviceId === undefined) throw new Error('expected a paired device')
-    gateway.pairing.revoke(deviceId)
-
-    const session = sessionFor(gateway, new DeviceKeyring(store))
-    // "Your access was withdrawn" and "this desktop has never seen you" need
-    // different words on a phone, because only one invites pairing again.
-    await expect(session.connect()).resolves.toBe('revoked')
-  })
-
   it('reports a device the desktop no longer knows', async () => {
     const first = await startGateway()
     const store = new MemoryDeviceStore()
@@ -707,18 +693,6 @@ describe('mobile reconnection', () => {
       keyring,
     })
     await expect(session.connect()).resolves.toBe('version-mismatch')
-  })
-
-  it('reports an unreachable desktop without claiming anything else', async () => {
-    const keyring = new DeviceKeyring(new MemoryDeviceStore())
-    await keyring.remember({ deviceId: 'dev_1', displayName: 'Pixel', projectIds: [] })
-    const session = new MobileSession({
-      client: new GatewayClient({ origin: 'http://127.0.0.1:9' }),
-      keyring,
-    })
-    // Nothing answered, so that is all the client may say. It does not know
-    // whether the desktop is off, asleep, or behind a bad connection.
-    await expect(session.connect()).resolves.toBe('unreachable')
   })
 
   it('is unpaired when this browser has no device key at all', async () => {

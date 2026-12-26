@@ -86,7 +86,7 @@ describe('SessionNotifier', () => {
   })
   afterEach(async () => {
     for (const row of await store.listSessions()) await store.closeJournal(row.id)
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
 
   it('stays quiet while Ari is focused or the setting is off', async () => {

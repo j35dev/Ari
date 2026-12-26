@@ -141,7 +141,7 @@ afterEach(async () => {
     await store.closeJournal(row.id)
     if (row.parentSessionId) await workspaces.release(row.id)
   }
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 async function settle(

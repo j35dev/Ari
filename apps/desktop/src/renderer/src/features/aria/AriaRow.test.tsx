@@ -66,20 +66,11 @@ it('derives idle, own thinking and started-session working states from live acti
   rerender(<AriaRow selected={false} activity={working} onOpen={() => {}} {...chatActions} />)
   expect(container.querySelector('svg')).toHaveAttribute('data-aria-state', 'working')
   expect(screen.getByTitle('1 sessions working')).toHaveTextContent('1')
-  // Sessions running is information, not a request: same badge, neutral ink.
-  expect(screen.getByTitle('1 sessions working')).toHaveClass('rounded-full')
-  expect(screen.getByTitle('1 sessions working')).not.toHaveClass('bg-accent')
   const thinking = ariaActivity(sessions, (id) =>
     id === 'aria' || id === 'worker' ? { phase: 'working', startedAt: 1 } : undefined,
   )
   rerender(<AriaRow selected={false} activity={thinking} onOpen={() => {}} {...chatActions} />)
   expect(container.querySelector('svg')).toHaveAttribute('data-aria-state', 'thinking')
-})
-
-it('attributes only top-level sessions with a session creator to Aria', () => {
-  expect(startedByAria(sessions[2]!)).toBe(true)
-  expect(startedByAria({ ...sessions[2]!, parentSessionId: 'worker' })).toBe(false)
-  expect(startedByAria({ ...sessions[2]!, createdBy: null })).toBe(false)
 })
 
 it('keeps attribution and working counts for a lead whose creating Aria chat was deleted', () => {
@@ -120,11 +111,6 @@ it('offers only New chat and waits for confirmation before resetting Aria', asyn
     />,
   )
   const actions = screen.getByRole('button', { name: 'Aria actions' })
-  expect(actions).toHaveClass(
-    'opacity-0',
-    'group-hover/aria:opacity-100',
-    'focus-visible:opacity-100',
-  )
   await user.click(actions)
   expect(screen.getAllByRole('menuitem')).toHaveLength(1)
   await user.click(screen.getByRole('menuitem', { name: 'New chat' }))

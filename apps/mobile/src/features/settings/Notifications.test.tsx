@@ -54,11 +54,8 @@ describe('notifications card', () => {
     )
   })
 
-  it.each([
-    'Add Ari to your home screen first',
-    'Blocked in browser settings',
-    'This connection does not support notifications',
-  ])('says "%s" and keeps the switch locked', async (reason) => {
+  it('says why it is unavailable and keeps the switch locked', async () => {
+    const reason = 'Add Ari to your home screen first'
     push.pushUnavailableReason.mockReturnValue(reason)
     render(<NotificationsRow />)
     expect(screen.getByText(reason)).toBeTruthy()

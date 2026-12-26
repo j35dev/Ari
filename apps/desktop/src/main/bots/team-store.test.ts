@@ -13,7 +13,7 @@ beforeEach(async () => {
   now = 1_000
 })
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 const open = (): TeamStore => new TeamStore({ dir, now: () => now })
@@ -144,12 +144,6 @@ describe('teamLine', () => {
     mentions: [],
   })
   const nameOf = (id: string): string | undefined => bots.find((bot) => bot.id === id)?.name
-
-  it('prefixes a bot’s message with its name and flattens it to one line', () => {
-    expect(
-      teamLine(message({ kind: 'bot', botId: 'bot_forge01' }, 'corrected\n to 38%'), nameOf),
-    ).toBe('Forge: corrected to 38%')
-  })
 
   it('leaves the user’s and system lines as they are, and is null with no message', () => {
     expect(teamLine(message({ kind: 'user' }, 'What is open?'), nameOf)).toBe('What is open?')

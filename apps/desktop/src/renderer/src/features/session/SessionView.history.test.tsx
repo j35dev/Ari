@@ -100,86 +100,80 @@ afterEach(() => {
 })
 
 describe('SessionView history recovery', () => {
-  it.each([false, true])(
-    'shows incomplete history and preserves ordered live events through retry (partial: %s)',
-    async (partial) => {
-      render(view())
-      const editor = await screen.findByLabelText('Message')
-      fireEvent.change(editor, { target: { value: 'unsent draft' } })
-      const image = new File(['image'], 'draft.png', { type: 'image/png' })
-      fireEvent.paste(editor, {
-        clipboardData: { files: Object.assign([image], { item: () => image }) },
-      })
-      expect(await screen.findByRole('button', { name: 'Remove draft.png' })).toBeVisible()
-      const old = attempts.at(-1)!
-      emit({ event: message(3, 'live after failure') })
-      if (partial) emit({ replay: true, events: [message(1, 'first saved')] })
-      emit({ replayDone: true, replayOutcome: 'incomplete' } as Omit<
-        SessionEventFrame,
-        'sessionId'
-      >)
-      expect(
-        await screen.findByText('History is incomplete. Some saved messages could not be loaded.'),
-      ).toBeVisible()
-      expect(await screen.findByText('live after failure')).toBeVisible()
-      expect(screen.queryByRole('heading', { name: 'What should we build?' })).toBeNull()
+  it('shows incomplete history and preserves ordered live events through retry', async () => {
+    render(view())
+    const editor = await screen.findByLabelText('Message')
+    fireEvent.change(editor, { target: { value: 'unsent draft' } })
+    const image = new File(['image'], 'draft.png', { type: 'image/png' })
+    fireEvent.paste(editor, {
+      clipboardData: { files: Object.assign([image], { item: () => image }) },
+    })
+    expect(await screen.findByRole('button', { name: 'Remove draft.png' })).toBeVisible()
+    const old = attempts.at(-1)!
+    emit({ event: message(3, 'live after failure') })
+    emit({ replay: true, events: [message(1, 'first saved')] })
+    emit({ replayDone: true, replayOutcome: 'incomplete' } as Omit<SessionEventFrame, 'sessionId'>)
+    expect(
+      await screen.findByText('History is incomplete. Some saved messages could not be loaded.'),
+    ).toBeVisible()
+    expect(await screen.findByText('live after failure')).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'What should we build?' })).toBeNull()
 
-      fireEvent.click(screen.getByRole('button', { name: 'Retry history' }))
-      expect(attempts).toHaveLength(2)
-      expect(old.stop).not.toHaveBeenCalled()
-      expect(screen.getByRole('button', { name: 'Retrying history…' })).toBeDisabled()
-      expect(screen.getByText('live after failure')).toBeVisible()
-      // Late terminal and chunk from the previous generation must do nothing.
-      emit({ replayDone: true }, old)
-      emit({ replay: true, events: [message(99, 'stale message')] }, old)
-      expect(screen.queryByText('stale message')).toBeNull()
-      expect(screen.getByRole('button', { name: 'Retrying history…' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry history' }))
+    expect(attempts).toHaveLength(2)
+    expect(old.stop).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Retrying history…' })).toBeDisabled()
+    expect(screen.getByText('live after failure')).toBeVisible()
+    // Late terminal and chunk from the previous generation must do nothing.
+    emit({ replayDone: true }, old)
+    emit({ replay: true, events: [message(99, 'stale message')] }, old)
+    expect(screen.queryByText('stale message')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Retrying history…' })).toBeDisabled()
 
-      emit({ event: message(4, 'live during retry') })
-      // The old live source bridges async subscription IPC until the new terminal.
-      emit({ event: message(4, 'live during retry') }, old)
-      emit({ event: message(5, 'bridged live event') }, old)
-      emit({
-        replay: true,
-        events: [
-          message(1, 'first saved'),
-          message(2, 'missing saved'),
-          message(3, 'live after failure'),
-        ],
-      })
-      emit({ replayDone: true, replayOutcome: 'complete' } as Omit<SessionEventFrame, 'sessionId'>)
-      expect(old.stop).toHaveBeenCalledOnce()
-      await waitFor(() =>
-        expect(
-          screen.queryByText('History is incomplete. Some saved messages could not be loaded.'),
-        ).toBeNull(),
-      )
-      const nodes = texts().map((text) => screen.getByText(text))
-      for (let i = 0; i < nodes.length - 1; i++)
-        expect(
-          nodes[i]!.compareDocumentPosition(nodes[i + 1]!) & Node.DOCUMENT_POSITION_FOLLOWING,
-        ).toBeTruthy()
-      for (const text of texts()) expect(screen.getAllByText(text)).toHaveLength(1)
-      const bridged = screen.getByText('bridged live event')
+    emit({ event: message(4, 'live during retry') })
+    // The old live source bridges async subscription IPC until the new terminal.
+    emit({ event: message(4, 'live during retry') }, old)
+    emit({ event: message(5, 'bridged live event') }, old)
+    emit({
+      replay: true,
+      events: [
+        message(1, 'first saved'),
+        message(2, 'missing saved'),
+        message(3, 'live after failure'),
+      ],
+    })
+    emit({ replayDone: true, replayOutcome: 'complete' } as Omit<SessionEventFrame, 'sessionId'>)
+    expect(old.stop).toHaveBeenCalledOnce()
+    await waitFor(() =>
       expect(
-        nodes.at(-1)!.compareDocumentPosition(bridged) & Node.DOCUMENT_POSITION_FOLLOWING,
+        screen.queryByText('History is incomplete. Some saved messages could not be loaded.'),
+      ).toBeNull(),
+    )
+    const nodes = texts().map((text) => screen.getByText(text))
+    for (let i = 0; i < nodes.length - 1; i++)
+      expect(
+        nodes[i]!.compareDocumentPosition(nodes[i + 1]!) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy()
-      emit({ event: message(5, 'bridged live event') })
-      expect(screen.getAllByText('bridged live event')).toHaveLength(1)
-      emit(
-        { replayDone: true, replayOutcome: 'incomplete' } as Omit<SessionEventFrame, 'sessionId'>,
-        old,
-      )
-      emit({ event: message(100, 'retired live frame') }, old)
-      expect(screen.queryByText('retired live frame')).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Retry history' })).toBeNull()
-      expect(screen.getByLabelText('Message')).toBe(editor)
-      expect(editor).toHaveValue('unsent draft')
-      expect(screen.getByRole('button', { name: 'Remove draft.png' })).toBeVisible()
-      expect(sounds.playSettleSound).not.toHaveBeenCalled()
-      expect(rpc.invoke.mock.calls.filter(([method]) => method === 'session.load')).toHaveLength(1)
-    },
-  )
+    for (const text of texts()) expect(screen.getAllByText(text)).toHaveLength(1)
+    const bridged = screen.getByText('bridged live event')
+    expect(
+      nodes.at(-1)!.compareDocumentPosition(bridged) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    emit({ event: message(5, 'bridged live event') })
+    expect(screen.getAllByText('bridged live event')).toHaveLength(1)
+    emit(
+      { replayDone: true, replayOutcome: 'incomplete' } as Omit<SessionEventFrame, 'sessionId'>,
+      old,
+    )
+    emit({ event: message(100, 'retired live frame') }, old)
+    expect(screen.queryByText('retired live frame')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retry history' })).toBeNull()
+    expect(screen.getByLabelText('Message')).toBe(editor)
+    expect(editor).toHaveValue('unsent draft')
+    expect(screen.getByRole('button', { name: 'Remove draft.png' })).toBeVisible()
+    expect(sounds.playSettleSound).not.toHaveBeenCalled()
+    expect(rpc.invoke.mock.calls.filter(([method]) => method === 'session.load')).toHaveLength(1)
+  })
 
   it('clears an older failure when retry recovers a completed turn', async () => {
     render(view())

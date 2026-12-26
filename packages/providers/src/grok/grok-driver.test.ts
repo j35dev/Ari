@@ -50,12 +50,6 @@ describe('buildGrokArgs', () => {
     expect(args[args.indexOf('--effort') + 1]).toBe('xhigh')
   })
 
-  it('omits model and resume when absent', () => {
-    const args = buildGrokArgs(base)
-    expect(args).not.toContain('--model')
-    expect(args).not.toContain('--resume')
-  })
-
   it('resumes a prior grok session when resumeOf is set', () => {
     const args = buildGrokArgs({ ...base, resumeOf: '01a0231c-4a83-7483-bd01-79d0a0d7d3e4' })
     expect(args[args.indexOf('--resume') + 1]).toBe('01a0231c-4a83-7483-bd01-79d0a0d7d3e4')

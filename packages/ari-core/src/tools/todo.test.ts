@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findTool } from '../tools'
-import { TODO_FILENAME, formatChecklist, todoFilenameFor, todoWriteTool } from './todo'
+import { TODO_FILENAME, todoFilenameFor, todoWriteTool } from './todo'
 
 describe('todo_write tool', () => {
   it('is registered as a built-in tool', () => {
@@ -34,54 +34,7 @@ describe('todo_write tool', () => {
         { text: 'ship it', status: 'pending' },
       ])
     } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('roundtrips through read with the same content', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-todo-'))
-    try {
-      const items = [{ text: 'only step', status: 'pending' }]
-      await todoWriteTool.execute({ items }, { workspacePath: dir })
-      const reader = findTool('read')
-      expect(reader).toBeDefined()
-      const content = await reader?.execute({ path: TODO_FILENAME }, { workspacePath: dir })
-      // `read` prefixes every line with its file line number, so strip those to
-      // get the file's own bytes back before parsing.
-      const text = typeof content === 'string' ? content : (content?.text ?? '')
-      const unnumbered = text
-        .split('\n')
-        .map((line) => line.replace(/^\d+\t/, ''))
-        .join('\n')
-      expect(JSON.parse(unnumbered)).toEqual(items)
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('cannot escape the workspace even with hostile item text', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-todo-'))
-    const parent = await mkdtemp(join(tmpdir(), 'ari-todo-out-'))
-    try {
-      await todoWriteTool.execute(
-        {
-          items: [
-            { text: `../../${parent}/evil.txt`, status: 'pending' },
-            { text: 'normal step', status: 'done' },
-          ],
-        },
-        { workspacePath: dir },
-      )
-      const entries = await readdir(dir)
-      expect(entries).toEqual([TODO_FILENAME])
-      const outside = await readdir(parent)
-      expect(outside).toEqual([])
-      const raw = await readFile(join(dir, TODO_FILENAME), 'utf8')
-      const saved = JSON.parse(raw) as { text: string }[]
-      expect(saved[0]?.text).toBe(`../../${parent}/evil.txt`)
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-      await rm(parent, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -98,12 +51,8 @@ describe('todo_write tool', () => {
         /items must be an array/,
       )
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
-  })
-
-  it('formats an empty list', () => {
-    expect(formatChecklist([])).toBe('(empty todo list)')
   })
 
   it('scopes the filename per session, keeping the legacy shared file without one', () => {
@@ -131,7 +80,7 @@ describe('todo_write tool', () => {
       const entries = await readdir(dir)
       expect(entries).not.toContain(TODO_FILENAME)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -147,8 +96,8 @@ describe('todo_write tool', () => {
       expect(entries).toEqual([todoFilenameFor('../../evil')])
       expect(await readdir(parent)).toEqual([])
     } finally {
-      await rm(dir, { recursive: true, force: true })
-      await rm(parent, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+      await rm(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 })

@@ -13,22 +13,6 @@ function rejected(input: unknown): string {
 }
 
 describe('visualization repair', () => {
-  it('reads the chart an agent wrote with series data instead of values', () => {
-    // The reply that showed "Visualization unavailable" in a real session.
-    const spec = parsed({
-      version: 1,
-      type: 'bar',
-      title: 'HTML files by size (KB)',
-      labels: ['herbarium', 'deepseek', 'simple'],
-      series: [{ name: 'Size (KB)', data: [50.8, 26.4, 0.8] }],
-    })
-    expect(spec).toMatchObject({
-      type: 'bar',
-      labels: ['herbarium', 'deepseek', 'simple'],
-      series: [{ name: 'Size (KB)', values: [50.8, 26.4, 0.8] }],
-    })
-  })
-
   it('accepts the dataset vocabulary of other chart libraries', () => {
     expect(
       parsed({

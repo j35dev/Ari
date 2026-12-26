@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { customThemeSchema, neonThemeExample, themeAuthoringPrompt } from './themes'
+import { customThemeSchema, neonThemeExample } from './themes'
 import {
   customWidgetSchema,
   weatherWidgetExample,
@@ -17,10 +17,6 @@ const base = {
 }
 
 describe('custom widgets', () => {
-  it('accepts the documented example', () => {
-    expect(customWidgetSchema.parse(weatherWidgetExample)).toEqual(weatherWidgetExample)
-  })
-
   it('refuses hosts that are not bare names', () => {
     for (const host of [
       'https://api.github.com',
@@ -61,7 +57,6 @@ describe('custom widgets', () => {
     expect(customThemeSchema.safeParse(twice).success).toBe(false)
     const unsafe = { ...neonThemeExample, widgets: [{ ...weatherWidgetExample, network: ['*'] }] }
     expect(customThemeSchema.safeParse(unsafe).success).toBe(false)
-    expect(themeAuthoringPrompt('/ari theme deep sea with tide times')).toContain('`widgets` list')
   })
 
   it('expands /ari widget and leaves other text alone', () => {

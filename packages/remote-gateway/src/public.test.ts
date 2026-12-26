@@ -197,7 +197,7 @@ describe('a public listener', () => {
       expect(response.headers.get('x-content-type-options')).toBe('nosniff')
       expect(response.headers.get('x-robots-tag')).toContain('noindex')
     } finally {
-      rmSync(webRoot, { recursive: true, force: true })
+      rmSync(webRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 })

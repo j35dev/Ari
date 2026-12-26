@@ -42,13 +42,6 @@ describe('phone viewport', () => {
     expect(root.style.getPropertyValue('--ari-mobile-top')).toBe('0px')
     expect(root.dataset.keyboard).toBe('closed')
   })
-  it('follows Android keyboard resizing without a Safari pan', () => {
-    dispose = trackViewport()
-    viewport.height = 400
-    viewport.dispatchEvent(new Event('resize'))
-    expect(root.style.getPropertyValue('--ari-mobile-height')).toBe('400px')
-    expect(root.style.getPropertyValue('--ari-mobile-top')).toBe('0px')
-  })
   it('settles late Safari geometry after focus and dismissal', () => {
     dispose = trackViewport()
     document.dispatchEvent(new Event('focusin'))

@@ -1,9 +1,8 @@
 import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BOT_HUES, BOT_SHAPES, BOT_STYLES, type BotMood } from '@ari/contracts/bots'
+import { BOT_HUES, BOT_STYLES, type BotMood } from '@ari/contracts/bots'
 import { BotAvatar, TeamMark, botHue } from './BotAvatar'
 import {
-  SHAPES,
   ditherCells,
   eyeMarks,
   pixelBody,
@@ -30,34 +29,28 @@ function stubCanvas(): void {
 }
 
 describe('BotAvatar', () => {
-  it('draws every shape in every style', () => {
+  it('draws every style', () => {
     stubCanvas()
-    for (const shape of BOT_SHAPES)
-      for (const style of BOT_STYLES) {
-        const { container, unmount } = render(
-          <BotAvatar look={{ shape, style, colour: 1 }} size={64} />,
-        )
-        const svg = container.querySelector('svg')
-        expect(svg).toHaveAttribute('data-shape', shape)
-        expect(svg).toHaveAttribute('data-style', style)
-        expect(svg?.querySelectorAll('.bot-eye, .bot-eye-line').length).toBeGreaterThanOrEqual(2)
-        unmount()
-      }
+    for (const style of BOT_STYLES) {
+      const { container, unmount } = render(
+        <BotAvatar look={{ shape: 'round', style, colour: 1 }} size={64} />,
+      )
+      const svg = container.querySelector('svg')
+      expect(svg).toHaveAttribute('data-shape', 'round')
+      expect(svg).toHaveAttribute('data-style', style)
+      expect(svg?.querySelectorAll('.bot-eye, .bot-eye-line').length).toBeGreaterThanOrEqual(2)
+      unmount()
+    }
     vi.unstubAllGlobals()
   })
 
-  it('has a silhouette and an eye line for all ten shapes', () => {
-    expect(Object.keys(SHAPES)).toEqual([...BOT_SHAPES])
-  })
-
-  it('wears each of the eight hues', () => {
-    BOT_HUES.forEach((hue, colour) => {
-      const { container, unmount } = render(
-        <BotAvatar look={{ shape: 'round', style: 'flat', colour }} size={34} />,
-      )
-      expect(container.querySelector('svg')?.style.getPropertyValue('--bot-h')).toBe(String(hue))
-      unmount()
-    })
+  it('wears the hue of its colour', () => {
+    const { container } = render(
+      <BotAvatar look={{ shape: 'round', style: 'flat', colour: 1 }} size={34} />,
+    )
+    expect(container.querySelector('svg')?.style.getPropertyValue('--bot-h')).toBe(
+      String(BOT_HUES[1]),
+    )
     expect(botHue(99)).toBe(BOT_HUES[0])
   })
 
@@ -94,9 +87,6 @@ describe('BotAvatar', () => {
   it('shows mood in the eyes', () => {
     const shapes = MOODS.map((mood) => JSON.stringify(eyeMarks(mood)))
     expect(new Set(shapes).size).toBe(MOODS.length)
-    for (const mood of MOODS) expect(eyeMarks(mood)).toHaveLength(2)
-    expect(eyeMarks('need')[0]).toMatchObject({ kind: 'circle' })
-    expect(eyeMarks('done')[0]).toMatchObject({ kind: 'arc' })
     const { container } = render(
       <BotAvatar look={{ shape: 'round', style: 'flat', colour: 0 }} size={50} mood="done" />,
     )

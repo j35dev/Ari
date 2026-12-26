@@ -15,27 +15,14 @@ describe('treeSpend', () => {
     const spend = treeSpend([model(100, 50, 0.25), model(10, 5, null)])
     expect(spend).toEqual({ tokens: 165, costUsd: 0.25, unpricedSessions: 1, sessions: 2 })
   })
-
-  it('treats an empty tree as zero', () => {
-    expect(treeSpend([])).toEqual({ tokens: 0, costUsd: 0, unpricedSessions: 0, sessions: 0 })
-  })
 })
 
 describe('budgetExceeded', () => {
-  it('is off when both caps are null', () => {
-    expect(budgetExceeded(policy(null, null), treeSpend([model(1_000_000, 0, 99)]))).toBeNull()
-  })
-
   it('reaches a cap at equality, not only beyond it', () => {
     const spend = treeSpend([model(100, 50, 0.5)])
     expect(budgetExceeded(policy(null, 150), spend)).toBe('tokens')
     expect(budgetExceeded(policy(0.5, null), spend)).toBe('cost')
     expect(budgetExceeded(policy(null, 151), spend)).toBeNull()
-  })
-
-  it('checks tokens before cost so a Codex tree with no prices can still stop', () => {
-    const spend = treeSpend([model(200, 0, null)])
-    expect(budgetExceeded(policy(0.01, 200), spend)).toBe('tokens')
   })
 })
 

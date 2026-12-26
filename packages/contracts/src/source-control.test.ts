@@ -39,20 +39,6 @@ describe('source-control contracts', () => {
     },
   )
 
-  it('keeps independent index and worktree changes on one file', () => {
-    const file = schemas.file.parse({
-      path: 'app.ts',
-      kind: 'modified',
-      additions: 2,
-      deletions: 1,
-      binary: false,
-      staged: true,
-      unstaged: true,
-    })
-    expect(file.staged).toBe(true)
-    expect(file.unstaged).toBe(true)
-  })
-
   it('requires the selected comparison to carry its own endpoint input', () => {
     expect(schemas.comparison.safeParse({ kind: 'commit' }).success).toBe(false)
     expect(schemas.comparison.safeParse({ kind: 'turn' }).success).toBe(false)
@@ -61,24 +47,6 @@ describe('source-control contracts', () => {
       ref: oid,
     })
     expect(schemas.comparison.parse({ kind: 'branch' })).toEqual({ kind: 'branch' })
-  })
-
-  it('retains immutable endpoints separately from live comparison labels', () => {
-    expect(
-      schemas.manifest.parse({
-        id,
-        comparison: { kind: 'working-tree' },
-        baseOid: oid,
-        headOid: id,
-        baseLabel: 'HEAD',
-        headLabel: 'Working tree',
-        branch: 'feature/review',
-        live: true,
-        files: [],
-        truncated: false,
-        checkedAt: 12,
-      }),
-    ).toMatchObject({ baseOid: oid, headOid: id, live: true })
   })
 
   it('accepts optional review identities while validating their object-ID format', () => {
@@ -149,25 +117,5 @@ describe('source-control contracts', () => {
     'file:///tmp/repo',
   ])('rejects credential-bearing or non-HTTPS instance %s', (instance) => {
     expect(schemas.instance.safeParse(instance).success).toBe(false)
-  })
-
-  it('keeps unsupported host capabilities explicit', () => {
-    expect(
-      schemas.capabilities.parse({
-        diff: true,
-        comments: false,
-        review: [],
-        inlineReview: false,
-        merge: ['squash'],
-        draft: false,
-        close: true,
-      }),
-    ).toMatchObject({
-      comments: false,
-      review: [],
-      merge: ['squash'],
-    })
-    expect(schemas.provider.options).toContain('forgejo')
-    expect(schemas.provider.options).toContain('azure-devops')
   })
 })

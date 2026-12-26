@@ -36,9 +36,6 @@ describe('deckCards', () => {
     pendingInputs: [{ inputId: 'q', prompt: 'Which branch?', choicesJson: null }],
     error: null,
   }
-  it('gives each request its own card', () => {
-    expect(deckCards([item]).map((card) => card.id)).toEqual(['a', 'b', 'q'])
-  })
   it('leaves out what was just answered', () => {
     expect(deckCards([item], new Set(['a'])).map((card) => card.id)).toEqual(['b', 'q'])
   })

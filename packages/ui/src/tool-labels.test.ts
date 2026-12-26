@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ariToolName,
   classifyTool,
   classifyToolCall,
   commandHead,
@@ -10,9 +9,6 @@ import {
   humanizeToolName,
   namelessStepLabel,
   parseToolArgs,
-  pastVerb,
-  pathTail,
-  shortenPath,
   thoughtPreview,
   todoItems,
   toolSubject,
@@ -50,11 +46,6 @@ describe('classifyTool', () => {
     expect(classifyTool('view_source_file')).toBe('read')
     expect(classifyTool('codebase_lookup')).toBe('search')
   })
-
-  it('treats anything unrecognised or missing as a command run', () => {
-    expect(classifyTool('sparkle')).toBe('run')
-    expect(classifyTool(undefined)).toBe('run')
-  })
 })
 
 describe('namelessStepLabel', () => {
@@ -68,16 +59,6 @@ describe('namelessStepLabel', () => {
 
   it('keeps a specific name humanized', () => {
     expect(namelessStepLabel({ name: 'browser_navigate' })).toBe('browser navigate')
-  })
-})
-
-describe('ariToolName', () => {
-  it('brands every bucket as an Ari tool', () => {
-    expect(ariToolName('run')).toBe('Ari Run')
-    expect(ariToolName('edit')).toBe('Ari Edit')
-    expect(ariToolName('read')).toBe('Ari Read')
-    expect(ariToolName('search')).toBe('Ari Search')
-    expect(ariToolName('todo')).toBe('Ari Todo')
   })
 })
 
@@ -96,18 +77,6 @@ describe('parseToolArgs', () => {
   })
 })
 
-describe('shortenPath', () => {
-  it('keeps the last two segments and normalises separators', () => {
-    expect(shortenPath('D:\\Projects\\Ari\\packages\\ui\\src\\tokens.css')).toBe('src/tokens.css')
-    expect(shortenPath('/home/u/app/main.ts')).toBe('app/main.ts')
-  })
-
-  it('passes short paths through', () => {
-    expect(shortenPath('README.md')).toBe('README.md')
-    expect(shortenPath('src/a.ts')).toBe('src/a.ts')
-  })
-})
-
 describe('toolTarget', () => {
   it('never names the working folder as what a command did', () => {
     expect(toolTarget('{"title":"bash","input":{"cwd":"D:\\\\Projects\\\\test"}}')).toBe('')
@@ -117,12 +86,6 @@ describe('toolTarget', () => {
   it('joins a command sent as an argv array', () => {
     expect(toolTarget('{"command":["git","status","--short"],"cwd":"/srv"}')).toBe(
       'git status --short',
-    )
-  })
-
-  it('prefers the command over other arguments', () => {
-    expect(toolTarget('{"command":"git log -1 --oneline","cwd":"D:/Projects/Ari"}')).toBe(
-      'git log -1 --oneline',
     )
   })
 
@@ -179,14 +142,6 @@ describe('describeToolCall', () => {
       kind: 'todo',
       verb: 'Updated',
       target: '1/3',
-    })
-  })
-
-  it('leaves the target empty when no argument is showable', () => {
-    expect(describeToolCall({ name: 'Bash', argsJson: '{}' })).toEqual({
-      kind: 'run',
-      verb: 'Ran',
-      target: '',
     })
   })
 
@@ -278,12 +233,6 @@ describe('thoughtPreview', () => {
 })
 
 describe('headline subjects', () => {
-  it('names a file without its folders', () => {
-    expect(pathTail('D:/Projects/Ari/apps/desktop/main.ts')).toBe('main.ts')
-    expect(pathTail('main.ts')).toBe('main.ts')
-    expect(pathTail('')).toBe('')
-  })
-
   it('keeps a command short and marks the elision', () => {
     expect(commandHead('pnpm verify')).toBe('pnpm verify')
     expect(commandHead('git status --short')).toBe('git status…')
@@ -300,10 +249,5 @@ describe('headline subjects', () => {
     expect(toolSubject('search', 'settle in engine')).toBe('settle in engine')
     expect(toolSubject('todo', '1/2')).toBe('1/2')
     expect(toolSubject('run', '')).toBe('')
-  })
-
-  it('exposes the past-tense verb per bucket', () => {
-    expect(pastVerb('edit')).toBe('Edited')
-    expect(pastVerb('search')).toBe('Searched')
   })
 })

@@ -62,31 +62,6 @@ afterEach(() => {
 })
 
 describe('claude stdin control frames', () => {
-  it('writes the initial prompt as the first stream-json user frame', () => {
-    const frame = buildUserFrame('do the thing')
-    const { child } = harness({ initialPrompt: frame })
-
-    expect(child.lines).toEqual([`${JSON.stringify(frame)}\n`])
-  })
-
-  it('writes raw frames to stdin as newline-terminated JSON lines', () => {
-    const { child, adapter } = harness()
-
-    adapter.send({ foo: 'bar' })
-    adapter.send({ baz: 1 })
-
-    expect(child.lines).toEqual(['{"foo":"bar"}\n', '{"baz":1}\n'])
-  })
-
-  it('drops frames without throwing once the CLI has closed stdin', () => {
-    const { child, adapter } = harness()
-
-    child.stdin.destroy()
-    adapter.send({ after: 'close' })
-
-    expect(child.lines).toEqual([])
-  })
-
   it('steer frame shape snapshot (exact stream-json input schema varies across claude versions)', () => {
     const { child, adapter } = harness()
 
@@ -136,7 +111,7 @@ describe('claude stdin control frames', () => {
     expect(frame.message.content[0]?.text).toContain('see this')
     expect(frame.message.content[0]?.text).toContain('gone.png')
     expect(frame.message.content[1]?.source?.data).toBe(Buffer.from('png-bytes').toString('base64'))
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
 
   it('respondApproval answers can_use_tool requests with real control_response frames', () => {

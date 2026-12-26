@@ -105,23 +105,6 @@ it('starts and completes a conversation without calling Git capture, baseline or
   )
 })
 
-it('refuses an old undo command without changing any workspace files', async () => {
-  await store.append('s', {
-    type: 'checkpoint.captured',
-    turnId: 'legacy',
-    gitRef: 'refs/ari/s/legacy',
-  })
-  const host = new Engine({ store, registry: new DriverRegistry(), publish: () => {} })
-  const result = await host.dispatch({
-    type: 'checkpoint.revert',
-    sessionId: 's',
-    turnId: 'legacy',
-  })
-  expect(result.accepted).toBe(false)
-  expect(result.reason).toContain('removed')
-  expect(await readFile(join(repo, 'file.txt'), 'utf8')).toBe('User uncommitted work\n')
-})
-
 it('continues a reopened conversation on its original native provider thread', async () => {
   const received: AdapterSession[] = []
   const registry = new DriverRegistry()

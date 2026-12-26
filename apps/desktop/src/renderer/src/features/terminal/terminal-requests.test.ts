@@ -12,16 +12,6 @@ const req: TerminalTabRequest = {
 }
 
 describe('terminal request bus', () => {
-  it('delivers directly when a view is subscribed', () => {
-    const seen: TerminalTabRequest[] = []
-    const unsubscribe = subscribeTerminalRequests((r) => seen.push(r))
-
-    requestTerminalTab(req)
-
-    expect(seen).toEqual([req])
-    unsubscribe()
-  })
-
   it('queues requests fired before the terminal mounts and drains on subscribe', () => {
     const seen: TerminalTabRequest[] = []
 

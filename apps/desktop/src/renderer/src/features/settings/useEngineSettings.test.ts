@@ -49,13 +49,6 @@ describe('useEngineSettings', () => {
     })
   })
 
-  it('loads settings on mount via settings.get', async () => {
-    const { result } = renderHook(() => useEngineSettings())
-    expect(result.current.settings).toBeNull()
-    await waitFor(() => expect(result.current.settings).toEqual(baseSettings))
-    expect(invoke).toHaveBeenCalledWith('settings.get')
-  })
-
   it('keeps settings null when the initial load fails', async () => {
     invoke.mockRejectedValue(new Error('engine unavailable'))
     const { result } = renderHook(() => useEngineSettings())

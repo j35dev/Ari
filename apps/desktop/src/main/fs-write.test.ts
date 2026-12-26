@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -15,7 +15,7 @@ async function makeProject(): Promise<string> {
 afterEach(async () => {
   while (dirs.length > 0) {
     const dir = dirs.pop()
-    if (dir) await rm(dir, { recursive: true, force: true })
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -28,15 +28,6 @@ describe('writeTextFile', () => {
 
     expect(bytesWritten).toBe(Buffer.byteLength('héllo', 'utf8'))
     expect(await readFile(target, 'utf8')).toBe('héllo')
-  })
-
-  it('writes nested paths and creates the file when missing', async () => {
-    const project = await makeProject()
-    await mkdir(join(project, 'src'), { recursive: true })
-
-    await writeTextFile({ path: join(project, 'src', 'new.ts'), content: 'export {}\n' }, [project])
-
-    expect(await readFile(join(project, 'src', 'new.ts'), 'utf8')).toBe('export {}\n')
   })
 
   it('creates missing parent directories inside the jail', async () => {

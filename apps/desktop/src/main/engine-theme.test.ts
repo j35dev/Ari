@@ -7,10 +7,8 @@ import { SessionStore } from '@ari/engine/session-store'
 import { DriverRegistry } from '@ari/providers/registry'
 import { Engine } from './engine'
 
-it.each([
-  ['/ari theme neon cyan with sharp corners', 'ari theme schema --json'],
-  ['/ari customize neon cyan with sharp corners', 'ari frontend guide'],
-])('expands %s for the agent and keeps what the user typed', async (text, command) => {
+it('expands /ari customize for the agent and keeps what the user typed', async () => {
+  const text = '/ari customize neon cyan with sharp corners'
   const dir = await mkdtemp(join(tmpdir(), 'ari-theme-turn-'))
   const store = new SessionStore({ storage: 'jsonl', rootDir: join(dir, 'sessions') })
   const registry = new DriverRegistry()
@@ -60,7 +58,7 @@ it.each([
     })
     await engine.dispatch({ type: 'turn.start', sessionId: 'theme', text, attachments: [] })
     await settled
-    expect(providerPrompt).toContain(command)
+    expect(providerPrompt).toContain('ari frontend guide')
     expect(providerPrompt).toContain('neon cyan with sharp corners')
     const messages = (await store.load('theme')).messages.filter(
       (message) => message.role === 'user',

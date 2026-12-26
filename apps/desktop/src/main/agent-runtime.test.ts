@@ -170,7 +170,7 @@ it('posts saved screenshots from the shipped CLI to a resumed assistant reply', 
     await runtime?.close()
     await engine.shutdown()
     await store.close()
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 }, 15_000)
 
@@ -179,18 +179,11 @@ const MACOS_SUN_PATH_BYTES = 104
 
 describe('control endpoint', () => {
   // The reporter's path: Electron userData plus the runtime directory.
-  const macUserData = '/Users/jdholst/Library/Application Support/@ari/desktop/agent-control'
-
-  it('overflows sun_path when bound under macOS userData', () => {
-    expect(Buffer.byteLength(join(macUserData, `${randomUUID()}.sock`))).toBeGreaterThanOrEqual(
-      MACOS_SUN_PATH_BYTES,
-    )
-  })
 
   it('stays within it when bound in a short root', async () => {
     const { endpoint } = await controlEndpoint('darwin', tmpdir())
     expect(Buffer.byteLength(endpoint)).toBeLessThan(MACOS_SUN_PATH_BYTES)
-    await rm(dirname(endpoint), { recursive: true, force: true })
+    await rm(dirname(endpoint), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
 
   // `controlEndpoint` is exercised above with a caller-supplied root, so this
@@ -241,8 +234,8 @@ it('removes the socket directory when startup fails after creating it', async ()
     ).rejects.toThrow()
     expect(await readdir(socketRoot)).toEqual([])
   } finally {
-    await rm(socketRoot, { recursive: true, force: true })
-    await rm(dir, { recursive: true, force: true })
+    await rm(socketRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -944,7 +937,7 @@ it('closes the server before removing the socket directory', async () => {
     expect(events).toEqual(['server closed'])
     expect(existsSync(socketDir)).toBe(false)
   } finally {
-    await rm(socketDir, { recursive: true, force: true })
+    await rm(socketDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 

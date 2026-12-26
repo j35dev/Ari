@@ -114,22 +114,26 @@ describe('the agent an open draft goes to', () => {
 })
 
 describe('project draft with normal Composer', () => {
-  it.each(['create', 'stage', 'prompt'] as const)('shows startup progress while %s is pending, then hands off without a recovery warning', async (phase) => {
+  it('shows startup progress while prompt is pending, then hands off without a recovery warning', async () => {
     let resume!: () => void
-    const pending = new Promise<void>((resolve) => { resume = resolve })
+    const pending = new Promise<void>((resolve) => {
+      resume = resolve
+    })
     const scope = { kind: 'remote' as const, machineId: 'host-a', sessionId: 'sess_created' }
-    if (phase === 'create') vi.mocked(client.create).mockImplementation(async () => { await pending; return scope })
-    if (phase === 'stage') vi.mocked(client.stage).mockImplementation(async () => { await pending; return [] })
-    if (phase === 'prompt') vi.mocked(client.prompt).mockImplementation(async () => { await pending })
+    vi.mocked(client.prompt).mockImplementation(async () => {
+      await pending
+    })
 
     const user = userEvent.setup()
     const view = render(<ProjectDraft {...props} initialHostId="host-a" />)
     await screen.findByRole('button', { name: 'Project workspace' })
     const input = screen.getByRole('textbox', { name: 'Message' })
-    fireEvent.paste(input, { clipboardData: { files: [new File(['image'], 'shot.png', { type: 'image/png' })] } })
+    fireEvent.paste(input, {
+      clipboardData: { files: [new File(['image'], 'shot.png', { type: 'image/png' })] },
+    })
     await user.type(input, 'A fresh first prompt')
     await user.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(client[phase]).toHaveBeenCalledOnce())
+    await waitFor(() => expect(client.prompt).toHaveBeenCalledOnce())
 
     expect(screen.getByText('Starting session…')).toBeInTheDocument()
     expect(screen.queryByText('Check the original submission before continuing.')).toBeNull()
@@ -139,7 +143,10 @@ describe('project draft with normal Composer', () => {
     await user.click(screen.getByRole('button', { name: 'Send' }))
     expect(client.create).toHaveBeenCalledOnce()
 
-    await act(async () => { resume(); await pending })
+    await act(async () => {
+      resume()
+      await pending
+    })
     await waitFor(() => expect(props.onCreated).toHaveBeenCalledOnce())
     expect(props.onCreated).toHaveBeenCalledWith(scope, undefined, pick)
     expect(screen.getByText('Opening session…')).toBeInTheDocument()

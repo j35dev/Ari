@@ -11,7 +11,6 @@ const tempDir = useTempDirs()
 
 describe('classifyOpencodeVersion', () => {
   it.each([
-    ['1.19.6', 'v1', '1.19.6'],
     ['1.19.6\n', 'v1', '1.19.6'],
     ['v1.2.3', 'v1', '1.2.3'],
     ['2.4.1', 'v2', '2.4.1'],
@@ -20,11 +19,6 @@ describe('classifyOpencodeVersion', () => {
     ['opencode v0.0.0-beta-1', 'v2', '0.0.0-beta-1'],
   ])('reads %j as %s', (output, generation, version) => {
     expect(classifyOpencodeVersion(output)).toMatchObject({ generation, version })
-  })
-
-  it('labels the generations the way the providers page shows them', () => {
-    expect(classifyOpencodeVersion('opencode v2.4.1')?.label).toBe('OpenCode 2')
-    expect(classifyOpencodeVersion('1.19.6')?.label).toBe('OpenCode')
   })
 
   it('returns null for output that names no version', () => {

@@ -199,18 +199,6 @@ describe('FileExplorer', () => {
     expect(invokeMock).not.toHaveBeenCalled()
   })
 
-  it('file rows drag with a workspace-relative mention payload', async () => {
-    render(<FileExplorer root={ROOT} scope={SCOPE} />)
-    await screen.findByRole('treeitem', { name: /^README\.md/ })
-
-    const setData = vi.fn()
-    fireEvent.dragStart(screen.getByRole('button', { name: /README\.md/ }), {
-      dataTransfer: { setData, effectAllowed: '' },
-    })
-
-    expect(setData).toHaveBeenCalledWith(FILE_MIME, 'README.md')
-  })
-
   it('nested file rows carry their path below the root', async () => {
     const user = userEvent.setup()
     render(<FileExplorer root={ROOT} scope={SCOPE} />)

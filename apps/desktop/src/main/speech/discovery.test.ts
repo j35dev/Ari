@@ -24,7 +24,8 @@ import { catalog, discoverModels, handyDataDirectory, modelRoots } from './disco
 const dirs: string[] = []
 afterEach(async () => {
   vi.unstubAllEnvs()
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0))
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 async function folder() {
   const dir = await mkdtemp(join(tmpdir(), 'ari-speech-'))

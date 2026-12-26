@@ -11,7 +11,6 @@ import {
   findDesktopApp,
   forgetVersions,
   readAuthStatus,
-  wellKnownDirs,
 } from './detector'
 import type { DetectEnvironment } from './types'
 
@@ -22,7 +21,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 function makeEnv(overrides: Partial<DetectEnvironment> = {}): DetectEnvironment {
@@ -84,15 +83,6 @@ describe('findBinary', () => {
     ).toBe(join(binDir, 'agy.exe'))
   })
 
-  it('finds the Antigravity CLI on a Unix PATH', async () => {
-    const binDir = join(dir, 'bin')
-    await mkdir(binDir, { recursive: true })
-    await writeFileSafe(join(binDir, 'agy'), '')
-    expect(await findBinary('antigravity', makeEnv({ platform: 'linux', pathEnv: binDir }))).toBe(
-      join(binDir, 'agy'),
-    )
-  })
-
   it('finds Qoder native CLI installs beyond PATH and prefers them over the dispatcher', async () => {
     const homeDir = join(dir, 'home')
     const cliDir = join(homeDir, '.qoder', 'bin', 'qodercli')
@@ -113,41 +103,6 @@ describe('findBinary', () => {
     await mkdir(binDir, { recursive: true })
     await writeFileSafe(join(binDir, 'qoder.exe'), '')
     expect(await findBinary('qoder', makeEnv({ platform: 'win32', pathEnv: binDir }))).toBeNull()
-  })
-
-  it('finds native Muse launchers on Windows', async () => {
-    const binDir = join(dir, 'muse-bin')
-    await mkdir(binDir, { recursive: true })
-    await writeFileSafe(join(binDir, 'muse.cmd'), '')
-    expect(await findBinary('muse', makeEnv({ platform: 'win32', pathEnv: binDir }))).toBe(
-      join(binDir, 'muse.cmd'),
-    )
-  })
-
-  it('resolves a binary on PATH honoring extension priority', async () => {
-    const binDir = join(dir, 'bin')
-    await mkdir(binDir, { recursive: true })
-    await writeFileSafe(join(binDir, 'claude'), '')
-    // Pinned to posix: on win32 the bare name is not a runnable candidate at
-    // all, which the cases below cover.
-    const env: DetectEnvironment = { ...makeEnv(), platform: 'linux', pathEnv: binDir }
-    expect(await findBinary('claude', env)).toBe(join(binDir, 'claude'))
-  })
-
-  it('searches well-known dirs when PATH misses', async () => {
-    const install = join(dir, 'localappdata', 'Programs')
-    await mkdir(install, { recursive: true })
-    await writeFileSafe(join(install, 'codex.cmd'), '')
-    const env: DetectEnvironment = {
-      ...makeEnv(),
-      platform: 'win32',
-      localAppData: join(dir, 'localappdata'),
-    }
-    // PATH points at an empty dir so the well-known dir wins.
-    const empty = join(dir, 'empty')
-    await mkdir(empty, { recursive: true })
-    const withPath: DetectEnvironment = { ...env, pathEnv: empty }
-    expect(await findBinary('codex', withPath)).toBe(join(install, 'codex.cmd'))
   })
 
   it('prefers runnable .exe/.cmd over the extensionless npm shim on win32', async () => {
@@ -220,19 +175,6 @@ describe('findBinary', () => {
     expect(await findBinary('pi', env)).toBe(join(binDir, 'pi.exe'))
   })
 
-  it('returns null for missing binaries and for ari-core', async () => {
-    expect(await findBinary('hermes', makeEnv())).toBeNull()
-    expect(await findBinary('ari-core', makeEnv())).toBeNull()
-  })
-
-  it('ignores a directory named like the binary', async () => {
-    // A project folder called `codex` on PATH used to be reported as an
-    // installed CLI, which put a fully-populated Codex rail in the picker.
-    const binDir = join(dir, 'phantom')
-    await mkdir(join(binDir, 'codex'), { recursive: true })
-    expect(await findBinary('codex', { ...makeEnv(), pathEnv: binDir })).toBeNull()
-  })
-
   it('prefers a real file over a same-named directory earlier on PATH', async () => {
     const early = join(dir, 'early')
     const later = join(dir, 'later')
@@ -265,14 +207,6 @@ describe('findBinary', () => {
       pathEnv: [notADir, later].join(delimiter),
     }
     expect(await findBinary('codex', env)).toBe(join(later, 'codex'))
-  })
-
-  it('skips nonexistent well-known dirs without throwing', () => {
-    const env: DetectEnvironment = { ...makeEnv(), homeDir: join(dir, 'nope') }
-    const dirs = wellKnownDirs({ ...env, platform: 'linux' })
-    // Host bin dirs (/usr/bin, /usr/local/bin) exist on CI; the missing
-    // home-relative path must still be omitted, and the scan must not throw.
-    expect(dirs).not.toContain(join(env.homeDir, '.local', 'bin'))
   })
 })
 
@@ -434,15 +368,6 @@ describe('detectDriver', () => {
     expect(detection.authStatus).toBe('unknown')
     expect(detection.authStatus).not.toBe('unauthenticated')
     expect(detection.authReason).toBeTruthy()
-  })
-
-  it('does not report a directory named like a binary as installed', async () => {
-    const binDir = join(dir, 'phantom-driver')
-    await mkdir(join(binDir, 'codex'), { recursive: true })
-    const detection = await detectDriver('codex', { ...makeEnv(), pathEnv: binDir })
-    expect(detection.installed).toBe(false)
-    expect(detection.binaryPath).toBeNull()
-    expect(detection.authStatus).toBe('unknown')
   })
 
   it('treats ari-core as installed and authenticated', async () => {

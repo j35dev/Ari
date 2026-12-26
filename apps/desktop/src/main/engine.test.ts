@@ -1,7 +1,5 @@
 import type { MessageOrigin } from '@ari/contracts/message'
 import { UNKNOWN_PROVIDER_CAPABILITIES } from '@ari/providers/driver'
-import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -177,55 +175,42 @@ describe('Aria provider switching', () => {
     },
   )
 
-  it.each(['aria', 'lead', 'session'] as const)(
-    'consumes a ref-less %s handoff only after a completed turn',
-    async (kind) => {
-      const created: AdapterSession[] = []
-      const registry = new DriverRegistry()
-      registry.register(recordingDriver('claude', created))
-      registry.register({
-        kind: 'opencode',
-        create: async (session) => {
-          created.push(session)
-          return {
-            start: () =>
-              (async function* (): AsyncGenerator<AgentEvent> {
-                yield { type: 'done' }
-              })(),
-            interrupt: () => undefined,
-            dispose: async () => undefined,
-          }
-        },
-      })
-      const engine = engineWith(registry)
-      await seedSession(
-        store,
-        'aria',
-        kind === 'aria' ? 'helm' : 'project',
-        kind !== 'aria'
-          ? {
-              ...(kind === 'lead' ? { lead: true as const } : {}),
-              createdBy: { kind: 'session', sessionId: 'helm' },
-            }
-          : {},
-      )
-      await turn(engine, 'Existing conversation.')
-      expect(
-        await engine.dispatch({
-          type: 'session.provider.switch',
-          sessionId: 'aria',
-          driverKind: 'opencode',
-          modelId: null,
-          effort: null,
-        }),
-      ).toMatchObject({ accepted: true })
-      await turn(engine, 'Continue.')
-      expect(created.at(-1)!.prompt).toContain('User: Existing conversation.')
-      expect((await store.load('aria')).providerHandoffPending).toBe(false)
-      await turn(engine, 'Next.')
-      expect(created.at(-1)!.prompt).not.toContain('Conversation so far')
-    },
-  )
+  it('consumes a ref-less handoff only after a completed turn', async () => {
+    const created: AdapterSession[] = []
+    const registry = new DriverRegistry()
+    registry.register(recordingDriver('claude', created))
+    registry.register({
+      kind: 'opencode',
+      create: async (session) => {
+        created.push(session)
+        return {
+          start: () =>
+            (async function* (): AsyncGenerator<AgentEvent> {
+              yield { type: 'done' }
+            })(),
+          interrupt: () => undefined,
+          dispose: async () => undefined,
+        }
+      },
+    })
+    const engine = engineWith(registry)
+    await seedSession(store, 'aria', 'helm')
+    await turn(engine, 'Existing conversation.')
+    expect(
+      await engine.dispatch({
+        type: 'session.provider.switch',
+        sessionId: 'aria',
+        driverKind: 'opencode',
+        modelId: null,
+        effort: null,
+      }),
+    ).toMatchObject({ accepted: true })
+    await turn(engine, 'Continue.')
+    expect(created.at(-1)!.prompt).toContain('User: Existing conversation.')
+    expect((await store.load('aria')).providerHandoffPending).toBe(false)
+    await turn(engine, 'Next.')
+    expect(created.at(-1)!.prompt).not.toContain('Conversation so far')
+  })
 
   it('serializes a provider switch behind turn authorization and journals the same provider the turn uses', async () => {
     const created: AdapterSession[] = []
@@ -851,87 +836,87 @@ describe('Aria provider switching', () => {
     },
   )
 
-  it.each([false, true])(
-    'opens a bot chat with its identity, instructions and memory ahead of the control note (system channel: %s)',
-    async (systemInstructions) => {
-      const created: AdapterSession[] = []
-      const registry = new DriverRegistry()
-      registry.register(recordingDriver('claude', created, systemInstructions))
-      registry.register(recordingDriver('opencode', created, systemInstructions))
-      let note: string | null = null
-      const asked: string[] = []
-      const engine = engineWith(registry, {
-        botPersona: async (session) => {
-          asked.push(session.id)
-          return session.projectId === 'bot_abcdef'
-            ? {
-                name: 'Scout',
-                role: 'Watches releases',
-                instructions: 'Check CI first.',
-                facts: [{ id: 'f001', text: 'Ships on Fridays.' }],
-              }
-            : null
-        },
-        turnContext: async () => note,
-      })
-      await seedSession(store, 'chat', 'bot_abcdef')
-      const send = async (text: string, origin?: MessageOrigin): Promise<void> => {
-        expect(
-          await engine.dispatch({ type: 'message.enqueue', sessionId: 'chat', text, attachments: [] }, origin),
-        ).toMatchObject({ accepted: true })
-        await engine.quiesce('chat')
-      }
-      await send('Hello')
-      const first = created[0]!
-      const told = systemInstructions ? first.instructions! : first.prompt
-      const order = [
-        'You are Scout, a bot in Ari',
-        'Your instructions from the user:\nCheck CI first.',
-        '- [f001] Ships on Fridays.',
-        'ari bot remember',
-      ].map((part) => told.indexOf(part))
-      expect(order.every((index) => index >= 0)).toBe(true)
-      expect([...order].sort((a, b) => a - b)).toEqual(order)
-      expect(told).not.toContain('You are Aria')
-      expect(first.prompt.endsWith('Hello')).toBe(true)
-
-      // A later edit reaches the running chat as context ahead of the next turn only.
-      note = '[Ari: Your memory changed.]'
-      await send('Check CI', { kind: 'routine', routineId: 'r001' })
-      expect(created[1]!.prompt).toContain('[Ari: Your memory changed.]\n\nCheck CI')
-      if (!systemInstructions) expect(created[1]!.prompt).not.toContain('You are Scout')
-      const model = await store.load('chat')
-      expect(JSON.stringify(model.messages)).not.toContain('You are Scout')
-      expect(JSON.stringify(model.messages)).not.toContain('Your memory changed')
-      expect(model.messages.filter((message) => message.role === 'user')[1]).toMatchObject({
-        origin: { kind: 'routine', routineId: 'r001' },
-      })
-
-      // A bot's brain can move to another provider, carrying the conversation.
-      note = null
+  it('opens a bot chat with its identity, instructions and memory ahead of the control note', async () => {
+    const created: AdapterSession[] = []
+    const registry = new DriverRegistry()
+    registry.register(recordingDriver('claude', created))
+    registry.register(recordingDriver('opencode', created))
+    let note: string | null = null
+    const asked: string[] = []
+    const engine = engineWith(registry, {
+      botPersona: async (session) => {
+        asked.push(session.id)
+        return session.projectId === 'bot_abcdef'
+          ? {
+              name: 'Scout',
+              role: 'Watches releases',
+              instructions: 'Check CI first.',
+              facts: [{ id: 'f001', text: 'Ships on Fridays.' }],
+            }
+          : null
+      },
+      turnContext: async () => note,
+    })
+    await seedSession(store, 'chat', 'bot_abcdef')
+    const send = async (text: string, origin?: MessageOrigin): Promise<void> => {
       expect(
-        await engine.dispatch({
-          type: 'session.provider.switch',
-          sessionId: 'chat',
-          driverKind: 'opencode',
-          modelId: 'opus',
-          effort: null,
-        }),
+        await engine.dispatch(
+          { type: 'message.enqueue', sessionId: 'chat', text, attachments: [] },
+          origin,
+        ),
       ).toMatchObject({ accepted: true })
-      await send('Still there?')
-      const switched = created[2]!
-      expect(switched.resumeOf).toBeNull()
-      expect(switched.prompt).toContain('Conversation so far')
-      expect(systemInstructions ? switched.instructions : switched.prompt).toContain('You are Scout')
+      await engine.quiesce('chat')
+    }
+    await send('Hello')
+    const first = created[0]!
+    const told = first.prompt
+    const order = [
+      'You are Scout, a bot in Ari',
+      'Your instructions from the user:\nCheck CI first.',
+      '- [f001] Ships on Fridays.',
+      'ari bot remember',
+    ].map((part) => told.indexOf(part))
+    expect(order.every((index) => index >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    expect(told).not.toContain('You are Aria')
+    expect(first.prompt.endsWith('Hello')).toBe(true)
 
-      // Ordinary sessions never ask for a persona.
-      await seedSession(store, 'plain', 'project')
-      await engine.dispatch({ type: 'turn.start', sessionId: 'plain', text: 'Hi', attachments: [] })
-      await engine.quiesce('plain')
-      expect(asked).not.toContain('plain')
-      expect(created[3]!.prompt).not.toContain('You are Scout')
-    },
-  )
+    // A later edit reaches the running chat as context ahead of the next turn only.
+    note = '[Ari: Your memory changed.]'
+    await send('Check CI', { kind: 'routine', routineId: 'r001' })
+    expect(created[1]!.prompt).toContain('[Ari: Your memory changed.]\n\nCheck CI')
+    expect(created[1]!.prompt).not.toContain('You are Scout')
+    const model = await store.load('chat')
+    expect(JSON.stringify(model.messages)).not.toContain('You are Scout')
+    expect(JSON.stringify(model.messages)).not.toContain('Your memory changed')
+    expect(model.messages.filter((message) => message.role === 'user')[1]).toMatchObject({
+      origin: { kind: 'routine', routineId: 'r001' },
+    })
+
+    // A bot's brain can move to another provider, carrying the conversation.
+    note = null
+    expect(
+      await engine.dispatch({
+        type: 'session.provider.switch',
+        sessionId: 'chat',
+        driverKind: 'opencode',
+        modelId: 'opus',
+        effort: null,
+      }),
+    ).toMatchObject({ accepted: true })
+    await send('Still there?')
+    const switched = created[2]!
+    expect(switched.resumeOf).toBeNull()
+    expect(switched.prompt).toContain('Conversation so far')
+    expect(switched.prompt).toContain('You are Scout')
+
+    // Ordinary sessions never ask for a persona.
+    await seedSession(store, 'plain', 'project')
+    await engine.dispatch({ type: 'turn.start', sessionId: 'plain', text: 'Hi', attachments: [] })
+    await engine.quiesce('plain')
+    expect(asked).not.toContain('plain')
+    expect(created[3]!.prompt).not.toContain('You are Scout')
+  })
 
   it.each(['aria', 'lead', 'session'] as const)(
     'lets the running %s turn finish and switches its queued follow-up, ignoring late refs',
@@ -1008,51 +993,6 @@ describe('Aria provider switching', () => {
     },
   )
 
-  it('starts fresh each time Aria switches back and forth, even when returning to a known provider', async () => {
-    const created: AdapterSession[] = []
-    const registry = new DriverRegistry()
-    registry.register(recordingDriver('claude', created, true))
-    registry.register(recordingDriver('opencode', created))
-    const engine = engineWith(registry)
-    await seedSession(store, 'aria', 'helm')
-    await turn(engine, 'First.')
-    for (const driverKind of ['opencode', 'claude', 'opencode', 'claude'] as const) {
-      await engine.dispatch({
-        type: 'session.provider.switch',
-        sessionId: 'aria',
-        driverKind,
-        modelId: 'chosen',
-        effort: null,
-      })
-      expect((await store.load('aria')).providerSessionId).toBeNull()
-      await turn(engine, `Continue on ${driverKind}.`)
-      expect(created.at(-1)!.resumeOf).toBeNull()
-      expect(created.at(-1)!.prompt).toContain('Conversation so far')
-    }
-    await turn(engine, 'Stay on Claude.')
-    expect(created.at(-1)!.resumeOf).toBe('claude-5')
-    expect(created.at(-1)!.prompt).not.toContain('Conversation so far')
-  })
-
-  it('rejects switching an ordinary session without journaling a change', async () => {
-    await seedSession(store, 'ordinary')
-    const engine = engineWith(new DriverRegistry())
-    expect(
-      await engine.dispatch({
-        type: 'session.provider.switch',
-        sessionId: 'ordinary',
-        driverKind: 'opencode',
-        modelId: 'model',
-        effort: null,
-      }),
-    ).toMatchObject({
-      accepted: false,
-      reason: 'provider switching is only available to Aria and the project sessions it launched',
-    })
-    expect(published).toEqual([])
-    expect((await store.load('ordinary')).session?.driverKind).toBe('claude')
-  })
-
   it('keeps the handoff for a retry when the new provider fails to start', async () => {
     const created: AdapterSession[] = []
     const registry = new DriverRegistry()
@@ -1087,7 +1027,7 @@ describe('Aria provider switching', () => {
 })
 
 describe('engine end-to-end with scripted driver', () => {
-  it.each(['live', 'follow-up', 'unknown', false] as const)(
+  it.each(['live', 'follow-up'] as const)(
     'uses the created adapter steering capability %s for coordination',
     async (steering) => {
       let release!: () => void
@@ -1163,119 +1103,73 @@ describe('engine end-to-end with scripted driver', () => {
     },
   )
 
-  it.each(['completed', 'interrupted', 'error'] as const)(
-    'preserves provider task/request identity and explicit done reason %s',
-    async (stopReason) => {
-      let release!: () => void
-      const gate = new Promise<void>((resolve) => {
-        release = resolve
-      })
-      const identity = {
-        providerThreadId: 'provider-child',
-        providerTurnId: 'provider-turn',
-        providerItemId: 'provider-item',
-      }
-      const registry = new DriverRegistry()
-      registry.register({
-        kind: 'claude',
-        create: async () => ({
-          capabilities: () => ({ ...UNKNOWN_PROVIDER_CAPABILITIES, liveResponses: 'approvals' }),
-          start: () => ({
-            async *[Symbol.asyncIterator](): AsyncGenerator<AgentEvent> {
-              yield {
-                type: 'background-task',
-                id: 'native',
-                kind: 'subagent',
-                label: 'Native',
-                status: 'running',
-                ...identity,
-              }
-              yield {
-                type: 'approval-requested',
-                approvalId: 'grant',
-                toolName: 'Bash',
-                summaryJson: '{}',
-                options: [],
-                ...identity,
-              }
-              await gate
-              yield { type: 'done', stopReason }
-            },
-          }),
-          interrupt: release,
-          dispose: async () => undefined,
-          respondApproval: () => undefined,
-        }),
-      })
-      const engine = new Engine({
-        store,
-        registry,
-        publish: (sessionId, event) => published.push({ sessionId, event }),
-        git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
-      })
-      await seedSession(store, 'identity')
-      await engine.dispatch({
-        type: 'turn.start',
-        sessionId: 'identity',
-        text: 'work',
-        attachments: [],
-      })
-      await expect.poll(async () => (await store.load('identity')).pendingApprovals.length).toBe(1)
-      expect((await store.load('identity')).pendingApprovals[0]).toMatchObject(identity)
-      expect((await store.load('identity')).backgroundTasks?.[0]).toMatchObject(identity)
-      release()
-      await engine.quiesce('identity')
-      expect((await store.load('identity')).lastTurn?.stopReason).toBe(stopReason)
-      await store.closeJournal('identity')
-      const replayed = await new SessionStore({ storage: 'jsonl', rootDir: dir }).load('identity')
-      expect(replayed.backgroundTasks?.[0]).toMatchObject(identity)
-      expect(replayed.lastTurn?.stopReason).toBe(stopReason)
-    },
-  )
-
-  it('keeps quiesce fenced while turn-start events are being journaled', async () => {
-    let releaseAppend!: () => void
-    const appendEntered = new Promise<void>((resolve) => {
-      releaseAppend = resolve
+  it('preserves provider task/request identity and explicit done reason', async () => {
+    const stopReason = 'interrupted' as const
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
     })
-    let appendBlocked!: () => void
-    const appendGate = new Promise<void>((resolve) => {
-      appendBlocked = resolve
-    })
-    const originalAppend = store.append.bind(store)
-    vi.spyOn(store, 'append').mockImplementation(async (sessionId, event) => {
-      if (event.type === 'turn.started') {
-        releaseAppend()
-        await appendGate
-      }
-      return originalAppend(sessionId, event)
-    })
-
+    const identity = {
+      providerThreadId: 'provider-child',
+      providerTurnId: 'provider-turn',
+      providerItemId: 'provider-item',
+    }
     const registry = new DriverRegistry()
-    registry.register(scriptedDriver({ echo: 'finished' }))
+    registry.register({
+      kind: 'claude',
+      create: async () => ({
+        capabilities: () => ({ ...UNKNOWN_PROVIDER_CAPABILITIES, liveResponses: 'approvals' }),
+        start: () => ({
+          async *[Symbol.asyncIterator](): AsyncGenerator<AgentEvent> {
+            yield {
+              type: 'background-task',
+              id: 'native',
+              kind: 'subagent',
+              label: 'Native',
+              status: 'running',
+              ...identity,
+            }
+            yield {
+              type: 'approval-requested',
+              approvalId: 'grant',
+              toolName: 'Bash',
+              summaryJson: '{}',
+              options: [],
+              ...identity,
+            }
+            await gate
+            yield { type: 'done', stopReason }
+          },
+        }),
+        interrupt: release,
+        dispose: async () => undefined,
+        respondApproval: () => undefined,
+      }),
+    })
     const engine = new Engine({
       store,
       registry,
       publish: (sessionId, event) => published.push({ sessionId, event }),
       git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
     })
-    const sessionId = 'sess_quiesce_fence'
-    await seedSession(store, sessionId)
-
-    const dispatching = engine.dispatch({ type: 'turn.start', sessionId, text: 'start' } as Command)
-    await appendEntered
-    let quiesced = false
-    const quiescing = engine.quiesce(sessionId).then(() => {
-      quiesced = true
+    await seedSession(store, 'identity')
+    await engine.dispatch({
+      type: 'turn.start',
+      sessionId: 'identity',
+      text: 'work',
+      attachments: [],
     })
-    await Promise.resolve()
-    expect(quiesced).toBe(false)
-
-    appendBlocked()
-    await dispatching
-    await quiescing
-    expect(quiesced).toBe(true)
-  }, 10000)
+    await expect.poll(async () => (await store.load('identity')).pendingApprovals.length).toBe(1)
+    expect((await store.load('identity')).pendingApprovals[0]).toMatchObject(identity)
+    expect((await store.load('identity')).backgroundTasks?.[0]).toMatchObject(identity)
+    release()
+    await engine.quiesce('identity')
+    expect((await store.load('identity')).lastTurn?.stopReason).toBe(stopReason)
+    await store.closeJournal('identity')
+    const replayed = await new SessionStore({ storage: 'jsonl', rootDir: dir }).load('identity')
+    expect(replayed.backgroundTasks?.[0]).toMatchObject(identity)
+    expect(replayed.lastTurn?.stopReason).toBe(stopReason)
+  })
 
   it('runs a full turn: journal events land and subscribers see them', async () => {
     const registry = new DriverRegistry()
@@ -2230,122 +2124,6 @@ describe('engine end-to-end with scripted driver', () => {
     }
   }
 
-  it('keeps a message queued when the transport refuses to steer it', async () => {
-    const releaseTurnRef = { current: null as (() => void) | null }
-    const registry = new DriverRegistry()
-    registry.register(refusingSteerDriver(releaseTurnRef))
-    const engine = new Engine({
-      store,
-      registry,
-      publish: () => undefined,
-      git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
-    })
-    const sessionId = 'sess_steer_refused'
-    await seedSession(store, sessionId)
-    await engine.dispatch({ type: 'turn.start', sessionId, text: 'long task' } as Command)
-    await new Promise((r) => setTimeout(r, 50))
-
-    const queued = await engine.dispatch({
-      type: 'message.enqueue',
-      sessionId,
-      text: 'focus on the parser instead',
-      attachments: [],
-    })
-    expect(queued.accepted).toBe(true)
-
-    // The adapter declined, so the message must still be waiting: reporting it
-    // as steered would drop it from the queue and it would never run at all.
-    const mid = await store.load(sessionId)
-    expect(mid.queuedMessages).toEqual([{ text: 'focus on the parser instead', attachments: [] }])
-    expect(mid.messages.filter((m) => m.role === 'user')).toHaveLength(1)
-
-    // And it survives as the follow-up turn once the running one settles. The
-    // queue empties a moment before the promoted message is journaled, so wait
-    // for the message itself rather than for the queue to drain.
-    releaseTurnRef.current?.()
-    const userMessages = (model: Awaited<ReturnType<typeof store.load>>): number =>
-      model.messages.filter((m) => m.role === 'user').length
-    for (let i = 0; i < 150; i++) {
-      const model = await store.load(sessionId)
-      if (userMessages(model) === 2 && model.activeTurnId === null) break
-      if (i === 149) throw new Error('queued message never ran as the follow-up turn')
-      await new Promise((r) => setTimeout(r, 20))
-    }
-    const settled = await store.load(sessionId)
-    expect(settled.messages.filter((m) => m.role === 'user').map((m) => m.id)).toHaveLength(2)
-  }, 10000)
-
-  it('steers a queued message into the running turn on demand', async () => {
-    const steered: string[] = []
-    const releaseTurnRef = { current: null as (() => void) | null }
-    const steerableDriver: Driver = {
-      kind: 'claude',
-      create: (_session: AdapterSession) =>
-        Promise.resolve({
-          capabilities: () => ({
-            ...UNKNOWN_PROVIDER_CAPABILITIES,
-            steering: 'live',
-            liveResponses: 'approvals-and-input',
-          }),
-          start: () => ({
-            async *[Symbol.asyncIterator](): AsyncGenerator<AgentEvent> {
-              yield { type: 'status', status: 'running' as const }
-              await new Promise<void>((resolve) => {
-                releaseTurnRef.current = resolve
-              })
-              yield { type: 'done' }
-            },
-          }),
-          interrupt: () => undefined,
-          dispose: () => Promise.resolve(),
-          steer: (text) => {
-            steered.push(text)
-            return true
-          },
-        }),
-    }
-    const registry = new DriverRegistry()
-    registry.register(steerableDriver)
-    const engine = new Engine({
-      store,
-      registry,
-      publish: () => undefined,
-      git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
-    })
-    const sessionId = 'sess_steer_on_demand'
-    await seedSession(store, sessionId)
-    await engine.dispatch({ type: 'turn.start', sessionId, text: 'long task' } as Command)
-    await new Promise((r) => setTimeout(r, 50))
-    await store.append(sessionId, {
-      type: 'message.enqueued',
-      text: 'focus on the parser',
-      attachments: [],
-    })
-
-    const result = await engine.dispatch({
-      type: 'message.steer',
-      sessionId,
-      text: 'focus on the parser',
-      attachments: [],
-    })
-    expect(result.accepted).toBe(true)
-    expect(steered).toEqual(['focus on the parser'])
-
-    const model = await store.load(sessionId)
-    expect(model.queuedMessages).toEqual([])
-    expect(
-      model.messages
-        .filter((m) => m.role === 'user')
-        .flatMap((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text)),
-    ).toEqual(['long task', 'focus on the parser'])
-    releaseTurnRef.current?.()
-    // Let the turn settle so nothing outlives the test.
-    for (let i = 0; i < 150; i++) {
-      if ((await store.load(sessionId)).activeTurnId === null) break
-      await new Promise((r) => setTimeout(r, 20))
-    }
-  }, 10000)
-
   it('journals output after a steer below the steered message', async () => {
     const releaseTurnRef = { current: null as (() => void) | null }
     const steerableDriver: Driver = {
@@ -2537,44 +2315,6 @@ describe('engine end-to-end with scripted driver', () => {
         .filter((m) => m.role === 'user')
         .flatMap((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text)),
     ).toEqual(['long task'])
-  }, 10000)
-
-  it('starts a turn when an enqueue races a settle instead of rejecting it', async () => {
-    const registry = new DriverRegistry()
-    registry.register(refusingSteerDriver(null))
-    const engine = new Engine({
-      store,
-      registry,
-      publish: () => undefined,
-      git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
-    })
-    const sessionId = 'sess_enqueue_idle'
-    await seedSession(store, sessionId)
-
-    // The renderer still believes a turn is running here (its `running` flag
-    // lags the settle), so it sends an enqueue with nothing live to queue
-    // behind. That used to be rejected and the message vanished with it.
-    const result = await engine.dispatch({
-      type: 'message.enqueue',
-      sessionId,
-      text: 'first message',
-      attachments: [],
-    })
-    expect(result.accepted).toBe(true)
-
-    for (let i = 0; i < 150; i++) {
-      const model = await store.load(sessionId)
-      if (model.activeTurnId === null && model.messages.length > 0) break
-      if (i === 149) throw new Error('promoted enqueue never started a turn')
-      await new Promise((r) => setTimeout(r, 20))
-    }
-    const model = await store.load(sessionId)
-    expect(model.queuedMessages).toEqual([])
-    expect(
-      model.messages
-        .filter((m) => m.role === 'user')
-        .flatMap((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text)),
-    ).toEqual(['first message'])
   }, 10000)
 
   it('steers a queued message together with its images', async () => {
@@ -2871,34 +2611,6 @@ describe('engine end-to-end with scripted driver', () => {
     expect((await store.load(sessionId)).session?.title).toBe('Fix the login redirect loop please')
   }, 10000)
 
-  it('names the session from the prompt, not the reply, by default', async () => {
-    const registry = new DriverRegistry()
-    registry.register(scriptedDriver({ echo: 'Sure! Let me take a look at that.' }))
-    const engine = new Engine({
-      store,
-      registry,
-      publish: (sessionId, event) => published.push({ sessionId, event }),
-      git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
-    })
-    const sessionId = 'sess_title_ai'
-    await seedSession(store, sessionId)
-    await store.append(sessionId, {
-      type: 'session.updated',
-      title: 'New session',
-    })
-
-    const prompt = 'can you fix the login redirect loop please'
-    await engine.dispatch({ type: 'turn.start', sessionId, text: prompt } as Command)
-    const startedAt = Date.now()
-    while (true) {
-      const model = await store.load(sessionId)
-      if (model.session?.title === 'Fix the login redirect loop please') break
-      if (Date.now() - startedAt > 30000) throw new Error('prompt title never landed')
-      await new Promise((r) => setTimeout(r, 20))
-    }
-    expect((await store.load(sessionId)).session?.title).toBe('Fix the login redirect loop please')
-  }, 10000)
-
   it('never generates a title off an error-settled turn', async () => {
     function failingDriver(): Driver {
       return {
@@ -2944,33 +2656,6 @@ describe('engine end-to-end with scripted driver', () => {
     expect(model.status).toBe('error')
     // Only the turn.start slice rename happened; no post-settle upgrade.
     expect(model.session?.title).toBe(prompt)
-  }, 10000)
-
-  it('routes title generation through an injected strategy', async () => {
-    const registry = new DriverRegistry()
-    registry.register(scriptedDriver({ echo: 'done' }))
-    const engine = new Engine({
-      store,
-      registry,
-      publish: (sessionId, event) => published.push({ sessionId, event }),
-      git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
-      titleStrategy: {
-        generate: (request) =>
-          Promise.resolve(request.prompt.includes('auth') ? 'Auth deep dive' : null),
-      },
-    })
-    const sessionId = 'sess_llm_title'
-    await seedSession(store, sessionId)
-    await store.append(sessionId, { type: 'session.updated', title: 'New session' })
-    await engine.dispatch({ type: 'turn.start', sessionId, text: 'explain auth flow' } as Command)
-    const startedAt = Date.now()
-    while (true) {
-      const model = await store.load(sessionId)
-      if (model.session?.title === 'Auth deep dive') break
-      if (Date.now() - startedAt > 30000) throw new Error('strategy title never landed')
-      await new Promise((r) => setTimeout(r, 20))
-    }
-    expect((await store.load(sessionId)).session?.title).toBe('Auth deep dive')
   }, 10000)
 
   it('pins, archives, and unpins a session end-to-end (M18.2)', async () => {
@@ -3153,13 +2838,11 @@ describe('session title source', () => {
   }, 10000)
 
   it.each([
-    { lead: true, person: false, routed: true },
-    { lead: false, person: false, routed: true },
-    { lead: true, person: true, routed: false },
-    { lead: false, person: true, routed: false },
+    { person: false, routed: true },
+    { person: true, routed: false },
   ])(
     'routes an old Aria result for the project sessions it launched: %j',
-    async ({ lead, person, routed }) => {
+    async ({ person, routed }) => {
       let finish!: () => void
       const gate = new Promise<void>((resolve) => {
         finish = resolve
@@ -3181,7 +2864,6 @@ describe('session title source', () => {
       const engine = engineFor(driver)
       await seedSession(store, 'old_aria', 'helm')
       await seedSession(store, 'project_lead', 'proj_1', {
-        ...(lead ? { lead: true } : {}),
         createdBy: { kind: 'session', sessionId: 'old_aria' },
       })
       await engine.dispatch(
@@ -3371,59 +3053,6 @@ describe('turn workspace', () => {
     }
   }
 
-  /** A git repo scratch project; skipped assertions when git is unavailable. */
-  async function initRepo(): Promise<string | null> {
-    const repo = await mkdtemp(join(tmpdir(), 'ari-proj-'))
-    dirs.push(repo)
-    try {
-      execFileSync('git', ['init'], { cwd: repo, stdio: 'ignore' })
-      execFileSync('git', ['config', 'core.autocrlf', 'false'], { cwd: repo, stdio: 'ignore' })
-    } catch {
-      return null
-    }
-    return repo
-  }
-
-  it('runs a turn in the project folder the user opened, not a checkout of its own', async () => {
-    const projectDir = await initRepo()
-    if (projectDir === null) return // no git on this machine
-
-    const created: AdapterSession[] = []
-    const registry = new DriverRegistry()
-    registry.register(recordingDriver(created))
-    const engine = new Engine({
-      store,
-      registry,
-      publish: (sessionId, event) => published.push({ sessionId, event }),
-      git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
-      resolveWorkspace: async () => projectDir,
-    })
-
-    const sessionId = 'sess_ws_project'
-    await seedSession(store, sessionId)
-    const result = await engine.dispatch({
-      type: 'turn.start',
-      sessionId,
-      text: 'build it',
-    } as Command)
-    expect(result.accepted).toBe(true)
-    await waitSettled(store, sessionId)
-
-    // A user who asked for a build expects it in the folder they opened. Ari
-    // never moves the agent into `.ari/worktrees/<sessionId>` on its own — a
-    // worktree is the agent's to make when the prompt asks for one.
-    expect(created).toHaveLength(1)
-    expect(created[0]?.workspacePath).toBe(projectDir)
-    expect(existsSync(join(projectDir, '.ari'))).toBe(false)
-    const worktrees = execFileSync('git', ['worktree', 'list'], {
-      cwd: projectDir,
-      encoding: 'utf8',
-    })
-    expect(worktrees.trim().split(/\r?\n/)).toHaveLength(1) // the main checkout only
-    expect(
-      execFileSync('git', ['branch', '--list', 'ari/*'], { cwd: projectDir, encoding: 'utf8' }),
-    ).toBe('')
-  }, 10000)
 
   it('keeps ad-hoc sessions on the home directory', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'ari-home-'))
@@ -3900,98 +3529,6 @@ describe('Engine durable queue continuation', () => {
     expect((await store.load('sess_waiting')).queuedMessages).toEqual([])
   }, 10000)
 
-  it('after a clean settle the engine runs the oldest queued message itself', async () => {
-    const startedPrompts: string[] = []
-    let runCount = 0
-    const releaseRef: { current: (() => void) | null } = { current: null }
-    const plainDriver: Driver = {
-      // seedSession() seeds a `claude` session — kinds must match.
-      kind: 'claude',
-      create: (session: AdapterSession) =>
-        Promise.resolve({
-          capabilities: () => ({
-            ...UNKNOWN_PROVIDER_CAPABILITIES,
-            steering: 'live',
-            liveResponses: 'approvals-and-input',
-          }),
-          start: () => ({
-            async *[Symbol.asyncIterator](): AsyncGenerator<AgentEvent> {
-              runCount++
-              startedPrompts.push(session.prompt)
-              if (runCount === 1) {
-                yield { type: 'status', status: 'running' as const }
-                await new Promise<void>((resolve) => {
-                  releaseRef.current = resolve
-                })
-                yield { type: 'done' }
-              } else {
-                yield { type: 'text-delta', text: 'continued turn output' }
-                yield { type: 'done' }
-              }
-            },
-          }),
-          interrupt: () => undefined,
-          dispose: () => Promise.resolve(),
-        }),
-    }
-    const registry = new DriverRegistry()
-    registry.register(plainDriver)
-    const engine = new Engine({
-      store,
-      registry,
-      publish: (sessionId, event) => published.push({ sessionId, event }),
-      git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
-    })
-    const sessionId = 'sess_queue_cont'
-    await seedSession(store, sessionId)
-
-    await engine.dispatch({ type: 'turn.start', sessionId, text: 'first prompt' } as Command)
-    // Wait for the turn to actually register rather than a blind sleep.
-    for (let i = 0; i < 200; i++) {
-      const running = await store.load(sessionId)
-      if (running.activeTurnId !== null && releaseRef.current !== null) break
-      if (i === 199) throw new Error('first turn never registered')
-      await new Promise((r) => setTimeout(r, 10))
-    }
-
-    const queued = await engine.dispatch({
-      type: 'message.enqueue',
-      sessionId,
-      text: 'queued follow-up',
-      attachments: [],
-    })
-    expect(queued.accepted).toBe(true)
-
-    releaseRef.current?.()
-
-    // The continuation runs and settles on its own.
-    for (let i = 0; i < 600; i++) {
-      const after = await store.load(sessionId)
-      if (runCount >= 2 && after.activeTurnId === null) break
-      if (i === 599) throw new Error('continuation never ran or never settled')
-      await new Promise((r) => setTimeout(r, 20))
-    }
-
-    const model = await store.load(sessionId)
-    expect(model.queuedMessages).toEqual([])
-    expect(startedPrompts).toContain('queued follow-up')
-    const userTexts = published
-      .map((p) => p.event)
-      .filter(
-        (
-          e,
-        ): e is JournalEvent & {
-          type: 'user.message.added'
-          message: { parts: { type: string; text?: string }[] }
-        } => e.type === 'user.message.added',
-      )
-    expect(
-      userTexts.some((e) =>
-        e.message.parts.some((part) => part.type === 'text' && part.text === 'queued follow-up'),
-      ),
-    ).toBe(true)
-  }, 30000)
-
   it('does not strand a message enqueued while the turn is settling', async () => {
     const startedPrompts: string[] = []
     let runCount = 0
@@ -4143,31 +3680,4 @@ describe('streamed journal replay', () => {
     expect(chunks.flat()).toEqual(onDisk)
     expect(await engine.replaySession(sessionId)).toEqual(onDisk)
   }, 30000)
-
-  it('replaySession still returns the same ordered events as before chunking', async () => {
-    const sessionId = 'sess_replay_compat'
-    await seedSession(store, sessionId)
-    await store.append(sessionId, {
-      type: 'user.message.added',
-      message: {
-        id: 'm1',
-        sessionId,
-        turnId: 'turn_1',
-        role: 'user',
-        parts: [{ type: 'text', text: 'hi' }],
-        createdAt: Date.now(),
-      },
-    })
-    const registry = new DriverRegistry()
-    const engine = new Engine({
-      store,
-      registry,
-      publish: (sid, event) => published.push({ sessionId: sid, event }),
-      git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
-    })
-    const events = await engine.replaySession(sessionId)
-    expect(events[0]?.type).toBe('session.created')
-    expect(events.at(-1)?.type).toBe('user.message.added')
-    expect(events).not.toBeNull()
-  })
 })

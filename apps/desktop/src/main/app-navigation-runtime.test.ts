@@ -192,6 +192,6 @@ it('threads the shipped CLI through authenticated runtime/Engine and targeted RP
     await runtime.close()
     await store.closeJournal(aria.id)
     await store.closeJournal(worker.id)
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })

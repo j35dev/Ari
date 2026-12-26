@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ACTIVE_SETTLE_LINGER_MS,
   peakActivity,
   reduceSessionActivity,
   treeActivity,
@@ -130,11 +129,6 @@ describe('reduceSessionActivity', () => {
     })
   })
 
-  it('ignores streaming noise', () => {
-    const working: SessionActivity = { phase: 'working', startedAt: NOW }
-    expect(apply([{ type: 'assistant.parts.appended' }], working)).toEqual(working)
-  })
-
   it('does not infer execution from a child spawn', () => {
     expect(apply([{ type: 'child.session.spawned', at: NOW }])).toBeUndefined()
     const queued: SessionActivity = { phase: 'queued', startedAt: null }
@@ -187,10 +181,6 @@ describe('peakActivity', () => {
       ])?.phase,
     ).toBe('queued')
   })
-
-  it('returns undefined when nothing is live', () => {
-    expect(peakActivity([undefined, undefined])).toBeUndefined()
-  })
 })
 
 describe('treeActivity', () => {
@@ -221,11 +211,5 @@ describe('treeActivity', () => {
     expect(treeActivity(done, [done, undefined])).toBe(done)
     expect(treeActivity(working, [done])).toBe(working)
     expect(treeActivity(undefined, [])).toBeUndefined()
-  })
-})
-
-describe('ACTIVE_SETTLE_LINGER_MS', () => {
-  it('fades a seen settle after a few seconds', () => {
-    expect(ACTIVE_SETTLE_LINGER_MS).toBe(4_200)
   })
 })

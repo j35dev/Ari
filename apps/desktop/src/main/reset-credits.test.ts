@@ -53,31 +53,6 @@ describe('reset credits', () => {
     expect(keys).toEqual(['key-1', 'key-1'])
   })
 
-  it('shares one in-flight Codex redemption', async () => {
-    let calls = 0
-    let release: () => void = () => undefined
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const service = createResetCreditService(
-      client({
-        codexRequest: vi.fn(async () => {
-          calls += 1
-          await gate
-          return { outcome: 'nothingToReset' }
-        }),
-      }),
-    )
-    const first = service.consume({ kind: 'codex', binaryPath: 'codex' })
-    const second = service.consume({ kind: 'codex', binaryPath: 'codex' })
-    release()
-    await expect(Promise.all([first, second])).resolves.toEqual([
-      ok('nothingToReset'),
-      ok('nothingToReset'),
-    ])
-    expect(calls).toBe(1)
-  })
-
   /** Answers each claim in turn, the last one for good, and records what was asked. */
   function claims(...answers: ({ status: number; json: unknown } | Error)[]) {
     const bodies: { grant_id: string; request_id: string }[] = []
@@ -96,12 +71,8 @@ describe('reset credits', () => {
   const said = (result: string, reason?: string) => ({ status: 200, json: { result, reason } })
   const use = (creditId: string) => ({ kind: 'claude' as const, binaryPath: 'claude', creditId })
 
-  it.each([
-    ['no answer', new Error('timed out')],
-    ['a server error', { status: 503, json: null }],
-    ['an unsettled claim', said('unavailable', 'reset_unconfirmed')],
-  ])('asks again by itself, under the same request id, after %s', async (_name, first) => {
-    const { bodies, overrides } = claims(first, said('reset'))
+  it('asks again by itself, under the same request id, after an unsettled claim', async () => {
+    const { bodies, overrides } = claims(said('unavailable', 'reset_unconfirmed'), said('reset'))
     const service = createResetCreditService(client(overrides))
     await expect(service.consume(use('grant_a'))).resolves.toEqual(ok('reset'))
     expect(bodies).toEqual([

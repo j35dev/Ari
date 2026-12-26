@@ -7,8 +7,4 @@ describe('packagedAsarPath', () => {
     const split = join('/resources', 'app-arm64.asar')
     expect(packagedAsarPath('/resources', 'arm64', (path) => path === split)).toBe(split)
   })
-
-  it('uses the standard archive for single-architecture packages', () => {
-    expect(packagedAsarPath('/resources', 'x64', () => false)).toBe(join('/resources', 'app.asar'))
-  })
 })

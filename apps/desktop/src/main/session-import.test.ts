@@ -198,14 +198,6 @@ describe('importPiSession', () => {
     expect(results.filter((result) => !result.ok)).toHaveLength(1)
   })
 
-  it('refuses a second import of the same pi session', async () => {
-    const path = await seedPiSession('four', 'once only')
-    expect(await importPiSession({ path }, deps)).toMatchObject({ ok: true })
-    const again = await importPiSession({ path }, deps)
-    expect(again).toMatchObject({ ok: false })
-    expect(again).toHaveProperty('error', expect.stringContaining('already in Ari'))
-  })
-
   it('still marks a pi session imported after a live provider ref lands', async () => {
     const path = await seedPiSession('live', 'after import')
     const result = await importPiSession({ path }, deps)

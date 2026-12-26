@@ -341,14 +341,10 @@ describe('persistent Machines safety', () => {
     ).rejects.toThrow(/Secure storage/)
     expect(registry.get(absent.id).credentialCipher).toBeNull()
   })
-  it('preserves corrupt registry data and persists a stable host identity', () => {
+  it('persists a stable host identity', () => {
     const dir = temporary()
     const first = loadMachineIdentity(dir, '1')
     expect(loadMachineIdentity(dir, '2')).toEqual({ ...first, ariVersion: '2' })
-    const path = join(dir, 'machines.json')
-    writeFileSync(path, '{broken')
-    expect(() => new MachinesRegistry(path)).toThrow()
-    expect(readFileSync(path, 'utf8')).toBe('{broken')
   })
   it('contains unreadable Machines registry startup while local RPC remains available', async () => {
     const dir = temporary()

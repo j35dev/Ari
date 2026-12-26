@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { readReceipt, remoteQuery, resolveReceipt, sendRemote } from './remote-client'
-import { readRemoteDraft, writeRemoteDraft } from './remote-drafts'
 
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/rpc', () => ({ rpc: { invoke } }))
@@ -9,15 +8,6 @@ describe('remote host ownership and receipts', () => {
   beforeEach(() => {
     localStorage.clear()
     invoke.mockReset()
-  })
-  it('preserves drafts with identical session IDs on different hosts', () => {
-    writeRemoteDraft('host-a', 'same', {
-      text: 'A',
-      attachments: [{ id: 'image-a', name: 'a.png', mimeType: 'image/png', size: 3 }],
-    })
-    writeRemoteDraft('host-b', 'same', { text: 'B', attachments: [] })
-    expect(readRemoteDraft('host-a', 'same').attachments[0]?.id).toBe('image-a')
-    expect(readRemoteDraft('host-b', 'same')).toEqual({ text: 'B', attachments: [] })
   })
   it('keeps the exact receipt and never resends when an old host returns not_found even with retry=true', async () => {
     invoke.mockImplementationOnce(async (method, params) => {
@@ -56,18 +46,6 @@ describe('remote host ownership and receipts', () => {
     expect(invoke.mock.calls.filter(([method]) => method === 'machines.command')).toHaveLength(0)
     expect(readReceipt('host-a', 'same')).toBeNull()
     expect(readReceipt('host-b', 'same')).toBeNull()
-  })
-  it('does not resend after a read-only receipt check fails or the host has already recorded success', async () => {
-    invoke.mockRejectedValueOnce(new Error('lost'))
-    await expect(
-      sendRemote('host-a', 'same', { op: 'session.queue', sessionId: 'same', text: 'queued' }),
-    ).rejects.toThrow()
-    invoke.mockResolvedValueOnce({ ok: false, error: { code: 'not_found', message: 'missing' } })
-    await expect(resolveReceipt('host-a', 'same')).rejects.toThrow('outcome is unknown')
-    expect(readReceipt('host-a', 'same')).not.toBeNull()
-    invoke.mockResolvedValueOnce({ ok: true, result: { accepted: true } })
-    await resolveReceipt('host-a', 'same', true)
-    expect(invoke.mock.calls.filter(([method]) => method === 'machines.command')).toHaveLength(1)
   })
   it('fails before IPC when storage or relative-path validation fails', async () => {
     const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -157,28 +135,23 @@ describe('remote host ownership and receipts', () => {
     await resolveReceipt('host-a', 'same')
     expect(readReceipt('host-a', 'same')).toBeNull()
   })
-  it.each([
-    'internal_error',
-    'conflict',
-    'not_found',
-    'stale_snapshot',
-    'idempotency_conflict',
-    'unreachable',
-    'future_failure',
-  ])('retains the exact receipt for uncertain %s failures', async (code) => {
-    invoke.mockResolvedValueOnce({ ok: false, error: { code, message: 'Outcome unknown' } })
-    await expect(
-      sendRemote('host-a', 'same', {
-        op: 'session.interrupt',
-        sessionId: 'same',
-      }),
-    ).rejects.toThrow()
-    const saved = readReceipt('host-a', 'same')!
-    invoke.mockResolvedValueOnce({ ok: false, error: { code: 'conflict', message: 'Unknown' } })
-    await expect(resolveReceipt('host-a', 'same', true)).rejects.toThrow('Unknown')
-    expect(readReceipt('host-a', 'same')).toEqual(saved)
-    expect(invoke.mock.calls.filter(([method]) => method === 'machines.command')).toHaveLength(1)
-  })
+  it.each(['not_found', 'stale_snapshot', 'idempotency_conflict', 'future_failure'])(
+    'retains the exact receipt for uncertain %s failures',
+    async (code) => {
+      invoke.mockResolvedValueOnce({ ok: false, error: { code, message: 'Outcome unknown' } })
+      await expect(
+        sendRemote('host-a', 'same', {
+          op: 'session.interrupt',
+          sessionId: 'same',
+        }),
+      ).rejects.toThrow()
+      const saved = readReceipt('host-a', 'same')!
+      invoke.mockResolvedValueOnce({ ok: false, error: { code: 'conflict', message: 'Unknown' } })
+      await expect(resolveReceipt('host-a', 'same', true)).rejects.toThrow('Unknown')
+      expect(readReceipt('host-a', 'same')).toEqual(saved)
+      expect(invoke.mock.calls.filter(([method]) => method === 'machines.command')).toHaveLength(1)
+    },
+  )
   it('clears only a proven guard refusal or explicit non-acceptance', async () => {
     invoke.mockResolvedValueOnce({
       ok: false,

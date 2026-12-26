@@ -223,7 +223,7 @@ it.skipIf(process.env['ARI_CLAUDE_SDK_SMOKE'] !== '1')(
       }
     } finally {
       await pool.shutdownAll()
-      await rm(cwd, { recursive: true, force: true })
+      await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
     expect(children.length).toBe(queryCount)
     const childClosed = children.every(

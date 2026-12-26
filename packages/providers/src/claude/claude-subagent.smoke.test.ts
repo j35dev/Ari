@@ -69,7 +69,7 @@ it.skipIf(process.env['ARI_CLAUDE_SUBAGENT_RECORD'] === undefined)(
         .toBeGreaterThanOrEqual(2)
     } finally {
       await pool.shutdownAll()
-      await rm(cwd, { recursive: true, force: true })
+      await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
       const sanitized = recorded.map((message) =>
         message.type === 'system' && message.subtype === 'init'
           ? {

@@ -73,7 +73,7 @@ it.skipIf(process.env['ARI_OPENCODE_SMOKE'] !== '1')(
         pool.release(server)
       } finally {
         await pool.shutdownAll()
-        await rm(cwd, { recursive: true, force: true })
+        await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
       }
     }
     const out = process.env['ARI_OPENCODE_SMOKE_OUT']

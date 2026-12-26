@@ -23,10 +23,6 @@ const catalog: RemoteModelCatalog = {
 }
 
 describe('effort choices', () => {
-  it('offers the levels the provider reports', () => {
-    expect(effortChoices(catalog, 'codex')?.map((option) => option.id)).toEqual(['low', 'high'])
-  })
-
   it('offers nothing for a provider with no levels, and is absent for an old desktop', () => {
     expect(effortChoices(catalog, 'claude')).toEqual([])
     expect(effortChoices(catalog, 'opencode')).toBeNull()

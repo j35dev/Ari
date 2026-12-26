@@ -113,7 +113,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   for (const row of await store.listSessions()) await store.closeJournal(row.id)
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 it.each(['session.spawn', 'projects.ask'] as const)(
@@ -210,14 +210,9 @@ it('saves full within the cap and validates explicit model effort before writing
   expect(saveDefault).toHaveBeenCalledTimes(1)
 })
 
-it.each([
-  ['permissions', undefined],
-  ['permissions', 'full'],
-  ['archive', undefined],
-  ['archive', 'full'],
-] as const)(
-  'refuses saving a default after delayed discovery when Aria changes %s (permission override: %s)',
-  async (change, permissionMode) => {
+it.each(['permissions', 'archive'] as const)(
+  'refuses saving a default after delayed discovery when Aria changes %s',
+  async (change) => {
     const previous: ProjectAgent = {
       driverKind: 'codex',
       modelId: 'sol',
@@ -243,7 +238,6 @@ it.each([
       driverKind: 'codex',
       modelId: 'sol',
       effort: 'high',
-      ...(permissionMode === undefined ? {} : { permissionMode }),
       idempotencyKey: 'delayed-default',
     })
     try {

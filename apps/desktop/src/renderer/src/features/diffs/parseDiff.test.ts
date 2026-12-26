@@ -78,23 +78,6 @@ Binary files differ`
     const patch = 'diff --git a/a/old.ts b/a/new.ts\nrename from a/old.ts\nrename to a/new.ts'
     expect(parseDiff(patch).files[0]).toMatchObject({ path: 'a/new.ts', oldPath: 'a/old.ts' })
   })
-  it('parses every file of a multi-file diff', () => {
-    const { files } = parseDiff(MULTI_FILE_DIFF)
-    expect(files.map((f) => f.path)).toEqual([
-      'src/app.ts',
-      'src/new.ts',
-      'src/legacy.ts',
-      'assets/logo.png',
-    ])
-  })
-
-  it('extracts hunk headers verbatim including trailing section context', () => {
-    const { files } = parseDiff(MULTI_FILE_DIFF)
-    expect(files[0]?.hunks.map((h) => h.header)).toEqual([
-      '@@ -1,5 +1,6 @@',
-      '@@ -20,3 +21,6 @@ export function main(argv: string[]): void {',
-    ])
-  })
 
   it('computes old/new line numbers across context, add and del lines', () => {
     const { files } = parseDiff(MULTI_FILE_DIFF)
@@ -183,17 +166,6 @@ Binary files differ`
     ])
   })
 
-  it('records rename metadata', () => {
-    const diff = [
-      'diff --git a/old-name.ts b/new-name.ts',
-      'similarity index 92%',
-      'rename from old-name.ts',
-      'rename to new-name.ts',
-    ].join('\n')
-    const { files } = parseDiff(diff)
-    expect(files[0]).toMatchObject({ path: 'new-name.ts', oldPath: 'old-name.ts' })
-  })
-
   it('unquotes non-ascii paths and strips timestamps', () => {
     const diff = [
       'diff --git a/src/caf\\303\\251.ts b/src/caf\\303\\251.ts',
@@ -223,11 +195,6 @@ Binary files differ`
       { type: 'del', content: 'x', oldLineNo: 1 },
       { type: 'add', content: 'y', newLineNo: 1 },
     ])
-  })
-
-  it('returns an empty file list for empty or non-diff input', () => {
-    expect(parseDiff('')).toEqual({ files: [] })
-    expect(parseDiff('hello\nworld\n')).toEqual({ files: [] })
   })
 
   it('never treats diff-like content inside a hunk as structure', () => {

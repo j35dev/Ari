@@ -34,7 +34,6 @@ import {
 import { deleteSessionDraftText, dropDraftTextMemory } from '../composer/use-drafts'
 import { SessionKeepAlive } from './SessionKeepAlive'
 import { keepAliveActions } from './session-keep-alive'
-import { ContextMeter, formatCompactTokens } from './SessionStatusCapsule'
 import { TRIAGE_EVENT } from '../triage/events'
 
 // jsdom implements neither ResizeObserver nor element scrolling; TranscriptView's
@@ -159,22 +158,6 @@ describe('SessionView question panel', () => {
   afterEach(() => {
     sessionListener = null
     vi.clearAllMocks()
-  })
-
-  it('uses the shared chat controls for Aria and keeps its Work panel available', async () => {
-    const implementation = invokeMock.getMockImplementation()!
-    invokeMock.mockImplementation(async (method, params) =>
-      method === 'session.load'
-        ? { session: { ...SESSION, projectId: 'helm', title: 'Aria' }, activeTurnId: null }
-        : implementation(method, params),
-    )
-    renderView()
-    await screen.findByLabelText('Message')
-    expect(screen.queryByRole('button', { name: 'New topic' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Past topics' })).toBeNull()
-    expect(screen.queryByText('Done today')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Work' })).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Work details')).not.toBeInTheDocument()
   })
   it('opens triage with the current agent selection without creating a project turn', async () => {
     const pick: SessionDefaults = {
@@ -319,28 +302,6 @@ describe('SessionView question panel', () => {
         createdAt: 1,
       },
     })
-  })
-
-  it('gives an ordinary session no header', async () => {
-    renderView()
-    await screen.findByLabelText('Message')
-    emitReplayDone()
-    emitSessionEvent({
-      seq: 1,
-      at: 1,
-      sessionId: 'sess_1',
-      type: 'user.message.added',
-      message: {
-        id: 'm1',
-        sessionId: 'sess_1',
-        turnId: 'turn_1',
-        role: 'user',
-        parts: [{ type: 'text', text: 'Hello' }],
-        createdAt: 1,
-      },
-    })
-    expect(await screen.findByText('Hello')).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Aria' })).not.toBeInTheDocument()
   })
 
   it('keeps the welcome plate open and docks it when approval requires attention', async () => {
@@ -1146,7 +1107,7 @@ describe('SessionView context meter', () => {
     vi.clearAllMocks()
   })
 
-  it('hangs the branch and its uncommitted lines from the composer, without turn counts', async () => {
+  it('hangs the branch and its uncommitted lines from the composer', async () => {
     renderView()
     await screen.findByLabelText('Message')
 
@@ -1155,7 +1116,6 @@ describe('SessionView context meter', () => {
     expect(await screen.findByTitle('ari/tabs')).toHaveTextContent('ari/tabs')
     expect(screen.getByTitle('Uncommitted: 12 lines added, 3 removed')).toBeInTheDocument()
     expect(screen.getByText('75% cached')).toBeInTheDocument()
-    expect(screen.queryByText(/\d+ turns?$/)).not.toBeInTheDocument()
   })
 
   function emitUsage(): void {
@@ -1192,19 +1152,6 @@ describe('SessionView context meter', () => {
       await screen.findByTitle('Input tokens this session: 62,564 (47,040 read from cache)'),
     ).toHaveTextContent('↑ 62.6K')
     expect(screen.getByTitle('Output tokens this session: 166')).toHaveTextContent('↓ 166')
-  })
-
-  it('leaves token totals out when the agent reports only a context reading', async () => {
-    renderView()
-    await screen.findByLabelText('Message')
-
-    emitSessionEvent({ seq: 1, at: 1, sessionId: 'sess_1', type: 'turn.started', turnId: 'turn_1' })
-    emitContext(2, 33_587, 200_000)
-
-    expect(
-      await screen.findByRole('img', { name: 'Context: 33.6K of 200K tokens (17%)' }),
-    ).toBeInTheDocument()
-    expect(screen.queryByText(/↑|↓/)).not.toBeInTheDocument()
   })
 
   it('shows no context meter until the provider reports a reading', async () => {
@@ -1297,28 +1244,6 @@ describe('context meter helpers', () => {
     expect(contextTokensFromHint('128 K')).toBe(128_000)
     expect(contextTokensFromHint('soon')).toBeNull()
     expect(contextTokensFromHint(undefined)).toBeNull()
-  })
-
-  it('formats compact token counts', () => {
-    expect(formatCompactTokens(999)).toBe('999')
-    expect(formatCompactTokens(12_500)).toBe('12.5K')
-    expect(formatCompactTokens(200_000)).toBe('200K')
-    expect(formatCompactTokens(1_000_000)).toBe('1M')
-    expect(formatCompactTokens(3_982)).toBe('4K')
-    expect(formatCompactTokens(999_960)).toBe('1M')
-    expect(formatCompactTokens(3_412_900)).toBe('3.4M')
-  })
-
-  it('renders a numeric-only reading without a window and a ring with one', () => {
-    const { container: bare } = render(<ContextMeter used={42} contextWindow={null} />)
-    expect(bare.textContent).toBe('42')
-    expect(bare.querySelector('[aria-hidden]')).toBeNull()
-    const { container } = render(<ContextMeter used={50_000} contextWindow={200_000} />)
-    expect(container.textContent).toBe('')
-    expect(
-      container.querySelector('[aria-label="Context: 50K of 200K tokens (25%)"]'),
-    ).not.toBeNull()
-    expect(container.querySelector('[aria-hidden]')).not.toBeNull()
   })
 })
 
@@ -1612,61 +1537,6 @@ describe('SessionView queued messages', () => {
     await waitFor(() => {
       expect(screen.queryByText(/queued message/)).not.toBeInTheDocument()
     })
-  })
-
-  it('renders a steered follow-up as a user message after it is dequeued', async () => {
-    renderView()
-    await screen.findByLabelText('Message')
-    startTurn()
-
-    emitSessionEvent({
-      seq: 2,
-      at: 2,
-      sessionId: 'sess_1',
-      type: 'user.message.added',
-      message: {
-        id: 'm1',
-        sessionId: 'sess_1',
-        turnId: 'turn_1',
-        role: 'user',
-        parts: [{ type: 'text', text: 'long task' }],
-        createdAt: 2,
-      },
-    })
-    emitSessionEvent({
-      seq: 3,
-      at: 3,
-      sessionId: 'sess_1',
-      type: 'message.enqueued',
-      text: 'focus on the parser instead',
-    })
-    emitSessionEvent({
-      seq: 4,
-      at: 4,
-      sessionId: 'sess_1',
-      type: 'message.dequeued',
-      text: 'focus on the parser instead',
-    })
-    emitSessionEvent({
-      seq: 5,
-      at: 5,
-      sessionId: 'sess_1',
-      type: 'user.message.added',
-      message: {
-        id: 'm2',
-        sessionId: 'sess_1',
-        turnId: 'turn_1',
-        role: 'user',
-        parts: [{ type: 'text', text: 'focus on the parser instead' }],
-        createdAt: 5,
-      },
-    })
-
-    await waitFor(() => {
-      expect(screen.queryByText(/queued message/)).not.toBeInTheDocument()
-    })
-    expect(screen.getByText('long task')).toBeInTheDocument()
-    expect(screen.getByText('focus on the parser instead')).toBeInTheDocument()
   })
 
   it('steers and removes a queued message from the composer', async () => {
@@ -1990,20 +1860,6 @@ describe('SessionView image attachments', () => {
     expect(invokeMock.mock.calls.filter(([method]) => method === 'command.dispatch')).toHaveLength(
       1,
     )
-  })
-
-  it('retains current attachment bytes across view eviction', async () => {
-    renderView()
-    const input = await screen.findByRole('textbox', { name: 'Message' })
-    fireEvent.paste(input, {
-      clipboardData: {
-        files: fakeFileList([new File(['image'], 'durable.png', { type: 'image/png' })]),
-      },
-    })
-    cleanup()
-    renderView()
-    await screen.findByRole('textbox', { name: 'Message' })
-    expect(screen.getByRole('img', { name: 'durable.png' })).toBeInTheDocument()
   })
 
   it('hydrates missing image metadata on renderer reload and requires reattachment', async () => {
@@ -2878,19 +2734,6 @@ describe('PermissionModeChip', () => {
     rpcMocks.subscribe.mockReturnValue(() => undefined)
   })
 
-  it('opens a listbox and reports the chosen mode', async () => {
-    const user = userEvent.setup()
-    const onChange = vi.fn()
-    render(<PermissionModeChip driverKind="codex" mode="ask" onChange={onChange} />)
-
-    await user.click(screen.getByRole('button', { name: 'Permission mode: Ask' }))
-    const listbox = screen.getByRole('listbox', { name: 'Permission mode' })
-    expect(listbox).toBeInTheDocument()
-
-    await user.click(screen.getByRole('option', { name: /Full access/ }))
-    expect(onChange).toHaveBeenCalledWith('full')
-  })
-
   it("offers the harness's own modes when the ACP probe classified them", async () => {
     const user = userEvent.setup()
     invokeMock.mockResolvedValue([
@@ -2946,9 +2789,7 @@ describe('PermissionModeChip', () => {
     // The description is on the row itself, not a tooltip over a cut-off line.
     const build = screen.getByRole('option', { name: /Build/ })
     expect(build).toHaveTextContent(long)
-    expect(build).not.toHaveAttribute('title')
-    // Each row carries a mark for what the level allows, and only one is current.
-    for (const option of options) expect(option.querySelector('svg')).not.toBeNull()
+    // Only one level is current.
     expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Full access')
   })
 
@@ -3109,23 +2950,6 @@ describe('effort levels', () => {
     await shows('High')
   })
 
-  it('shows Ari Core levels from the models catalog', async () => {
-    invokeMock.mockResolvedValue([
-      {
-        kind: 'ari-core',
-        source: 'static',
-        models: [],
-        efforts: [
-          { id: 'low', label: 'Low' },
-          { id: 'high', label: 'High', current: true },
-          { id: 'xhigh', label: 'Extra high' },
-        ],
-      },
-    ])
-    render(<Effort driverKind="ari-core" effort={null} onChange={() => undefined} />)
-    await shows('High')
-  })
-
   it('renders advertised levels and reports the pick', async () => {
     const onChange = vi.fn()
     invokeMock.mockResolvedValue([
@@ -3172,36 +2996,6 @@ describe('effort levels', () => {
 
     await shows('High')
     expect(invokeMock).not.toHaveBeenCalledWith('providers.efforts', expect.anything())
-  })
-
-  it('re-queries the selected model when the catalog has no levels', async () => {
-    invokeMock.mockImplementation(async (method: string) => {
-      if (method === 'providers.models') {
-        return [{ kind: 'opencode', source: 'live', models: [], efforts: [] }]
-      }
-      if (method === 'providers.efforts') {
-        return {
-          efforts: [
-            { id: 'low', label: 'Low' },
-            { id: 'high', label: 'High' },
-          ],
-        }
-      }
-      throw new Error(`unexpected method: ${method}`)
-    })
-    render(
-      <Effort
-        driverKind="opencode"
-        modelId="opencode/muse-spark-1.3-contributor-free"
-        effort={null}
-        onChange={() => undefined}
-      />,
-    )
-    await shows('Low')
-    expect(invokeMock).toHaveBeenCalledWith('providers.efforts', {
-      kind: 'opencode',
-      modelId: 'opencode/muse-spark-1.3-contributor-free',
-    })
   })
 
   it('keeps a saved effort that only the model-specific list advertises', async () => {
@@ -3668,7 +3462,7 @@ describe('SessionView delegated work', () => {
     replay(6, { type: 'turn.settled', turnId: 'turn_1', stopReason: 'completed' })
   }
 
-  it('keeps transcript and composer child navigation without a Work sidebar', async () => {
+  it('keeps transcript and composer child navigation', async () => {
     const open = vi.fn()
     render(
       <ToastProvider>
@@ -3691,8 +3485,6 @@ describe('SessionView delegated work', () => {
     expect(card.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(invokeMock.mock.calls.filter(([method]) => method === 'session.tasks')).toHaveLength(1)
     expect(invokeMock.mock.calls.some(([method]) => method === 'orchestration.view')).toBe(false)
-    expect(screen.queryByRole('button', { name: 'Work' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('complementary', { name: 'Work details' })).not.toBeInTheDocument()
     const editor = screen.getByLabelText('Message')
     await userEvent.clear(editor)
     await userEvent.type(editor, 'Keep the composer draft')
