@@ -29,7 +29,7 @@ describe('Machines settings', () => {
       </MachinesProvider>,
     )
     await user.type(
-      screen.getByRole('textbox', { name: 'Tailnet URL or pairing link' }),
+      screen.getByRole('textbox', { name: 'Tailnet URL, pairing link or SSH address' }),
       'https://host-a.example.ts.net/#pair=invitation',
     )
     await user.click(screen.getByRole('button', { name: 'Add computer' }))
@@ -85,6 +85,35 @@ describe('Machines settings', () => {
     })
     expect(mocks.invoke.mock.calls.some(([method]) => method === 'remote.approve')).toBe(false)
   })
+  it('explains an SSH address, and pairs an SSH computer without a code to type', async () => {
+    const user = userEvent.setup()
+    const host = {
+      ...machineFixture(),
+      status: 'unpaired' as const,
+      routes: [{ kind: 'ssh' as const, origin: 'ssh://my-server', source: 'manual' as const }],
+    }
+    mocks.invoke.mockImplementation(async (method) => {
+      if (method === 'machines.list') return [host]
+      if (method === 'machines.add')
+        throw new Error('SSH was refused by other. Check that “ssh other” signs in.')
+      throw new Error('unexpected RPC')
+    })
+    render(
+      <MachinesProvider>
+        <MachinesSettings />
+      </MachinesProvider>,
+    )
+    await screen.findByRole('button', { name: 'Request pairing' })
+    expect(screen.queryByRole('textbox', { name: 'Pairing code from host' })).toBeNull()
+    expect(screen.queryByText(/your own SSH settings/)).toBeNull()
+    await user.type(
+      screen.getByRole('textbox', { name: 'Tailnet URL, pairing link or SSH address' }),
+      'ssh://other',
+    )
+    expect(screen.getByText(/your own SSH settings/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Add computer' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('SSH was refused by other')
+  })
   it('renames and reconnects the selected machine, and removes only after a concrete confirmation', async () => {
     const host = machineFixture()
     const user = userEvent.setup()
@@ -106,9 +135,7 @@ describe('Machines settings', () => {
     })
     await user.click(screen.getByRole('button', { name: 'Reconnect' }))
     expect(mocks.invoke).toHaveBeenCalledWith('machines.connect', { machineId: 'host-a' })
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'New session' })).toBeEnabled(),
-    )
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New session' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: 'New session' }))
     expect(onOpen).toHaveBeenCalledWith('host-a')
     await user.click(screen.getByRole('button', { name: 'Remove' }))

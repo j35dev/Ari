@@ -18,6 +18,8 @@ import { createFrontends } from './frontend-window'
 import { handleThemeAssets, registerThemeAssetScheme } from './theme-asset-protocol'
 import { handleWidgets } from './widget-protocol'
 import { handleSharedFiles } from './shared-file-protocol'
+import { parseHostLaunch } from './host/host-launch'
+import { startHost, useHostProfile } from './host/host-mode'
 
 const log = createLogger('desktop:main')
 
@@ -30,7 +32,9 @@ app.commandLine.appendSwitch('disable-quic')
 // Unpackaged `pnpm dev` must take this identity before the lock: Electron keys
 // the mutex (and every userData store) off app name. Installed Ari stays on
 // its own profile so both can run at once.
-isolateDevInstance(app)
+const hostLaunch = parseHostLaunch(process.argv)
+if (hostLaunch) useHostProfile(hostLaunch)
+else isolateDevInstance(app)
 const closeTriageLogging = startTriageLogging()
 installCrashReporting()
 app.once('will-quit', () => {
@@ -40,7 +44,12 @@ registerThemeAssetScheme()
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
-  app.quit()
+  if (hostLaunch) {
+    process.stderr.write('Another Ari host is already using this profile.\n')
+    app.exit(1)
+  } else app.quit()
+} else if (hostLaunch) {
+  startHost(hostLaunch)
 } else {
   let mainWindow: BrowserWindow | null = null
   let tray: TrayHandle | null = null

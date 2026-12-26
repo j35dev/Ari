@@ -30,7 +30,7 @@ export const machineIdentitySchema = z.object({
 export type MachineIdentity = z.infer<typeof machineIdentitySchema>
 export const machineRouteSchema = z
   .object({
-    kind: z.enum(['tailscale', 'loopback']),
+    kind: z.enum(['tailscale', 'loopback', 'ssh']),
     origin: z.string().url().max(2048),
     source: z.enum(['manual', 'learned']).optional(),
     /** Independently approved origin whose device key can authenticate this route. */
