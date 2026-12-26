@@ -1017,7 +1017,8 @@ export const rpcParams = {
   'providers.accounts.signIn': z.object({ kind: driverKindSchema, id: accountIdParam }),
   'providers.accounts.signOut': z.object({ kind: driverKindSchema, id: accountIdParam }),
   'providers.accounts.remove': z.object({ kind: driverKindSchema, id: accountIdParam }),
-  'providers.models': z.undefined(),
+  /** `fresh` asks the agents and the registry now, rather than when their answers age out. */
+  'providers.models': z.object({ fresh: z.boolean().optional() }).optional(),
   /**
    * Thought/reasoning levels for one kind, optionally resolved against a
    * specific model. Effort is per-model on some agents (OpenCode advertises

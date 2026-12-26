@@ -2078,7 +2078,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     detect: async (kind) =>
       (await refreshDetections()).find((row) => row.kind === kind) as Detection | undefined,
     publish: (frame) => rpcRegistryRef?.publish('providers.updates', frame),
-    updated: () => hydrateDrivers(driverRegistry),
+    updated: () => {
+      hydrateDrivers(driverRegistry)
+      void catalogService.refresh()
+    },
   })
   shutdownTasks.push(() => providerUpdatesRef?.shutdown())
   // Agent connections outlive their turn so background shells and sub-agents
@@ -3696,7 +3699,12 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       ? Promise.all(ALL_PROVIDER_KINDS.map(detectBriefly))
       : detectionsForClient(),
   )
-  r.register('providers.rescan', () => redetect())
+  r.register('providers.rescan', async () => {
+    const detections = await redetect()
+    // An agent that was just installed or signed in can name its models now.
+    void catalogService.refresh()
+    return detections
+  })
 
   r.register('providers.accounts', ({ kind, fresh, brief }) =>
     accounts.list(kind, fresh === true, brief === true),
@@ -3736,12 +3744,16 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
 
   // Preflight: reuse whatever harness the user already has before offering to
   // change anything. Only a live refusal from the agent yields 'auth-required'.
-  r.register('providers.authProbe', (params) => {
+  r.register('providers.authProbe', async (params) => {
     const updating = providerUpdatesRef?.unavailable(params.kind)
     if (updating) throw new Error(updating)
-    return providerProbes.run(params.kind, () =>
+    const result = await providerProbes.run(params.kind, () =>
       probeProviderAuth(params.kind, authProbeDeps, providerAuth),
     )
+    // Signed in, but it never got to name its models: ask without the wait reads get.
+    if (result.status === 'ready' && catalogSource(params.kind) !== 'live')
+      void catalogService.refresh()
+    return result
   })
 
   // The agent's own login commands, so the UI can render real buttons. Clearing
@@ -3857,8 +3869,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   })
 
   // Merged model catalogs per kind: dynamic overlay → snapshot → static.
-  r.register('providers.models', () => {
-    void catalogService.refreshIfStale()
+  r.register('providers.models', (params) => {
+    void (params?.fresh === true ? catalogService.refresh(true) : catalogService.refreshIfStale())
     return ALL_PROVIDER_KINDS.map((kind) => ({
       kind,
       source: catalogSource(kind),
