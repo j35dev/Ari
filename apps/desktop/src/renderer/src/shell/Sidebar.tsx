@@ -47,7 +47,9 @@ import { ContextMark } from './ContextMark'
 import {
   EARLIER_FOLD,
   inboxSections,
+  pageMatches,
   PROJECT_FOLD,
+  SEARCH_PAGE,
   sidebarGroups,
   treePhaseOf,
   visibleRows,
@@ -59,6 +61,7 @@ import { isLooseGroup, LOOSE_GROUP_ID } from '../features/machines/loose-group'
 import { useProjectDrag } from './use-project-drag'
 import { useProjectExpand } from './use-project-expand'
 import { toggleListFull, useFullLists } from './use-list-fold'
+import { useClock, useToday } from './use-clock'
 import { useStableHandlers } from './use-stable-handlers'
 import { useSessionCollapse } from './use-session-collapse'
 import { leaveBotsView, useSidebarView, type SidebarView } from './use-sidebar-view'
@@ -73,6 +76,7 @@ import { resolveChord } from '../lib/chord'
 import { setBotsRoute } from '../features/bots/bots-store'
 import {
   archiveTargetIds,
+  childIndex,
   descendantIds,
   searchSessionTree,
   selectionRoots,
@@ -278,6 +282,11 @@ function activityStatus(activity: SessionActivity): { label: string; hint: strin
   }
 }
 
+/** A row's age. It keeps itself current: the list renders only when a session changes. */
+function RowAge({ at }: { at: number }) {
+  return useClock((now) => formatRelativeTime(at, now))
+}
+
 /** Repaints the turn's age on the shared clock without a React render. */
 function ElapsedSince({ startedAt }: { startedAt: number }) {
   const ref = useTickingText<HTMLSpanElement>(
@@ -298,6 +307,12 @@ function LiveStatus({ activity }: { activity: SessionActivity }) {
   return activityStatus(activity).hint
 }
 
+/** How far a search is drawn before "Show more". */
+const FIRST_PAGE = { query: '', limit: SEARCH_PAGE }
+
+/** The quiet text row that ends a list which is not drawn whole. */
+const FOLD_ROW = `flex h-7 w-full items-center rounded-lg pr-2.5 text-left text-[12px] text-fg-subtle transition-colors hover:text-fg ${FOCUS_RING}`
+
 /** One list's way to the rest of it, in the column its titles start in. */
 function FoldRow({
   listId,
@@ -316,7 +331,7 @@ function FoldRow({
     <button
       type="button"
       onClick={() => toggleListFull(listId)}
-      className={`flex h-7 w-full items-center rounded-lg pr-2.5 text-left text-[12px] text-fg-subtle transition-colors hover:text-fg ${FOCUS_RING}`}
+      className={FOLD_ROW}
       style={{ paddingLeft: indent }}
     >
       {full ? 'Show less' : `Show ${hidden} more`}
@@ -634,7 +649,7 @@ function SessionRow({
               {activity !== undefined ? (
                 <SessionActivityMark activity={activity} />
               ) : (
-                formatRelativeTime(session.updatedAt)
+                <RowAge at={session.updatedAt} />
               )}
             </span>
           </>
@@ -723,7 +738,7 @@ function SessionRow({
                     ) : null}
                   </span>
                   <span className="flex shrink-0 items-center ps-1 leading-4 tabular-nums">
-                    {formatRelativeTime(session.updatedAt)}
+                    <RowAge at={session.updatedAt} />
                   </span>
                 </span>
               </>
@@ -872,15 +887,6 @@ interface SessionRowHandlers {
   onDeleteMany?: (ids: string[]) => void
 }
 
-/** Direct, non-archived children. Cards use this for delete copy, not for a second row. */
-function directChildCount(scope: readonly SessionSummary[], id: string): number {
-  let count = 0
-  for (const session of scope) {
-    if (!session.archived && session.parentSessionId === id) count += 1
-  }
-  return count
-}
-
 /** FLIP-animated session list; shared by groups, the archived shelf and search. */
 function SessionList({
   sessions,
@@ -890,6 +896,7 @@ function SessionList({
   variant = 'compact',
   flat = false,
   activityScope,
+  pageOf,
   onReorder,
 }: {
   sessions: SessionSummary[]
@@ -906,6 +913,8 @@ function SessionList({
    * is just the cards on screen.
    */
   activityScope?: readonly SessionSummary[]
+  /** The whole list, when `sessions` is only the part of it drawn so far. */
+  pageOf?: readonly SessionSummary[]
   /**
    * Drag-to-rearrange for the Sessions view: a card dropped on another moves
    * before or after it. The same drag still opens a session in a pane.
@@ -927,10 +936,18 @@ function SessionList({
     }
   }, [canReorder])
   const scope = activityScope ?? sessions
+  const children = useMemo(() => childIndex(scope), [scope])
+  // Screen readers count the items in the page, so a partly drawn list says
+  // where each row stands in the whole.
+  const positions = useMemo(
+    () => (pageOf ? new Map(pageOf.map((session, i) => [session.id, i + 1])) : null),
+    [pageOf],
+  )
   const rows = flat
     ? sessions.map((session) => ({
         session,
-        childCount: directChildCount(scope, session.id),
+        // Cards use this for delete copy, not for a second row.
+        childCount: children.childCount(session.id),
         lastAtDepth: [] as boolean[],
       }))
     : sessionTree(sessions, searching ? new Set() : collapsed)
@@ -955,6 +972,8 @@ function SessionList({
             key={s.id}
             {...LIST_LAYOUT}
             layoutDependency={order}
+            aria-setsize={pageOf?.length}
+            aria-posinset={positions?.get(s.id)}
             className="relative"
             onDragOver={(event) => {
               if (!reorderable(event)) return
@@ -1006,7 +1025,7 @@ function SessionList({
               isActive={s.id === handlers.activeSessionId}
               activity={treeActivity(
                 handlers.activityOf?.(s.id),
-                descendantIds(scope, s.id).map((id) => handlers.activityOf?.(id)),
+                children.descendants(s.id).map((id) => handlers.activityOf?.(id)),
               )}
               onSelect={handlers.onSelect}
               onRename={handlers.onRename}
@@ -1992,6 +2011,33 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
     // Child agents stay inside the parent thread in the Sessions view.
     return view === 'sessions' ? found.filter((session) => !session.parentSessionId) : found
   }, [sessions, trimmed, view])
+  // Each query starts at one page; the count belongs to the query it grew for.
+  const [searchPage, setSearchPage] = useState(FIRST_PAGE)
+  useEffect(() => {
+    if (trimmed === '') setSearchPage(FIRST_PAGE)
+  }, [trimmed])
+  const searchLimit = searchPage.query === trimmed ? searchPage.limit : SEARCH_PAGE
+  const matchPage = useMemo(
+    () => pageMatches(matches, searchLimit, activeSessionId),
+    [matches, searchLimit, activeSessionId],
+  )
+  const pagedFrom = useRef<ReadonlySet<string> | null>(null)
+  const showMoreMatches = (): void => {
+    pagedFrom.current = new Set(matchPage.shown.map((session) => session.id))
+    setSearchPage({ query: trimmed, limit: matchPage.shown.length + SEARCH_PAGE })
+  }
+  // The keyboard carries on at the first row "Show more" added; the button it
+  // was on has moved down the list, or is gone.
+  useLayoutEffect(() => {
+    const before = pagedFrom.current
+    pagedFrom.current = null
+    if (before === null) return
+    const added = matchPage.shown.findIndex((session) => !before.has(session.id))
+    navRef.current
+      ?.querySelectorAll('li')
+      [added]?.querySelector<HTMLElement>('button[draggable]')
+      ?.focus({ preventScroll: true })
+  }, [matchPage])
   // Newest-first shelf of everything archived (the groups exclude them).
   const archived = useMemo(
     () => [...sessions].filter((s) => s.archived).sort((a, b) => b.updatedAt - a.updatedAt),
@@ -1999,17 +2045,19 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
   )
   const sessionOrder = useSessionOrder()
   const fullLists = useFullLists()
+  const today = useToday()
   const look = useMemo<SidebarLook>(
     () => ({
       phaseOf: activityOf ? treePhaseOf(sessions, activityOf) : () => undefined,
       activeSessionId,
       full: fullLists,
+      today,
     }),
-    [sessions, activityOf, activeSessionId, fullLists],
+    [sessions, activityOf, activeSessionId, fullLists, today],
   )
   const inbox = useMemo(
     () =>
-      view === 'sessions' ? inboxSections(sessions, look.phaseOf, Date.now(), sessionOrder) : null,
+      view === 'sessions' ? inboxSections(sessions, look.phaseOf, look.today, sessionOrder) : null,
     [sessions, view, look, sessionOrder],
   )
   const needsYou = useMemo(
@@ -2059,15 +2107,33 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
           No sessions match “{query.trim()}”.
         </p>
       ) : (
-        <SessionList
-          sessions={matches}
-          searching
-          flat
-          variant={view === 'sessions' ? 'card' : 'compact'}
-          activityScope={view === 'sessions' ? liveSessions : undefined}
-          projectNameOf={projectNameOf}
-          handlers={handlers}
-        />
+        <>
+          <SessionList
+            sessions={matchPage.shown}
+            searching
+            flat
+            variant={view === 'sessions' ? 'card' : 'compact'}
+            activityScope={view === 'sessions' ? liveSessions : matches}
+            pageOf={matchPage.hidden > 0 ? matches : undefined}
+            projectNameOf={projectNameOf}
+            handlers={handlers}
+          />
+          {matchPage.hidden > 0 ? (
+            <button
+              type="button"
+              onClick={showMoreMatches}
+              className={FOLD_ROW}
+              style={{ paddingLeft: view === 'sessions' ? 32 : ROW_INDENT_PX }}
+            >
+              <span className="flex-1">
+                Show {Math.min(SEARCH_PAGE, matchPage.hidden).toLocaleString()} more
+              </span>
+              <span className="tabular-nums text-fg-subtle/70">
+                {matchPage.shown.length.toLocaleString()} of {matches.length.toLocaleString()}
+              </span>
+            </button>
+          ) : null}
+        </>
       )
     ) : groups.length === 0 && archived.length === 0 ? (
       <p className="px-2.5 py-8 text-center text-xs leading-relaxed text-fg-subtle">

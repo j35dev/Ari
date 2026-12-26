@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import {
   archiveTargetIds,
+  childIndex,
   descendantIds,
   parentOf,
   searchSessionTree,
@@ -38,6 +39,37 @@ it('lists descendants deepest-first so a parent can be deleted as a tree', () =>
   expect(archiveTargetIds(sessions, 'root')).toEqual(['root', 'a1', 'a', 'b'])
   expect(selectionRoots(sessions, new Set(['root', 'a', 'b']))).toEqual(['root'])
   expect(selectionRoots(sessions, new Set(['a', 'b'])).sort()).toEqual(['a', 'b'])
+})
+
+it('reads a list once however many of its rows are asked about', () => {
+  let reads = 0
+  const sessions = [row('root'), row('a', 'root'), row('b', 'root'), row('a1', 'a')].map(
+    (session) =>
+      new Proxy(session, {
+        get: (target, key) => {
+          if (key === 'parentSessionId') reads++
+          return Reflect.get(target, key) as unknown
+        },
+      }),
+  )
+  const index = childIndex(sessions)
+  const afterBuild = reads
+  expect(sessions.map(({ id }) => index.descendants(id))).toEqual([
+    ['a1', 'a', 'b'],
+    ['a1'],
+    [],
+    [],
+  ])
+  expect(sessions.map(({ id }) => index.childCount(id))).toEqual([2, 1, 0, 0])
+  expect(reads).toBe(afterBuild)
+})
+it('counts only children that are not archived, but still finds the archived ones', () => {
+  const index = childIndex([row('root'), row('a', 'root'), { ...row('b', 'root'), archived: true }])
+  expect(index.childCount('root')).toBe(1)
+  expect(index.descendants('root')).toEqual(['a', 'b'])
+})
+it('ends at a corrupt cycle instead of following it forever', () => {
+  expect(descendantIds([row('a', 'b'), row('b', 'a')], 'a')).toEqual(['b'])
 })
 
 it('marks last siblings so the sidebar can draw elbows', () => {

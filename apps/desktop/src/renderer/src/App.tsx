@@ -179,6 +179,7 @@ import {
 } from './shell/session-patches'
 import { useSessionCollapse } from './shell/use-session-collapse'
 import { useFullLists } from './shell/use-list-fold'
+import { useToday } from './shell/use-clock'
 import { leaveBotsView, openPlace, setSidebarView, useSidebarView } from './shell/use-sidebar-view'
 import { BotsSpace, botsCrumbs } from './features/bots/BotsSpace'
 import { CoworkSpace, coworkCrumbs } from './features/cowork/CoworkSpace'
@@ -1018,6 +1019,9 @@ function Shell({
     () => new Set(ariaEnabled ? sessions.filter(startedByAria).map((session) => session.id) : []),
     [sessions, ariaEnabled],
   )
+  // The sidebar's memo compares these by identity; inline arrows would undo it.
+  const wasStartedByAria = useCallback((id: string) => ariaStartedIds.has(id), [ariaStartedIds])
+  const hostOf = useCallback((id: string) => navigation.hosts.get(id), [navigation.hosts])
   const openAria = useCallback(
     (newChat = false): void => {
       if (!ariaEnabled) return
@@ -1287,13 +1291,15 @@ function Shell({
     if (botsShown || teamShown) setTriageRequest(null)
   }, [botsShown, teamShown])
   const fullLists = useFullLists()
+  const today = useToday()
   const sidebarLook = useMemo(
     () => ({
       phaseOf: treePhaseOf(navigation.sessions, activityOf),
       activeSessionId,
       full: fullLists,
+      today,
     }),
-    [navigation.sessions, activityOf, activeSessionId, fullLists],
+    [navigation.sessions, activityOf, activeSessionId, fullLists, today],
   )
   const navOrder = useMemo(
     () =>
@@ -2629,9 +2635,9 @@ function Shell({
                   if (id) locateProject(id)
                 }}
                 activeSessionId={teamShown || triageShown ? null : activeSessionId}
-                startedByAria={(id) => ariaStartedIds.has(id)}
+                startedByAria={wasStartedByAria}
                 activityOf={activityOf}
-                hostOf={(id) => navigation.hosts.get(id)}
+                hostOf={hostOf}
                 onSelect={(id) => {
                   selectSession(id)
                   tuckSidebar()

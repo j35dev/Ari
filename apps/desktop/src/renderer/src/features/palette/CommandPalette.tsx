@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { Search } from 'lucide-react'
@@ -38,6 +38,12 @@ export const PALETTE_SHORTCUT_CLASS = 'shrink-0 font-mono text-[11px] text-fg-su
 /** The line shown in place of results. */
 export const PALETTE_EMPTY_CLASS = 'flex h-9 items-center px-2.5 text-[13.5px] text-fg-subtle'
 
+/** Rows drawn at once for a typed query; the rest are blank space until scrolled to. */
+const DRAWN_ROWS = 60
+
+/** Rows kept drawn past the visible ones before the window moves. */
+const SPARE_ROWS = 12
+
 export interface CommandPaletteProps {
   /** Whether the overlay is currently shown. */
   open: boolean
@@ -62,6 +68,14 @@ function headingAt(
   return session ? 'Recent' : 'Commands'
 }
 
+/** The space `count` rows would take: 36px each at the default density, like the row itself. */
+function UndrawnRows({ count }: { count: number }) {
+  if (count === 0) return null
+  return (
+    <li role="presentation" style={{ height: `calc(var(--spacing) * ${String(count * 9)})` }} />
+  )
+}
+
 /**
  * Global command palette (M2.7): centered overlay with a fuzzy-filtered
  * command list. Owns its keyboard behavior via a capture-phase window
@@ -71,35 +85,71 @@ function headingAt(
 export function CommandPalette({ open, onClose, commands }: CommandPaletteProps) {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  /** First drawn row of a long result list. */
+  const [windowStart, setWindowStart] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const overlayRef = useOverlayRef()
   const listRef = useRef<HTMLUListElement>(null)
   const idBase = useId()
 
   const results = open ? matchCommands(commands, query) : []
+  // Every match counts for the keyboard and the scrollbar, but only the rows
+  // near the view are drawn: one letter can match every session there is.
+  // Without a query the list is short, and has headings between its rows.
+  const windowed = query.trim() !== '' && results.length > DRAWN_ROWS
+  const first = windowed ? Math.min(windowStart, results.length - DRAWN_ROWS) : 0
+  const drawn = windowed ? results.slice(first, first + DRAWN_ROWS) : results
+
+  /** Draws the rows around `top`..`bottom` unless they are drawn with room to spare. */
+  const drawAround = (top: number, bottom: number): void => {
+    const roomAbove = first === 0 || top >= first + SPARE_ROWS
+    const roomBelow =
+      first + DRAWN_ROWS >= results.length || bottom <= first + DRAWN_ROWS - SPARE_ROWS
+    if (!windowed || (roomAbove && roomBelow)) return
+    setWindowStart(Math.max(0, Math.round((top + bottom - DRAWN_ROWS) / 2)))
+  }
+
+  const drawAroundView = (): void => {
+    const list = listRef.current
+    const row = list?.querySelector<HTMLElement>('[role="option"]')?.offsetHeight
+    if (!windowed || !list || !row) return
+    drawAround(
+      Math.floor(list.scrollTop / row),
+      Math.ceil((list.scrollTop + list.clientHeight) / row),
+    )
+  }
+
+  // Typing swaps the list under a scroll position that may stay where it was.
+  useLayoutEffect(drawAroundView, [query, results.length])
+
+  const highlight = (index: number): void => {
+    setActiveIndex(index)
+    drawAround(index, index + 1)
+  }
 
   // Fresh query and highlight every time the palette opens; focus the input.
   useEffect(() => {
     if (open) {
       setQuery('')
       setActiveIndex(0)
+      setWindowStart(0)
       inputRef.current?.focus()
     }
   }, [open])
 
   // Keep the highlight valid as the filtered set shrinks/grows per keystroke.
   useEffect(() => {
-    setActiveIndex((index) => (index < results.length ? index : 0))
+    if (activeIndex >= results.length && activeIndex !== 0) highlight(0)
   })
 
   // Keep the highlighted row visible inside the scrolling results list.
   useEffect(() => {
-    const row = listRef.current?.querySelectorAll('[role="option"]')[activeIndex]
+    const row = listRef.current?.querySelector('[role="option"][aria-selected="true"]')
     row?.scrollIntoView?.({ block: 'nearest' })
   }, [activeIndex])
 
-  const latest = useRef({ results, activeIndex, onClose })
-  latest.current = { results, activeIndex, onClose }
+  const latest = useRef({ results, activeIndex, highlight, onClose })
+  latest.current = { results, activeIndex, highlight, onClose }
 
   useEffect(() => {
     if (!open) return
@@ -110,14 +160,14 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
           if (state.results.length === 0) return
           event.preventDefault()
           event.stopPropagation()
-          setActiveIndex((index) => (index + 1) % state.results.length)
+          state.highlight((state.activeIndex + 1) % state.results.length)
           break
         }
         case 'ArrowUp': {
           if (state.results.length === 0) return
           event.preventDefault()
           event.stopPropagation()
-          setActiveIndex((index) => (index - 1 + state.results.length) % state.results.length)
+          state.highlight((state.activeIndex - 1 + state.results.length) % state.results.length)
           break
         }
         case 'Enter': {
@@ -183,9 +233,12 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
               ref={listRef}
               role="listbox"
               aria-label="Commands"
+              onScroll={drawAroundView}
               className="ari-scroll max-h-[360px] min-h-0 overflow-auto p-1.5"
             >
-              {results.map((command, index) => {
+              <UndrawnRows count={first} />
+              {drawn.map((command, drawnIndex) => {
+                const index = first + drawnIndex
                 const active = index === activeIndex
                 const Icon = command.icon
                 const heading = headingAt(results, index, query)
@@ -203,6 +256,8 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                       id={`${idBase}-option-${command.id}`}
                       role="option"
                       aria-selected={active}
+                      aria-setsize={windowed ? results.length : undefined}
+                      aria-posinset={windowed ? index + 1 : undefined}
                       onMouseMove={() => setActiveIndex(index)}
                       onClick={() => {
                         onClose()
@@ -233,6 +288,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                   </Fragment>
                 )
               })}
+              <UndrawnRows count={results.length - first - drawn.length} />
               {results.length === 0 ? (
                 <li className={PALETTE_EMPTY_CLASS}>No matching commands</li>
               ) : null}
