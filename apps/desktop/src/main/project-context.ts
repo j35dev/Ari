@@ -11,6 +11,7 @@ import {
 } from '@ari/contracts/helm'
 import { isChatProjectId } from '@ari/contracts/loose'
 import type { SessionListEntry } from '@ari/engine/session-store'
+import { readLocalRemotes, withGitTurn } from './git-remotes'
 
 const execFileP = promisify(execFile)
 const PREFIX_BYTES = 32 * 1024
@@ -84,14 +85,18 @@ export function repositoryName(remote: string | null): string | null {
 }
 
 export async function originRemote(path: string, signal?: AbortSignal): Promise<string | null> {
+  const local = await readLocalRemotes(path)
+  if (local) return local.remotes.findLast(({ name }) => name === 'origin')?.url || null
   try {
-    const { stdout } = await execFileP('git', ['config', '--local', '--get', 'remote.origin.url'], {
-      cwd: path,
-      windowsHide: true,
-      timeout: 750,
-      maxBuffer: PREFIX_BYTES,
-      ...(signal ? { signal } : {}),
-    })
+    const { stdout } = await withGitTurn(() =>
+      execFileP('git', ['config', '--local', '--get', 'remote.origin.url'], {
+        cwd: path,
+        windowsHide: true,
+        timeout: 750,
+        maxBuffer: PREFIX_BYTES,
+        ...(signal ? { signal } : {}),
+      }),
+    )
     return stdout.trim() || null
   } catch {
     return null

@@ -3,7 +3,12 @@ import { mkdir, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { HelmProject } from '@ari/contracts/agent-control'
-import { ProjectContextCache, ProjectSelection, repositoryName } from './project-context'
+import {
+  originRemote,
+  ProjectContextCache,
+  ProjectSelection,
+  repositoryName,
+} from './project-context'
 import { useTempDirs } from './testing/temp-dirs'
 
 const temp = useTempDirs()
@@ -65,6 +70,26 @@ describe('project routing context', () => {
     await cache.refresh([project(path)])
     expect(cache.get('p').repository).toBe('owner/repo')
     expect(JSON.stringify(cache.get('p'))).not.toContain('github.com')
+  })
+
+  it('needs no git process for an ordinary repository, and takes the last of several origins', async () => {
+    const path = temp('ari-context-')
+    await repo(path)
+    await mkdir(join(path, '.git/objects'))
+    await mkdir(join(path, '.git/refs'))
+    await writeFile(join(path, '.git/HEAD'), 'ref: refs/heads/main\n')
+    vi.stubEnv('PATH', path)
+    try {
+      expect(await originRemote(path)).toBe('git@github.com:owner/repo.git')
+      await writeFile(
+        join(path, '.git/config'),
+        '[remote "origin"]\nurl = https://host/first/app\nurl = https://host/last/app\n[remote "Origin"]\nurl = x:other/app\n',
+      )
+      expect(await originRemote(path)).toBe('https://host/last/app')
+      expect(await originRemote(join(path, 'gone'))).toBeNull()
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('reuses unchanged files and remote lookups, then refreshes changed sources', async () => {

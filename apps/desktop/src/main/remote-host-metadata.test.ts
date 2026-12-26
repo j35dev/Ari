@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { RepositoryGit } from '@ari/engine/git'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '@ari/contracts/project'
 import {
@@ -11,11 +12,15 @@ import {
   readRepositoryIdentity,
   repositoryIdentityFromRemotes,
   RemoteWorkspaceSelections,
+  RepositoryIdentities,
   type HostResourceSources,
 } from './remote-host-metadata'
 
 const roots: string[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+  vi.useRealTimers()
   for (const root of roots.splice(0))
     await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 })
 })
@@ -159,5 +164,93 @@ describe('host repository and checkout identity', () => {
     await expect(
       selections.resolve('device-a', project, selected.token, 'isolated'),
     ).rejects.toThrow('changed')
+  })
+})
+
+describe('repositories of a project list', () => {
+  /** Projects on disk, and a home whose git config holds only what the test puts there. */
+  async function projects(count: number): Promise<{ home: string; paths: string[] }> {
+    const root = await mkdtemp(join(tmpdir(), 'ari-host-projects-'))
+    roots.push(root)
+    const home = join(root, 'home')
+    await mkdir(home)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('XDG_CONFIG_HOME', home)
+    const paths = Array.from({ length: count }, (_, at) => join(root, `p${at}`))
+    for (const [at, path] of paths.entries()) {
+      await mkdir(join(path, '.git/objects'), { recursive: true })
+      await mkdir(join(path, '.git/refs'))
+      await writeFile(join(path, '.git/HEAD'), 'ref: refs/heads/main\n')
+      await writeFile(
+        join(path, '.git/config'),
+        `[remote "origin"]\n\turl = https://github.com/Acme/App${at}.git\n`,
+      )
+    }
+    return { home, paths }
+  }
+
+  it('start git once however many projects there are, also when polls overlap', async () => {
+    const { paths } = await projects(12)
+    const git = vi.spyOn(RepositoryGit.prototype, 'run')
+    const identities = new RepositoryIdentities()
+    const pass = () => Promise.all(paths.map((path) => identities.read(path)))
+    const [first, second] = await Promise.all([pass(), pass()])
+    expect(first.map((identity) => identity?.canonicalKey)).toEqual(
+      paths.map((_, at) => `github.com/acme/app${at}`),
+    )
+    expect(second).toEqual(first)
+    await pass()
+    expect(git).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['a remote', '[remote "upstream"]\n\turl = https://github.com/Shared/App.git\n'],
+    ['a conditional include', '[includeIf "gitdir/i:**/p*/**"]\n\tpath = more\n'],
+  ])('ask git, a few at a time, when the user config has %s', async (_, config) => {
+    const { home, paths } = await projects(9)
+    await writeFile(join(home, '.gitconfig'), config)
+    await writeFile(
+      join(home, 'more'),
+      '[remote "upstream"]\n\turl = https://github.com/Shared/App.git\n',
+    )
+    let running = 0
+    let most = 0
+    const run = RepositoryGit.prototype.run
+    vi.spyOn(RepositoryGit.prototype, 'run').mockImplementation(async function (
+      this: RepositoryGit,
+      ...args
+    ) {
+      most = Math.max(most, ++running)
+      try {
+        return await run.apply(this, args)
+      } finally {
+        running--
+      }
+    })
+    const identities = new RepositoryIdentities()
+    const found = await Promise.all(paths.map((path) => identities.read(path)))
+    expect(new Set(found.map((identity) => identity?.canonicalKey))).toEqual(
+      new Set(['github.com/shared/app']),
+    )
+    expect(most).toBeLessThanOrEqual(4)
+  })
+
+  it('are read again after five minutes, and a failed read is no repository', async () => {
+    const { paths } = await projects(1)
+    const path = paths[0]!
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const identities = new RepositoryIdentities()
+    expect(await identities.read(path)).toMatchObject({ canonicalKey: 'github.com/acme/app0' })
+    await writeFile(
+      join(path, '.git/config'),
+      '[remote "origin"]\n\turl = "https://github.com/Moved/App.git"\n',
+    )
+    vi.advanceTimersByTime(4 * 60_000)
+    expect(await identities.read(path)).toMatchObject({ canonicalKey: 'github.com/acme/app0' })
+    vi.advanceTimersByTime(60_000)
+    expect(await identities.read(path)).toMatchObject({ canonicalKey: 'github.com/moved/app' })
+    vi.spyOn(RepositoryGit.prototype, 'run').mockRejectedValue(new Error('no process'))
+    vi.advanceTimersByTime(5 * 60_000)
+    expect(await identities.read(path)).toBeNull()
   })
 })
