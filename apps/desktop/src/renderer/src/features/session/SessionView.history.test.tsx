@@ -3,12 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { SessionEventFrame } from '@ari/contracts/rpc'
 import { ToastProvider } from '@ari/ui/toast'
+import { TranscriptView } from '../transcript/TranscriptView'
+import type * as Transcript from '../transcript/TranscriptView'
 import { SessionView, type SessionDefaults } from './SessionView'
 
 const rpc = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn() }))
 vi.mock('../../lib/rpc', () => ({ rpc }))
 const sounds = vi.hoisted(() => ({ playSettleSound: vi.fn() }))
 vi.mock('../moment/settle-sound', () => sounds)
+vi.mock('../transcript/TranscriptView', async (importOriginal) => {
+  const actual = await importOriginal<typeof Transcript>()
+  return { ...actual, TranscriptView: vi.fn(actual.TranscriptView) }
+})
 
 Element.prototype.scrollTo = () => {}
 Element.prototype.getBoundingClientRect = () => ({ height: 64 }) as DOMRect
@@ -387,6 +393,35 @@ describe('SessionView history recovery', () => {
     emit({ replayDone: true, replayOutcome: 'complete' })
     expect(await screen.findByText('saved middle live tail newest')).toBeVisible()
     expect(screen.getAllByText('saved middle live tail newest')).toHaveLength(1)
+  })
+
+  it('renders the transcript once for each streamed update', async () => {
+    render(view())
+    await screen.findByLabelText('Message')
+    const delta = (seq: number, text: string): JournalEvent => ({
+      seq,
+      at: seq,
+      sessionId,
+      type: 'assistant.parts.appended',
+      messageId: 'answer',
+      parts: [{ type: 'text', text }],
+    })
+    const rendered = () => JSON.stringify(vi.mocked(TranscriptView).mock.lastCall?.[0].messages)
+    emit({
+      replay: true,
+      events: [
+        { seq: 1, at: 1, sessionId, type: 'turn.started', turnId: 'live' },
+        message(2, 'question'),
+        delta(3, 'one'),
+      ],
+    })
+    emit({ replayDone: true, replayOutcome: 'complete', liveTurnId: 'live' })
+    emit({ event: delta(4, 'two') })
+    await waitFor(() => expect(rendered()).toContain('two'))
+    vi.mocked(TranscriptView).mockClear()
+    emit({ event: delta(5, 'three') })
+    await waitFor(() => expect(rendered()).toContain('three'))
+    expect(TranscriptView).toHaveBeenCalledOnce()
   })
 
   it('keeps a newer live request and queue state when retry fills older control events', async () => {

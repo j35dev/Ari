@@ -1,5 +1,6 @@
 import {
   Activity,
+  memo,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -218,6 +219,9 @@ function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
 
 const isEmpty = (messages: Message[]): boolean => messages.length === 0
 
+/** Skips the pass that `useDeferredValue` renders first, still holding the old list. */
+const DeferredTranscriptView = memo(TranscriptView)
+
 /**
  * The transcript, subscribed to the session's message store on its own: a
  * streamed delta re-renders it, not the session view and composer around it.
@@ -234,7 +238,9 @@ function StoreTranscript({
   // History that has landed but not rendered yet is still loading: the
   // transcript must not read the stale empty list as an empty session.
   const pending = messages !== latest && messages.length === 0
-  return <TranscriptView messages={messages} loading={loading === true || pending} {...props} />
+  return (
+    <DeferredTranscriptView messages={messages} loading={loading === true || pending} {...props} />
+  )
 }
 
 const EMPTY_BACKGROUND = { tasks: [] as BackgroundTask[], reporting: false, since: null }
