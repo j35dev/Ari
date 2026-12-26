@@ -1,5 +1,6 @@
 import type { ChildWorkState } from '@ari/contracts/agent-control'
 import type { SessionReadModel } from './projection'
+import type { SessionState } from './session-outline'
 
 /** What a turn that a restart cut off is told when it is resumed. */
 export const CONTINUATION_PROMPT = 'Continue where you left off.'
@@ -12,7 +13,7 @@ export interface PendingCompletion {
 }
 
 /** Child turn outcomes this session has neither read nor been told about, oldest first. */
-export function pendingCompletions(parent: SessionReadModel): PendingCompletion[] {
+export function pendingCompletions(parent: SessionState): PendingCompletion[] {
   const pending: PendingCompletion[] = []
   for (const [childSessionId, completion] of Object.entries(parent.childCompletions ?? {})) {
     if (completion.acknowledged || completion.stopReason === undefined) continue
@@ -31,7 +32,7 @@ export function pendingCompletions(parent: SessionReadModel): PendingCompletion[
  * below it that are still mid-turn.
  */
 export function childWorkState(
-  model: SessionReadModel,
+  model: SessionState,
   liveDescendants = 0,
   delegatedTurn = false,
 ): ChildWorkState {

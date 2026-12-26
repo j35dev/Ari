@@ -85,6 +85,22 @@ const saveControl = db.prepare('INSERT OR REPLACE INTO conversation_events(sessi
 const controls = db.prepare('SELECT json,anchor_json FROM conversation_events WHERE session_id=? ORDER BY seq');
 const clearControls = db.prepare('DELETE FROM conversation_events WHERE session_id=? AND seq<=?');
 const markControls = db.prepare('UPDATE conversations SET controls_seq=? WHERE id=?');
+// Who asked for each turn, as of last_seq, so that is known without reading the
+// replies again. Filled when read: a write by any build only leaves it behind.
+db.exec('CREATE TABLE IF NOT EXISTS conversation_asks (session_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, last_seq INTEGER NOT NULL, json TEXT NOT NULL)');
+const knownAsks = db.prepare('SELECT json FROM conversation_asks WHERE session_id=? AND last_seq=?');
+const saveAsks = db.prepare('INSERT OR REPLACE INTO conversation_asks(session_id,last_seq,json) VALUES (?,?,?)');
+const userMessages = db.prepare('SELECT payload_json FROM conversation_messages WHERE session_id=? AND instr(payload_json,\'"role":"user"\')>0 ORDER BY ordinal');
+function readAsks(sessionId, lastSeq) {
+  const known = knownAsks.get(sessionId, lastSeq);
+  if (known) return known.json;
+  const asks = userMessages.all(sessionId).map(row => JSON.parse(row.payload_json))
+    .filter(message => message.role === 'user').map(({ turnId, origin }) => ({ turnId, origin }));
+  const json = JSON.stringify(asks);
+  // Only a shortcut for next time: a full disk must not fail the read.
+  try { saveAsks.run(sessionId, lastSeq, json); } catch {}
+  return json;
+}
 function writeControls(sessionId, events) {
   for (const event of events) if (event.control) saveControl.run(sessionId, event.seq, event.json, event.anchor ?? null);
 }
@@ -107,7 +123,10 @@ parentPort.on('message', ({ id, op, args }) => {
   try {
     let result;
     if (op === 'head') result = read.get(args.sessionId) || null;
-    else if (op === 'get') {
+    else if (op === 'outline') {
+      const row = read.get(args.sessionId);
+      result = row ? { ...row, asks_json: readAsks(row.id, row.last_seq) } : null;
+    } else if (op === 'get') {
       const row = read.get(args.sessionId);
       result = row ? { ...row, messages: messages.all(args.sessionId).map(row => row.payload_json) } : null;
     } else if (op === 'list') result = list.all();
@@ -278,6 +297,12 @@ export class ConversationDatabase {
   }
   async head(sessionId: string): Promise<Omit<ConversationRow, 'messages'> | null> {
     return (await this.exists()) ? this.#request('head', { sessionId }) : null
+  }
+  /** The saved state and who asked for each turn, without the transcript. */
+  async outline(
+    sessionId: string,
+  ): Promise<(Omit<ConversationRow, 'messages'> & { asks_json: string }) | null> {
+    return (await this.exists()) ? this.#request('outline', { sessionId }) : null
   }
   async list(): Promise<{ id: string; index_json: string }[]> {
     return (await this.exists()) ? this.#request('list', {}) : []

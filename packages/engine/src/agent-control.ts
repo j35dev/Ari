@@ -42,7 +42,7 @@ import {
   type AppOpenReceipt,
 } from '@ari/contracts/rpc'
 import type { SessionListEntry, SessionStore } from './session-store'
-import type { SessionReadModel, UnstampedEvent } from './projection'
+import { initialReadModel, type SessionReadModel, type UnstampedEvent } from './projection'
 import { checkDelegation, sessionLineage } from './control-policy'
 import { waitForTurn, type WaitOutcome } from './control-wait'
 import { childWorkState, finalAssistantText } from './delegation-state'
@@ -693,6 +693,7 @@ export class AgentControlService {
     const names = new Map(projects.map((project) => [project.projectId, project.name]))
     return {
       rows,
+      state: async (id) => (await this.host.store.loadOutline(id)) ?? initialReadModel(),
       load: (id) => this.host.store.load(id),
       projectName: (id) => names.get(id) ?? (isChatProjectId(id) ? LOOSE_GROUP_NAME : null),
     }
@@ -2509,6 +2510,8 @@ export class AgentControlService {
     const now = Date.now()
     for (const row of rows) {
       if (row.id === excludeId || isHiddenProjectId(row.projectId)) continue
+      // Only a turn running here counts; nothing else is worth opening.
+      if (this.host.isRunning?.(row.id) !== true) continue
       const model = await this.host.store.load(row.id)
       const session = model.session
       if (!session) continue
@@ -3009,52 +3012,10 @@ export class AgentControlService {
    * by the parent agent.
    */
   async tasks(parentId: string, recursive = false): Promise<ChildTask[]> {
-    const rows = await this.host.store.listSessions()
-    const parentModel = await this.host.store.loadExisting(parentId)
-    if (!parentModel?.session) return []
-    // Sessions Aria started are roots in their own projects, not children, but
-    // they are still the work this session handed out.
-    const launched = new Set(
-      (parentModel.childEvents ?? []).flatMap((event) =>
-        event.type === 'child.session.spawned' ? [event.childSessionId] : [],
-      ),
-    )
-    const roots: string[] = []
-    const aria = isCoordinatorSession(parentModel.session)
-    for (const row of rows) {
-      if (row.archived || row.parentSessionId) continue
-      if (!launched.has(row.id) && !(aria && isHelmProjectSession(row))) continue
-      const model = await this.host.store.loadExisting(row.id)
-      if (!model?.session) continue
-      if (
-        aria &&
-        isHelmProjectSession(model.session) &&
-        !launched.has(row.id) &&
-        !(
-          model.session.createdBy?.kind === 'session' &&
-          model.session.createdBy.sessionId === parentId
-        ) &&
-        (await helmTaskRecipient(this.host.store, model, rows)) !== parentId
-      )
-        continue
-      if (launched.has(row.id) || (aria && isHelmProjectSession(model.session))) roots.push(row.id)
-    }
-    const below = [
-      ...descendantIds(rows, parentId),
-      ...roots.flatMap((id) => descendantIds(rows, id)),
-    ]
-    const ids = recursive
-      ? [...new Set([...below.reverse(), ...roots])]
-      : [...rows.filter((row) => row.parentSessionId === parentId).map((row) => row.id), ...roots]
-    // Read from the journal alone. A provider that is still shutting down
-    // after its turn settled is not work, and saying so would keep a finished
-    // child's card on "working".
-    const live = new Set<string>()
-    for (const id of [...below, ...roots]) {
-      const model = await this.host.store.loadExisting(id)
-      if (model?.activeTurnId || model?.queuedMessages.length) live.add(id)
-    }
-    const completions = parentModel.childCompletions ?? {}
+    const family = await this.#family(parentId, recursive)
+    if (!family) return []
+    const { rows, parent, roots, ids, live } = family
+    const completions = parent.childCompletions ?? {}
     const tasks: ChildTask[] = []
     for (const id of ids) {
       const model = await this.host.store.loadExisting(id)
@@ -3100,6 +3061,71 @@ export class AgentControlService {
       })
     }
     return tasks
+  }
+
+  /** The sessions {@link tasks} would list, without opening what any of them said. */
+  async childSessions(parentId: string): Promise<Session[]> {
+    const sessions: Session[] = []
+    for (const id of (await this.#family(parentId, false))?.ids ?? []) {
+      const session = (await this.host.store.loadOutline(id))?.session
+      if (session) sessions.push(session)
+    }
+    return sessions
+  }
+
+  async #family(parentId: string, recursive: boolean) {
+    const { store } = this.host
+    const routing = {
+      loadExisting: (id: string) => store.loadOutline(id),
+      currentHelmSession: () => store.currentHelmSession(),
+      isRetiredCoordinator: (id: string) => store.isRetiredCoordinator?.(id) ?? false,
+    }
+    const rows = await store.listSessions()
+    const parentModel = await store.loadOutline(parentId)
+    if (!parentModel?.session) return null
+    // Sessions Aria started are roots in their own projects, not children, but
+    // they are still the work this session handed out.
+    const launched = new Set(
+      (parentModel.childEvents ?? []).flatMap((event) =>
+        event.type === 'child.session.spawned' ? [event.childSessionId] : [],
+      ),
+    )
+    const roots: string[] = []
+    const aria = isCoordinatorSession(parentModel.session)
+    for (const row of rows) {
+      if (row.archived || row.parentSessionId) continue
+      if (!launched.has(row.id) && !(aria && isHelmProjectSession(row))) continue
+      const model = await store.loadOutline(row.id)
+      if (!model?.session) continue
+      if (
+        aria &&
+        isHelmProjectSession(model.session) &&
+        !launched.has(row.id) &&
+        !(
+          model.session.createdBy?.kind === 'session' &&
+          model.session.createdBy.sessionId === parentId
+        ) &&
+        (await helmTaskRecipient(routing, model, rows)) !== parentId
+      )
+        continue
+      if (launched.has(row.id) || (aria && isHelmProjectSession(model.session))) roots.push(row.id)
+    }
+    const below = [
+      ...descendantIds(rows, parentId),
+      ...roots.flatMap((id) => descendantIds(rows, id)),
+    ]
+    const ids = recursive
+      ? [...new Set([...below.reverse(), ...roots])]
+      : [...rows.filter((row) => row.parentSessionId === parentId).map((row) => row.id), ...roots]
+    // Read from the journal alone. A provider that is still shutting down
+    // after its turn settled is not work, and saying so would keep a finished
+    // child's card on "working".
+    const live = new Set<string>()
+    for (const id of [...below, ...roots]) {
+      const model = await store.loadOutline(id)
+      if (model?.activeTurnId || model?.queuedMessages.length) live.add(id)
+    }
+    return { rows, parent: parentModel, roots, ids, live }
   }
 }
 

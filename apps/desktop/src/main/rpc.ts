@@ -114,6 +114,7 @@ import { SessionNotifier } from './session-notifier'
 import { ResumeSchedule, routineHost } from './resume-schedule'
 import { controlCliApproval } from '@ari/engine/control-cli'
 import { helmBotsBlock, helmSnapshot } from '@ari/engine/helm'
+import { initialReadModel } from '@ari/engine/projection'
 import { modelTitleStrategy } from '@ari/engine/title'
 import type { SessionListEntry } from '@ari/engine/session-store'
 import { ManagedWorkspaces } from '@ari/engine/git'
@@ -1999,6 +2000,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const snapshot = await helmSnapshot(
         {
           rows,
+          state: async (id) => (await getSessionStore().loadOutline(id)) ?? initialReadModel(),
           load: (id) => getSessionStore().load(id),
           projectName: (id) => names.get(id) ?? null,
         },
@@ -2492,7 +2494,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const roots: string[] = []
       for (const summary of await getSessionStore().listSessions()) {
         if (summary.workspaceKind !== 'managed-worktree') continue
-        const { session } = await getSessionStore().load(summary.id)
+        const session = (await getSessionStore().loadOutline(summary.id))?.session
         if (session?.workspace?.kind === 'managed-worktree') roots.push(session.workspace.path)
       }
       return roots

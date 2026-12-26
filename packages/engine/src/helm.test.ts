@@ -344,6 +344,7 @@ it('tells Aria what is running across projects and what finished lately', async 
   })
   const view: HelmView = {
     rows: await store.listSessions(),
+    state: (id) => store.load(id),
     load: (id) => store.load(id),
     projectName: (id) => projects.find((p) => p.projectId === id)?.name ?? null,
   }
@@ -382,6 +383,7 @@ it.each([
     })
     const view: HelmView = {
       rows: await store.listSessions(),
+      state: (id) => store.load(id),
       load: (id) => store.load(id),
       projectName: (id) => projects.find((project) => project.projectId === id)?.name ?? null,
     }
@@ -414,7 +416,8 @@ it('bounds provider failure text on the row and snapshot without extra history r
   const model = await store.load('web1')
   const rows = (await store.listSessions()).filter((row) => row.id === 'web1')
   const load = vi.fn(async () => model)
-  const view: HelmView = { rows, load, projectName: () => 'Web' }
+  const state = vi.fn(async () => model)
+  const view: HelmView = { rows, state, load, projectName: () => 'Web' }
   const row = await helmRow(view, rows[0]!)
   expect(row.latestTurn?.errorMessage).toHaveLength(HELM_ERROR_MESSAGE_CHARS)
   expect(row.latestTurn?.errorMessage).toMatch(
@@ -423,11 +426,14 @@ it('bounds provider failure text on the row and snapshot without extra history r
   expect(row.latestTurn?.errorMessage).toMatch(/…$/)
   expect(row.latestTurn?.errorMessage).not.toMatch(/[\r\n]/)
   expect(load).toHaveBeenCalledExactlyOnceWith('web1')
+  load.mockClear()
+  state.mockClear()
   const text = await helmSnapshot(view, await store.load('helm1'), projects)
   expect(text).toContain(`failed: ${row.latestTurn?.errorMessage ?? ''}`)
   expect(text).not.toContain(errorMessage)
   // The listing still says running: the snapshot checks it, then reads the finished outcome.
-  expect(load).toHaveBeenCalledTimes(3)
+  expect(state).toHaveBeenCalledTimes(2)
+  expect(load).not.toHaveBeenCalled()
 })
 
 it('hides the previous failure when newer work is working', async () => {
@@ -453,6 +459,7 @@ it('hides the previous failure when newer work is working', async () => {
   await startTurn('web1', 'Retry login', { kind: 'session', sessionId: 'helm1' })
   const view: HelmView = {
     rows: await store.listSessions(),
+    state: (id) => store.load(id),
     load: (id) => store.load(id),
     projectName: () => 'Web',
   }
@@ -1095,7 +1102,7 @@ it('discovers an orphaned lead from an old sidecar without replaying known non-l
   }
   store = new SessionStore({ storage: 'jsonl', rootDir: dir })
   service.host.store = store
-  const load = vi.spyOn(store, 'loadExisting')
+  const load = vi.spyOn(store, 'loadOutline')
   expect((await service.tasks('helm2')).map((task) => task.sessionId)).toEqual([id])
   expect(new Set(load.mock.calls.map(([target]) => target))).toEqual(
     new Set(['helm2', id, 'helm1']),
@@ -1341,6 +1348,7 @@ it('shows the resolved project agent and its source compactly in the snapshot', 
   ).result.projects
   const view: HelmView = {
     rows: await store.listSessions(),
+    state: (id) => store.load(id),
     load: (id) => store.load(id),
     projectName: () => null,
   }
@@ -1351,6 +1359,7 @@ it('shows the resolved project agent and its source compactly in the snapshot', 
 it('formats routing clues on one project line and marks the last viewed project', async () => {
   const view: HelmView = {
     rows: [],
+    state: (id) => store.load(id),
     load: (id) => store.load(id),
     projectName: () => null,
   }
@@ -1373,7 +1382,12 @@ it('formats routing clues on one project line and marks the last viewed project'
 })
 
 it('caps projects, descriptions and recent titles, with open projects first', async () => {
-  const view: HelmView = { rows: [], load: (id) => store.load(id), projectName: () => null }
+  const view: HelmView = {
+    rows: [],
+    state: (id) => store.load(id),
+    load: (id) => store.load(id),
+    projectName: () => null,
+  }
   const many = Array.from({ length: 20 }, (_, index) => ({
     projectId: `p${index}`,
     name: `Project ${index}`,
@@ -1849,7 +1863,12 @@ it('reports a model-less saved default in launches, project listings and Aria sn
   expect(missingProject?.agent).toBeNull()
   expect(missingProject?.agentError).toContain('missing a model')
   const snapshot = await helmSnapshot(
-    { rows: await store.listSessions(), load: (id) => store.load(id), projectName: () => null },
+    {
+      rows: await store.listSessions(),
+      state: (id) => store.load(id),
+      load: (id) => store.load(id),
+      projectName: () => null,
+    },
     await store.load('helm1'),
     listed,
   )
@@ -2022,6 +2041,17 @@ it('switches the latest Aria lead and resets live project leads while preserving
   })
   expect(next).toMatchObject({ ok: true, result: { reused: false } })
   release.mockRestore()
+})
+
+it('opens only the sessions running here when it counts the working ones', async () => {
+  await startTurn('web1', 'Work')
+  const load = vi.spyOn(store, 'load')
+  for (const live of [true, false]) {
+    if (!live) running.delete('web1')
+    load.mockClear()
+    await service.prepareRootWorkspace({ ...web, id: 'next' })
+    expect(load.mock.calls.map(([id]) => id)).toEqual(live ? ['web1'] : [])
+  }
 })
 
 it('reports a session a bot started back to that bot, and never reroutes a bot’s reports to Aria', async () => {

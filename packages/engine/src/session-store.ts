@@ -25,7 +25,7 @@ import {
   type TranscriptAnchor,
 } from './conversation-database'
 import { TranscriptPosition } from './conversation-controls'
-import { parseConversationState } from './conversation-state'
+import { parseConversationOutline, parseConversationState } from './conversation-state'
 import { replayEntries, diagnosticsOf, type ReplayDiagnostics } from './journal-replay'
 import {
   applyEvent,
@@ -33,6 +33,7 @@ import {
   type SessionReadModel,
   type UnstampedEvent,
 } from './projection'
+import { outlineOf, type SessionOutline } from './session-outline'
 
 export type { SessionListEntry, UsageRow, UsageSummary } from './legacy-session-store'
 export interface SessionStoreOptions extends LegacyOptions {
@@ -89,6 +90,8 @@ export class SessionStore extends LegacySessionStore {
   /** Models are replaced, never edited, so each one has a single index entry. */
   readonly #entries = new WeakMap<SessionReadModel, SessionIndex>()
   #closing = false
+  /** Never stale: every write loads the full model first, and that one is read instead. */
+  readonly #outlines = new Map<string, SessionOutline>()
 
   constructor(options: SessionStoreOptions) {
     super(options)
@@ -251,6 +254,36 @@ export class SessionStore extends LegacySessionStore {
     return this.#serial(id, async () => {
       const model = await this.#model(id)
       return model.session ? model : null
+    })
+  }
+  /**
+   * The session without its transcript, or null when there is none. Costs its
+   * saved state rather than its messages, and leaves the session unopened.
+   */
+  async loadOutline(id: string): Promise<SessionOutline | null> {
+    if (!this.#database) {
+      const model = await super.loadExisting(id)
+      return model?.session ? outlineOf(model) : null
+    }
+    return this.#serial(id, async () => {
+      const loaded = this.#models.get(id)
+      if (loaded) return loaded.session ? outlineOf(loaded) : null
+      const known = this.#outlines.get(id)
+      if (known) return known
+      const row = await this.#database!.outline(id)
+      if (!row) {
+        // From before SQLite: imported as opening it would, and it stays open.
+        const model = await this.#model(id)
+        return model.session ? outlineOf(model) : null
+      }
+      const outline = parseConversationOutline({
+        ...(JSON.parse(row.state_json) as Record<string, unknown>),
+        asks: JSON.parse(row.asks_json) as unknown,
+      })
+      if (outline.session?.id !== id || outline.lastSeq !== row.last_seq)
+        throw new Error('Conversation identity or sequence is invalid')
+      this.#outlines.set(id, outline)
+      return outline
     })
   }
   override async load(id: string): Promise<SessionReadModel> {
@@ -612,6 +645,7 @@ export class SessionStore extends LegacySessionStore {
     this.#models.delete(id)
     this.#growing.delete(id)
     this.#history.delete(id)
+    this.#outlines.delete(id)
   }
   override replayDiagnostics(id: string): ReplayDiagnostics {
     return this.#database
@@ -786,6 +820,7 @@ export class SessionStore extends LegacySessionStore {
     await this.#database!.delete(id)
     this.#unloaded.set(id, null)
     this.#models.delete(id)
+    this.#outlines.delete(id)
     this.#history.delete(id)
     this.#diagnostics.delete(id)
     this.#failures.delete(id)

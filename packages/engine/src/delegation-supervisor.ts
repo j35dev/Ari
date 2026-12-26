@@ -19,6 +19,7 @@ import {
 } from './delegation-state'
 import { helmReportRecipient } from './helm'
 import { RequestSupervisor, type RequestHost } from './request-supervisor'
+import { asksOf, forEachOutline, type SessionState } from './session-outline'
 import { SupervisorStore } from './supervisor-store'
 
 const log = createLogger('engine:delegation')
@@ -38,12 +39,11 @@ const REPORT_CHARS = 4_000
 const MAX_BATCH = 32
 const MAX_ARIA_AUTOMATIC_TURNS = 8
 
-function automaticTurns(model: SessionReadModel): number {
+function automaticTurns(model: SessionState): number {
   let count = 0
-  for (const message of [...model.messages].reverse()) {
-    if (message.role !== 'user') continue
-    if (!message.origin || message.origin.kind === 'human') break
-    if (['completion', 'coordination'].includes(message.origin.kind)) count++
+  for (const ask of [...asksOf(model)].reverse()) {
+    if (!ask.origin || ask.origin.kind === 'human') break
+    if (['completion', 'coordination'].includes(ask.origin.kind)) count++
   }
   return count
 }
@@ -53,7 +53,7 @@ export interface SupervisorHost {
   ariaEnabled?(): boolean
   store: Pick<
     SessionStore,
-    'load' | 'loadExisting' | 'exists' | 'listSessions' | 'currentHelmSession'
+    'load' | 'loadExisting' | 'loadOutline' | 'exists' | 'listSessions' | 'currentHelmSession'
   >
   policy(): DelegationSettings
   dispatch(
@@ -248,17 +248,17 @@ export class DelegationSupervisor {
       const rows = await this.#reads.store.listSessions()
       // Settlement and its cross-session mirror are separate appends. Recover the
       // missing mirror from the source journal before deciding what is historical.
-      for (const row of rows) {
-        const child = await this.#reads.store.loadExisting(row.id)
-        if (!child?.lastTurn) continue
-        const aria = await helmReportRecipient(this.#reads.store, child, child.lastTurn.turnId)
+      await forEachOutline(this.#reads.store, rows, async (child, row) => {
+        // A turn that settled since start-up is being mirrored by its own settle.
+        if (!child.lastTurn || this.#settledSinceStart(row.id, child.lastTurn.turnId)) return
+        const aria = await helmReportRecipient(this.#reads.routing, child, child.lastTurn.turnId)
         const recipients = new Set([
           ...(child.session?.parentSessionId ? [child.session.parentSessionId] : []),
           ...(aria ? [aria] : []),
         ])
         for (const recipient of recipients) {
           if (!recipient || recipient === row.id) continue
-          const parent = await this.#reads.store.loadExisting(recipient)
+          const parent = await this.#reads.store.loadOutline(recipient)
           const completion = parent?.childCompletions?.[row.id]
           if (
             !parent?.session ||
@@ -274,38 +274,43 @@ export class DelegationSupervisor {
             settledAt: child.lastTurn.settledAt,
           })
         }
-      }
+      })
       const receivers = [
         ...rows.flatMap((row) => row.parentSessionId ?? []),
         ...rows.filter((row) => isCoordinatorSession(row)).map((row) => row.id),
       ]
-      for (const parentId of new Set(receivers)) {
-        const parent = await this.#reads.store.load(parentId)
+      const parents = [...new Set(receivers)].map((id) => ({ id }))
+      await forEachOutline(this.#reads.store, parents, async (parent, { id: parentId }) => {
         await this.#reconcileDeliveries(parentId)
         // Historical reports remain readable, without starting unattended provider turns.
         for (const pending of pendingCompletions(parent))
-          if (
-            !this.#recoveryEvents.some(
-              (event) =>
-                event.type === 'turn.settled' &&
-                event.sessionId === pending.childSessionId &&
-                event.turnId === pending.turnId,
-            )
-          )
+          if (!this.#settledSinceStart(pending.childSessionId, pending.turnId))
             this.#historical.add(`${parentId}:${pending.childSessionId}:${pending.turnId}`)
-      }
-      for (const row of rows) {
-        if (!isRunning || !row.parentSessionId || isRunning(row.id)) continue
-        const model = await this.#reads.store.load(row.id)
-        if (model.activeTurnId === null) continue
-        // Journal interruption, but never replay an unconfirmed provider submission.
-        await this.host.dispatch({ type: 'turn.interrupt', sessionId: row.id })
-      }
+      })
+      if (isRunning)
+        await forEachOutline(
+          this.#reads.store,
+          rows.filter((row) => row.parentSessionId),
+          async (child, row) => {
+            // Asked after the read, so a turn that started meanwhile is left alone.
+            if (child.activeTurnId === null || isRunning(row.id)) return
+            // Journal interruption, but never replay an unconfirmed provider submission.
+            await this.host.dispatch({ type: 'turn.interrupt', sessionId: row.id })
+          },
+        )
     } finally {
       this.#recovering = false
       const events = this.#recoveryEvents.splice(0)
       if (this.#unsubscribe) for (const event of events) this.#observe(event)
     }
+  }
+
+  /** Whether this turn settled while recovery was reading, not in an earlier run. */
+  #settledSinceStart(sessionId: string, turnId: string): boolean {
+    return this.#recoveryEvents.some(
+      (event) =>
+        event.type === 'turn.settled' && event.sessionId === sessionId && event.turnId === turnId,
+    )
   }
 
   /**
@@ -372,14 +377,13 @@ export class DelegationSupervisor {
   }
 
   async #reconcileDeliveries(parentId: string): Promise<void> {
-    const parent = await this.#reads.store.loadExisting(parentId)
+    const parent = await this.#reads.store.loadOutline(parentId)
     if (!parent) return
     for (const operation of Object.values(parent.orchestration?.operations ?? {})) {
       if (operation.method !== 'child.result.delivery') continue
-      const accepted = parent.messages.some(
-        (message) =>
-          message.origin?.kind === 'completion' &&
-          message.origin.deliveryId === operation.operationId,
+      const accepted = parent.asks.some(
+        ({ origin }) =>
+          origin?.kind === 'completion' && origin.deliveryId === operation.operationId,
       )
       const result = operation.result as {
         accepted?: boolean
@@ -387,7 +391,7 @@ export class DelegationSupervisor {
       }
       if (accepted || (operation.status === 'completed' && result?.accepted)) {
         for (const entry of result?.deliveries ?? []) {
-          const seen = (await this.#reads.store.load(parentId)).childCompletions?.[
+          const seen = (await this.#reads.store.loadOutline(parentId))?.childCompletions?.[
             entry.childSessionId
           ]
           // A delivery is made from the child's recorded turn. Once a later settle

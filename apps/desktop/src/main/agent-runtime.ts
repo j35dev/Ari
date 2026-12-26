@@ -9,6 +9,7 @@ import { AgentControlServer } from '@ari/engine/control-server'
 import { DelegationSupervisor } from '@ari/engine/delegation-supervisor'
 import { ManagedWorkspaces } from '@ari/engine/git'
 import { budgetExceeded, treeSpend } from '@ari/engine/tree-budget'
+import { forEachOutline } from '@ari/engine/session-outline'
 import type { SessionStore } from '@ari/engine/session-store'
 import type { Engine } from './engine'
 import { DelegationApprovals } from './delegation-approvals'
@@ -387,14 +388,20 @@ async function startControlTransport(
     const repositories = projects
       .filter((project) => project.available)
       .map((project) => project.path)
-    for (const row of rows) {
-      if (cleanupAbort.signal.aborted) return
-      const session = (await store.loadExisting(row.id))?.session
-      if (cleanupAbort.signal.aborted) return
-      const cwd = session ? await engine.workspace(session) : null
-      if (cleanupAbort.signal.aborted) return
-      if (cwd) repositories.push(cwd)
-    }
+    let unread = rows.length
+    await forEachOutline(
+      store,
+      rows,
+      async ({ session }) => {
+        const cwd = session ? await engine.workspace(session) : null
+        if (cwd) repositories.push(cwd)
+        unread--
+      },
+      () => cleanupAbort.signal.aborted,
+    )
+    if (cleanupAbort.signal.aborted) return
+    // A session that could not be read may own a folder nothing else names.
+    if (unread > 0) return
     await workspaces.sweepOrphans((id) => store.exists(id), repositories, cleanupAbort.signal)
   })().catch((error: unknown) => {
     if (cleanupAbort.signal.aborted) return
@@ -403,14 +410,16 @@ async function startControlTransport(
   // Dependency waits have no queued provider message; explicitly recover them.
   void store
     .listSessions()
-    .then(async (rows) => {
-      for (const row of rows) {
-        if (cleanupAbort.signal.aborted) return
-        const model = await store.loadExisting(row.id)
-        if (cleanupAbort.signal.aborted) return
-        if (model?.orchestration) await orchestration.schedule(row.id).catch(() => undefined)
-      }
-    })
+    .then((rows) =>
+      forEachOutline(
+        store,
+        rows,
+        async (outline, row) => {
+          if (outline.orchestration) await orchestration.schedule(row.id).catch(() => undefined)
+        },
+        () => cleanupAbort.signal.aborted,
+      ),
+    )
     .catch(() => undefined)
   return {
     orchestration,
