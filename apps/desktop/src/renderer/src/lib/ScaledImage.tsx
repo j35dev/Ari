@@ -3,6 +3,11 @@ import { useEffect, useRef, useState, type ComponentPropsWithRef } from 'react'
 /** Animated or vector pictures: one drawn frame would freeze or blur them. */
 const KEEP = /\.(gif|webp|apng|avif|svg)$/i
 
+/** Whether a still copy may stand in for the picture. `name` is its file's. */
+export function mayRedraw(src: string, name: string): boolean {
+  return !(KEEP.test(name) || KEEP.test(src) || /^data:image\/(gif|webp|svg)/.test(src))
+}
+
 /** A copy of the picture `width` pixels wide, drawn with a proper filter. */
 async function scaledCopy(
   image: HTMLImageElement,
@@ -54,7 +59,7 @@ export function ScaledImage({
   useEffect(() => {
     const image = node.current
     if (!image || !src || loaded !== src || typeof createImageBitmap !== 'function') return
-    if (KEEP.test(name) || KEEP.test(src) || /^data:image\/(gif|webp|svg)/.test(src)) return
+    if (!mayRedraw(src, name)) return
     const natural = { width: image.naturalWidth, height: image.naturalHeight }
     let live = true
     let drawn = 0
