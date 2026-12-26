@@ -14,6 +14,7 @@ import { fileToBase64 } from '@ari/ui/file-base64'
 import { rpc as localRpc } from '../../lib/rpc'
 import { remoteQuery, sendRemote, readReceipt, resolveReceipt, type RemoteAction, type RemoteReceipt } from '../machines/remote-client'
 import { sessionViewKey, type SessionScope } from './session-scope'
+import { readEarlier, readLastSeq, readNewest, type ReadPage } from './saved-transcript'
 import {
   assertMachineOperation, machineEpoch, sessionMachine, machineCapabilityReason,
   observeMachineInventory, machineInventoryRevision, refreshMachineInventory,
@@ -74,6 +75,8 @@ export function createSessionClient(requested: SessionScope): SessionClient {
   const { machineId, sessionId } = scope
   if (!machineId || !sessionId) throw new Error('A remote session requires an exact machine and session id.')
   const turnSnapshots = new Map<string, string>()
+  /** Older saved messages that made no sense: from then on this chat is replayed. */
+  let savedDamaged = false
   const query = async (value: unknown): Promise<unknown> => {
     const parsed = remoteQuerySchema.parse(value)
     const epoch = await assertMachineOperation(machineId, parsed.op)
@@ -238,15 +241,54 @@ export function createSessionClient(requested: SessionScope): SessionClient {
       let nextSeq = 0
       let throughSeq = -1
       let completed = false
-      let cursor = typeof params.fromSeq === 'number' ? params.fromSeq : -1
+      let fromSeq = typeof params.fromSeq === 'number' ? params.fromSeq : undefined
+      let cursor = fromSeq ?? -1
+      /** The stream only adds to saved messages already shown: together they are a full read. */
+      let openedFromSaved = false
+      /** Set while the messages before the ones on screen still have to be read. */
+      let loadEarlier: (() => void) | null = null
+      const readPage: ReadPage = async (page) => {
+        const ask = async () => {
+          if (closed) throw new Error('This chat was closed.')
+          return query({ op: 'session.desktop.snapshot', sessionId, ...page })
+        }
+        // A reply cut off part way is asked for once more; nothing of it was shown.
+        return ask().catch(ask)
+      }
+      const openFromSaved = async (epoch: number): Promise<void> => {
+        if (params.replay === false) { fromSeq = (await readLastSeq(readPage)) ?? undefined; return }
+        const newest = await readNewest(readPage, sessionId)
+        if (closed || !newest) return
+        fromSeq = newest.snapshot.seq
+        openedFromSaved = true
+        const earlierFollows = newest.from > 0
+        onEvent({ sessionId, snapshot: newest.snapshot, earlierFollows, replay: true } satisfies SessionEventFrame)
+        if (!earlierFollows) return
+        loadEarlier = () => {
+          loadEarlier = null
+          void readEarlier(readPage, sessionId, newest).catch(() => null).then((pages) => {
+            if (closed) return
+            const earlier = epoch === machineEpoch(machineId) ? pages : null
+            if (earlier === null && client.availability === 'available') savedDamaged = true
+            onEvent({ sessionId, earlier, replay: true } satisfies SessionEventFrame)
+          })
+        }
+      }
       const finishUnavailable = () => {
         if (closed || failed) return
         failed = true
         onEvent({ sessionId, replayDone: true, replayOutcome: 'incomplete', liveTurnId: null } satisfies SessionEventFrame)
+        loadEarlier?.()
       }
-      void assertMachineOperation(machineId, 'events.desktop.subscribe').then((epoch) => {
+      void assertMachineOperation(machineId, 'events.desktop.subscribe').then(async (epoch) => {
         if (closed) return
-        stopStream = localRpc.subscribe('machines.events', { machineId, sessionId, desktop: true, ...('fromSeq' in params ? { fromSeq: params.fromSeq } : {}) }, (raw) => {
+        // Whatever goes wrong with the saved messages, replaying every event still works.
+        if (fromSeq === undefined && !savedDamaged && client.capabilityReason('session.desktop.snapshot') === null)
+          await openFromSaved(epoch).catch(() => undefined)
+        if (closed) return
+        if (epoch !== machineEpoch(machineId)) { finishUnavailable(); return }
+        cursor = fromSeq ?? -1
+        stopStream = localRpc.subscribe('machines.events', { machineId, sessionId, desktop: true, ...(fromSeq === undefined ? {} : { fromSeq }) }, (raw) => {
           if (closed || failed || epoch !== machineEpoch(machineId)) return
           const envelope = machineEventsFrameSchema.safeParse(raw)
           if (!envelope.success) { finishUnavailable(); return }
@@ -278,9 +320,11 @@ export function createSessionClient(requested: SessionScope): SessionClient {
               if (!started || (frame.replayOutcome === 'complete' && (frame.seq !== throughSeq || nextSeq !== throughSeq + 1))) {
                 finishUnavailable(); return
               }
-              onEvent({ sessionId, replayDone: true, replayOutcome: frame.replayOutcome, liveTurnId: frame.liveTurnId, replayMode: mode, seq: frame.seq })
-              started = false; completed = true
+              onEvent({ sessionId, replayDone: true, replayOutcome: frame.replayOutcome, liveTurnId: frame.liveTurnId, replayMode: openedFromSaved ? 'full' : mode, seq: frame.seq })
+              started = false; completed = true; openedFromSaved = false
               cursor = Math.max(cursor, frame.seq)
+              // The chat is live by now; what is older can take its time.
+              loadEarlier?.()
               break
             case 'live':
               if (frame.event.sessionId === sessionId) {

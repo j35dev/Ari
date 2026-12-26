@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
+import { gzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionStore } from '@ari/engine/session-store'
 import { DriverRegistry } from '@ari/providers/registry'
@@ -308,6 +309,29 @@ describe('persistent Machines safety', () => {
     })
     await expect(options.fetch!(`${origin}/api/identity`)).rejects.toThrow(/redirects/)
   })
+  it('asks for compressed replies and unpacks them within the same bound', async () => {
+    const reply = { rows: Array.from({ length: 2000 }, (_, index) => `row ${index}`) }
+    const bodies: Record<string, Buffer> = {
+      '/query': gzipSync(JSON.stringify(reply)),
+      '/bomb': gzipSync(Buffer.alloc(17 * 1024 * 1024)),
+      '/torn': gzipSync(JSON.stringify(reply)).subarray(0, 200),
+    }
+    const server = createServer((req, res) => {
+      const zipped = req.headers['accept-encoding'] === 'gzip'
+      res.writeHead(200, zipped ? { 'content-encoding': 'gzip' } : {})
+      res.end(zipped ? bodies[req.url!] : JSON.stringify('not compressed'))
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())))
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+    const { fetch } = await new MachineNetwork({ allowLoopback: true }).clientOptions({
+      kind: 'loopback',
+      origin,
+    })
+    expect(await (await fetch!(`${origin}/query`)).json()).toEqual(reply)
+    await expect(fetch!(`${origin}/bomb`)).rejects.toThrow(/unpacked/)
+    await expect(fetch!(`${origin}/torn`)).rejects.toThrow(/unpacked/)
+  })
   it('seals per-machine keys, unlocks them across restart, and refuses missing secure storage', async () => {
     const dir = temporary()
     const registry = new MachinesRegistry(join(dir, 'machines.json'))
@@ -471,6 +495,7 @@ describe('Machines with two real gateways and engines', () => {
       'name',
       'protocolVersion',
       'sharedFilesExtension',
+      'transcriptExtension',
     ])
     expect(identity.result.capabilities).toContain('pairing.request')
     for (const [id, label] of [

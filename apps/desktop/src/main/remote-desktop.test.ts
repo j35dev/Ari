@@ -13,7 +13,9 @@ import {
   remoteOperationSchema,
   remoteProjectCatalogSchema,
   remoteHostResourcesSchema,
+  type RemoteTranscriptPage,
 } from '@ari/contracts/remote'
+import { projectEvents } from '@ari/engine/projection'
 import { SessionStore } from '@ari/engine/session-store'
 import { Journal } from '@ari/engine/journal'
 import { DriverRegistry } from '@ari/providers/registry'
@@ -51,8 +53,10 @@ afterEach(async () => {
   for (const gateway of gateways.splice(0)) await gateway.close()
   await engine.shutdown()
   for (const extra of extraEngines.splice(0)) await extra.shutdown()
-  for (const extra of extraStores.splice(0))
+  for (const extra of extraStores.splice(0)) {
     for (const session of await extra.listSessions()) await extra.closeJournal(session.id)
+    await extra.close()
+  }
   for (const session of await store.listSessions()) await store.closeJournal(session.id)
   await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 })
 })
@@ -634,6 +638,74 @@ describe('desktop host wire', () => {
     const live = remoteDesktopFrameSchema.parse(JSON.parse(await socket.nextMessage()))
     expect(live.frame).toMatchObject({ kind: 'live', event: { seq: 1, title: 'During replay' } })
     socket.close()
+  })
+
+  it('opens a chat from saved pages and streams on from there, for a device that may see it', async () => {
+    const saved = new SessionStore({ rootDir: join(root, 'saved') })
+    const savedEngine = new Engine({
+      store: saved,
+      registry: new DriverRegistry(),
+      publish: () => undefined,
+      resolveWorkspace: async () => root,
+      git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
+    })
+    extraStores.push(saved)
+    extraEngines.push(savedEngine)
+    const events: JournalEvent[] = []
+    const append = async (...added: Parameters<SessionStore['append']>[1][]) => {
+      for (const event of added) events.push((await saved.append('s', event))!)
+    }
+    const reply = (messageId: string, text: string) => ({
+      type: 'assistant.parts.appended' as const,
+      messageId,
+      parts: [{ type: 'text' as const, text }],
+    })
+    const worktree = join(root, 'worktrees', 's')
+    await append(
+      {
+        type: 'session.created',
+        session: {
+          ...fixture('s'),
+          workspace: {
+            kind: 'managed-worktree',
+            path: worktree,
+            branch: 'b',
+            baseRef: 'main',
+            baseCommit: 'a'.repeat(40),
+          },
+        },
+      },
+      reply('old', 'x'.repeat(400 * 1024)),
+      reply('new', 'y'.repeat(400 * 1024)),
+    )
+    const host = makeHost({ store: saved, engine: savedEngine })
+    const gateway = await start(host)
+    const token = await pair(gateway)
+    const page = async (before?: number) => {
+      const query = { op: 'session.desktop.snapshot', sessionId: 's', before }
+      const { status, body } = await call(gateway, '/query', query, token)
+      return { status, page: body.result as NonNullable<RemoteTranscriptPage> }
+    }
+    const newest = (await page()).page
+    expect(newest).toMatchObject({ seq: 2, from: 1 })
+    expect(JSON.stringify(newest.controls)).not.toContain('worktrees')
+    // Written between the two pages, and between the pages and the stream.
+    await append(reply('new', ' more'))
+    const older = (await page(1)).page
+    expect(older).toMatchObject({ seq: 3, from: 0 })
+
+    const { socket, frames } = await stream(gateway, token, newest.seq)
+    const rest = frames.flatMap((frame) => (frame.kind === 'chunk' ? frame.events : []))
+    expect(rest).toEqual([events[3]])
+    expect([...older.messages, ...newest.messages].map((json) => JSON.parse(json))).toEqual(
+      projectEvents(events.slice(0, 3)).messages,
+    )
+    socket.close()
+
+    const elsewhere = { deviceId: 'device', projectIds: ['other'] }
+    expect(await host.query(elsewhere, 'session.desktop.snapshot', { sessionId: 's' })).toBeNull()
+    gateway.pairing.revoke(gateway.pairing.toPersisted().devices[0]!.deviceId)
+    expect((await page(1)).status).toBe(401)
   })
 
   it('sends an explicit empty terminal and bounds live overflow as incomplete', async () => {

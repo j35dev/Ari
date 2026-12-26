@@ -202,6 +202,22 @@ describe('remote gateway discovery', () => {
     })
   })
 
+  it('announces chats opened from saved messages apart from the lists older computers check', async () => {
+    const gateway = await start(
+      fakeHost({
+        capabilities: () => ['session.list', 'session.desktop.snapshot'] as RemoteOperation[],
+      }),
+    )
+    const { body } = await call(gateway, '/info', { op: 'gateway.info' })
+    const result = body['result'] as { capabilities: string[] }
+    expect(result.capabilities).not.toContain('session.desktop.snapshot')
+    // One unknown name in `machinesExtensions` and an older computer refuses this one.
+    expect(result).not.toHaveProperty('machinesExtensions')
+    expect(result).toMatchObject({
+      transcriptExtension: { version: 1, operations: ['session.desktop.snapshot'] },
+    })
+  })
+
   it('says when a chat can start without a project, and only then', async () => {
     const able = await start(fakeHost({ looseChats: true }))
     const { body } = await call(able, '/info', { op: 'gateway.info' })

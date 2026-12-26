@@ -7,6 +7,7 @@ import { desktopMachineFixture, desktopSnapshotFixture, catalogFixture } from '.
 import { refreshMachineInventory } from './session-machine-access'
 import { readReceipt } from '../machines/remote-client'
 import { sessionViewKey, SessionClientProvider } from './session-client'
+import { invalidateMachineSessionCaches } from './session-scope'
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn() }))
 vi.mock('../../lib/rpc', () => ({ rpc: bridge }))
@@ -154,6 +155,77 @@ describe('normal remote SessionView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     await waitFor(() => expect(commands()).toHaveLength(1))
     expect(commands()[0]?.[1]).toMatchObject({ command: { op: 'session.queue', text: 'Queue after reconnect' } })
+  })
+
+  describe('opening from the messages the host has saved', () => {
+    const reply = (id: string, text: string) => ({ id, sessionId: scope.sessionId, turnId: null, role: 'assistant', createdAt: 1, parts: [{ type: 'text', text }] })
+    const saved = [reply('one', 'First answer'), reply('two', 'Second answer'), reply('three', 'Third answer')]
+    const newest = { seq: 5, from: 2, messages: [JSON.stringify(saved[2])], controls: [
+      { json: JSON.stringify(journal(4, { type: 'input.requested', inputId: 'question', prompt: 'Which one?', choicesJson: null })), anchor: null },
+    ] }
+    const older = { seq: 5, from: 0, messages: saved.slice(0, 2).map((message) => JSON.stringify(message)), controls: [] }
+    const appended = (seq: number, messageId: string, text: string) => journal(seq, { type: 'assistant.parts.appended', messageId, parts: [{ type: 'text', text }] })
+    const shown = () => screen.getAllByText(/ answer/).map((node) => node.textContent)
+    const subscribed = () => waitFor(() => expect(bridge.subscribe.mock.calls.some(([name]) => name === 'machines.events')).toBe(true))
+    const terminal = (seq: number) => {
+      emit({ kind: 'start', replayMode: 'resume', fromSeq: 5, throughSeq: seq })
+      emit({ kind: 'terminal', replayOutcome: 'complete', seq, liveTurnId: 'turn', reason: null })
+    }
+    let pages: Record<string, () => Promise<unknown>>
+
+    beforeEach(async () => {
+      // A transcript kept from the last test would stand in for the older messages.
+      invalidateMachineSessionCaches(scope.machineId)
+      machines[0]!.identity!.transcriptExtension = { version: 1, operations: ['session.desktop.snapshot'] }
+      await refreshMachineInventory()
+      pages = { newest: async () => newest, 2: async () => older }
+      const others = bridge.invoke.getMockImplementation()!
+      bridge.invoke.mockImplementation(async (method, params) =>
+        method === 'machines.query' && params.query.op === 'session.desktop.snapshot'
+          ? { ok: true, result: await pages[params.query.before ?? 'newest']!() }
+          : others(method, params))
+    })
+
+    it('shows the whole chat, what it waits for, and what is written after', async () => {
+      render(view())
+      await subscribed()
+      terminal(5)
+      expect(await screen.findByText('Which one?')).toBeVisible()
+      await waitFor(() => expect(shown()).toEqual(['First answer', 'Second answer', 'Third answer']))
+      expect(screen.queryByText('Loading earlier messages…')).toBeNull()
+      emit({ kind: 'live', event: appended(6, 'three', ', continued') })
+      emit({ kind: 'live', event: appended(7, 'four', 'Fourth answer') })
+      await waitFor(() => expect(shown()).toEqual(['First answer', 'Second answer', 'Third answer, continued', 'Fourth answer']))
+      expect(screen.queryByText(/History is incomplete/)).toBeNull()
+    })
+
+    it('shows the newest messages and what is written after while the older ones load', async () => {
+      let answer: (page: unknown) => void = () => undefined
+      pages[2] = () => new Promise((resolve) => { answer = resolve })
+      render(view())
+      await subscribed()
+      terminal(5)
+      expect(await screen.findByText('Loading earlier messages…')).toBeVisible()
+      emit({ kind: 'live', event: appended(6, 'three', ', continued') })
+      await waitFor(() => expect(shown()).toEqual(['Third answer, continued']))
+      answer(older)
+      await waitFor(() => expect(shown()).toEqual(['First answer', 'Second answer', 'Third answer, continued']))
+      expect(screen.queryByText('Loading earlier messages…')).toBeNull()
+    })
+
+    it('offers a retry that replays every event when the older ones cannot be read', async () => {
+      pages[2] = async () => { throw new Error('damaged') }
+      render(view())
+      await subscribed()
+      terminal(5)
+      const retry = await screen.findByRole('button', { name: 'Retry history' })
+      expect(screen.queryByText('Loading earlier messages…')).toBeNull()
+      expect(shown()).toEqual(['Third answer'])
+      fireEvent.click(retry)
+      const streams = () => bridge.subscribe.mock.calls.filter(([name]) => name === 'machines.events').map(([, params]) => params)
+      await waitFor(() => expect(streams()).toHaveLength(2))
+      expect(streams()[1]).not.toHaveProperty('fromSeq')
+    })
   })
 
   it('uses the host-issued path when the normal remote composer stages a large paste', async () => {

@@ -231,6 +231,7 @@ const DeferredTranscriptView = memo(TranscriptView)
 function StoreTranscript({
   store,
   loading,
+  loadingEarlier = false,
   ...props
 }: { store: TranscriptStore } & Omit<ComponentProps<typeof TranscriptView>, 'messages'>) {
   const latest = useTranscriptMessages(store)
@@ -238,8 +239,15 @@ function StoreTranscript({
   // History that has landed but not rendered yet is still loading: the
   // transcript must not read the stale empty list as an empty session.
   const pending = messages !== latest && messages.length === 0
+  // Ends in the same render as the older messages show.
+  const earlierPending = useDeferredValue(loadingEarlier)
   return (
-    <DeferredTranscriptView messages={messages} loading={loading === true || pending} {...props} />
+    <DeferredTranscriptView
+      messages={messages}
+      loading={loading === true || pending}
+      loadingEarlier={earlierPending}
+      {...props}
+    />
   )
 }
 
@@ -439,6 +447,8 @@ function SessionViewContent({
       : null
   const [historyFailureSession, setHistoryFailureSession] = useState<string | null>(null)
   const [historyRetrying, setHistoryRetrying] = useState(false)
+  /** The newest messages are on screen; the ones before them are still being read. */
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [metadataFailureSession, setMetadataFailureSession] = useState<string | null>(null)
   const [metadataRetrying, setMetadataRetrying] = useState(false)
   const retryHistoryRef = useRef<() => void>(() => {})
@@ -637,6 +647,7 @@ function SessionViewContent({
     setHistoryReadySession(null)
     setHistoryFailureSession(null)
     setHistoryRetrying(false)
+    setLoadingEarlier(false)
     setMetadataFailureSession(null)
     setMetadataRetrying(false)
     setRunning(false)
@@ -839,10 +850,12 @@ function SessionViewContent({
           // A local open: saved messages land whole; the other events fold as a
           // replay would. A delegation card keeps the place it was spawned at.
           const { seq, messages, controls } = frame.snapshot
-          history.seed(
+          const holdsEarlier = history.seed(
             seq,
             messages.map((json) => JSON.parse(json) as Message),
+            frame.earlierFollows,
           )
+          setLoadingEarlier(frame.earlierFollows === true && !holdsEarlier)
           if (messages.length > 0)
             setProviderContext((previous) =>
               previous.hasMessages ? previous : { ...previous, hasMessages: true },
@@ -858,6 +871,14 @@ function SessionViewContent({
           }
           snapshotSeq = seq
           if (attempt === 1 && !continuedReplay) publishMessages()
+          return
+        }
+        if (frame.earlier !== undefined) {
+          // Lands on its own, long after the chat is live, so nothing waits for it.
+          setLoadingEarlier(false)
+          if (frame.earlier === null) setHistoryFailureSession(sessionId)
+          else history.prepend(frame.earlier)
+          if (replayDoneRef.current) publishMessages()
           return
         }
         if (frame.replay === true) {
@@ -2559,6 +2580,7 @@ function SessionViewContent({
               sessionId={sessionId}
               store={store}
               loading={loading || (historyFailureSession === sessionId && transcriptEmpty)}
+              loadingEarlier={loadingEarlier}
               onEditUserMessage={handleEditMessage}
               onQuoteAssistant={handleQuoteAssistant}
               onRegenerate={lastUserMessage !== null ? resendLastPrompt : undefined}

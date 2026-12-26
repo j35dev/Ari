@@ -11,6 +11,7 @@ function historyFixture() {
   let fold = createMessageFold()
   const store = {
     sessionId: 'local:test',
+    getSnapshot: () => messages,
     begin: () => {
       fold = createMessageFold()
       return fold
@@ -30,10 +31,15 @@ function historyFixture() {
         .join(''),
   }
 }
-const text = (seq: number, value: string, replayFromSeq?: number): JournalEvent => ({
+const text = (
+  seq: number,
+  value: string,
+  replayFromSeq?: number,
+  messageId = 'reply',
+): JournalEvent => ({
   type: 'assistant.parts.appended',
   sessionId: 'test',
-  messageId: 'reply',
+  messageId,
   seq,
   at: seq,
   parts: [{ type: 'text', text: value }],
@@ -132,6 +138,49 @@ describe('opening from saved messages', () => {
     history.add(text(7, ' More.'))
     history.publish()
     expect(contents()).toBe('Do itWorking done. More.')
+  })
+
+  it('joins older pages on, counting text a later page already holds once', () => {
+    const older = (seq: number, value: string) => text(seq, value, undefined, 'old')
+    const all = [
+      older(0, 'Long ago. '),
+      text(1, 'Now '),
+      older(2, 'A late line. '),
+      text(3, 'writing '),
+      older(4, 'And another.'),
+    ]
+    const saved = (through: number) =>
+      projectEvents(all.filter((event) => event.seq <= through)).messages
+    const { history, messages } = historyFixture()
+    // The newest message as of 1; the one before it was read later, as of 2.
+    history.seed(1, saved(1).slice(1))
+    history.add(all[2]!)
+    history.add(all[3]!)
+    history.publish()
+    history.prepend([{ seq: 2, messages: saved(2).slice(0, 1) }])
+    history.add(all[4]!)
+    history.publish()
+    expect(messages()).toEqual(projectEvents(all).messages)
+
+    // A new read starts over; pages of the last one do not linger.
+    history.begin()
+    expect(history.seed(4, saved(4))).toBe(false)
+    history.publish()
+    expect(messages()).toEqual(projectEvents(all).messages)
+
+    // Reopened from its newest messages, it keeps showing the older ones until they are read.
+    history.begin()
+    expect(history.seed(4, saved(4).slice(1), true)).toBe(true)
+    history.publish()
+    expect(messages()).toEqual(projectEvents(all).messages)
+  })
+
+  it('says when it has nothing older to show than the newest messages', () => {
+    const { history, messages } = historyFixture()
+    const saved = projectEvents([text(1, 'Now')]).messages
+    expect(history.seed(1, saved, true)).toBe(false)
+    history.publish()
+    expect(messages()).toEqual(saved)
   })
 
   it('lets a full replay replace a seeded transcript without doubling it', () => {
