@@ -48,7 +48,7 @@ describe('findOpencode2Binaries', () => {
     const exe = join(appData, 'npm', 'node_modules', '@opencode-ai', 'cli', 'bin', 'opencode2.exe')
     await touch(exe)
     const env: DetectEnvironment = { platform: 'win32', pathEnv: '', homeDir: root, appData }
-    expect(findOpencode2Binaries(env)).toEqual([exe])
+    expect(await findOpencode2Binaries(env)).toEqual([exe])
   })
 
   it('honors the npm prefix from the environment and PATH entries', async () => {
@@ -64,7 +64,7 @@ describe('findOpencode2Binaries', () => {
       homeDir: root,
       vars: { npm_config_prefix: prefix },
     }
-    expect(findOpencode2Binaries(env)).toEqual([onPath, packaged])
+    expect(await findOpencode2Binaries(env)).toEqual([onPath, packaged])
   })
 
   it('makes detection prefer OpenCode 2 when both generations are installed', async () => {
@@ -79,6 +79,6 @@ describe('findOpencode2Binaries', () => {
       pathEnv: [npm, join(root, 'other')].join(delimiter),
       homeDir: root,
     }
-    expect(findBinaries('opencode', env)).toEqual([v2, classic])
+    expect(await findBinaries('opencode', env)).toEqual([v2, classic])
   })
 })
