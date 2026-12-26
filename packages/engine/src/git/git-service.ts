@@ -34,6 +34,20 @@ export function snapshotPathspecs(paths: string[], platform = process.platform):
   ]
 }
 
+/** Copies an index with the stat data Git caches in it; one that does not exist yields no copy. */
+export async function copyIndex(source: string, target: string): Promise<void> {
+  const sourceStat = await stat(source).catch((error: unknown) => {
+    // A repository without an index legitimately starts from an empty one.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  })
+  if (!sourceStat) return
+  await copyFile(source, target)
+  // A newer copy mtime hides racily clean entries from Git's content check.
+  // Date precision rounds down, keeping the scratch no newer than the source.
+  await utimes(target, sourceStat.atime, sourceStat.mtime)
+}
+
 const DEFAULT_MAX_BYTES = 1024 * 1024
 const DEFAULT_TIMEOUT_MS = 10_000
 
@@ -277,19 +291,8 @@ export class GitService {
     try {
       const scratchIndex = join(scratch, 'index')
       const env: NodeJS.ProcessEnv = { ...process.env, GIT_INDEX_FILE: scratchIndex }
-      const sourceIndex = resolve(cwd, index.value.stdout.trim())
       try {
-        const sourceStat = await stat(sourceIndex).catch((error: unknown) => {
-          // A repository without an index legitimately starts from an empty one.
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-          throw error
-        })
-        if (sourceStat) {
-          await copyFile(sourceIndex, scratchIndex)
-          // A newer copy mtime hides racily clean entries from Git's content check.
-          // Date precision rounds down, keeping the scratch no newer than the source.
-          await utimes(scratchIndex, sourceStat.atime, sourceStat.mtime)
-        }
+        await copyIndex(resolve(cwd, index.value.stdout.trim()), scratchIndex)
       } catch (error) {
         return err({
           code: 'command_failed',
