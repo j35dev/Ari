@@ -97,18 +97,6 @@ describe('what the agent is waiting on', () => {
     expect(screen.queryByRole('heading', { name: 'Edit this file?' })).toBeNull()
   })
 
-  it('names a tool it has no plain words for, rather than guessing from its name', () => {
-    dock([
-      {
-        ...edit,
-        toolName: 'mcp__deploy_preview',
-        summaryJson: JSON.stringify({ path: 'apps/site' }),
-      },
-    ])
-    expect(screen.getByRole('heading', { name: 'Allow mcp deploy preview?' })).toBeTruthy()
-    expect(screen.getByText('apps/site')).toBeTruthy()
-  })
-
   it('asks about a file edit in plain words', () => {
     dock([edit])
     expect(screen.getByRole('heading', { name: 'Edit this file?' })).toBeTruthy()

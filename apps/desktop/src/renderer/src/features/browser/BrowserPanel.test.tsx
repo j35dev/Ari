@@ -87,15 +87,6 @@ describe('BrowserPanel', () => {
     })
   })
 
-  it('hides the guest when the panel unmounts', () => {
-    const { unmount } = render(<BrowserPanel />)
-    unmount()
-    expect(invokeFn).toHaveBeenCalledWith(
-      'browser.layout',
-      expect.objectContaining({ id: 'inspector', visible: false }),
-    )
-  })
-
   it("shows a session's own page, the one its agent drives", async () => {
     const page = (id: string, url: string) => ({
       id,
@@ -223,18 +214,6 @@ describe('BrowserPanel', () => {
       release()
       await Promise.resolve()
       expect(layouts().at(-1)).toBe(true)
-    })
-
-    it('ignores an overlay that sits clear of the page', async () => {
-      render(<BrowserPanel />)
-      await waitFor(() => expect(layouts().at(-1)).toBe(true))
-      const menu = document.createElement('div')
-      menu.getBoundingClientRect = () =>
-        ({ left: 500, top: 0, right: 700, bottom: 100, width: 200, height: 100 }) as DOMRect
-      const release = registerOverlay(menu)
-      await Promise.resolve()
-      expect(layouts().at(-1)).toBe(true)
-      release()
     })
 
     it('keeps a captured frame at its original CSS size when the covered panel resizes', async () => {

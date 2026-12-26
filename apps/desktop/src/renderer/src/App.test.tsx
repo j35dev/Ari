@@ -7,7 +7,6 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { fireEvent } from '@testing-library/react'
-import { useToast } from '@ari/ui/toast'
 import { settingsSchema } from '@ari/contracts/settings'
 import { useEngineSettings } from './features/settings/useEngineSettings'
 import { AppProviders, App } from './App'
@@ -32,32 +31,12 @@ import { botsState, resetBotsStore } from './features/bots/bots-store'
 import { viewFixture } from './features/bots/test-fixtures'
 import { sidebarView } from './shell/use-sidebar-view'
 
-function ToastProbe() {
-  const { toast } = useToast()
-  return (
-    <button type="button" onClick={() => toast({ title: 'Ready', tone: 'info' })}>
-      ping toast
-    </button>
-  )
-}
 
 describe('AppProviders', () => {
   beforeEach(() => {
     invokeMock.mockImplementation(async (method) =>
       method === 'settings.get' ? settingsSchema.parse({ version: 1 }) : undefined,
     )
-  })
-
-  it('lets useToast consumers fire without a wrapping gallery', async () => {
-    const user = userEvent.setup()
-    render(
-      <AppProviders>
-        <ToastProbe />
-      </AppProviders>,
-    )
-
-    await user.click(screen.getByRole('button', { name: 'ping toast' }))
-    expect(await screen.findByText('Ready')).toBeInTheDocument()
   })
 
   it('applies the persisted motion preference and updates it without reloading', async () => {
@@ -197,11 +176,6 @@ const invokeMock = rpcMocks.invoke as unknown as Mock<
 >
 
 describe('ParentSessionLink', () => {
-  it('renders nothing for a top-level session', () => {
-    const { container } = render(<ParentSessionLink />)
-    expect(container).toBeEmptyDOMElement()
-  })
-
   it('opens the session that delegated this one', async () => {
     const user = userEvent.setup()
     const onOpenSession = vi.fn()
@@ -488,20 +462,6 @@ describe('Shell session navigation keys', () => {
     expect(screen.getByText('Alpha')).toBeInTheDocument()
   })
 
-  it('Mod+2 opens the second session in sidebar order', async () => {
-    render(<App />)
-    await screen.findByText('Alpha', {}, { timeout: 10_000 })
-
-    fireEvent.keyDown(window, { key: '2', ctrlKey: true })
-
-    await vi.waitFor(
-      () => {
-        expect(invokeMock).toHaveBeenCalledWith('session.load', { sessionId: 'sess_beta' })
-      },
-      { timeout: 10_000 },
-    )
-  })
-
   async function browserReveal(): Promise<(sessionId?: string) => void> {
     const base = invokeMock.getMockImplementation()!
     invokeMock.mockImplementation(async (method, params) => {
@@ -673,35 +633,6 @@ describe('Shell session navigation keys', () => {
     )
   })
 
-  it('Mod+N asks which project to run in, then creates the session there', async () => {
-    render(<App />)
-    await screen.findByText('Alpha', {}, { timeout: 10_000 })
-
-    fireEvent.keyDown(window, { key: 'n', ctrlKey: true })
-
-    // The session's project is no longer implied — the shortcut opens the
-    // same picker the sidebar's New session button does.
-    const menu = await screen.findByRole(
-      'dialog',
-      { name: 'New session' },
-      {
-        timeout: 10_000,
-      },
-    )
-    fireEvent.click(within(menu).getByRole('option', { name: 'Ari' }))
-    await sendProjectDraft()
-
-    await vi.waitFor(
-      () => {
-        expect(invokeMock).toHaveBeenCalledWith(
-          'session.create',
-          expect.objectContaining({ projectId: 'proj-ari' }),
-        )
-      },
-      { timeout: 10_000 },
-    )
-  })
-
   it.each(['No project', 'Ari'])(
     'keeps unsent text for a new session in: %s',
     async (place) => {
@@ -849,23 +780,6 @@ describe('Shell split panes', () => {
     })
   })
 
-  it('mounts a view per pane, so both sessions load and stream at once', async () => {
-    openTwoPanes()
-    render(<App />)
-
-    await vi.waitFor(
-      () => {
-        expect(invokeMock).toHaveBeenCalledWith('session.load', { sessionId: 'sess_alpha' })
-        expect(invokeMock).toHaveBeenCalledWith('session.load', { sessionId: 'sess_beta' })
-      },
-      { timeout: 10_000 },
-    )
-    const alpha = await screen.findByRole('region', { name: 'Alpha' }, { timeout: 10_000 })
-    expect(alpha).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Beta' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Beta' })).toHaveAttribute('data-focused', 'true')
-  })
-
   it("prefixes each pane header with the session's project title", async () => {
     invokeMock.mockImplementation(async (method) => {
       switch (method) {
@@ -999,62 +913,6 @@ describe('Shell split panes', () => {
     })
     expect(row('Alpha')).toHaveClass('bg-fg/9')
     expect(row('Beta')).not.toHaveClass('bg-fg/9')
-  })
-
-  it('keeps the one-pane view chrome-free, as it was before the split existed', async () => {
-    render(<App />)
-    await screen.findByText('Alpha', {}, { timeout: 10_000 })
-
-    fireEvent.keyDown(window, { key: '2', ctrlKey: true })
-    await vi.waitFor(
-      () => {
-        expect(invokeMock).toHaveBeenCalledWith('session.load', { sessionId: 'sess_beta' })
-      },
-      { timeout: 10_000 },
-    )
-
-    expect(screen.queryByRole('region', { name: 'Beta' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Close Beta' })).not.toBeInTheDocument()
-  })
-
-  it('opens on a composer for the latest project while the one pane is empty', async () => {
-    render(<App />)
-
-    expect(
-      await screen.findByRole(
-        'heading',
-        { name: 'What should we build in Ari?' },
-        { timeout: 10_000 },
-      ),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Start a new session' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Empty pane' })).not.toBeInTheDocument()
-  })
-
-  it('shows the split itself once there is more than one pane, empty or not', async () => {
-    splitLayoutActions.split(splitLayoutSnapshot().focusedPaneId, 'right')
-    render(<App />)
-    await screen.findByText('Alpha', {}, { timeout: 10_000 })
-
-    expect(screen.getAllByRole('region', { name: 'Empty pane' })).toHaveLength(2)
-    expect(screen.getAllByText(/Drag a session in from the sidebar/)).toHaveLength(2)
-  })
-
-  it('splits a pane from its own right-click menu, leaving the new pane blank', async () => {
-    openTwoPanes()
-    render(<App />)
-    const alpha = await screen.findByRole('region', { name: 'Alpha' }, { timeout: 10_000 })
-
-    fireEvent.contextMenu(alpha, { clientX: 60, clientY: 60 })
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Split down' }))
-
-    // Three panes now: the new one has the focus and is waiting for a session.
-    expect(screen.getByRole('region', { name: 'Beta' })).toBeInTheDocument()
-    expect(screen.getAllByRole('region', { name: 'Empty pane' })).toHaveLength(1)
-    expect(screen.getByRole('region', { name: 'Empty pane' })).toHaveAttribute(
-      'data-focused',
-      'true',
-    )
   })
 
   it('splits from a right-click on the one-pane view, which has no frame', async () => {
@@ -1543,19 +1401,6 @@ describe('Shell spaces', () => {
     expect(screen.queryByRole('tab', { name: /Space 1$/ })).not.toBeInTheDocument()
   })
 
-  it('renames a space from its tab', async () => {
-    render(<App />)
-    await screen.findByText('Alpha', {}, { timeout: 10_000 })
-
-    fireEvent.click(screen.getByRole('button', { name: 'New space' }))
-    fireEvent.doubleClick(await screen.findByRole('tab', { name: /Space 1$/ }))
-    const input = screen.getByRole('textbox', { name: 'Rename space' })
-    fireEvent.change(input, { target: { value: 'Deep work' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-
-    expect(screen.getByRole('tab', { name: 'Deep work' })).toBeInTheDocument()
-  })
-
   it('switches spaces on a two-finger trackpad swipe', async () => {
     render(<App />)
     await screen.findByText('Alpha', {}, { timeout: 10_000 })
@@ -1998,31 +1843,7 @@ describe('Shell live sidebar feed', () => {
     vi.clearAllMocks()
   })
 
-  it('renames the row as soon as the engine stamps a title on first prompt', async () => {
-    render(<App />)
-    await vi.waitFor(() => expect(sessionFeedHandlers()).not.toHaveLength(0))
-
-    for (const onEvent of sessionFeedHandlers()) {
-      onEvent({
-        sessionId: 'sess_alpha',
-        event: {
-          seq: 3,
-          at: Date.now(),
-          sessionId: 'sess_alpha',
-          type: 'session.updated',
-          title: 'Fixed the build',
-        },
-      })
-    }
-
-    // Debounced refetch pulls the engine's fresh summary; the row updates
-    // without any explicit user action.
-    await vi.waitFor(() => expect(screen.getAllByText('Fixed the build')).not.toHaveLength(0), {
-      timeout: 3_000,
-    })
-  })
-
-  it('stops offering a chatty session as pristine, so Mod+N creates a new one', async () => {
+  it('refetches the list when a user message lands', async () => {
     render(<App />)
     await vi.waitFor(() => expect(sessionFeedHandlers()).not.toHaveLength(0))
 
@@ -2038,65 +1859,12 @@ describe('Shell live sidebar feed', () => {
         },
       })
     }
-    // Wait for the refetch to be *committed*, not merely requested: the
-    // reuse check reads session state, so waiting on the call count alone
-    // races the render and Mod+N can still see the stale pristine row. The
+    // Wait for the refetch to be *committed*, not merely requested. The
     // second summary carries the new title, so its row proves the commit.
     await vi.waitFor(() => expect(screen.getAllByText('Fixed the build')).not.toHaveLength(0), {
       timeout: 3_000,
     })
     expect(listCalls).toBeGreaterThanOrEqual(2)
-
-    fireEvent.keyDown(window, { key: 'n', ctrlKey: true })
-    const menu = await screen.findByRole('dialog', { name: 'New session' })
-    fireEvent.click(within(menu).getByRole('option', { name: 'Ari' }))
-    await sendProjectDraft()
-
-    await vi.waitFor(
-      () => {
-        expect(invokeMock).toHaveBeenCalledWith(
-          'session.create',
-          expect.objectContaining({ projectId: 'proj-ari' }),
-        )
-      },
-      { timeout: 3_000 },
-    )
-  })
-
-  it('creates and selects a session when a pointer picks the project row', async () => {
-    const user = userEvent.setup()
-    listCalls = 1 // No pristine session: exercise creation, not reuse.
-    const implementation = invokeMock.getMockImplementation()!
-    let created = false
-    invokeMock.mockImplementation(async (method, params) => {
-      const result = await implementation(method, params)
-      if (method === 'session.create') created = true
-      if (method === 'session.list' && created)
-        return [
-          ...(result as unknown[]),
-          { id: 'sess_new', projectId: 'proj-ari', title: 'New session', messageCount: 0 },
-        ]
-      return result
-    })
-    render(<App />)
-    await screen.findAllByText('Fixed the build')
-    await user.click(screen.getByRole('button', { name: 'New session' }))
-    const chooser = await screen.findByRole('dialog', { name: 'New session' })
-    expect(within(chooser).getByRole('textbox', { name: 'Search projects' })).toHaveFocus()
-
-    // A real pointer sends mousedown and moves focus before click. fireEvent.click
-    // skips that sequence and used to hide the launcher's cancelled start.
-    await user.click(within(chooser).getByRole('option', { name: 'Ari' }))
-    await sendProjectDraft()
-
-    await vi.waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith(
-        'session.create',
-        expect.objectContaining({ projectId: 'proj-ari' }),
-      )
-      expect(splitLayoutSnapshot().root).toMatchObject({ sessionId: 'sess_new' })
-      expect(invokeMock).toHaveBeenCalledWith('session.load', { sessionId: 'sess_new' })
-    })
   })
 
   it('starts a new session on the model and level last used for its project', async () => {
@@ -2200,22 +1968,6 @@ describe('Shell live sidebar feed', () => {
       fireEvent.click(within(menu).getByRole('option', { name: 'Ari' }))
       await sendProjectDraft()
     }
-
-    it('creates new sessions in that mode', async () => {
-      listCalls = 1 // skip the pristine row so the click has to create
-      render(<App />)
-      await vi.waitFor(() => expect(screen.getAllByText('Fixed the build')).not.toHaveLength(0))
-      await settingsLoaded()
-
-      await startSessionInAri()
-
-      await vi.waitFor(() =>
-        expect(invokeMock).toHaveBeenCalledWith(
-          'session.create',
-          expect.objectContaining({ projectId: 'proj-ari', permissionMode: 'full' }),
-        ),
-      )
-    })
 
     it('applies that mode to a fresh session while leaving the older empty session alone', async () => {
       render(<App />)

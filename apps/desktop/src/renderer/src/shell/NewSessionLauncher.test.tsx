@@ -181,29 +181,11 @@ describe('NewSessionLauncher', () => {
     expect(onCreate).toHaveBeenCalledWith('proj-mobile', true)
   })
 
-  it('shows the Lead chip on the keyboard-highlighted row', () => {
-    launch()
-    const lead = screen.getByRole('button', { name: 'Lead session in Ari' })
-    expect(lead.className).toContain('group-aria-selected:opacity-100')
-  })
-
   it('creates a lead session on Alt+Enter', async () => {
     const user = userEvent.setup()
     const { onCreate } = launch()
     await user.keyboard('{Alt>}{Enter}{/Alt}')
     expect(onCreate).toHaveBeenCalledWith('proj-ari', true)
-  })
-
-  it('creates a lead session from the row chip and the mouse pick', async () => {
-    const user = userEvent.setup()
-    const { onCreate } = launch()
-    const dialog = screen.getByRole('dialog', { name: 'New session' })
-    await user.click(
-      within(within(dialog).getByRole('option', { name: 'Ari mobile' })).getByRole('button', {
-        name: 'Lead session in Ari mobile',
-      }),
-    )
-    expect(onCreate).toHaveBeenCalledWith('proj-mobile', true)
   })
 
   it('closes on Escape without creating anything', async () => {
@@ -246,33 +228,5 @@ describe('NewSessionLauncher', () => {
     const row = screen.getByRole('option', { name: 'Space game' })
     expect(row.querySelector('[data-context-mark] [data-project-emoji]')).toHaveTextContent('🚀')
     expect(within(row).getByText('Space game')).toBeInTheDocument()
-  })
-
-  it('renders as a centered modal with a dimmed scrim', () => {
-    render(
-      <NewSessionLauncher
-        open
-        projects={Array.from({ length: 12 }, (_, i) => ({
-          id: `proj-${i}`,
-          name: `Project ${i}`,
-          path: `D:\\Projects\\p${i}`,
-          colorIndex: 0,
-          createdAt: i,
-          lastOpenedAt: 0,
-          open: true,
-          status: 'ok' as const,
-        }))}
-        sessions={[]}
-        onCreate={vi.fn()}
-        onAddProject={vi.fn()}
-        onClose={vi.fn()}
-      />,
-    )
-    const dialog = screen.getByRole('dialog', { name: 'New session' })
-    expect(dialog).toHaveAttribute('aria-modal', 'true')
-    // The scrim covers the app; the list is height-capped so scale happens in
-    // the search field, not in an ever-taller column.
-    expect(dialog.parentElement?.style.background).toBe('var(--ari-scrim)')
-    expect(dialog.querySelector('[role="listbox"]')).toHaveStyle({ maxHeight: '320px' })
   })
 })

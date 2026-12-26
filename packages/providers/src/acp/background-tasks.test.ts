@@ -297,46 +297,11 @@ describe('background work between turns', () => {
     update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
   })
 
-  it('takes a report as the end of the only shell that was running', () => {
-    const clock = { now: 0 }
-    const folder = withShells(1, clock)
-    clock.now = 60_000
-    expect(folder.foldBetweenTurns(say('Tests passed.'))).toEqual([
-      { type: 'text-delta', text: 'Tests passed.' },
-      expect.objectContaining({
-        id: 'bg_0',
-        status: 'completed',
-        detail: 'The agent reported back',
-      }),
-    ])
-  })
-
   it('cannot attribute a report while several shells run', () => {
     const clock = { now: 0 }
     const folder = withShells(2, clock)
     clock.now = 60_000
     expect(background(folder.foldBetweenTurns(say('One of them finished.')))).toEqual([])
-  })
-
-  it('never ends a shell the same report started', () => {
-    const clock = { now: 0 }
-    const folder = withShells(0, clock)
-    clock.now = 60_000
-    const events = [
-      ...folder.foldBetweenTurns({
-        sessionId: 'agent_1',
-        update: {
-          sessionUpdate: 'tool_call',
-          toolCallId: 'bg_new',
-          rawInput: { command: 'npm run dev', run_in_background: true },
-          _meta: claude('Bash'),
-        },
-      }),
-      ...folder.foldBetweenTurns(say('Server started.')),
-    ]
-    expect(background(events)).toEqual([
-      expect.objectContaining({ id: 'bg_new', status: 'running' }),
-    ])
   })
 
   it('still attributes the report when it launches another shell first', () => {

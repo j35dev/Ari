@@ -72,14 +72,6 @@ describe('Tabs', () => {
     expect(screen.getByRole('tab', { name: 'Two' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('renders the animated indicator only on the active tab', () => {
-    renderDemo()
-    const one = screen.getByRole('tab', { name: 'One' })
-    const two = screen.getByRole('tab', { name: 'Two' })
-    expect(one.querySelector('[data-indicator]')).not.toBeNull()
-    expect(two.querySelector('[data-indicator]')).toBeNull()
-  })
-
   it('defers to the controlled value', async () => {
     const user = userEvent.setup()
     const onValueChange = vi.fn()

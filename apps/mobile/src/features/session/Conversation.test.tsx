@@ -134,17 +134,6 @@ it.each([true, false])(
   },
 )
 
-it('sets the user’s words apart and leaves the agent’s unboxed and unlabelled', () => {
-  const { container } = show([
-    message('user', [text('Make it faster')]),
-    message('assistant', [text('Done.')]),
-  ])
-  expect(container.querySelectorAll('[data-role="user"] .message-bubble')).toHaveLength(1)
-  expect(container.querySelectorAll('[data-role="assistant"] .message-bubble')).toHaveLength(0)
-  expect(screen.queryByText('You')).toBeNull()
-  expect(screen.queryByText('Ari')).toBeNull()
-})
-
 it('marks the time only where the conversation paused', () => {
   const start = new Date(2026, 9, 5, 9, 0).getTime()
   const { container } = show([

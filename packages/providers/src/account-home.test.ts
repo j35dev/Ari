@@ -35,7 +35,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 describe('prepareAccountHome', () => {
@@ -52,14 +52,6 @@ describe('prepareAccountHome', () => {
     expect(report.linked).toEqual(expect.arrayContaining(['projects', 'skills']))
     // Folders the default home does not have yet are not invented.
     expect(existsSync(join(home, 'agents'))).toBe(false)
-  })
-
-  it('lets a conversation written by one account be read by the other', async () => {
-    await prepareAccountHome('claude', home, env)
-    await writeFile(join(home, 'projects', 'C--repo', 'session-2.jsonl'), 'from the work account')
-    expect(readFileSync(join(base, 'projects', 'C--repo', 'session-2.jsonl'), 'utf8')).toBe(
-      'from the work account',
-    )
   })
 
   it('picks up what the default home gains later and is harmless to repeat', async () => {

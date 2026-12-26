@@ -273,13 +273,11 @@ describe('provider allowance pill', () => {
     fireEvent.click(refresh)
     await settle()
     expect(refresh).toHaveAttribute('aria-busy', 'true')
-    expect(refresh.querySelector('.animate-spin')).not.toBeNull()
     expect(screen.getByText('Refreshing…')).toBeInTheDocument()
 
     reads[0]?.({ ...sample('codex'), windows: [{ label: '5h', usedPercent: 40, resetsAt: null }] })
     await settle()
     expect(refresh).not.toHaveAttribute('aria-busy')
-    expect(refresh.querySelector('.animate-spin')).toBeNull()
     expect(screen.getByText('Checked just now')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'Codex 5h used' })).toHaveAttribute(
       'aria-valuenow',

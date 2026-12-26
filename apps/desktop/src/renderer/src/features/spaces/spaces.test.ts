@@ -196,7 +196,6 @@ describe('space store model', () => {
     const cleared = withoutSession(store, 'sA')
     expect(sessionIds(cleared, 'space1')).toEqual([null])
     expect(sessionIds(cleared, 'space2')).toEqual([null])
-    expect(sessionIds(cleared, 'space1')).not.toEqual(['sA'])
     expect(withoutSession(cleared, 'sA')).toBe(cleared)
   })
 

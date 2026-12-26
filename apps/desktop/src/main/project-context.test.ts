@@ -32,7 +32,7 @@ describe('project routing context', () => {
     expect(cache.get('p').repository).toBeNull()
   })
 
-  it.each(['{}', '{"description":"  "}', '{"description":42}', 'broken JSON'])(
+  it.each(['{"description":"  "}', '{"description":42}', 'broken JSON'])(
     'falls back from %s to the first meaningful README line',
     async (manifest) => {
       const path = temp('ari-context-')

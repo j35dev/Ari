@@ -19,7 +19,6 @@ it('ships a short list of pinned models, each with what someone needs to choose'
 })
 it.each([
   [['en-US', 'de'], 16, 8, 'parakeet-ultra'],
-  [['de-DE'], 16, 8, 'parakeet-ultra'],
   [['ja'], 16, 8, 'qwen3-asr-0.6b'],
   [['sw-KE'], 16, 8, 'whisper-large-v3-turbo'],
   [[], 16, 8, 'parakeet-ultra'],

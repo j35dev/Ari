@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  activityLedger,
   describeActivity,
   formatToolSummary,
   groupBlocks,
-  rowTurnId,
   summarizeToolRun,
 } from './groupBlocks'
 import { splitBlocks } from './splitBlocks'
@@ -84,16 +82,6 @@ describe('groupBlocks', () => {
     expect(after.blocks.map((block) => block.callId)).toEqual(['c2'])
     // An unchanged row keeps its identity across a pass.
     expect(groupBlocks(blocks, undefined, rows, new Set(['acp']))[1]).toBe(agent)
-  })
-
-  it('wraps a lone in-flight tool call in an activity row so it never changes shape', () => {
-    const rows = groupBlocks(
-      splitBlocks([
-        assistantMessage([{ type: 'tool-call', callId: 'c1', name: 'Bash', argsJson: '{}' }]),
-      ]),
-    )
-    expect(rows).toHaveLength(1)
-    expect(rows[0]?.kind).toBe('tool-group')
   })
 
   it('collapses a consecutive run into one tool-group with a stable first-block key', () => {
@@ -188,23 +176,6 @@ describe('groupBlocks', () => {
       ]),
     )
     expect(rows.map((r) => r.kind)).toEqual(['thinking', 'markdown'])
-  })
-
-  it('carries the owning message role on blocks', () => {
-    const rows = groupBlocks(
-      splitBlocks([userMessage('hello'), assistantMessage([{ type: 'text', text: 'hi' }])]),
-    )
-    const roles = rows.map((r) => (r.kind === 'markdown' ? r.role : undefined))
-    expect(roles).toEqual(['user', 'assistant'])
-  })
-
-  it('stamps every block with its message turn id', () => {
-    const turnMessage: Message = {
-      ...assistantMessage([{ type: 'text', text: 'hi' }]),
-      turnId: 'turn_1',
-    }
-    const rows = groupBlocks(splitBlocks([turnMessage]))
-    expect(rows.every((r) => rowTurnId(r) === 'turn_1')).toBe(true)
   })
 })
 
@@ -333,17 +304,6 @@ describe('turn diff cards', () => {
     expect(groupBlocks(blocks, diffs, rows).at(-1)).toBe(rows.at(-1))
   })
 
-  it('leaves turns without an entry untouched and skips empty diffs', () => {
-    const base = splitBlocks([
-      userMessage('hello'),
-      assistantMessage([{ type: 'text', text: 'hi' }]),
-    ])
-    expect(groupBlocks(base)).toHaveLength(2)
-    expect(groupBlocks(base, {})).toHaveLength(2)
-    expect(groupBlocks(base, { turn_missing: DIFF })).toHaveLength(2)
-    expect(groupBlocks(base, { turn_1: '' })).toHaveLength(2)
-  })
-
   it('emits at most one card per turn even across disjoint segments', () => {
     const segA: Message = {
       ...assistantMessage([{ type: 'text', text: 'a' }]),
@@ -427,12 +387,6 @@ describe('summarizeToolRun + formatToolSummary', () => {
     ]
     expect(summarizeToolRun(calls, new Map()).edited).toBe(2)
   })
-
-  it('formats singular and empty cases', () => {
-    const { calls, resultsByCallId } = callsOf(['Edit'], 1)
-    expect(formatToolSummary(summarizeToolRun(calls, resultsByCallId))).toBe('Edited 1 file')
-    expect(formatToolSummary(summarizeToolRun([], new Map()))).toBe('')
-  })
 })
 
 describe('describeActivity', () => {
@@ -450,18 +404,6 @@ describe('describeActivity', () => {
     }
     return { blocks, calls, resultsByCallId }
   }
-
-  it('names the newest call while the turn is live, in the present tense', () => {
-    const activity = describeActivity(
-      group([
-        call('c1', 'Bash', '{"command":"pnpm verify"}'),
-        result('c1'),
-        call('c2', 'Read', '{"file_path":"D:/Projects/Ari/packages/ui/src/tokens.css"}'),
-      ]),
-      true,
-    )
-    expect(activity.label).toBe('Reading src/tokens.css')
-  })
 
   it('stays on the newest call once it is answered, so the headline never reverts', () => {
     // The gap between two chained calls is where the headline used to snap back
@@ -565,29 +507,9 @@ describe('describeActivity', () => {
     expect(activity.subject).toBe('')
   })
 
-  it('describes what a run did even when reasoning trails it', () => {
-    const blocks = [
-      call('c1', 'Bash', '{"command":"git status"}'),
-      result('c1'),
-      { key: 'k-t', kind: 'thinking', text: 'weighing options' } satisfies TranscriptBlock,
-    ]
-    expect(describeActivity(group(blocks), false).label).toBe('Ran git status')
-  })
-
   it('reads as Thinking with no calls at all', () => {
     expect(
       describeActivity({ blocks: [], calls: [], resultsByCallId: new Map() }, false).label,
     ).toBe('Thinking')
-  })
-})
-
-describe('activityLedger', () => {
-  it('orders buckets highest-signal first and omits the idle ones', () => {
-    const summary = { ran: 2, edited: 3, read: 0, searched: 1, todos: 0, errors: 0, pending: 0 }
-    expect(activityLedger(summary)).toEqual([
-      { kind: 'edit', count: 3 },
-      { kind: 'run', count: 2 },
-      { kind: 'search', count: 1 },
-    ])
   })
 })

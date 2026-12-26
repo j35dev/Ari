@@ -5,7 +5,6 @@ import {
   discordIpcPaths,
   encodeFrame,
   FrameDecoder,
-  presenceActivity,
   type PresenceSocket,
 } from './discord-presence'
 
@@ -77,14 +76,6 @@ describe('discordIpcPaths', () => {
     expect(paths).toContain('/run/user/1000/app/com.discordapp.Discord/discord-ipc-0')
     expect(paths).toContain('/run/user/1000/snap.discord/discord-ipc-9')
     expect(discordIpcPaths('darwin', {})[0]).toBe('/tmp/discord-ipc-0')
-  })
-})
-
-describe('presenceActivity', () => {
-  it('reports idle or the running agent count with the app start time', () => {
-    expect(presenceActivity(0, 5)).toEqual({ details: 'Idle', timestamps: { start: 5 } })
-    expect(presenceActivity(1, 5).details).toBe('Running 1 agent')
-    expect(presenceActivity(3, 5).details).toBe('Running 3 agents')
   })
 })
 

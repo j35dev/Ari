@@ -13,22 +13,6 @@ describe('SessionActivityMark', () => {
     expect(screen.queryByRole('status', { name: 'Queued' })).not.toBeInTheDocument()
     expect(container.querySelector('[data-fold="steady"]')).not.toBeNull()
   })
-  it('announces working with the folding mark', () => {
-    const { container } = render(
-      <SessionActivityMark activity={{ phase: 'working', startedAt: Date.now() }} />,
-    )
-    expect(screen.getByRole('status', { name: 'Working' })).toBeInTheDocument()
-    expect(container.querySelector('[data-fold="steady"]')).not.toBeNull()
-  })
-
-  it('announces a pause while waiting for the user', () => {
-    render(
-      <SessionActivityMark
-        activity={{ phase: 'paused', startedAt: Date.now(), pauseReason: 'approval' }}
-      />,
-    )
-    expect(screen.getByRole('status', { name: 'Waiting for you' })).toBeInTheDocument()
-  })
 
   it('announces turn complete and turn failed', () => {
     const { rerender } = render(

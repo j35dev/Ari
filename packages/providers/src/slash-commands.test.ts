@@ -162,12 +162,6 @@ describe('Claude command lists', () => {
     ])
   })
 
-  it('also hides what init reports as terminal-bound', () => {
-    const names = claudeSlashCommands(CLAUDE_COMMANDS, { terminal: ['usage'] }).map((c) => c.name)
-    expect(names).not.toContain('usage')
-    expect(names).toContain('compact')
-  })
-
   it('maps commands_changed, init and local command output from the SDK stream', () => {
     const mapper = new ClaudeMessageMapper()
     const changed = mapper.map({

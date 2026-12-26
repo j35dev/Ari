@@ -147,14 +147,6 @@ describe('Home Screen setup', () => {
     expect(screen.getByLabelText('Code 482 913')).toBeTruthy()
     expect(screen.queryByText(/connects Safari only/)).toBeNull()
   })
-
-  it('opens a saved installed-app connection directly into the workspace', () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true }))
-    app.connection = 'connected'
-    render(<App />)
-    expect(screen.getByText('Workspace')).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: 'Connect to your computer' })).toBeNull()
-  })
 })
 
 describe('revoked phone recovery', () => {

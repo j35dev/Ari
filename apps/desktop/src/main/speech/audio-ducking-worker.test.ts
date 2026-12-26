@@ -61,7 +61,7 @@ afterEach(async () => {
   vi.clearAllTimers()
   vi.useRealTimers()
   vi.unstubAllGlobals()
-  await rm(directory, { recursive: true, force: true })
+  await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 it.each(['disconnect', 'SIGTERM', 'SIGINT'])(

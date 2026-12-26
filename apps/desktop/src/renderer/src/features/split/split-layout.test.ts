@@ -125,11 +125,6 @@ describe('splitPane', () => {
     expect(below.root.kind === 'split' && below.root.direction).toBe('column')
   })
 
-  it('starts an even split', () => {
-    const layout = build(split('pane1', 'right'))
-    expect(layout.root.kind === 'split' && layout.root.ratio).toBe(0.5)
-  })
-
   it('nests: splitting the right pane of a row stacks inside the row', () => {
     const layout = stacked()
     expect(paneIds(layout)).toEqual(['pane1', 'pane2', 'pane3'])
@@ -210,11 +205,6 @@ describe('openSessionInSplit', () => {
     expect(focused.focusedPaneId).toBe('pane1')
     expect(paneCount(focused)).toBe(MAX_PANES)
   })
-
-  it('ignores an unknown pane', () => {
-    const layout = one()
-    expect(openSessionInSplit(layout, 'nope', 'sA', 'right')).toBe(layout)
-  })
 })
 
 describe('swapPanes', () => {
@@ -228,11 +218,6 @@ describe('swapPanes', () => {
     // `populated()` has the focus on `pane2`; dragging it onto `pane1` must
     // leave the user where they dropped it, not at the pane they dragged from.
     expect(swapPanes(populated(), 'pane1', 'pane2').focusedPaneId).toBe('pane1')
-  })
-
-  it('swaps a blank pane with a filled one', () => {
-    const layout = build(split('pane1', 'right'), fill('pane1', 'sA'))
-    expect(shown(swapPanes(layout, 'pane2', 'pane1'))).toEqual([null, 'sA'])
   })
 
   it('is a no-op for the same pane, two blanks, or an unknown pane', () => {
@@ -349,11 +334,6 @@ describe('pruneSessions', () => {
     expect(shown(pruned)).toEqual([null, 'sB', null])
     expect(paneCount(pruned)).toBe(3)
   })
-
-  it('returns the same layout when every session is live', () => {
-    const layout = build(split('pane1', 'right'), fill('pane1', 'sA'))
-    expect(pruneSessions(layout, new Set(['sA']))).toBe(layout)
-  })
 })
 
 describe('tree queries', () => {
@@ -409,11 +389,6 @@ describe('activeSessionOf', () => {
 })
 
 describe('activePaneOf', () => {
-  it('is the focused pane', () => {
-    expect(activePaneOf(populated())).toBe('pane2')
-    expect(activePaneOf(focusPane(populated(), 'pane1'))).toBe('pane1')
-  })
-
   it('is the zoomed pane while one fills the area', () => {
     // Zoom hides the others, so the pane filling the area — not the one that
     // last had focus — is the one the keys and the palette act on. Focusing

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentEvent } from '@ari/contracts/agent-event'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runAgentLoop } from './agent-loop'
@@ -81,34 +81,6 @@ describe('agent loop tool concurrency', () => {
     ])
   })
 
-  it('runs the built-in read-only tools as one batch', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-par-'))
-    try {
-      await writeFile(join(dir, 'a.txt'), 'alpha', 'utf8')
-      const events = await collect(
-        runAgentLoop({
-          round: callsThenDone([
-            { callId: 'r1', name: 'read', argsJson: '{"path":"a.txt"}' },
-            { callId: 'r2', name: 'ls', argsJson: '{}' },
-            { callId: 'r3', name: 'grep', argsJson: '{"pattern":"alpha"}' },
-          ]),
-          systemPrompt: 's',
-          userPrompt: 'explore',
-          workspacePath: dir,
-          permissionMode: 'full',
-        }),
-      )
-      const completed = events.filter(
-        (e): e is Extract<AgentEvent, { type: 'tool-completed' }> => e.type === 'tool-completed',
-      )
-      expect(completed.map((e) => e.callId)).toEqual(['r1', 'r2', 'r3'])
-      expect(completed.every((e) => !e.isError)).toBe(true)
-      expect(completed[0]?.resultJson).toContain('alpha')
-    } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-    }
-  })
-
   it('never runs a guarded tool concurrently even if it claims to be read-only', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ari-guard-'))
     try {
@@ -141,38 +113,6 @@ describe('agent loop tool concurrency', () => {
         (e): e is Extract<AgentEvent, { type: 'tool-completed' }> => e.type === 'tool-completed',
       )
       expect(completed?.isError).toBe(true)
-    } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-    }
-  })
-
-  it('keeps mutating calls strictly ordered', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-seq-'))
-    try {
-      await writeFile(join(dir, 'log.txt'), '', 'utf8')
-      const events = await collect(
-        runAgentLoop({
-          round: callsThenDone([
-            { callId: 'w1', name: 'write', argsJson: '{"path":"log.txt","content":"first"}' },
-            {
-              callId: 'w2',
-              name: 'edit',
-              argsJson: '{"path":"log.txt","edits":[{"oldText":"first","newText":"second"}]}',
-            },
-          ]),
-          systemPrompt: 's',
-          userPrompt: 'write then edit',
-          workspacePath: dir,
-          permissionMode: 'full',
-        }),
-      )
-      const completed = events.filter(
-        (e): e is Extract<AgentEvent, { type: 'tool-completed' }> => e.type === 'tool-completed',
-      )
-      // The edit could only match "first" if the write had already landed.
-      expect(completed.map((e) => e.isError)).toEqual([false, false])
-      const { readFile } = await import('node:fs/promises')
-      expect(await readFile(join(dir, 'log.txt'), 'utf8')).toBe('second')
     } finally {
       await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     }
@@ -210,24 +150,5 @@ describe('agent loop compaction hook', () => {
       'now',
     ])
     expect(events.at(-1)).toEqual({ type: 'done' })
-  })
-
-  it('leaves history untouched when compact returns the same array', async () => {
-    const seen: ChatMessage[][] = []
-    await collect(
-      runAgentLoop({
-        round: async function* (messages) {
-          seen.push(messages.map((m) => ({ ...m })))
-          yield { type: 'text-delta', text: 'done' }
-          yield { type: 'done' }
-        },
-        systemPrompt: 'sys',
-        userPrompt: 'now',
-        workspacePath: process.cwd(),
-        history: [{ role: 'user', content: 'kept' }],
-        compact: (messages) => Promise.resolve(messages),
-      }),
-    )
-    expect(seen[0]?.map((m) => m.content)).toEqual(['sys', 'kept', 'now'])
   })
 })

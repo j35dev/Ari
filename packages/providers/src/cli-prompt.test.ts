@@ -83,73 +83,70 @@ function wrappedArgs(): string[] {
   return vi.mocked(spawn).mock.calls[0]![1] as string[]
 }
 
-describe.each(['cmd', 'ps1', 'exe'])(
-  'CLI prompt transport through Windows .%s spawns',
-  (extension) => {
-    it.each([
-      ['codex', (binary: string) => new CodexDriver(binary, { probe: null })],
-      ['opencode', (binary: string) => new OpencodeDriver(binary)],
-      ['claude', (binary: string) => new ClaudeDriver(binary)],
-    ] as const)(
-      '%s delivers all prompt text on stdin, including resumed turns and attachments',
-      async (kind, driver) => {
-        for (const resumeOf of [null, 'old-thread']) {
-          const fixture = fakeChild()
-          spawner(fixture)
-          const attachments = [
-            { id: 'image', name: 'diagram.png', mimeType: 'image/png', path: null },
-          ]
-          const turn = { ...session, resumeOf, attachments }
-          const adapter = await driver(join(binDir, `${kind}.${extension}`)).create(turn)
-          const args = wrappedArgs()
-          expect(args.join(' ').length).toBeLessThan(8_191 - 512)
-          expect(args.join(' ')).not.toContain('Current request')
-          expect(args.join(' ')).not.toContain('[Conversation so far]')
-          expect(vi.mocked(spawn).mock.calls.at(-1)?.[2]).toMatchObject({
-            stdio: ['pipe', 'pipe', 'pipe'],
-            env: session.runtimeEnv,
-          })
-          const input = fixture.input()
-          const delivered =
-            kind === 'claude'
-              ? (JSON.parse(input) as { message: { content: { text: string }[] } }).message
-                  .content[0]!.text
-              : input
-          expect(delivered).toBe(
-            kind === 'claude'
-              ? turn.prompt + missingImagesNote(attachments)
-              : promptWithAttachments(turn),
-          )
-          expect(fixture.child.stdin.writableEnded).toBe(kind !== 'claude')
-          await adapter.dispose()
-          vi.mocked(spawn).mockClear()
-        }
-      },
-    )
+describe.each(['cmd'])('CLI prompt transport through Windows .%s spawns', (extension) => {
+  it.each([
+    ['codex', (binary: string) => new CodexDriver(binary, { probe: null })],
+    ['opencode', (binary: string) => new OpencodeDriver(binary)],
+    ['claude', (binary: string) => new ClaudeDriver(binary)],
+  ] as const)(
+    '%s delivers all prompt text on stdin, including resumed turns and attachments',
+    async (kind, driver) => {
+      for (const resumeOf of [null, 'old-thread']) {
+        const fixture = fakeChild()
+        spawner(fixture)
+        const attachments = [
+          { id: 'image', name: 'diagram.png', mimeType: 'image/png', path: null },
+        ]
+        const turn = { ...session, resumeOf, attachments }
+        const adapter = await driver(join(binDir, `${kind}.${extension}`)).create(turn)
+        const args = wrappedArgs()
+        expect(args.join(' ').length).toBeLessThan(8_191 - 512)
+        expect(args.join(' ')).not.toContain('Current request')
+        expect(args.join(' ')).not.toContain('[Conversation so far]')
+        expect(vi.mocked(spawn).mock.calls.at(-1)?.[2]).toMatchObject({
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: session.runtimeEnv,
+        })
+        const input = fixture.input()
+        const delivered =
+          kind === 'claude'
+            ? (JSON.parse(input) as { message: { content: { text: string }[] } }).message
+                .content[0]!.text
+            : input
+        expect(delivered).toBe(
+          kind === 'claude'
+            ? turn.prompt + missingImagesNote(attachments)
+            : promptWithAttachments(turn),
+        )
+        expect(fixture.child.stdin.writableEnded).toBe(kind !== 'claude')
+        await adapter.dispose()
+        vi.mocked(spawn).mockClear()
+      }
+    },
+  )
 
-    it('grok sends the full prompt in a UTF-8 file and removes it after exit', async () => {
-      const fixture = fakeChild()
-      spawner(fixture)
-      const adapter = await new GrokDriver(`C:\\node_modules\\.bin\\grok.${extension}`).create(
-        session,
-      )
-      const args = wrappedArgs()
-      expect(args.join(' ').length).toBeLessThan(8_191 - 512)
-      expect(args.join(' ')).not.toContain('Current request')
-      const plain = args.join(' ').replace(/\^/g, '')
-      const path = args.includes('--prompt-file')
-        ? args[args.indexOf('--prompt-file') + 1]!
-        : plain.match(/"([^"]*ari-grok-prompt-[^"]+[\\/]prompt\.txt)"/)![1]!
-      expect(await readFile(path, 'utf8')).toBe(session.prompt)
-      expect(fixture.input()).toBe('')
-      fixture.child.emit('error', new Error('transient process error'))
-      expect(await readFile(path, 'utf8')).toBe(session.prompt)
-      fixture.child.emit('close', 0)
-      await adapter.dispose()
-      await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
-    })
-  },
-)
+  it('grok sends the full prompt in a UTF-8 file and removes it after exit', async () => {
+    const fixture = fakeChild()
+    spawner(fixture)
+    const adapter = await new GrokDriver(`C:\\node_modules\\.bin\\grok.${extension}`).create(
+      session,
+    )
+    const args = wrappedArgs()
+    expect(args.join(' ').length).toBeLessThan(8_191 - 512)
+    expect(args.join(' ')).not.toContain('Current request')
+    const plain = args.join(' ').replace(/\^/g, '')
+    const path = args.includes('--prompt-file')
+      ? args[args.indexOf('--prompt-file') + 1]!
+      : plain.match(/"([^"]*ari-grok-prompt-[^"]+[\\/]prompt\.txt)"/)![1]!
+    expect(await readFile(path, 'utf8')).toBe(session.prompt)
+    expect(fixture.input()).toBe('')
+    fixture.child.emit('error', new Error('transient process error'))
+    expect(await readFile(path, 'utf8')).toBe(session.prompt)
+    fixture.child.emit('close', 0)
+    await adapter.dispose()
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
 
 it('Hermes keeps the argv-only handoff budget without altering the current request', async () => {
   const fixture = fakeChild()

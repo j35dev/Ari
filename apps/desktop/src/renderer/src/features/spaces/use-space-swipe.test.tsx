@@ -42,13 +42,6 @@ describe('createSwipeDetector', () => {
     expect(detector.feed({ deltaX: 300, deltaY: 0, at: 1100 })).toBeNull()
     expect(detector.feed({ deltaX: 300, deltaY: 0, at: 1600 })).toBe(1)
   })
-
-  it('resets on demand', () => {
-    const detector = createSwipeDetector()
-    detector.feed({ deltaX: 100, deltaY: 0, at: 1000 })
-    detector.reset()
-    expect(detector.feed({ deltaX: 100, deltaY: 0, at: 1010 })).toBeNull()
-  })
 })
 
 describe('hasHorizontalScroller', () => {

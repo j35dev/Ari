@@ -51,7 +51,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks()
   await Promise.all(stores.map((store) => store.close()))
-  await rm(rootDir, { recursive: true, force: true })
+  await rm(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 describe('SQLite conversations', () => {

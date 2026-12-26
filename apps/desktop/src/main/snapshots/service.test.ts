@@ -75,7 +75,11 @@ afterEach(async () => {
   Object.defineProperty(process, 'platform', platformDescriptor)
   vi.clearAllMocks()
   electron.register.mockReturnValue(true)
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+  await Promise.all(
+    dirs
+      .splice(0)
+      .map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })),
+  )
 })
 it('reports unsupported platforms without registering or enabling capture', async () => {
   const { store, service } = await fixture()

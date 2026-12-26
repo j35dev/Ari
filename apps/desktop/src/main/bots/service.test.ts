@@ -152,7 +152,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   bots.dispose()
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 const input = {

@@ -15,7 +15,8 @@ vi.mock('electron', () => ({
 import { GroqKeyStore } from './groq-key'
 let directory = ''
 afterEach(async () => {
-  if (directory) await rm(directory, { recursive: true, force: true })
+  if (directory)
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   secure.available = true
 })
 it('persists only ciphertext, returns only status to settings, and removes the key', async () => {

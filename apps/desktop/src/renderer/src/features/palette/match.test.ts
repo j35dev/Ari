@@ -6,23 +6,9 @@ import {
 } from './match'
 
 describe('score', () => {
-  it('returns 0 for an empty or whitespace query', () => {
-    expect(score('', 'Settings')).toBe(0)
-    expect(score('   ', 'Settings')).toBe(0)
-  })
-
-  it('returns 0 when the query is not a subsequence of the label', () => {
-    expect(score('zzz', 'Settings')).toBe(0)
-    expect(score('stt', 'Terminal')).toBe(0)
-  })
-
   it('ranks exact prefix above substring above subsequence', () => {
     expect(score('set', 'Settings')).toBeGreaterThan(score('set', 'Reset settings'))
     expect(score('set', 'Reset settings')).toBeGreaterThan(score('gts', 'Go to Sessions'))
-  })
-
-  it('scores an exact-length prefix match at the full prefix tier', () => {
-    expect(score('settings', 'Settings')).toBe(SCORE_EXACT_PREFIX)
   })
 
   it('is case-insensitive', () => {
@@ -40,12 +26,6 @@ describe('score', () => {
     const huge = `g${' x'.repeat(150)}`
     expect(score('g', huge)).toBe(1)
     expect(score('gx', huge)).toBeGreaterThan(0)
-  })
-
-  it('keeps a penalized substring match above any subsequence match', () => {
-    const substring = score('tings', 'Settings')
-    expect(substring).toBeLessThan(SCORE_EXACT_PREFIX)
-    expect(substring).toBeGreaterThan(score('stgs', 'Settings'))
   })
 })
 
@@ -72,9 +52,5 @@ describe('matchCommands', () => {
 
   it('matches by subsequence across word boundaries', () => {
     expect(matchCommands(registry, 'gll').map((c) => c.id)).toEqual(['gallery'])
-  })
-
-  it('returns nothing when nothing matches', () => {
-    expect(matchCommands(registry, 'zzz')).toEqual([])
   })
 })

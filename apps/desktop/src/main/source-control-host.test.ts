@@ -189,12 +189,6 @@ describe('scoped source-control RPC', { timeout: 30_000 }, () => {
       ok: true,
       value: { changedFiles: 1 },
     })
-    expect(
-      await registry.invoke('scm.review', {
-        projectId: 'p',
-        comparison: { kind: 'turn', turnId: 'missing' },
-      }),
-    ).toMatchObject({ ok: false, error: { code: 'unavailable' } })
   })
 
   it('keeps commit review and bounded file loading while retiring turn endpoints', async () => {

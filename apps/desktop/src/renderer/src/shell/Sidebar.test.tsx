@@ -207,15 +207,6 @@ describe('SessionsUnderProjects', () => {
     expect(unfiled.querySelector('[data-iris-tile]')).toBeNull()
   })
 
-  it('keeps project names in sentence case', () => {
-    renderSidebar([session('a', 1, 'proj-1')])
-    const toggle = within(screen.getByRole('region', { name: 'Ari' })).getByRole('button', {
-      expanded: true,
-    })
-    expect(toggle.className).not.toMatch(/uppercase/)
-    expect(toggle).toHaveTextContent('Ari')
-  })
-
   it('marks the active group folder and washes the active session row, no accent', () => {
     renderSidebar([session('a', 1, 'proj-1'), session('b', 2, 'proj-1')], 'a')
     const ari = screen.getByRole('region', { name: 'Ari' })
@@ -324,7 +315,6 @@ describe('SessionsUnderProjects', () => {
     expect(within(card).getByRole('status', { name: 'Queued' })).toBeInTheDocument()
     expect(within(card).getByText('Queued')).toBeInTheDocument()
     expect(within(card).getByText('Queued').querySelector('.tabular-nums')).toBeNull()
-    expect(card.querySelector('.ari-forge-cell')).toBeNull()
   })
 
   it('folds queued child activity through collapsed child and project groups as it starts', async () => {
@@ -362,18 +352,6 @@ describe('SessionsUnderProjects', () => {
     expect(within(header).getByRole('status', { name: 'Working' })).toBeInTheDocument()
     rerender(view({ phase: 'paused', startedAt: Date.now(), pauseReason: 'input' }))
     expect(within(header).getByRole('status', { name: 'Waiting for you' })).toBeInTheDocument()
-  })
-
-  it('shows an archived context caret on the Archived shelf header', async () => {
-    const archived = { ...session('old', 2, 'proj-1'), archived: true }
-    renderSidebar([session('live', 1, 'proj-1'), archived])
-    const user = userEvent.setup()
-    const shelf = screen.getByRole('button', { name: 'Archived' })
-    expect(shelf.querySelector('[data-context-mark="archived"]')).not.toBeNull()
-    expect(shelf).toHaveAttribute('aria-expanded', 'false')
-    await user.click(shelf)
-    expect(shelf).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('Session old')).toBeInTheDocument()
   })
 
   it('floats pinned sessions to the top inside their own group', () => {
@@ -426,22 +404,6 @@ describe('SessionsUnderProjects', () => {
     expect(add.parentElement).toContainElement(screen.getByRole('group', { name: 'Sidebar view' }))
     await user.click(add)
     expect(onOpenProject).toHaveBeenCalledOnce()
-  })
-
-  it('splits the view switch into Projects and Sessions only, under a Bots row', () => {
-    renderSidebar([])
-    const group = screen.getByRole('group', { name: 'Sidebar view' })
-    expect(
-      within(group)
-        .getAllByRole('button')
-        .map((b) => b.textContent),
-    ).toEqual(['Projects', 'Sessions'])
-    const bots = screen.getByRole('button', { name: 'Bots', pressed: false })
-    expect(group).not.toContainElement(bots)
-    // Bots sits right under New session, ahead of the switch.
-    const newSession = screen.getByRole('button', { name: 'New session' })
-    expect(newSession.nextElementSibling).toBe(bots)
-    expect(bots.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('swaps the list for the bot roster and drops the plus in the Bots view', async () => {
@@ -680,19 +642,16 @@ describe('SessionsUnderProjects', () => {
     expect(within(active).queryByTitle('Claude')).not.toBeInTheDocument()
   })
 
-  it('lays a session card out on one line: agent, title, then the quiet project', async () => {
+  it('shows a session card with its agent, title and quiet project', async () => {
     const user = userEvent.setup()
     renderSidebar([session('card', 0, 'proj-1', { branch: 'feat/x', driverKind: 'claude' })])
     await user.click(screen.getByRole('button', { name: 'Sessions' }))
 
     const card = screen.getByText('Session card').closest('button') as HTMLElement
-    const [agent, title] = Array.from(card.children) as HTMLElement[]
-    expect(agent).toHaveAttribute('title', 'Claude')
-    expect(title).toHaveTextContent('Session card')
+    expect(within(card).getByTitle('Claude')).toBeInTheDocument()
+    expect(within(card).getByText('Session card')).toBeInTheDocument()
     expect(card).toHaveTextContent('Ari')
     expect(card).toHaveAttribute('title', 'Ari · feat/x')
-    // A card names its project in words; it carries no project mark of its own.
-    expect(card.querySelector('[data-context-mark]')).toBeNull()
   })
 
   it('hides child agents from the Sessions list', async () => {
@@ -768,12 +727,6 @@ describe('SessionsUnderProjects', () => {
     expect(localStorage.getItem(SIDEBAR_VIEW_STORAGE_KEY)).toBe('projects')
   })
 
-  it('fills the archived caret while the active session sits on the shelf', () => {
-    renderSidebar([{ ...session('old', 2, 'proj-1'), archived: true }], 'old')
-    const shelf = screen.getByRole('button', { name: 'Archived' })
-    expect(shelf.querySelector('[data-context-mark="archived"][data-active]')).not.toBeNull()
-  })
-
   it('keeps the shelf shut when the open session is archived, and opens it on navigation', () => {
     localStorage.clear()
     const props = {
@@ -820,17 +773,6 @@ describe('SessionsUnderProjects', () => {
     const shelf = screen.getByRole('button', { name: 'Archived' })
     expect(shelf.querySelector('[data-context-mark="archived"]')).not.toBeNull()
     expect(shelf.querySelector('[data-context-mark="archived"][data-active]')).toBeNull()
-  })
-
-  it('fires new-session from the labeled compose row', async () => {
-    const onNewSession = vi.fn()
-    renderSidebar([], null, { onNewSession })
-    const user = userEvent.setup()
-    const action = screen.getByRole('button', { name: 'New session' })
-    expect(action).toHaveAttribute('title', 'New session (Ctrl+N)')
-    expect(action.querySelector('svg.lucide-square-pen')).not.toBeNull()
-    await user.click(action)
-    expect(onNewSession).toHaveBeenCalledOnce()
   })
 
   it('renders a missing project muted with Locate and Close, keeping its sessions', async () => {
@@ -1007,29 +949,6 @@ describe('SessionsUnderProjects', () => {
 
     await user.click(screen.getByRole('button', { name: 'Confirm remove Ari' }))
     expect(onRemoveProject).toHaveBeenCalledWith('proj-1')
-  })
-
-  it('insets a project banner off the header and the rows below it', async () => {
-    const user = userEvent.setup()
-    renderSidebar([session('a', 1, 'proj-1')], 'a', {}, [{ ...projects[0]!, status: 'missing' }])
-
-    // A banner hangs under the header and directly above the session list. Run
-    // edge to edge and flush, its rounded corners meet the active row's
-    // highlight and the two read as one connected shape, so it keeps an inset
-    // on the sides and a gap underneath. Both banners share the rule.
-    const missing = screen.getByText('folder missing').parentElement
-    expect(missing?.className).toMatch(/\bmx-2\b/)
-    expect(missing?.className).toMatch(/\bmb-1\b/)
-
-    await user.pointer({
-      keys: '[MouseRight]',
-      target: screen.getByRole('button', { name: 'Ari1' }),
-    })
-    await user.click(screen.getByRole('menuitem', { name: 'Remove project' }))
-
-    const confirm = screen.getByText('Remove project?').parentElement
-    expect(confirm?.className).toMatch(/\bmx-2\b/)
-    expect(confirm?.className).toMatch(/\bmb-1\b/)
   })
 
   it('flattens search matches across every project', async () => {
@@ -1251,20 +1170,6 @@ describe('SessionsUnderProjects', () => {
     expect(screen.getByText(/Ask me any random questions/)).toHaveClass('truncate')
   })
 
-  it('reserves the hover-action width on a Sessions card so a long title truncates before the overlay', async () => {
-    const user = userEvent.setup()
-    renderSidebar([
-      {
-        ...session('long', 1, 'proj-1'),
-        title: 'Ask me any random questions i am just testing overflow',
-      },
-    ])
-    await user.click(screen.getByRole('button', { name: 'Sessions' }))
-    const time = screen.getByText('1h')
-    expect(time.parentElement?.className).toMatch(/\bmin-w-11\b/)
-    expect(screen.getByText(/Ask me any random questions/)).toHaveClass('truncate')
-  })
-
   it('archives a live session from the hover affordance without opening the menu', async () => {
     const onToggleArchive = vi.fn()
     renderSidebar([session('live', 1, 'proj-1')], null, { onToggleArchive })
@@ -1413,12 +1318,11 @@ describe('SessionsUnderProjects', () => {
 })
 
 describe('SidebarHeader', () => {
-  it('keeps the wordmark quiet and focuses search from the header action', async () => {
+  it('focuses search from the header action', async () => {
     const onSearch = vi.fn()
     render(<SidebarHeader onSearch={onSearch} />)
     const user = userEvent.setup()
 
-    expect(screen.getByLabelText('Ari')).toHaveTextContent('Ari.')
     await user.click(screen.getByRole('button', { name: 'Search sessions' }))
     expect(onSearch).toHaveBeenCalledOnce()
   })

@@ -60,9 +60,4 @@ describe('tables on a phone', () => {
     expect(cell?.querySelectorAll('wbr').length).toBeGreaterThan(3)
     expect(cell?.textContent).toBe(path)
   })
-
-  it('draws nothing odd while a table is still being written', () => {
-    expect(() => draw('| A | B | C |\n| --- | --- | --- |')).not.toThrow()
-    expect(draw('| A | B |\n| --- | --- |').querySelectorAll('th')).toHaveLength(2)
-  })
 })

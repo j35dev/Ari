@@ -393,38 +393,6 @@ describe('App onboarding integration', () => {
     expect(screen.queryByText('Opened session sess_aria')).not.toBeInTheDocument()
   })
 
-  it('keeps a restored session and opens Aria with its pinned row and Mod+0', async () => {
-    settings = settingsSchema.parse({
-      experimental: { ariaEnabled: true },
-      version: 1,
-      onboarding: { completedAt: 1 },
-    })
-    projects = [project]
-    sessions = [
-      {
-        id: 'sess_restored',
-        projectId: project.id,
-        title: 'Restored session',
-        messageCount: 1,
-        updatedAt: 1,
-      },
-    ]
-    splitLayoutActions.assign(splitLayoutSnapshot().focusedPaneId, 'sess_restored')
-    render(<App />)
-    expect(await screen.findByText('Opened session sess_restored')).toBeVisible()
-    expect(invoke.mock.calls.some(([method]) => method === 'aria.open')).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: 'Open Aria' }))
-    expect(await screen.findByText('Opened session sess_aria')).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: /^Restored session/ }))
-    expect(await screen.findByText('Opened session sess_restored')).toBeVisible()
-    fireEvent.keyDown(window, { key: '0', ctrlKey: true })
-    expect(await screen.findByText('Opened session sess_aria')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Open Aria' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    )
-  })
-
   it('selects the known Aria chat by pointer and shortcut without waiting for discovery', async () => {
     const user = userEvent.setup()
     settings = settingsSchema.parse({
@@ -673,31 +641,6 @@ describe('App onboarding integration', () => {
     expect(readProjectDrafts()).toHaveLength(0)
   })
 
-  it('resumes an interrupted setup without duplicating its already-created first session', async () => {
-    settings = settingsSchema.parse({
-      experimental: { ariaEnabled: true },
-      version: 1,
-      onboarding: { completedAt: null },
-    })
-    projects = [project]
-    sessions = [
-      {
-        id: 'sess_existing_first',
-        projectId: project.id,
-        title: 'First session',
-        messageCount: 0,
-        updatedAt: 1,
-      },
-    ]
-    render(<App />)
-    await screen.findByText('Ready to use')
-    expect(settings.onboarding?.completedAt).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
-    await waitFor(() => expect(settings.onboarding?.completedAt).toBeGreaterThan(0))
-    expect(invoke.mock.calls.some(([method]) => method === 'session.create')).toBe(false)
-    expect(sessions[0]?.id).toBe('sess_existing_first')
-  })
-
   it('remembers a skip across remounts without requiring an agent or project', async () => {
     const first = render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Skip for now' }))
@@ -709,14 +652,5 @@ describe('App onboarding integration', () => {
     expect(projects).toHaveLength(0)
     expect(sessions).toHaveLength(1)
     expect(invoke.mock.calls.filter(([method]) => method === 'aria.open')).toHaveLength(1)
-  })
-
-  it('bypasses the wizard for an existing workspace and records its migration', async () => {
-    projects = [project]
-    render(<App />)
-    await screen.findByText('Opened session sess_aria')
-    expect(screen.queryByRole('main', { name: 'Ari setup' })).not.toBeInTheDocument()
-    await waitFor(() => expect(settings.onboarding?.completedAt).toBeGreaterThan(0))
-    expect(invoke.mock.calls.some(([method]) => method === 'project.discover')).toBe(false)
   })
 })

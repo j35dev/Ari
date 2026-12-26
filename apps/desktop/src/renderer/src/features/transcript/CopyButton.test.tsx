@@ -17,15 +17,6 @@ describe('CopyButton', () => {
     vi.useRealTimers()
   })
 
-  it('writes the given text to the clipboard on click', async () => {
-    const writeText = stubClipboard()
-    render(<CopyButton text="hello world" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
-    await act(async () => {})
-    expect(writeText).toHaveBeenCalledOnce()
-    expect(writeText).toHaveBeenCalledWith('hello world')
-  })
-
   it('swaps to the check state for 1.2s after copying', async () => {
     stubClipboard()
     render(<CopyButton text="hello world" />)

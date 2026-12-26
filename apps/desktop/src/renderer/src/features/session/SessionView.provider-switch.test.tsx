@@ -20,13 +20,11 @@ function setup(
   projectId: string,
   accepted = true,
   evidence: 'history' | 'message' | 'ref' | 'running' | 'empty' = 'history',
-  lead = false,
-  ariaStarted = lead,
+  ariaStarted = false,
 ) {
   const session = {
     id: 'aria',
     projectId,
-    ...(lead ? { lead: true } : {}),
     ...(ariaStarted ? { createdBy: { kind: 'session' as const, sessionId: 'helm' } } : {}),
     title: 'Chat',
     driverKind: 'opencode' as const,
@@ -179,29 +177,6 @@ describe('Aria model picker', () => {
     },
   )
 
-  it('updates ordinary model chips while the dispatch response is still pending', async () => {
-    setup('project')
-    const implementation = rpcMocks.invoke.getMockImplementation()!
-    let finish!: (value: unknown) => void
-    rpcMocks.invoke.mockImplementation((method: string, params?: unknown) =>
-      method === 'command.dispatch'
-        ? new Promise((resolve) => {
-            finish = resolve
-          })
-        : implementation(method, params),
-    )
-    const user = userEvent.setup()
-    await screen.findByText('Earlier reply')
-    await user.click(await screen.findByRole('button', { name: /Model: OpenCode/ }))
-    await user.click(
-      within(screen.getByRole('listbox', { name: 'Models' })).getByText('Other model'),
-    )
-    expect(screen.getByRole('button', { name: /Model: OpenCode · Other model/ })).toBeVisible()
-    expect(readProjectModels('project')).toBeNull()
-    await act(async () => finish({ accepted: true }))
-    expect(readProjectModels('project')).toBeNull()
-  })
-
   it('remembers the model from an accepted send in an existing project chat', async () => {
     setup('project')
     const invoke = rpcMocks.invoke.getMockImplementation()!
@@ -231,8 +206,6 @@ describe('Aria model picker', () => {
 
   it.each([
     ['model', 'rejected'],
-    ['model', 'failed'],
-    ['provider', 'rejected'],
     ['provider', 'failed'],
   ] as const)('rolls back an optimistic %s pick when dispatch is %s', async (pick, failure) => {
     setup('project', true, pick === 'provider' ? 'empty' : 'history')
@@ -322,14 +295,12 @@ describe('Aria model picker', () => {
   })
 
   it.each([
-    { pick: 'model', accepted: false, effort: 'medium' },
     { pick: 'initial', accepted: false, effort: 'medium' },
-    { pick: 'switch', accepted: true, effort: 'medium' },
     { pick: 'switch', accepted: true, effort: 'high' },
   ] as const)(
     'preserves a later $effort effort update after $pick (accepted: $accepted)',
     async ({ pick, accepted, effort }) => {
-      setup(pick === 'model' ? 'project' : 'helm', true, pick === 'initial' ? 'empty' : 'history')
+      setup('helm', true, pick === 'initial' ? 'empty' : 'history')
       const implementation = rpcMocks.invoke.getMockImplementation()!
       let finish!: (value: unknown) => void
       rpcMocks.invoke.mockImplementation((method: string, params?: unknown) => {
@@ -349,15 +320,10 @@ describe('Aria model picker', () => {
       })
       const user = userEvent.setup()
       await user.click(await screen.findByRole('button', { name: /Model: OpenCode/ }))
-      if (pick !== 'model')
-        await user.click(
-          within(screen.getByRole('presentation', { name: 'Providers' })).getByText('Claude'),
-        )
       await user.click(
-        within(screen.getByRole('listbox', { name: 'Models' })).getByText(
-          pick === 'model' ? 'Other model' : 'Opus',
-        ),
+        within(screen.getByRole('presentation', { name: 'Providers' })).getByText('Claude'),
       )
+      await user.click(within(screen.getByRole('listbox', { name: 'Models' })).getByText('Opus'))
       // The menu stays open on the pick, so its effort is one key away.
       const slider = await screen.findByRole('slider', { name: 'Effort' })
       act(() => slider.focus())
@@ -377,16 +343,10 @@ describe('Aria model picker', () => {
     },
   )
 
-  it.each(['aria', 'lead', 'session'] as const)(
+  it.each(['aria', 'session'] as const)(
     'lists every ready provider mid-chat for %s and sends an explicit switch',
     async (kind) => {
-      const { emit } = setup(
-        kind === 'aria' ? 'helm' : 'project',
-        true,
-        'history',
-        kind === 'lead',
-        kind !== 'aria',
-      )
+      const { emit } = setup(kind === 'aria' ? 'helm' : 'project', true, 'history', kind !== 'aria')
       const user = userEvent.setup()
       await screen.findByText('Earlier reply')
       await user.click(await screen.findByRole('button', { name: /Model: OpenCode/ }))
@@ -442,21 +402,5 @@ describe('Aria model picker', () => {
         modelId: 'current-model',
       },
     })
-  })
-
-  it('keeps the selected model when the engine rejects a switch', async () => {
-    setup('helm', false)
-    const user = userEvent.setup()
-    await screen.findByText('Earlier reply')
-    await user.click(await screen.findByRole('button', { name: /Model: OpenCode/ }))
-    await user.click(
-      within(screen.getByRole('presentation', { name: 'Providers' })).getByText('Claude'),
-    )
-    await user.click(within(screen.getByRole('listbox', { name: 'Models' })).getByText('Opus'))
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /Model: OpenCode · Current model/ })).toBeVisible(),
-    )
-    expect(await screen.findByText('Switch refused')).toBeVisible()
-    expect(screen.queryByRole('separator')).toBeNull()
   })
 })

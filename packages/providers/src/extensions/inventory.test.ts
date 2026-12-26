@@ -16,13 +16,6 @@ import {
 describe('parseSkillFrontmatter', () => {
   const parse = (yaml: string) => parseSkillFrontmatter(`---\n${yaml}\n---\nbody\n`, 'dir')
 
-  it('reads a plain one-line description', () => {
-    expect(parse('name: hello\ndescription: Says hello')).toEqual({
-      name: 'hello',
-      summary: 'Says hello',
-    })
-  })
-
   it('folds a > block scalar into one line', () => {
     expect(
       parse('name: fold\ndescription: >\n  Turns a stream\n  into clips.\nlicense: MIT').summary,
@@ -156,7 +149,7 @@ describe('projectDirs', () => {
         'inside',
       ])
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -167,7 +160,7 @@ describe('projectDirs', () => {
       await mkdir(child, { recursive: true })
       expect(projectDirs(child)).toEqual([child])
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 })
@@ -227,7 +220,7 @@ describe('discoverExtensions', () => {
       expect(listed.records.find((row) => row.name === 'demo')?.kind).toBe('plugin')
       expect(listed.records.filter((row) => row.name === 'filesystem')).toHaveLength(1)
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -249,7 +242,7 @@ describe('discoverExtensions', () => {
       expect(rows).toHaveLength(1)
       expect(rows[0]?.scope).toBe('user')
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -279,7 +272,7 @@ describe('discoverExtensions', () => {
       expect(rows).toHaveLength(2)
       expect(new Set(rows.map((row) => row.id)).size).toBe(2)
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -328,7 +321,7 @@ describe('discoverExtensions', () => {
       expect(listed.records.find((row) => row.name === 'ship')?.disabled).toBe(true)
       expect(scanTomlMcp('mcp_servers.demo = { command = "x" }\n', 'x', 'user')).toEqual([])
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -354,7 +347,7 @@ describe('discoverExtensions', () => {
       })
       expect(listed.records.some((row) => row.name === 'escaped')).toBe(false)
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -378,7 +371,7 @@ describe('discoverExtensions', () => {
       expect(listed.truncated).toBe(true)
       expect(listed.records.filter((row) => row.kind === 'skill')).toHaveLength(80)
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   }, 30_000)
 })

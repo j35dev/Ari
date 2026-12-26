@@ -42,7 +42,7 @@ beforeEach(async () => {
   remote = new Map()
   vi.clearAllMocks()
 })
-afterEach(() => rm(root, { recursive: true, force: true }))
+afterEach(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
 describe('team files on this machine', () => {
   it('downloads once and refuses a file that is not the one shared', async () => {

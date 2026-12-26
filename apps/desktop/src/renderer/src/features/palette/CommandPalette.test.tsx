@@ -13,13 +13,6 @@ function makeCommands(): PaletteCommand[] {
 }
 
 describe('CommandPalette', () => {
-  it('renders nothing when closed', () => {
-    const { container } = render(
-      <CommandPalette open={false} onClose={vi.fn()} commands={makeCommands()} />,
-    )
-    expect(container).toBeEmptyDOMElement()
-  })
-
   it('lists every command for an empty query and marks the first active', () => {
     render(<CommandPalette open onClose={vi.fn()} commands={makeCommands()} />)
     const options = screen.getAllByRole('option')

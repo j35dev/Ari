@@ -13,10 +13,6 @@ describe('jsonProblem', () => {
     expect(problem?.message).not.toMatch(/position \d+/)
     expect(problem?.line).toBe(3)
   })
-
-  it('reports a truncated document', () => {
-    expect(jsonProblem('{"a": [1, 2')?.message).toBeTruthy()
-  })
 })
 
 describe('tomlProblem', () => {

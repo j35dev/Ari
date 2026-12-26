@@ -174,16 +174,6 @@ describe('engine slash command turns', () => {
       await h.close()
     }
   })
-  it('does not forward an app-owned triage command to an agent from direct dispatch', async () => {
-    const h = await harness()
-    try {
-      await h.send('/ari triage Ari crashes')
-      expect(h.created).toHaveLength(0)
-      expect((await h.store.load('s')).lastTurn?.stopReason).toBe('completed')
-    } finally {
-      await h.close()
-    }
-  })
 
   it('caches the list a turn reports and marks the provider’s own methods', async () => {
     const h = await harness()

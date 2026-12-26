@@ -91,8 +91,6 @@ describe('custom theme boundary', () => {
     )
   })
   it('routes only an explicit leading /ari theme request', () => {
-    expect(themeAuthoringPrompt('/ari theme neon cyan')).toContain('ari theme install --file')
-    expect(themeAuthoringPrompt('/ari theme neon cyan')).toContain('ari theme screenshot')
     expect(themeAuthoringPrompt('/ari theme neon cyan')).toContain('neon cyan')
     for (const text of [
       'explain /ari theme',

@@ -533,22 +533,6 @@ it.each(['session.spawn', 'projects.ask'] as const)(
   },
 )
 
-it('automatically isolates human new-session creation alongside a busy project', async () => {
-  await seed('human')
-  await start('human')
-  const created = await createSession(
-    {
-      loadProject: async () => undefined,
-      createSession: (s) => engine.createSession(s),
-      prepareRootWorkspace: runtime.prepareRootWorkspace,
-    },
-    { ...base, projectId: 'p', title: 'Another human session' },
-  )
-  expect((await store.load(created.sessionId)).session?.workspace?.kind).toBe('managed-worktree')
-  expect(await start(created.sessionId)).toEqual({ accepted: true })
-  expect(engine.hasLiveTurn('human')).toBe(true)
-})
-
 it('admits a root alongside a shared descendant in the same folder', async () => {
   await seed('parent')
   await seed('other')

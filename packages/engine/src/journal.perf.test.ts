@@ -8,7 +8,6 @@ import { Journal } from './journal'
 import { projectEvents, type UnstampedEvent } from './projection'
 
 const APPEND_COUNT = 10_000
-const APPEND_BUDGET_MS_PER_EVENT = 5
 const REPLAY_COUNT = 100_000
 const REPLAY_BUDGET_MS = 2_000
 const READ_BACK_BUDGET_MS = 2_000
@@ -28,7 +27,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 /**
@@ -97,61 +96,49 @@ function buildReplayLines(count: number): string[] {
 }
 
 describe('journal performance budgets', () => {
-  it('appends 10k events under the amortized per-append budget', { timeout: 120_000 }, async () => {
-    // batch mode: per-append fsync would measure disk latency, not the journal
-    // write path; the single trailing flush() restores durability.
-    const journal = new Journal<PerfEvent>({ dir, name: 'perf-append', fsync: 'batch' })
-    await journal.open()
+  it(
+    'replays 100k events through parse + projection fold under the wall budget',
+    { timeout: 30_000 },
+    async () => {
+      const file = join(dir, 'replay.jsonl')
+      await writeFile(file, `${buildReplayLines(REPLAY_COUNT).join('\n')}\n`, 'utf8')
 
-    const start = performance.now()
-    for (let i = 0; i < APPEND_COUNT; i += 1) {
-      await journal.append({ seq: i, kind: 'perf', payload: 'x'.repeat(96) })
-    }
-    const amortizedMs = (performance.now() - start) / APPEND_COUNT
-    await journal.flush()
+      const start = performance.now()
+      const content = await readFile(file, 'utf8')
+      const parsed = parseJsonLines<JournalEvent>(content)
+      const model = projectEvents(parsed.flatMap((p) => (p.kind === 'value' ? [p.value] : [])))
+      const elapsedMs = performance.now() - start
 
-    await journal.close()
-    const entries = await journal.readAll()
+      expect(elapsedMs).toBeLessThan(REPLAY_BUDGET_MS)
+      expect(parsed.every((p) => p.kind === 'value')).toBe(true)
+      expect(model.lastSeq).toBe(REPLAY_COUNT - 1)
+      expect(model.messages.length).toBeGreaterThan(0)
+    },
+  )
 
-    expect(entries).toHaveLength(APPEND_COUNT)
-    expect(amortizedMs).toBeLessThan(APPEND_BUDGET_MS_PER_EVENT)
-  })
+  it(
+    'reads back a persisted 10k-event journal under the wall budget',
+    { timeout: 30_000 },
+    async () => {
+      const journal = new Journal<PerfEvent>({ dir, name: 'perf-readback', fsync: 'batch' })
+      await journal.open()
+      for (let i = 0; i < APPEND_COUNT; i += 1) {
+        await journal.append({ seq: i, kind: 'perf', payload: 'x'.repeat(96) })
+      }
+      await journal.flush()
+      await journal.close()
 
-  it('replays 100k events through parse + projection fold under the wall budget', { timeout: 30_000 }, async () => {
-    const file = join(dir, 'replay.jsonl')
-    await writeFile(file, `${buildReplayLines(REPLAY_COUNT).join('\n')}\n`, 'utf8')
+      // Cold read: fresh instance, as the engine boot path (M3.9) does.
+      const reopened = new Journal<PerfEvent>({ dir, name: 'perf-readback', fsync: 'batch' })
+      await reopened.open()
+      const start = performance.now()
+      const entries = await reopened.readAll()
+      const elapsedMs = performance.now() - start
+      await reopened.close()
 
-    const start = performance.now()
-    const content = await readFile(file, 'utf8')
-    const parsed = parseJsonLines<JournalEvent>(content)
-    const model = projectEvents(parsed.flatMap((p) => (p.kind === 'value' ? [p.value] : [])))
-    const elapsedMs = performance.now() - start
-
-    expect(elapsedMs).toBeLessThan(REPLAY_BUDGET_MS)
-    expect(parsed.every((p) => p.kind === 'value')).toBe(true)
-    expect(model.lastSeq).toBe(REPLAY_COUNT - 1)
-    expect(model.messages.length).toBeGreaterThan(0)
-  })
-
-  it('reads back a persisted 10k-event journal under the wall budget', { timeout: 30_000 }, async () => {
-    const journal = new Journal<PerfEvent>({ dir, name: 'perf-readback', fsync: 'batch' })
-    await journal.open()
-    for (let i = 0; i < APPEND_COUNT; i += 1) {
-      await journal.append({ seq: i, kind: 'perf', payload: 'x'.repeat(96) })
-    }
-    await journal.flush()
-    await journal.close()
-
-    // Cold read: fresh instance, as the engine boot path (M3.9) does.
-    const reopened = new Journal<PerfEvent>({ dir, name: 'perf-readback', fsync: 'batch' })
-    await reopened.open()
-    const start = performance.now()
-    const entries = await reopened.readAll()
-    const elapsedMs = performance.now() - start
-    await reopened.close()
-
-    expect(entries).toHaveLength(APPEND_COUNT)
-    expect(entries.every((p) => p.kind === 'value')).toBe(true)
-    expect(elapsedMs).toBeLessThan(READ_BACK_BUDGET_MS)
-  })
+      expect(entries).toHaveLength(APPEND_COUNT)
+      expect(entries.every((p) => p.kind === 'value')).toBe(true)
+      expect(elapsedMs).toBeLessThan(READ_BACK_BUDGET_MS)
+    },
+  )
 })

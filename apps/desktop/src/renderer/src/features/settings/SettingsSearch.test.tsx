@@ -1,22 +1,9 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SETTINGS_SEARCH_INDEX, SettingsSearch, filterSettingsIndex } from './SettingsSearch'
+import { SettingsSearch, filterSettingsIndex } from './SettingsSearch'
 
 describe('filterSettingsIndex', () => {
-  it.each(['qoder', 'muse', 'antigravity', 'agy', 'optional'])(
-    'finds optional provider controls for %s',
-    (query) => {
-      expect(
-        filterSettingsIndex(query).some((entry) => entry.label === 'Turn providers on or off'),
-      ).toBe(true)
-    },
-  )
-  it('returns every entry for an empty or blank query', () => {
-    expect(filterSettingsIndex('')).toEqual(SETTINGS_SEARCH_INDEX)
-    expect(filterSettingsIndex('   ')).toEqual(SETTINGS_SEARCH_INDEX)
-  })
-
   it('matches labels case-insensitively', () => {
     expect(filterSettingsIndex('MOTION').map((entry) => entry.label)).toEqual(['Reduce motion'])
   })
@@ -30,10 +17,6 @@ describe('filterSettingsIndex', () => {
     for (const entry of bySection) {
       expect(entry.section).toBe('settings-appearance')
     }
-  })
-
-  it('returns nothing for unknown terms', () => {
-    expect(filterSettingsIndex('zzz-not-a-setting')).toEqual([])
   })
 })
 

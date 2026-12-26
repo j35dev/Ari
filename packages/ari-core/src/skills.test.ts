@@ -23,7 +23,7 @@ describe('Ari Core skills', () => {
       const skills = await listAriCoreSkills(home, [], { homeDir: home })
       expect(skills.map((skill) => [skill.name, skill.scope, skill.trusted])).toEqual([['hello', 'user', true]])
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -60,7 +60,7 @@ describe('Ari Core skills', () => {
       expect(matchSlashSkill('/local do it', sets.slashSkills)?.name).toBe('local')
       expect(matchSlashSkill('/nope', sets.slashSkills)).toBeNull()
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -82,7 +82,7 @@ describe('Ari Core skills', () => {
       expect(catalog).toContain('more skills omitted')
       expect(catalog).not.toContain('two')
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 })

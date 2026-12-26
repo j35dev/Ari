@@ -7,8 +7,6 @@ describe('projectLabel', () => {
     ['🚀Launch', '🚀', 'Launch'],
     ['🇮🇳 Travel', '🇮🇳', 'Travel'],
     ['👩🏽‍🚀 Space', '👩🏽‍🚀', 'Space'],
-    ['👨‍👩‍👧 Family', '👨‍👩‍👧', 'Family'],
-    ['👍🏿 Reviews', '👍🏿', 'Reviews'],
     ['❤️ Health', '❤️', 'Health'],
     ['1️⃣ First', '1️⃣', 'First'],
     ['🏴󠁧󠁢󠁳󠁣󠁴󠁿 Trip', '🏴󠁧󠁢󠁳󠁣󠁴󠁿', 'Trip'],

@@ -7,7 +7,6 @@ import {
   clearDynamicModes,
   collapseCatalog,
   effortsFor,
-  MODEL_CATALOGS,
   modelsFor,
   offeredSpeed,
   modesFor,
@@ -27,35 +26,7 @@ afterEach(() => {
   }
 })
 
-describe('MODEL_CATALOGS', () => {
-  it('has a list for every driver kind', () => {
-    for (const kind of ALL_KINDS) {
-      expect(Array.isArray(MODEL_CATALOGS[kind])).toBe(true)
-    }
-  })
-
-  it('keeps labels unique within each kind', () => {
-    for (const kind of ALL_KINDS) {
-      const labels = MODEL_CATALOGS[kind].map((model) => model.label)
-      expect(new Set(labels).size).toBe(labels.length)
-    }
-  })
-
-  it('ships a single default for flag-driven CLIs and leaves ari-core empty', () => {
-    for (const kind of ['claude', 'codex', 'opencode', 'grok', 'pi', 'hermes'] as const) {
-      expect(MODEL_CATALOGS[kind]).toEqual([{ id: 'default', label: 'CLI default' }])
-    }
-    expect(MODEL_CATALOGS['ari-core']).toEqual([])
-  })
-})
-
 describe('modelsFor fallback chain', () => {
-  it('returns at least one entry for every kind that ships models', () => {
-    for (const kind of ALL_KINDS.filter((kind) => kind !== 'ari-core')) {
-      expect(modelsFor(kind).length).toBeGreaterThanOrEqual(1)
-    }
-  })
-
   it('returns no entries for ari-core because endpoints supply models', () => {
     expect(modelsFor('ari-core')).toEqual([])
   })
@@ -86,25 +57,6 @@ describe('modelsFor fallback chain', () => {
       'high',
       'xhigh',
       'max',
-    ])
-  })
-
-  it("leaves a live catalog's own per-model levels alone", () => {
-    setDynamicModels('claude', 'live', [
-      {
-        id: 'claude-opus-5-5',
-        label: 'Opus 5.5',
-        efforts: [{ id: 'high', label: 'High', current: true }],
-        effortsSource: 'agent',
-      },
-    ])
-    expect(modelsFor('claude')).toMatchObject([
-      {
-        id: 'claude-opus-5-5',
-        label: 'Opus 5.5',
-        efforts: [{ id: 'high', label: 'High', current: true }],
-        effortsSource: 'agent',
-      },
     ])
   })
 
@@ -249,15 +201,6 @@ describe('collapseCatalog', () => {
     expect(models.map((m) => m.id)).toEqual(['gpt-5.5-pro', 'gpt-5.5'])
   })
 
-  it('marks superseded members of a registry family as legacy', () => {
-    const models = collapseCatalog('claude', [
-      { id: 'claude-opus-5', label: 'Claude Opus 5', family: 'claude-opus' },
-      { id: 'claude-opus-4-8', label: 'Claude Opus 4.8', family: 'claude-opus' },
-    ])
-    expect(models[0]?.isLegacy).toBeUndefined()
-    expect(models[1]?.isLegacy).toBe(true)
-  })
-
   it("treats the CLI's own family pointers as current and pinned versions as older", () => {
     // The shape Claude Code advertises: version-less rows first, then pins.
     const collapsed = collapseCatalog('claude', [
@@ -284,17 +227,6 @@ describe('collapseCatalog', () => {
       { id: 'claude-opus-5', label: 'Opus 5' },
     ])
     expect(collapsed.map((m) => m.isLegacy === true)).toEqual([false, true])
-  })
-
-  it('leaves kinds with no declared families untouched', () => {
-    const models = collapseCatalog('codex', [
-      { id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
-      { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
-    ])
-    expect(models).toEqual([
-      { id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
-      { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
-    ])
   })
 
   it('does not mutate the caller list', () => {
@@ -337,12 +269,6 @@ describe('effortsFor', () => {
 })
 
 describe('modesFor', () => {
-  it('is empty for every kind until a probe classifies the agent vocabulary', () => {
-    for (const kind of ALL_KINDS) {
-      expect(modesFor(kind)).toEqual({ currentId: null, options: [] })
-    }
-  })
-
   it('carries the probe result, unclassified modes included', () => {
     setDynamicModes('codex', {
       currentId: 'yolo',

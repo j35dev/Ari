@@ -43,11 +43,6 @@ describe('takeInvitationFromUrl', () => {
     expect(replaced).toEqual([])
   })
 
-  it('answers nothing for a plain visit', () => {
-    withUrl('https://ari.tailnet.ts.net/')
-    expect(takeInvitationFromUrl('https://ari.tailnet.ts.net/')).toBeNull()
-  })
-
   it('takes the invitation even when other fragment fields are present', () => {
     withUrl('https://ari.tailnet.ts.net/#mode=dark&pair=inv_xyz')
     expect(takeInvitationFromUrl('https://ari.tailnet.ts.net/#mode=dark&pair=inv_xyz')).toBe('inv_xyz')

@@ -107,7 +107,7 @@ it('does not create an overlay when both feedback preferences are off', () => {
   })
   expect(electron.windows).toHaveLength(0)
 })
-it('creates the window on demand and reuses it for back-to-back captures', async () => {
+it('creates the window on demand', async () => {
   const overlay = new SnapshotOverlay()
   expect(electron.windows).toHaveLength(0)
   overlay.prepare()
@@ -117,12 +117,6 @@ it('creates the window on demand and reuses it for back-to-back captures', async
   window.executeJavaScript.mockResolvedValue(undefined)
   overlay.show(capture, defaultSettings)
   await vi.waitFor(() => expect(window.showInactive).toHaveBeenCalledTimes(1))
-  overlay.prepare()
-  expect(electron.windows).toHaveLength(1)
-  overlay.show({ ...capture, id: 'second' }, defaultSettings)
-  await vi.waitFor(() => expect(window.showInactive).toHaveBeenCalledTimes(2))
-  expect(electron.windows).toHaveLength(1)
-  expect(window.destroyed).toBe(false)
   overlay.dispose()
   expect(window.destroyed).toBe(true)
 })

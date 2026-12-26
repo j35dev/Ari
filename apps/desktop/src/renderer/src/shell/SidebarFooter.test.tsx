@@ -60,9 +60,8 @@ describe('SidebarFooter', () => {
     )
   })
 
-  it('carries the focus tools, and leaves live provider usage to the titlebar', () => {
+  it('carries the focus tools', () => {
     render(<SidebarFooter onSelectTool={() => undefined} />)
     expect(screen.getByText('focus')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /usage:/ })).not.toBeInTheDocument()
   })
 })

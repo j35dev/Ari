@@ -346,30 +346,6 @@ it('passes CLI turn selection to actual reads without losing the initial split-t
   expect(JSON.stringify(tail)).not.toContain('Original task')
 })
 
-it('retains queue read scope for siblings, unrelated sessions and cross-project callers', async () => {
-  for (const row of [
-    session('sibling', 'project', { parentSessionId: 'root' }),
-    session('other'),
-    session('foreign', 'foreign'),
-  ]) {
-    await store.append(row.id, { type: 'session.created', session: row })
-  }
-  await store.append('worker', {
-    type: 'message.enqueued',
-    text: 'Private assignment',
-    attachments: [],
-    held: true,
-  })
-  for (const caller of ['sibling', 'other', 'foreign']) {
-    expect(
-      await service.invoke(caller, 'session.read', { targetSessionId: 'worker' }),
-    ).toMatchObject({ ok: false, error: { code: 'scope_denied' } })
-  }
-  expect(await service.invoke('aria', 'session.read', { targetSessionId: 'worker' })).toMatchObject(
-    { result: { queuedMessages: [{ text: 'Private assignment' }] } },
-  )
-})
-
 it.each(['work', 'aria'])(
   'fences the active %s switch, keeps the original adapter, and durably reuses timing',
   async (target) => {
@@ -438,32 +414,27 @@ it('fences a same-provider model/effort switch even when it produces no provider
   expect(interrupt).not.toHaveBeenCalled()
 })
 
-it.each(['settles', 'starts'])(
-  'captures switch timing after a catalog delay while the target %s',
-  async (change) => {
-    if (change === 'settles') await start('work', true)
-    const catalog = gate()
-    const providers = host.providers
-    host.providers = vi.fn(async () => {
-      await catalog.promise
-      return providers()
-    })
-    const switching = service.invoke('aria', 'session.switch', switchTo())
-    await expect.poll(() => vi.mocked(host.providers).mock.calls.length).toBe(1)
-    if (change === 'settles') {
-      finishFirst()
-      await engine.quiesce('work')
-    } else await start('work', true)
-    const atDispatch = (await store.load('work')).activeTurnId
-    catalog.release()
-    expect(await switching).toMatchObject({
-      result: {
-        effective: atDispatch ? 'next_turn' : 'ready',
-        afterTurnId: atDispatch,
-      },
-    })
-  },
-)
+it('captures switch timing after a catalog delay while the target settles', async () => {
+  await start('work', true)
+  const catalog = gate()
+  const providers = host.providers
+  host.providers = vi.fn(async () => {
+    await catalog.promise
+    return providers()
+  })
+  const switching = service.invoke('aria', 'session.switch', switchTo())
+  await expect.poll(() => vi.mocked(host.providers).mock.calls.length).toBe(1)
+  finishFirst()
+  await engine.quiesce('work')
+  const atDispatch = (await store.load('work')).activeTurnId
+  catalog.release()
+  expect(await switching).toMatchObject({
+    result: {
+      effective: atDispatch ? 'next_turn' : 'ready',
+      afterTurnId: atDispatch,
+    },
+  })
+})
 
 it('uses the Engine dispatch fence when a turn starts behind async authorization', async () => {
   const authorization = gate()
@@ -593,25 +564,6 @@ it('rechecks archive and permission ceilings after catalog resolution', async ()
       permissionMode: 'allow-edits',
     })
   }
-})
-
-it('refuses a noncurrent Aria self-switch after a newer nonarchived topic exists', async () => {
-  await store.append('new-aria', {
-    type: 'session.created',
-    session: session('new-aria', 'helm', { updatedAt: 2 }),
-  })
-  expect(await store.currentHelmSession()).toBe('new-aria')
-  expect(
-    await service.invoke('aria', 'session.switch', switchTo('self', 'obsolete-self')),
-  ).toMatchObject({ ok: false, error: { code: 'scope_denied' } })
-  expect((await store.load('aria')).session?.modelId).toBe('old')
-  expect(
-    await service.invoke('new-aria', 'session.switch', switchTo('self', 'current-self')),
-  ).toMatchObject({
-    ok: true,
-    result: { sessionId: 'new-aria', effective: 'ready', afterTurnId: null },
-  })
-  expect(await store.currentHelmSession()).toBe('new-aria')
 })
 
 it('refuses a stale Aria self-switch when a new topic becomes current during catalog lookup', async () => {

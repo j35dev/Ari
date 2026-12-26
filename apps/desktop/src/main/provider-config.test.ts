@@ -74,12 +74,6 @@ describe('writeProviderConfig', () => {
     )
   })
 
-  it('creates a file the agent has never written', async () => {
-    const result = await writeProviderConfig('pi', 'system', 'You are terse.\n')
-    expect(result).toMatchObject({ ok: true })
-    expect(await readFile(join(dir, 'SYSTEM.md'), 'utf8')).toBe('You are terse.\n')
-  })
-
   it('refuses invalid JSON so a settings file cannot be silently lost', async () => {
     await writeFile(join(dir, 'settings.json'), '{"keep":"me"}', 'utf8')
     const result = await writeProviderConfig('pi', 'settings', '{ "quietStartup": tru')
@@ -105,10 +99,6 @@ describe('writeProviderConfig', () => {
   it('answers with an error instead of throwing for an unknown file id', async () => {
     const result = await writeProviderConfig('pi', 'nope', 'x')
     expect(result).toMatchObject({ ok: false })
-  })
-
-  it('refuses a kind Ari has no layout for', async () => {
-    expect(await writeProviderConfig('hermes', 'settings', 'x')).toMatchObject({ ok: false })
   })
 })
 

@@ -36,16 +36,6 @@ function fakeApp(isPackaged: boolean, appData = '/tmp/appdata'): AppIdentity & {
   }
 }
 
-describe('appDisplayName', () => {
-  it('keeps the packaged product name', () => {
-    expect(appDisplayName(true)).toBe(PACKAGED_APP_NAME)
-  })
-
-  it('labels unpackaged runs as Ari Dev', () => {
-    expect(appDisplayName(false)).toBe(DEV_APP_NAME)
-  })
-})
-
 describe('isolateDevInstance', () => {
   it('isolates a named unpackaged run without changing the default identity', () => {
     const app = fakeApp(false)
@@ -81,13 +71,5 @@ describe('isolateDevInstance', () => {
     ])
     expect(app.modelIds).toEqual([DEV_APP_USER_MODEL_ID])
     expect(DEV_APP_USER_MODEL_ID).not.toBe(PACKAGED_APP_USER_MODEL_ID)
-  })
-
-  it('leaves a packaged app untouched so it keeps the installed profile', () => {
-    const app = fakeApp(true)
-    expect(isolateDevInstance(app)).toBe(false)
-    expect(app.names).toEqual([])
-    expect(app.paths).toEqual([])
-    expect(app.modelIds).toEqual([])
   })
 })

@@ -63,7 +63,7 @@ describe('stale prompt sweep', () => {
       expect((await stat(other)).isDirectory()).toBe(true)
       expect(await readFile(plain, 'utf8')).toBe('keep')
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -82,7 +82,7 @@ describe('stale prompt sweep', () => {
       await sweepGrokPromptFiles(root)
       expect(await readFile(join(target, 'keep'), 'utf8')).toBe('keep')
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 })

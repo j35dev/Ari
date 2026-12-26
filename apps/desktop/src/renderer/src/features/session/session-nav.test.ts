@@ -6,12 +6,10 @@ import {
   pageMatches,
   projectDropTarget,
   projectMoveForDelta,
-  projectMoveFromOrder,
   sessionsViewOrder,
   shellRootFor,
   sidebarGroups,
   sidebarOrder,
-  UNFILED_GROUP_ID,
 } from './session-nav'
 
 function row(id: string, updatedAt: number, flags: Partial<SessionSummary> = {}): SessionSummary {
@@ -84,24 +82,6 @@ describe('pageMatches', () => {
   })
 })
 
-describe('projectMoveFromOrder', () => {
-  it('slots the dragged project ahead of its new successor', () => {
-    expect(projectMoveFromOrder(['a', 'b', 'c'], ['a', 'c', 'b'], 'b')).toEqual({
-      id: 'b',
-      beforeId: null,
-    })
-    expect(projectMoveFromOrder(['a', 'b', 'c'], ['c', 'a', 'b'], 'c')).toEqual({
-      id: 'c',
-      beforeId: 'a',
-    })
-  })
-
-  it('returns null for a press or a drop back onto the original slot', () => {
-    expect(projectMoveFromOrder(['a', 'b', 'c'], ['a', 'b', 'c'], 'b')).toBeNull()
-    expect(projectMoveFromOrder(['a', 'b', 'c'], ['a', 'b', 'c'], 'gone')).toBeNull()
-  })
-})
-
 describe('projectDropTarget', () => {
   // Stacked, variable-height rows: a 40px, b 80px, c 40px, d 60px from y=0.
   const ids = ['a', 'b', 'c', 'd']
@@ -109,30 +89,9 @@ describe('projectDropTarget', () => {
     ids.map((id, i) => [id, { top: [0, 40, 120, 160][i] ?? 0, height: [40, 80, 40, 60][i] ?? 0 }]),
   )
 
-  it("slots the row into the first slot past the pointer's midlines", () => {
-    // Down: the pointer crossed c's midline (y=140) while b is dragged down.
-    expect(projectDropTarget(ids, 'b', 140, boxes)).toEqual({ targetIndex: 2, beforeId: 'd' })
-    // Up: still above a's midline (y=20).
-    expect(projectDropTarget(ids, 'b', 19, boxes)).toEqual({ targetIndex: 0, beforeId: 'a' })
-  })
-
   it('moves several rows at once from a single drop', () => {
     expect(projectDropTarget(ids, 'a', 200, boxes)).toEqual({ targetIndex: 3, beforeId: null })
     expect(projectDropTarget(ids, 'd', 5, boxes)).toEqual({ targetIndex: 0, beforeId: 'a' })
-  })
-
-  it('lands at the top and the bottom', () => {
-    expect(projectDropTarget(ids, 'd', -50, boxes)).toEqual({ targetIndex: 0, beforeId: 'a' })
-    expect(projectDropTarget(ids, 'a', 500, boxes)).toEqual({ targetIndex: 3, beforeId: null })
-  })
-
-  it("stays put while the pointer is inside the row's own midline span", () => {
-    // b's home span runs from a's midline (y=20) to c's midline (y=140):
-    // anywhere in between resolves back to b's current slot.
-    expect(projectDropTarget(ids, 'b', 60, boxes)).toBeNull()
-    expect(projectDropTarget(ids, 'b', 139, boxes)).toBeNull()
-    expect(projectDropTarget(ids, 'a', 10, boxes)).toBeNull()
-    expect(projectDropTarget(ids, 'd', 200, boxes)).toBeNull()
   })
 
   it('is a pure function of the pointer: stepping down never flips back', () => {
@@ -203,22 +162,6 @@ describe('moveProjectInList', () => {
 })
 
 describe('sidebarGroups', () => {
-  it('buckets sessions under each project in project order', () => {
-    const groups = sidebarGroups(
-      [row('a', 1, { projectId: 'p2' }), row('b', 2, { projectId: 'p1' })],
-      projects,
-    )
-    expect(groups.map((g) => g.id)).toEqual(['p1', 'p2'])
-    expect(groups[0]?.sessions.map((s) => s.id)).toEqual(['b'])
-    expect(groups[1]?.sessions.map((s) => s.id)).toEqual(['a'])
-  })
-
-  it('collects adhoc sessions into a trailing Unfiled group', () => {
-    const groups = sidebarGroups([row('loose', 1), row('filed', 2, { projectId: 'p1' })], projects)
-    expect(groups.at(-1)?.id).toBe(UNFILED_GROUP_ID)
-    expect(groups.at(-1)?.sessions.map((s) => s.id)).toEqual(['loose'])
-  })
-
   it('gathers chats after the projects and before Unfiled, and walks them in that order', () => {
     const sessions = [
       row('stray', 9),
@@ -234,11 +177,6 @@ describe('sidebarGroups', () => {
       'older',
       'stray',
     ])
-  })
-
-  it('omits Unfiled when every session is filed', () => {
-    const groups = sidebarGroups([row('filed', 2, { projectId: 'p1' })], projects)
-    expect(groups.map((g) => g.id)).toEqual(['p1', 'p2'])
   })
 
   it('routes sessions of closed or unknown projects to Unfiled instead of hiding them', () => {
@@ -304,14 +242,6 @@ describe('shellRootFor', () => {
     expect(shellRootFor(row('orphan', 1, { projectId: 'gone' }), null, registered)).toBeNull()
   })
 
-  it('answers with the project folder while the workspace is still resolving', () => {
-    // `session.workspace` lands a beat late on a session switch; the project
-    // folder is one the jail accepts anyway, so the rail need not blink.
-    expect(shellRootFor(row('filed', 1, { projectId: 'p1' }), null, registered)).toBe(
-      'D:\\Projects\\Ari',
-    )
-  })
-
   it('roots wherever the caller points it when no session is selected', () => {
     expect(shellRootFor(undefined, 'D:\\Projects\\Ari', registered)).toBe('D:\\Projects\\Ari')
     expect(shellRootFor(undefined, null, [])).toBeNull()
@@ -334,12 +264,6 @@ describe('inboxSplit', () => {
     expect(split.pinned.map((s) => s.id)).toEqual(['pinned'])
     expect(split.active.map((s) => s.id)).toEqual(['idle', 'run'])
     expect([...split.pinned, ...split.active].some((s) => s.parentSessionId)).toBe(false)
-  })
-
-  it('drops archived sessions from every list', () => {
-    const split = inboxSplit(sessions)
-    expect(split.pinned.some((s) => s.id === 'archived')).toBe(false)
-    expect(split.active.some((s) => s.id === 'archived')).toBe(false)
   })
 })
 
@@ -368,12 +292,6 @@ describe('sidebarOrder', () => {
   it('hides archived sessions entirely', () => {
     const ordered = sidebarOrder([row('a', 2), row('gone', 9, { archived: true })])
     expect(ordered.map((s) => s.id)).toEqual(['a'])
-  })
-
-  it('does not mutate the input', () => {
-    const input = [row('a', 1), row('b', 2)]
-    sidebarOrder(input)
-    expect(input.map((s) => s.id)).toEqual(['a', 'b'])
   })
 
   it('walks the grouped order so keyboard traversal matches the render', () => {

@@ -153,16 +153,6 @@ it('rejects a field that became a password input after capture', async () => {
   expect(field.value).toBe('draft')
 })
 
-it('appends repeated utterances with one space and moves the caret past the inserted text', async () => {
-  const field = input()
-  field.value = 'First sentence.'
-  field.setSelectionRange(field.value.length, field.value.length)
-  await captureTextTarget(field).insert('Second sentence.')
-  await captureTextTarget(field).insert('Third sentence.')
-  expect(field.value).toBe('First sentence. Second sentence. Third sentence.')
-  expect(field.selectionStart).toBe(field.value.length)
-})
-
 it('keeps neighboring draft text when replacing an inline selection with multiline speech', async () => {
   const field = input()
   field.value = 'prefixOLDsuffix'

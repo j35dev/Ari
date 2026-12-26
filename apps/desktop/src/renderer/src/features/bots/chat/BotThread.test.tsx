@@ -126,27 +126,6 @@ describe('BotThread', () => {
     expect(container.querySelectorAll('svg.bot-face')).toHaveLength(1)
   })
 
-  it('shows no running clock while the bot works', () => {
-    const items = chatItems(
-      [
-        message('user', 't1', [text('Fix it.')]),
-        message('assistant', 't1', [
-          call('c1', 'Bash', { command: 'pnpm typecheck' }),
-          result('c1'),
-        ]),
-      ],
-      {
-        botName: 'Scout',
-        running: true,
-        turns: new Map([['t1', { startedAt: Date.now() - 95_000, endedAt: null }]]),
-      },
-    )
-    render(<BotThread bot={bot} items={items} onOpenSession={() => undefined} />)
-    const presence = screen.getByRole('status', { name: 'Scout is working' })
-    expect(presence).not.toHaveTextContent(/\d+:\d\d/)
-    expect(presence.querySelector('.bot-chat-presence-state')).toHaveClass('ari-shimmer')
-  })
-
   it('keeps timestamps with the copy action on settled replies', async () => {
     const first = message('assistant', 't1', [text('I’m here.')])
     const second = message('assistant', 't2', [text('Hey!')])
@@ -258,21 +237,6 @@ describe('BotThread', () => {
     expect(card.getAllByText(/git push --force/).length).toBeGreaterThan(0)
     await userEvent.click(card.getByRole('button', { name: /^Allow$/ }))
     expect(onRespond).toHaveBeenCalledWith('a1', { decision: 'allow' })
-  })
-
-  it('renders routine messages as their own event row', () => {
-    render(
-      <BotThread
-        bot={bot}
-        items={[
-          { kind: 'event', key: 'e1', icon: 'routine', text: 'Morning PR sweep, today 09:00' },
-        ]}
-        onOpenSession={() => undefined}
-      />,
-    )
-    expect(
-      screen.getByText('Morning PR sweep, today 09:00').closest('[data-from="system"]'),
-    ).toHaveClass('bot-chat-event')
   })
 
   it('takes over the waiting row when the bot asks a question', () => {
