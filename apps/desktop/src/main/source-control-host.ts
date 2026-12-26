@@ -22,18 +22,37 @@ interface SourceControlDeps {
   hosting?: HostingService
 }
 
+/**
+ * How long a running summary read accepts further callers. Nothing reports a
+ * plain file edit made outside Ari, so a slow read must not answer someone who
+ * asked well after it began.
+ */
+const SHARE_MS = 1_000
+interface SharedSummary {
+  readonly startedAt: number
+  readonly controller: AbortController
+  readonly result: Promise<RpcResults['scm.summary']>
+  callers: number
+}
+
 /** Owns capability-scoped snapshots and cancellation for desktop review queries. */
 export class SourceControlHost {
   readonly #entries = new Map<string, GitReviewService>()
   readonly #requests = new Map<string, AbortController>()
+  readonly #summaries = new Map<GitReviewService, SharedSummary>()
   #closed = false
   constructor(
     readonly registry: RpcRegistry,
     readonly deps: SourceControlDeps,
   ) {}
 
+  /** The real path of a scope's folder: one spelling whatever links, slashes or letter case led to it. */
+  async folder(scope: GitScope): Promise<string> {
+    return realpath(await this.deps.root(scope))
+  }
+
   async #entry(scope: GitScope): Promise<GitReviewService> {
-    const root = await realpath(await this.deps.root(scope))
+    const root = await this.folder(scope)
     if (this.#closed) throw new Error('Source control is closed')
     const key = process.platform === 'win32' ? root.toLowerCase() : root
     let saved = this.#entries.get(key)
@@ -94,27 +113,67 @@ export class SourceControlHost {
   }
 
   summary(scope: ParsedParams<'scm.summary'>): Promise<RpcResults['scm.summary']> {
-    return this.#read(scope, scope.requestId, async (review, signal) => {
-      const summary = await review.summary(signal)
-      if (!summary.ok || !this.deps.hosting) return summary
-      const configured = await review.git.run(['config', '--get-regexp', '^remote\\..*\\.url$'], {
-        signal,
+    return this.#read(scope, scope.requestId, (review, signal) => this.#share(review, signal))
+  }
+
+  /** Something changed: whoever asks from now on gets a new read, not one already running. */
+  endSharing(): void {
+    this.#summaries.clear()
+  }
+
+  /** The titlebar and every pane on a folder ask together; they get one read between them. */
+  #share(review: GitReviewService, signal: AbortSignal): Promise<RpcResults['scm.summary']> {
+    let running = this.#summaries.get(review)
+    if (!running || performance.now() - running.startedAt >= SHARE_MS) {
+      const controller = new AbortController()
+      running = {
+        startedAt: performance.now(),
+        controller,
+        result: this.#readSummary(review, controller.signal),
+        callers: 0,
+      }
+      this.#summaries.set(review, running)
+    }
+    const read = running
+    const end = (): void => {
+      if (this.#summaries.get(review) === read) this.#summaries.delete(review)
+    }
+    read.callers++
+    return new Promise((resolve, reject) => {
+      read.result.finally(end).then(resolve, reject)
+      signal.addEventListener('abort', () => {
+        resolve(err({ code: 'unavailable', message: 'Request cancelled.' }))
+        // Git stops only once nobody waits for it.
+        if (--read.callers > 0) return
+        end()
+        read.controller.abort()
       })
-      const remotes = configured.ok
-        ? configured.value
-            .trim()
-            .split('\n')
-            .flatMap((line) => {
-              const match = /^remote\.(.+)\.url\s+(.+)$/.exec(line)
-              return match?.[1] && match[2] ? [{ name: match[1], url: match[2] }] : []
-            })
-        : []
-      const host = this.deps.hosting.host(remotes)
-      return ok({
-        ...summary.value,
-        canCreateRequest: !!host,
-        requestKind: host?.provider === 'gitlab' ? 'merge' : 'pull',
-      })
+    })
+  }
+
+  async #readSummary(
+    review: GitReviewService,
+    signal: AbortSignal,
+  ): Promise<RpcResults['scm.summary']> {
+    const summary = await review.summary(signal)
+    if (!summary.ok || !this.deps.hosting) return summary
+    const configured = await review.git.run(['config', '--get-regexp', '^remote\\..*\\.url$'], {
+      signal,
+    })
+    const remotes = configured.ok
+      ? configured.value
+          .trim()
+          .split('\n')
+          .flatMap((line) => {
+            const match = /^remote\.(.+)\.url\s+(.+)$/.exec(line)
+            return match?.[1] && match[2] ? [{ name: match[1], url: match[2] }] : []
+          })
+      : []
+    const host = this.deps.hosting.host(remotes)
+    return ok({
+      ...summary.value,
+      canCreateRequest: !!host,
+      requestKind: host?.provider === 'gitlab' ? 'merge' : 'pull',
     })
   }
 

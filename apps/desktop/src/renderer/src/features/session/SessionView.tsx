@@ -599,6 +599,7 @@ function SessionViewContent({
   const git = useSourceControl(
     remote || workspaceInfo?.sessionId === sessionId ? { sessionId } : null,
     'summary',
+    hidden,
   ).summary
   // Named only where there is a choice of computers: with no hosts set up,
   // "This PC" under every composer would say nothing.

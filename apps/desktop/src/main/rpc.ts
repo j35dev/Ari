@@ -4392,7 +4392,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   sourceControlLive.register()
   const offSourceControl = getSessionStore().subscribe((event) => {
     if (event.type.startsWith('checkpoint.') || event.type === 'turn.settled')
-      sourceControlLive.changed()
+      void sourceControlLive.turnEnded({ sessionId: event.sessionId })
   })
   const closeSourceControl = (): void => {
     offSourceControl()
@@ -4438,19 +4438,21 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   // directory and maps every failure into a `{ ok: false, error }` result so
   // nothing throws across IPC. The scope check first pins that directory to
   // one trusted root.
+  const gitAction: typeof performGitAction = (cwd, act) =>
+    performGitAction(cwd, act).finally(() => sourceControl.endSharing())
   r.register('git.add', async (params) => {
     const cwd = await resolveScopeRoot(params)
-    return performGitAction(cwd, () => gitStage(cwd, params.paths))
+    return gitAction(cwd, () => gitStage(cwd, params.paths))
   })
 
   r.register('git.commit', async (params) => {
     const cwd = await resolveScopeRoot(params)
-    return performGitAction(cwd, () => gitCommit(cwd, params.message))
+    return gitAction(cwd, () => gitCommit(cwd, params.message))
   })
 
   r.register('git.push', async (params) => {
     const cwd = await resolveScopeRoot(params)
-    return performGitAction(cwd, () => gitPush(cwd, params.remote))
+    return gitAction(cwd, () => gitPush(cwd, params.remote))
   })
 
   // Ship flow (M21.4): open a PR through the GitHub CLI.
