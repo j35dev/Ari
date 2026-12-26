@@ -528,7 +528,7 @@ describe('describeActivity', () => {
     expect(activity.ledger).toEqual([{ kind: 'read', count: 3 }])
   })
 
-  it('sizes the burst by the lines its edits moved', () => {
+  it('names every file a burst edited and tallies the rest', () => {
     const edit = (id: string, path: string, before: string, after: string): TranscriptBlock =>
       call(id, 'Edit', JSON.stringify({ file_path: path, old_string: before, new_string: after }))
     const activity = describeActivity(
@@ -543,7 +543,6 @@ describe('describeActivity', () => {
       false,
     )
     expect(activity.label).toBe('Edited a.ts, b.ts')
-    expect(activity.stat).toEqual({ added: 4, removed: 3 })
     expect(activity.ledger).toEqual([{ kind: 'run', count: 1 }])
   })
 

@@ -7,7 +7,7 @@ import {
   toolSubject,
   type ToolKind,
 } from './toolLabels'
-import { editDiffStat, editFilePath, type EditDiffStat } from './edit-diff'
+import { editFilePath } from './edit-diff'
 import type { GroupedRow, ToolGroupRow, TranscriptBlock, TurnDiffRow, TurnDiffValue } from './types'
 
 export type { TranscriptRow } from './types'
@@ -384,26 +384,6 @@ function headlineSubjects(
   return { kind, verb: kindPhrase(kind, kindCount(summary, kind)), subjects: [] }
 }
 
-/**
- * Net size of every measurable edit in the burst. This is the number a reader
- * of a settled turn actually wants — how much code moved — and no tally of
- * nouns can express it. Null when no edit carries a diff to measure.
- */
-export function burstDiffStat(calls: TranscriptBlock[]): EditDiffStat | null {
-  let added = 0
-  let removed = 0
-  let measured = false
-  for (const call of calls) {
-    if (classifyToolCall(call) !== 'edit') continue
-    const stat = editDiffStat(call.argsJson)
-    if (stat === null) continue
-    measured = true
-    added += stat.added
-    removed += stat.removed
-  }
-  return measured ? { added, removed } : null
-}
-
 /** Distinct headline subjects for one bucket, in call order. */
 function subjectsOf(calls: TranscriptBlock[], kind: ToolKind): string[] {
   const seen = new Set<string>()
@@ -437,8 +417,6 @@ export interface ActivityHeadline {
   summary: ToolActivitySummary
   /** Buckets the headline does not already name, for the glyph ledger. */
   ledger: ActivityLedgerEntry[]
-  /** Net lines the burst's edits moved, when measurable. */
-  stat: EditDiffStat | null
 }
 
 /**
@@ -466,8 +444,7 @@ export function describeActivity(
 ): ActivityHeadline {
   const summary = summarizeToolRun(row.calls, row.resultsByCallId)
   const ledger = activityLedger(summary)
-  const stat = burstDiffStat(row.calls)
-  const base = { more: 0, summary, ledger, stat }
+  const base = { more: 0, summary, ledger }
 
   if (row.calls.length === 0) {
     return { ...base, verb: 'Thinking', subject: '', label: 'Thinking' }
