@@ -76,6 +76,7 @@ const saveMessage = db.prepare('INSERT INTO conversation_messages(session_id,id,
 const saveHistory = db.prepare('INSERT INTO conversation_history(session_id,first_seq,last_seq,payload) VALUES (?,?,?,?)');
 const history = db.prepare('SELECT id,payload FROM conversation_history WHERE session_id=? AND id>? ORDER BY id');
 const transcriptHistory = db.prepare('SELECT id,payload FROM conversation_history WHERE session_id=? AND id>? AND redundant=0 ORDER BY id');
+const historyFrom = db.prepare('SELECT id FROM conversation_history WHERE session_id=? AND last_seq>=? ORDER BY last_seq LIMIT 1');
 const remove = db.prepare('DELETE FROM conversations WHERE id=?');
 const saveControl = db.prepare('INSERT OR REPLACE INTO conversation_events(session_id,seq,json,anchor_json) VALUES (?,?,?,?)');
 const controls = db.prepare('SELECT json,anchor_json FROM conversation_events WHERE session_id=? ORDER BY seq');
@@ -110,7 +111,9 @@ parentPort.on('message', ({ id, op, args }) => {
     else if (op === 'history') {
       // About a megabyte per round trip, however finely the rows were written.
       result = []; let size = 0;
-      for (const row of (args.transcript ? transcriptHistory : history).iterate(args.sessionId, args.afterId)) {
+      const from = args.fromSeq === undefined ? undefined : historyFrom.get(args.sessionId, args.fromSeq);
+      const afterId = from ? Math.max(args.afterId, from.id - 1) : args.afterId;
+      for (const row of (args.transcript ? transcriptHistory : history).iterate(args.sessionId, afterId)) {
         const json = gunzipSync(row.payload).toString('utf8');
         result.push({ id: row.id, json });
         size += json.length;
@@ -274,13 +277,19 @@ export class ConversationDatabase {
   save(commit: ConversationCommit): Promise<boolean> {
     return this.#request('save', commit)
   }
-  /** `transcript` leaves out stored repeats that change nothing a transcript shows. */
+  /**
+   * `transcript` leaves out stored repeats that change nothing a transcript shows;
+   * `fromSeq` skips the rows before that event.
+   */
   async history(
     sessionId: string,
     afterId: number,
     transcript = false,
+    fromSeq?: number,
   ): Promise<{ id: number; json: string }[]> {
-    return (await this.exists()) ? this.#request('history', { sessionId, afterId, transcript }) : []
+    return (await this.exists())
+      ? this.#request('history', { sessionId, afterId, transcript, fromSeq })
+      : []
   }
   /** Null when the conversation is unknown; `stale` until its event rows are rebuilt. */
   async snapshot(
