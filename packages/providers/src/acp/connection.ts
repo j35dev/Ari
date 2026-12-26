@@ -2,7 +2,7 @@ import type { Readable, Writable } from 'node:stream'
 import type { PermissionMode } from '@ari/contracts/common'
 import { createLogger } from '@ari/shared/logger'
 import { explainExitCode } from '../exit-codes'
-import { spawnCli } from '../spawn-cli'
+import { buildCmdLauncherArgs, spawnCli } from '../spawn-cli'
 import { teardownChild } from '../teardown'
 import { AUTH_REQUIRED_ERROR, describeAcpFailure, terminalLoginsFrom } from './protocol'
 import { isInteractiveClientMethod } from './client-requests'
@@ -31,6 +31,11 @@ const TRANSPORT_TERM_GRACE_MS = 600
  * The Claude adapter alone took 44s to install from a warm npm cache.
  */
 const NPX_INSTALL_HANDSHAKE_MS = 180_000
+/**
+ * Added to the handshake ceiling when cmd.exe starts the agent: the start then
+ * runs inside the handshake, and Windows has taken 14s over qodercli.exe.
+ */
+const CMD_LAUNCH_MS = 15_000
 
 /** Launch description for an ACP agent subprocess. */
 export interface AcpLaunch {
@@ -266,17 +271,25 @@ export class AcpConnection {
    */
   static async connect(options: AcpConnectOptions, retried = false): Promise<AcpConnection> {
     const { launch } = options
+    const launcher = options.spawn
+      ? null
+      : buildCmdLauncherArgs(launch.command, launch.args, options.cwd)
     let child: AcpChildProcess
     try {
       child =
         options.spawn !== undefined
           ? options.spawn(launch, options.cwd)
-          : spawnCli(launch.command, launch.args, {
-              env: { ...process.env, ...options.runtimeEnv, ...launch.env },
-              cwd: options.cwd,
-              stdio: ['pipe', 'pipe', 'pipe'],
-              windowsHide: true,
-            })
+          : spawnCli(
+              launch.command,
+              launch.args,
+              {
+                env: { ...process.env, ...options.runtimeEnv, ...launch.env },
+                cwd: options.cwd,
+                stdio: ['pipe', 'pipe', 'pipe'],
+                windowsHide: true,
+              },
+              launcher,
+            )
       if (options.spawn === undefined) {
         // Adapt the real child_process surface to the exit hook.
         const real = child as AcpChildProcess & { on: (e: string, l: unknown) => unknown }
@@ -359,7 +372,7 @@ export class AcpConnection {
             _meta: { 'terminal-auth': true },
           },
         },
-        options.initializeTimeoutMs ?? 45_000,
+        (options.initializeTimeoutMs ?? 45_000) + (launcher === null ? 0 : CMD_LAUNCH_MS),
       )) as AcpInitializeResult
       connection.initialize = result ?? {}
       // The agent answers with the version it will actually speak. Ari keeps

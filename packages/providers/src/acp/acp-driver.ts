@@ -421,7 +421,8 @@ export async function createAcpAdapter(
         ),
       }
     } catch (error) {
-      connection.kill()
+      // A bare kill() would end only the cmd.exe that started the agent.
+      await connection.shutdown()
       throw setupFailure(error)
     }
   }
