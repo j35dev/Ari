@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { DEFAULT_IGNORED_NAMES, WATCHER_MAX_DEPTH, isIgnoredSegments } from '@ari/engine/watcher'
@@ -133,10 +134,37 @@ export class ProjectFileIndex {
   readonly #paths = new Set<string>()
   readonly #pendingBatches: string[][] = []
   #initialized = false
+  #stale = false
+  #walk: Promise<void> | null = null
+  #walks = 0
+  #applying: Promise<void> = Promise.resolve()
 
   constructor(rootDir: string, options: ProjectFileIndexOptions = {}) {
     this.#rootDir = rootDir
     this.#cap = Math.max(1, options.cap ?? FILE_INDEX_CAP)
+  }
+
+  get rootDir(): string {
+    return this.#rootDir
+  }
+
+  /** Changes were missed: the next {@link refresh} lists the workspace again. */
+  markStale(): void {
+    this.#stale = true
+  }
+
+  /**
+   * Makes the listing trustworthy: walks when it never was built or changes
+   * were missed since. Concurrent callers share a walk, but not one that began
+   * before the changes they need.
+   */
+  async refresh(): Promise<void> {
+    await this.#walk?.catch(() => undefined)
+    if (this.#initialized && !this.#stale) return
+    this.#walk ??= this.init().finally(() => {
+      this.#walk = null
+    })
+    await this.#walk
   }
 
   /** Number of indexed paths. */
@@ -146,7 +174,14 @@ export class ProjectFileIndex {
 
   /** Builds the initial full listing. Safe to call once; later calls re-walk. */
   async init(): Promise<void> {
-    const found = await walkWorkspaceFiles(this.#rootDir, this.#cap)
+    this.#stale = false
+    this.#initialized = false
+    this.#walks++
+    const found = await walkWorkspaceFiles(this.#rootDir, this.#cap).catch((error: unknown) => {
+      this.#stale = true
+      if (!existsSync(this.#rootDir)) this.#paths.clear()
+      throw error
+    })
     this.#paths.clear()
     for (const path of found) this.#paths.add(this.#normalize(path))
     log.debug('file index built', { rootDir: this.#rootDir, entries: this.#paths.size })
@@ -162,14 +197,25 @@ export class ProjectFileIndex {
 
   /**
    * Applies a debounced batch of absolute changed paths. Entries inside the
-   * workspace that still exist as files are added; missing ones are removed.
-   * Never throws — stat failures are treated as removals.
+   * workspace that still exist as files are added; missing ones and folders
+   * are removed with everything under them, so a folder's current files must
+   * be in the same batch. Never throws — stat failures are treated as removals.
    */
-  async applyBatch(absolutePaths: readonly string[]): Promise<void> {
+  applyBatch(absolutePaths: readonly string[]): Promise<void> {
+    // A listing that will be walked again has no use for single changes.
+    if (this.#stale) return Promise.resolve()
     if (!this.#initialized) {
       this.#pendingBatches.push([...absolutePaths])
-      return
+      return Promise.resolve()
     }
+    this.#applying = this.#applying.then(() => this.#apply(absolutePaths))
+    return this.#applying
+  }
+
+  async #apply(absolutePaths: readonly string[]): Promise<void> {
+    const walks = this.#walks
+    const files: string[] = []
+    const missing: string[] = []
     for (const absolute of absolutePaths) {
       const rel = relative(this.#rootDir, absolute)
       if (!this.#isIndexable(rel)) continue
@@ -177,9 +223,21 @@ export class ProjectFileIndex {
         (info) => info.isFile(),
         () => false,
       )
-      if (exists) this.#add(rel)
-      else this.#paths.delete(this.#normalize(rel))
+      if (exists) files.push(rel)
+      else missing.push(this.#normalize(rel))
     }
+    // A walk begun meanwhile saw these changes, and maybe newer ones.
+    if (walks !== this.#walks) return
+    // What was no listed file may have been a folder.
+    const gone = new Set(missing.filter((path) => !this.#paths.delete(path)))
+    if (gone.size > 0) {
+      for (const path of this.#paths) {
+        for (let at = path.indexOf('/'); at !== -1; at = path.indexOf('/', at + 1)) {
+          if (gone.has(path.slice(0, at))) this.#paths.delete(path)
+        }
+      }
+    }
+    for (const rel of files) this.#add(rel)
   }
 
   /**

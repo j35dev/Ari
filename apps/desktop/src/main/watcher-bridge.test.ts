@@ -1,7 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { writeFileSync } from 'node:fs'
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FILE_INDEX_CAP, ProjectFileIndex, walkWorkspaceFiles } from './file-index'
 import {
   closeAllWatchers,
   ensureProjectWatched,
@@ -119,5 +121,107 @@ describe('watcher bridge', () => {
 
     await stopWatchingProject(dir, 'p4')
     expect(await watchedFiles('p4')).toBeNull()
+  })
+
+  // The platforms with one OS watch per project; chokidar cannot do all of this.
+  describe.runIf(process.platform === 'win32' || process.platform === 'darwin')('one watch', () => {
+    let root: string
+
+    beforeEach(async () => {
+      root = join(dir, 'project')
+      await mkdir(join(root, 'src', 'deep'), { recursive: true })
+      for (const file of ['a.ts', 'src/b.ts', 'src/deep/c.ts'])
+        await writeFile(join(root, file), '')
+    })
+
+    it.each<[string, () => Promise<unknown>]>([
+      [
+        'a new folder with files',
+        async () => {
+          await mkdir(join(root, 'made', 'inner'), { recursive: true })
+          await writeFile(join(root, 'made', 'inner', 'x.ts'), '')
+        },
+      ],
+      ['a renamed folder', () => rename(join(root, 'src'), join(root, 'lib'))],
+      ['a moved folder', () => rename(join(root, 'src', 'deep'), join(root, 'deep'))],
+      ['a folder moved out', () => rename(join(root, 'src'), join(dir, 'src'))],
+      ['a deleted folder', () => rm(join(root, 'src'), { recursive: true })],
+      [
+        'a folder swapped for an empty one',
+        async () => {
+          await rename(join(root, 'src'), join(dir, 'src'))
+          await mkdir(join(root, 'src'))
+        },
+      ],
+      [
+        'a folder swapped for another',
+        async () => {
+          await mkdir(join(dir, 'next'))
+          await writeFile(join(dir, 'next', 'n.ts'), '')
+          await rename(join(root, 'src'), join(dir, 'src'))
+          await rename(join(dir, 'next'), join(root, 'src'))
+        },
+      ],
+      ['a name that only changed case', () => rename(join(root, 'a.ts'), join(root, 'A.ts'))],
+      ['a folder name that only changed case', () => rename(join(root, 'src'), join(root, 'SRC'))],
+      [
+        'a project folder made again',
+        async () => {
+          await rm(root, { recursive: true })
+          await mkdir(root)
+          await writeFile(join(root, 'fresh.ts'), '')
+        },
+      ],
+      [
+        'a project folder swapped for another',
+        async () => {
+          await rename(root, `${root}-old`)
+          await mkdir(root)
+          await writeFile(join(root, 'fresh.ts'), '')
+        },
+      ],
+    ])('lists what is on disk after %s', async (_label, act) => {
+      await ensureProjectWatched({ id: 'p5', path: root }, { debounceMs: 25 })
+      await sleep(150)
+      const before = getIndexedFiles('p5')
+      await act()
+      await sleep(400)
+      const listed = await walkWorkspaceFiles(root, FILE_INDEX_CAP)
+      expect(listed).not.toEqual(before)
+      expect(await watchedFiles('p5')).toEqual(listed)
+      // And it goes on from there.
+      await writeFile(join(root, 'after.ts'), '')
+      await vi.waitFor(() => expect(getIndexedFiles('p5')).toContain('after.ts'), { timeout: 3000 })
+    })
+
+    // Only Windows drops names this soon.
+    it.runIf(process.platform === 'win32')('walks once, on request, after a burst', async () => {
+      const init = vi.spyOn(ProjectFileIndex.prototype, 'init')
+      try {
+        await ensureProjectWatched({ id: 'p6', path: root }, { debounceMs: 25 })
+        for (let round = 0; round < 3; round++) {
+          for (let file = 0; file < 700; file++) {
+            writeFileSync(join(root, 'src', `r${round}-${file}.ts`), '')
+          }
+          await sleep(100)
+        }
+        await sleep(300)
+        expect(init).toHaveBeenCalledTimes(1)
+        const [files] = await Promise.all([watchedFiles('p6'), watchedFiles('p6')])
+        expect(files).toHaveLength(3 + 2100)
+        expect(init).toHaveBeenCalledTimes(2)
+      } finally {
+        init.mockRestore()
+      }
+    })
+
+    it('lists nothing for a folder that is gone, and its files once it is back', async () => {
+      await ensureProjectWatched({ id: 'p7', path: root }, { debounceMs: 25 })
+      await rm(root, { recursive: true })
+      expect(await watchedFiles('p7')).toEqual([])
+      await mkdir(root)
+      await writeFile(join(root, 'back.ts'), '')
+      expect(await watchedFiles('p7')).toEqual(['back.ts'])
+    })
   })
 })
