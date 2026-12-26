@@ -1,15 +1,6 @@
 import type { AttachmentRef } from '@ari/contracts/attachments'
+import { fileToBase64 } from '@ari/ui/file-base64'
 import { rpc } from '../../lib/rpc'
-
-/** Encodes bytes as base64 without blowing the stack on multi-MB images. */
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = ''
-  const CHUNK = 0x8000
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
-  }
-  return btoa(binary)
-}
 
 /**
  * Stages composer image files in the main process and returns the refs the
@@ -21,7 +12,7 @@ export async function stageImages(files: File[]): Promise<AttachmentRef[]> {
     files.map(async (file) => ({
       name: file.name.trim().slice(0, 128) || 'image',
       mimeType: file.type,
-      dataBase64: bytesToBase64(new Uint8Array(await file.arrayBuffer())),
+      dataBase64: await fileToBase64(file),
     })),
   )
   const result = await rpc.invoke('attachments.stage', { files: encoded })

@@ -10,6 +10,7 @@ import {
   remoteDesktopFrameSchema, remoteAllowanceSchema,
   type RemoteQuery, type RemoteModelCatalog,
 } from '@ari/contracts/remote'
+import { fileToBase64 } from '@ari/ui/file-base64'
 import { rpc as localRpc } from '../../lib/rpc'
 import { remoteQuery, sendRemote, readReceipt, resolveReceipt, type RemoteAction, type RemoteReceipt } from '../machines/remote-client'
 import { sessionViewKey, type SessionScope } from './session-scope'
@@ -297,12 +298,9 @@ export function createSessionClient(requested: SessionScope): SessionClient {
 }
 
 export async function encodeImages(files: File[]): Promise<{ name: string; mimeType: string; dataBase64: string }[]> {
-  return Promise.all(files.map(async (file) => {
-    const bytes = new Uint8Array(await file.arrayBuffer())
-    let binary = ''
-    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-    return { name: file.name, mimeType: file.type, dataBase64: btoa(binary) }
-  }))
+  return Promise.all(files.map(async (file) => ({
+    name: file.name, mimeType: file.type, dataBase64: await fileToBase64(file),
+  })))
 }
 
 const Context = createContext<SessionClient | null>(null)

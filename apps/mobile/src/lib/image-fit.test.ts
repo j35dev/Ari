@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fitImage, jpegName, scaledSize, toBase64 } from './image-fit'
+import { fitImage, jpegName, scaledSize } from './image-fit'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -65,11 +65,5 @@ describe('fitting a picture for the desktop', () => {
     )
     const photo = new File([new Uint8Array(9000)], 'raw.dng', { type: 'image/x-adobe-dng' })
     await expect(fitImage(photo, 1000)).rejects.toThrow(/could not read that image/)
-  })
-
-  it('encodes bytes as base64 across chunk boundaries', () => {
-    const bytes = new Uint8Array(70_000).map((_, index) => index % 251)
-    expect(atob(toBase64(bytes)).length).toBe(70_000)
-    expect(toBase64(new Uint8Array([104, 105]))).toBe('aGk=')
   })
 })

@@ -1,6 +1,7 @@
 import type { AttachmentRef } from '@ari/contracts/attachments'
+import { fileToBase64 } from '@ari/ui/file-base64'
 import { keepPicked } from './chat-pictures'
-import { fitImage, toBase64 } from './image-fit'
+import { fitImage } from './image-fit'
 import type { MobileSession } from './session'
 
 /** As many pictures as one message takes. */
@@ -25,7 +26,7 @@ export async function stagePicture(
       {
         name: picture.name,
         mimeType: picture.type as 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp',
-        dataBase64: toBase64(new Uint8Array(await picture.arrayBuffer())),
+        dataBase64: await fileToBase64(picture),
       },
     ],
   })) as { result?: { attachments?: AttachmentRef[] }; attachments?: AttachmentRef[] } | null
