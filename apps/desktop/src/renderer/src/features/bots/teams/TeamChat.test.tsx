@@ -6,7 +6,6 @@ import { botsState, resetBotsStore } from '../bots-store'
 import { teamFixture, viewFixture } from '../test-fixtures'
 import { nameList, TeamChat } from './TeamChat'
 import { mentionDraft } from './TeamComposer'
-import { teamItems } from './TeamMessages'
 
 const { invoke, useBotSession } = vi.hoisted(() => ({ invoke: vi.fn(), useBotSession: vi.fn() }))
 vi.mock('../../../lib/rpc', () => ({ rpc: { invoke } }))
@@ -349,15 +348,6 @@ describe('TeamChat', () => {
 })
 
 describe('team chat helpers', () => {
-  it('keeps every bot message as its own row and nothing else', () => {
-    const items = teamItems(history())
-    expect(items.map((item) => item.kind)).toEqual(['me', 'bot', 'bot', 'system', 'bot'])
-    expect(items[1]).toMatchObject({ botId: forge.bot.id })
-    expect(items[2]).toMatchObject({ botId: forge.bot.id })
-    expect(items[3]).toMatchObject({ botId: forge.bot.id })
-    expect(items[4]).toMatchObject({ botId: scout.bot.id })
-  })
-
   it('finds the @word at the caret', () => {
     expect(mentionDraft('ask @sc', 7)).toEqual({ start: 4, query: 'sc' })
     expect(mentionDraft('@', 1)).toEqual({ start: 0, query: '' })

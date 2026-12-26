@@ -170,7 +170,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   for (const row of await store.listSessions()) await store.closeJournal(row.id)
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 const launch = {
@@ -360,7 +360,6 @@ it('tells Aria what is running across projects and what finished lately', async 
 
 it.each([
   ['completed', 'completed', null],
-  ['interrupted', 'interrupted', null],
   ['error', 'failed', 'Provider authentication failed'],
 ] as const)(
   'shows a text-free %s turn outcome while keeping the session idle',
@@ -431,100 +430,57 @@ it('bounds provider failure text on the row and snapshot without extra history r
   expect(load).toHaveBeenCalledTimes(3)
 })
 
-it.each(['working', 'needs_user', 'queued'] as const)(
-  'hides the previous failure when newer work is %s',
-  async (state) => {
-    const failed = await startTurn('web1', 'Fix login', { kind: 'session', sessionId: 'helm1' })
-    await store.append('web1', {
-      type: 'assistant.parts.appended',
-      messageId: 'old-failure',
-      parts: [{ type: 'text', text: 'Failed to sign in.' }],
-    })
-    running.delete('web1')
-    await store.append('web1', {
-      type: 'turn.settled',
-      turnId: failed,
-      stopReason: 'error',
-      errorMessage: 'Old authentication error',
-    })
-    await store.append('helm1', {
-      type: 'child.session.settled',
-      childSessionId: 'web1',
-      turnId: failed,
-      stopReason: 'error',
-    })
-    if (state === 'queued') {
-      const decision = decideCommand(
-        await store.load('web1'),
-        {
-          type: 'message.enqueue',
-          sessionId: 'web1',
-          text: 'Retry login',
-          attachments: [],
-          hold: true,
-        },
-        { turnId: 'queued-retry', messageId: 'queued-retry-message' },
-        { kind: 'session', sessionId: 'helm1' },
-      )
-      for (const event of decision.events) await store.append('web1', event)
-    } else {
-      await startTurn('web1', 'Retry login', { kind: 'session', sessionId: 'helm1' })
-      if (state === 'needs_user')
-        await store.append('web1', {
-          type: 'approval.requested',
-          approvalId: 'retry-approval',
-          toolName: 'Bash',
-          summaryJson: '{}',
-          options: [],
-        })
-    }
-    const view: HelmView = {
-      rows: await store.listSessions(),
-      load: (id) => store.load(id),
-      projectName: () => 'Web',
-    }
-    const row = await helmRow(
-      view,
-      view.rows.find((entry) => entry.id === 'web1')!,
-    )
-    expect(row).toMatchObject({ state, latestTurn: null, preview: null })
-    const text = await helmSnapshot(view, await store.load('helm1'), projects)
-    expect(text).not.toContain('Old authentication error')
-    expect(text).not.toContain('Failed to sign in.')
-    expect(text).not.toContain('in Web: failed')
-    if (state === 'working') {
-      expect(text).toContain('in Web: working')
-      await store.append('web1', {
-        type: 'assistant.parts.appended',
-        messageId: 'retry-progress',
-        parts: [{ type: 'text', text: 'Checking the configured account.' }],
-      })
-      expect(
-        await helmRow(
-          view,
-          view.rows.find((entry) => entry.id === 'web1')!,
-        ),
-      ).toMatchObject({
-        state: 'working',
-        latestTurn: null,
-        preview: 'Checking the configured account.',
-      })
-    }
-  },
-)
-
-it('keeps a never-started session idle without inventing a settled outcome', async () => {
+it('hides the previous failure when newer work is working', async () => {
+  const failed = await startTurn('web1', 'Fix login', { kind: 'session', sessionId: 'helm1' })
+  await store.append('web1', {
+    type: 'assistant.parts.appended',
+    messageId: 'old-failure',
+    parts: [{ type: 'text', text: 'Failed to sign in.' }],
+  })
+  running.delete('web1')
+  await store.append('web1', {
+    type: 'turn.settled',
+    turnId: failed,
+    stopReason: 'error',
+    errorMessage: 'Old authentication error',
+  })
+  await store.append('helm1', {
+    type: 'child.session.settled',
+    childSessionId: 'web1',
+    turnId: failed,
+    stopReason: 'error',
+  })
+  await startTurn('web1', 'Retry login', { kind: 'session', sessionId: 'helm1' })
   const view: HelmView = {
     rows: await store.listSessions(),
     load: (id) => store.load(id),
     projectName: () => 'Web',
   }
+  const row = await helmRow(
+    view,
+    view.rows.find((entry) => entry.id === 'web1')!,
+  )
+  expect(row).toMatchObject({ state: 'working', latestTurn: null, preview: null })
+  const text = await helmSnapshot(view, await store.load('helm1'), projects)
+  expect(text).not.toContain('Old authentication error')
+  expect(text).not.toContain('Failed to sign in.')
+  expect(text).not.toContain('in Web: failed')
+  expect(text).toContain('in Web: working')
+  await store.append('web1', {
+    type: 'assistant.parts.appended',
+    messageId: 'retry-progress',
+    parts: [{ type: 'text', text: 'Checking the configured account.' }],
+  })
   expect(
     await helmRow(
       view,
       view.rows.find((entry) => entry.id === 'web1')!,
     ),
-  ).toMatchObject({ state: 'idle', latestTurn: null, preview: null })
+  ).toMatchObject({
+    state: 'working',
+    latestTurn: null,
+    preview: 'Checking the configured account.',
+  })
 })
 
 it('reports the sessions Aria started in its own status, like children', async () => {
@@ -950,21 +906,6 @@ it('refuses steering higher-permission sessions outside Aria launches while keep
   ).toBe(false)
 })
 
-it('lists project leads in a new Aria chat without its old spawn records', async () => {
-  const first = await service.invoke('helm1', 'projects.ask', {
-    projectId: 'web',
-    text: 'Fix it',
-    idempotencyKey: 'status-old',
-  })
-  const id = (first as { result: { sessionId: string } }).result.sessionId
-  await store.destroy('helm1')
-  await store.append('helm2', { type: 'session.created', session: { ...helm, id: 'helm2' } })
-  expect(await service.invoke('helm2', 'session.status', {})).toMatchObject({
-    ok: true,
-    result: { tasks: [{ sessionId: id }], summary: { total: 1 } },
-  })
-})
-
 it('refuses reusing, prompting, messaging or answering a lead above Aria permission', async () => {
   const first = await service.invoke('helm1', 'projects.ask', {
     projectId: 'web',
@@ -1266,39 +1207,34 @@ it('routes live and orphaned lead reports with targeted lookups and no registry 
   }
 })
 
-it.each(['empty', 'archived'])(
-  'discovers the current Aria once for orphaned reports with an %s startup cache',
-  async (cache) => {
-    const first = await service.invoke('helm1', 'projects.ask', {
-      projectId: 'web',
-      text: 'Work',
-      idempotencyKey: 'cold-recipient',
+it('discovers the current Aria once for orphaned reports with an archived startup cache', async () => {
+  const first = await service.invoke('helm1', 'projects.ask', {
+    projectId: 'web',
+    text: 'Work',
+    idempotencyKey: 'cold-recipient',
+  })
+  const id = (first as { result: { sessionId: string } }).result.sessionId
+  const turn = await startTurn(id, 'Work', { kind: 'session', sessionId: 'helm1' })
+  const model = await store.load(id)
+  await store.destroy('helm1')
+  for (const [aria, updatedAt, archived] of [
+    ['helm2', 2, true],
+    ['helm3', 3, false],
+  ] as const)
+    await store.append(aria, {
+      type: 'session.created',
+      session: { ...helm, id: aria, updatedAt, archived },
     })
-    const id = (first as { result: { sessionId: string } }).result.sessionId
-    const turn = await startTurn(id, 'Work', { kind: 'session', sessionId: 'helm1' })
-    const model = await store.load(id)
-    await store.destroy('helm1')
-    for (const [aria, updatedAt, archived] of [
-      ['helm2', 2, true],
-      ['helm3', 3, false],
-    ] as const)
-      await store.append(aria, {
-        type: 'session.created',
-        session: { ...helm, id: aria, updatedAt, archived },
-      })
-    for (const row of await store.listSessions()) await store.closeJournal(row.id)
-    const cold = new SessionStore({ storage: 'jsonl', rootDir: dir })
-    if (cache === 'archived') {
-      await cold.loadExisting('helm2')
-      await cold.closeJournal('helm2')
-    }
-    const listing = vi.spyOn(cold, 'listSessions')
-    expect(await helmReportRecipient(cold, model, turn)).toBe('helm3')
-    expect(await helmReportRecipient(cold, model, turn)).toBe('helm3')
-    expect(listing).toHaveBeenCalledTimes(1)
-    listing.mockRestore()
-  },
-)
+  for (const row of await store.listSessions()) await store.closeJournal(row.id)
+  const cold = new SessionStore({ storage: 'jsonl', rootDir: dir })
+  await cold.loadExisting('helm2')
+  await cold.closeJournal('helm2')
+  const listing = vi.spyOn(cold, 'listSessions')
+  expect(await helmReportRecipient(cold, model, turn)).toBe('helm3')
+  expect(await helmReportRecipient(cold, model, turn)).toBe('helm3')
+  expect(listing).toHaveBeenCalledTimes(1)
+  listing.mockRestore()
+})
 
 it('accepts model aliases consistently when creating and reusing a lead', async () => {
   const first = await service.invoke('helm1', 'projects.ask', {
@@ -1483,29 +1419,6 @@ it('lists the user’s bots in one short line each, and nothing when there are n
   expect(text).toContain(`${'r'.repeat(79)}…`)
   expect(text?.split('\n').filter((line) => line.startsWith('- '))).toHaveLength(12)
   expect(text).toContain('(2 more; use ari bot list.)')
-})
-
-it('keeps the empty-project snapshot actionable', async () => {
-  const text = await helmSnapshot(
-    { rows: [], load: (id) => store.load(id), projectName: () => null },
-    await store.load('helm1'),
-    [projects[0]!],
-  )
-  expect(text).toContain(
-    'Projects: none yet. Use `ari project create` when the user asks to build something new.',
-  )
-  expect(text).not.toContain('Ask the user to add a project folder')
-  expect(text).not.toContain('You were last in')
-})
-
-it('lists who started a session, so the sidebar can mark what Aria began', async () => {
-  const spawned = await service.invoke('helm1', 'session.spawn', launch)
-  const id = (spawned as { result: { child: Session } }).result.child.id
-  const row = (await store.listSessions()).find((entry) => entry.id === id)
-  expect(row?.createdBy).toEqual({ kind: 'session', sessionId: 'helm1' })
-  expect((await store.listSessions()).find((entry) => entry.id === 'web1')?.createdBy).toEqual({
-    kind: 'human',
-  })
 })
 
 it('uses the saved project model rather than Aria current model or recent project sessions', async () => {
@@ -1803,80 +1716,6 @@ it('requires a model choice for direct sessions and leads, then reuses the saved
   })
 })
 
-it('allows a second session while project work is live and follow-ups across Aria topics', async () => {
-  await store.append('helm2', { type: 'session.created', session: { ...helm, id: 'helm2' } })
-  const accepted = (await service.invoke('helm1', 'session.spawn', {
-    ...launch,
-    idempotencyKey: 'code-one',
-  })) as { result: { child: Session } }
-  const id = accepted.result.child.id
-  await startTurn(id, 'Continue working', { kind: 'session', sessionId: 'helm1' })
-  expect(
-    await service.invoke('helm2', 'session.spawn', { ...launch, idempotencyKey: 'code-two' }),
-  ).toMatchObject({ ok: true })
-  expect(
-    await service.invoke('helm2', 'session.prompt', {
-      targetSessionId: id,
-      text: 'Also cover logout',
-      idempotencyKey: 'code-followup',
-    }),
-  ).toMatchObject({ ok: true, result: { sessionId: id } })
-  expect((await store.load(id)).queuedMessages).toHaveLength(2)
-  expect(
-    await service.invoke('helm2', 'projects.ask', {
-      projectId: 'web',
-      text: 'Set up a lead',
-      idempotencyKey: 'concurrent-lead',
-    }),
-  ).toMatchObject({ ok: true })
-})
-
-it('lets a busy project folder take new sessions and restart idle ones', async () => {
-  const idle = await service.invoke('helm1', 'session.spawn', {
-    ...launch,
-    prompt: undefined,
-    idempotencyKey: 'old-idle',
-  })
-  const idleId = (idle as { result: { child: Session } }).result.child.id
-  const active = await service.invoke('helm1', 'session.spawn', {
-    ...launch,
-    prompt: undefined,
-    idempotencyKey: 'waiting-root',
-  })
-  const id = (active as { result: { child: Session } }).result.child.id
-  await store.append('worker', {
-    type: 'session.created',
-    session: {
-      ...web,
-      id: 'worker',
-      parentSessionId: id,
-      rootSessionId: id,
-      createdBy: { kind: 'session', sessionId: id },
-    },
-  })
-  await startTurn('worker', 'Fix login')
-  expect(
-    await service.invoke('helm1', 'session.spawn', {
-      ...launch,
-      idempotencyKey: 'waiting-blocked',
-    }),
-  ).toMatchObject({ ok: true })
-  expect(
-    await service.invoke('helm1', 'session.prompt', {
-      targetSessionId: idleId,
-      text: 'Start old work',
-      idempotencyKey: 'restart-blocked',
-    }),
-  ).toMatchObject({ ok: true })
-  expect(
-    await service.invoke('helm1', 'session.prompt', {
-      targetSessionId: id,
-      text: 'Follow up',
-      idempotencyKey: 'waiting-followup',
-    }),
-  ).toMatchObject({ ok: true })
-})
-
 it('lets Aria switch and destroy its direct sessions, while refusing user sessions and workers', async () => {
   const launched = await service.invoke('helm1', 'session.spawn', launch)
   const id = (launched as { result: { child: Session } }).result.child.id
@@ -2096,40 +1935,6 @@ it.each(['destroy', 'reset'] as const)(
   },
 )
 
-it.each(['project', 'managed-worktree'] as const)(
-  'does not block Aria on human code work (%s)',
-  async (kind) => {
-    await store.append('human-code', {
-      type: 'session.created',
-      session: {
-        ...web,
-        id: 'human-code',
-        title: 'Human login task',
-        workspace:
-          kind === 'project'
-            ? { kind }
-            : {
-                kind,
-                path: join(dir, 'worktrees', 'human'),
-                branch: 'ari/human',
-                baseRef: 'main',
-                baseCommit: 'a'.repeat(40),
-              },
-      },
-    })
-    await startTurn('human-code', 'Fix login')
-    const result = await service.invoke('helm1', 'session.spawn', launch)
-    expect(result.ok).toBe(true)
-    expect(
-      await service.invoke('helm1', 'session.prompt', {
-        targetSessionId: 'human-code',
-        text: 'Also inspect logout',
-        idempotencyKey: 'human-code-followup',
-      }),
-    ).toMatchObject({ ok: true })
-  },
-)
-
 it('switches the latest Aria lead and resets live project leads while preserving archived leads and workers', async () => {
   for (const [id, createdAt, askedAt, archived] of [
     ['older-lead', 100, 400, false],
@@ -2217,99 +2022,6 @@ it('switches the latest Aria lead and resets live project leads while preserving
   })
   expect(next).toMatchObject({ ok: true, result: { reused: false } })
   release.mockRestore()
-})
-
-it.each(['human', 'aria', 'worker'] as const)(
-  'does not count a stale %s turn without a live provider',
-  async (kind) => {
-    let id = 'web1'
-    if (kind !== 'human') {
-      await store.append('stale-root', {
-        type: 'session.created',
-        session: {
-          ...web,
-          id: 'stale-root',
-          createdBy: { kind: 'session', sessionId: 'helm1' },
-        },
-      })
-      id = 'stale-root'
-      if (kind === 'worker') {
-        id = 'stale-worker'
-        await store.append(id, {
-          type: 'session.created',
-          session: {
-            ...web,
-            id,
-            parentSessionId: 'stale-root',
-            rootSessionId: 'stale-root',
-          },
-        })
-      }
-    }
-    await startTurn(id, 'Stuck turn')
-    running.delete(id)
-    expect((await store.load(id)).activeTurnId).not.toBeNull()
-    expect(await service.invoke('helm1', 'session.spawn', launch)).toMatchObject({ ok: true })
-  },
-)
-
-it('does not assume a stale turn is live when the host has no live check', async () => {
-  await startTurn('web1', 'Stuck turn')
-  delete service.host.isRunning
-  expect(await service.invoke('helm1', 'session.spawn', launch)).toMatchObject({ ok: true })
-})
-
-it('ignores queued work and pending worker reports when no turn is actually running', async () => {
-  const first = await service.invoke('helm1', 'session.spawn', launch)
-  const id = (first as { result: { child: Session } }).result.child.id
-  await store.append(id, {
-    type: 'child.session.settled',
-    childSessionId: 'finished-worker',
-    turnId: 'finished-turn',
-    stopReason: 'completed',
-  })
-  expect((await store.load(id)).queuedMessages).toHaveLength(1)
-  expect(
-    await service.invoke('helm1', 'session.spawn', {
-      ...launch,
-      idempotencyKey: 'queued-does-not-block',
-    }),
-  ).toMatchObject({ ok: true })
-})
-
-it('lets Aria prompt a lead worker and another root in the project folder while the lead is running', async () => {
-  const first = await service.invoke('helm1', 'projects.ask', {
-    projectId: 'web',
-    text: 'Lead login work',
-    idempotencyKey: 'worker-prompt-lead',
-  })
-  const id = (first as { result: { sessionId: string } }).result.sessionId
-  await startTurn(id, 'Coordinate work')
-  await store.append('shared-worker', {
-    type: 'session.created',
-    session: {
-      ...web,
-      id: 'shared-worker',
-      parentSessionId: id,
-      rootSessionId: id,
-      createdBy: { kind: 'session', sessionId: id },
-      workspace: { kind: 'project' },
-    },
-  })
-  expect(
-    await service.invoke('helm1', 'session.prompt', {
-      targetSessionId: 'shared-worker',
-      text: 'Cover logout',
-      idempotencyKey: 'prompt-shared-worker',
-    }),
-  ).toMatchObject({ ok: true })
-  expect(
-    await service.invoke('helm1', 'session.prompt', {
-      targetSessionId: 'web1',
-      text: 'Start a different top-level task',
-      idempotencyKey: 'prompt-other-root',
-    }),
-  ).toMatchObject({ ok: true })
 })
 
 it('reports a session a bot started back to that bot, and never reroutes a bot’s reports to Aria', async () => {

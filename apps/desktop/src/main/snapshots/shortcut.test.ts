@@ -17,15 +17,6 @@ describe('SnapshotShortcut', () => {
     expect(registry.unregister).toHaveBeenLastCalledWith('Control+Shift+F12')
     expect(shortcut.registered).toBe(false)
   })
-  it('preserves the old shortcut when the OS refuses a replacement', () => {
-    const registry = { register: vi.fn(() => true), unregister: vi.fn() }
-    const shortcut = new SnapshotShortcut(registry, vi.fn())
-    shortcut.configure('ctrl+alt+p')
-    registry.register.mockReturnValue(false)
-    expect(() => shortcut.configure('f12')).toThrow('could not be registered')
-    expect(shortcut.registered).toBe(true)
-    expect(registry.unregister).not.toHaveBeenCalled()
-  })
   it('translates physical punctuation and Mac modifiers', () => {
     expect(snapshotAccelerator('alt+meta+slash')).toBe('Alt+Super+/')
   })

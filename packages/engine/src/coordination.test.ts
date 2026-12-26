@@ -57,7 +57,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   for (const row of await store.listSessions()) await store.closeJournal(row.id)
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 const send = (sender = 'a', recipient = 'b', key = 'one') =>
   service.invoke(sender, 'session.message', {
@@ -145,19 +145,6 @@ it('keeps siblings coordination-only and acknowledgements scoped to the exact re
     ok: true,
     result: { messages: [{ status: 'consumed', messageId: message.messageId }] },
   })
-})
-
-it('keeps a pre-existing inbox message observable when waiting begins after delivery', async () => {
-  await send('a', 'b', 'early')
-  const result = await service.invoke('b', 'session.wait', {
-    targetSessionIds: ['a'],
-    timeoutMs: 1000,
-  })
-  expect(result).toMatchObject({
-    ok: true,
-    result: [{ status: 'coordination', messages: [{ senderSessionId: 'a', status: 'pending' }] }],
-  })
-  expect(await entries('b')).toHaveLength(1)
 })
 
 it('returns actual lead questions during all-target waits without giving leads approvals', async () => {

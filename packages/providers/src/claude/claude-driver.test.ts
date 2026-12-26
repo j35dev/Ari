@@ -165,7 +165,7 @@ describe('Claude SDK driver', () => {
       await events
       await adapter.dispose()
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
   it('keeps the existing model fallback notice when the installed harness no longer offers a saved pick', async () => {

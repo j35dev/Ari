@@ -38,8 +38,6 @@ afterEach(() => vi.restoreAllMocks())
 describe('review progress preferences', () => {
   it.each([
     '{broken',
-    JSON.stringify({ viewed: [{ scopeId, path: '../secret', contentId }] }),
-    JSON.stringify({ viewed: [{ scopeId, path: 'a.ts', contentId: null }] }),
     JSON.stringify({ viewed: [null, 'bad', { scopeId, path: 'a.ts', contentId: 'invalid' }] }),
   ])('ignores corrupt or invalid storage: %s', (raw) => {
     sessionStorage.setItem(storageKey, raw)

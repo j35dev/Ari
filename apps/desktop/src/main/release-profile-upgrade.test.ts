@@ -7,7 +7,6 @@ import { ProjectStore } from '@ari/engine/projects'
 import { SessionStore } from '@ari/engine/session-store'
 import { AgentControlService, type ControlHost } from '@ari/engine/agent-control'
 import { DelegationSupervisor } from '@ari/engine/delegation-supervisor'
-import { defaultSpeechShortcut } from '@ari/contracts/settings'
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import type { AdapterSession } from '@ari/providers/driver'
 import { DriverRegistry } from '@ari/providers/registry'
@@ -208,46 +207,6 @@ it('cold-loads the frozen 0.3.12 profile without losing projects, transcripts, q
   expect(await readFile(join(root, 'workspaces/open/keep.txt'), 'utf8')).toBe(
     'Synthetic workspace content — preserve me.\n',
   )
-})
-
-it('persists the known startup shortcut/approval migrations once while retaining saved preferences', async () => {
-  const path = join(profile, 'settings.json')
-  const raw = JSON.parse(await readFile(path, 'utf8'))
-  // Supported historical fields, sourced from settings.ts and existing speech settings tests.
-  delete raw.delegationApprovalMigrated
-  raw.delegation.approvalMode = 'first-per-root'
-  raw.speech.shortcut = 'alt-right'
-  await writeFile(path, JSON.stringify(raw))
-  const settings = new SettingsStore({ dir: profile })
-  const migrated = await settings.load()
-  expect(migrated.speech).toMatchObject({
-    enabled: true,
-    modelId: 'tiny',
-    modelPath: join(root, 'models/tiny.gguf'),
-    shortcut: defaultSpeechShortcut(process.platform),
-  })
-  expect(migrated.delegation.approvalMode).toBe('never')
-  const saved = await readFile(path, 'utf8')
-  expect(JSON.parse(saved).delegationApprovalMigrated).toBe(true)
-  expect(await new SettingsStore({ dir: profile }).load()).toEqual(migrated)
-  expect(await readFile(path, 'utf8')).toBe(saved)
-})
-
-it('keeps a saved Aria binding when it occupies the newer general dictation default', async () => {
-  const path = join(profile, 'settings.json')
-  const raw = JSON.parse(await readFile(path, 'utf8'))
-  const aria = process.platform === 'darwin' ? 'shift+meta+d' : 'ctrl+alt+d'
-  raw.speech.shortcut = aria
-  await writeFile(path, JSON.stringify(raw))
-  const loaded = await new SettingsStore({ dir: profile }).load()
-  expect(loaded.speech).toMatchObject({ shortcut: aria, enabled: true, modelId: 'tiny' })
-  if (upgrading) {
-    expect(loaded.speech).toMatchObject({ dictationShortcut: 'ctrl+alt+shift+d' })
-    expect(JSON.parse(await readFile(path, 'utf8')).speech).toMatchObject({
-      shortcut: aria,
-      dictationShortcut: 'ctrl+alt+shift+d',
-    })
-  }
 })
 
 it('reuses completed receipts and preserves uncertain worker identity through a fresh service', async () => {

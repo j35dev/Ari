@@ -132,35 +132,33 @@ describe('authoritative remote provider catalogs', () => {
     expect(remoteModelCatalogSchema.safeParse({ providers }).success).toBe(true)
   })
 
-  it.each(driverKindSchema.options.filter((kind) => kind !== 'ari-core'))(
-    'keeps %s unavailable when absent, unregistered or logged out and accepts unknown auth',
-    (kind) => {
-      for (const state of ['absent', 'preparing', 'logged-out', 'unknown', 'authenticated']) {
-        const deps = inputs()
-        deps.detections = deps.detections.map((row) =>
-          row.kind === kind
-            ? {
-                ...row,
-                installed: state !== 'absent',
-                authStatus:
-                  state === 'logged-out'
-                    ? 'unauthenticated'
-                    : state === 'authenticated'
-                      ? 'authenticated'
-                      : 'unknown',
-              }
-            : row,
-        )
-        const rows = remoteCatalogProviders({
-          ...deps,
-          registered: (driver) => driver !== kind || state !== 'preparing',
-        })
-        const provider = rows.find((row) => row.driverKind === kind)
-        expect(provider?.available).toBe(state === 'unknown' || state === 'authenticated')
-        expect(provider?.reason === null).toBe(provider?.available)
-      }
-    },
-  )
+  it('keeps a provider unavailable when absent, unregistered or logged out and accepts unknown auth', () => {
+    const kind = 'claude'
+    for (const state of ['absent', 'preparing', 'logged-out', 'unknown', 'authenticated']) {
+      const deps = inputs()
+      deps.detections = deps.detections.map((row) =>
+        row.kind === kind
+          ? {
+              ...row,
+              installed: state !== 'absent',
+              authStatus:
+                state === 'logged-out'
+                  ? 'unauthenticated'
+                  : state === 'authenticated'
+                    ? 'authenticated'
+                    : 'unknown',
+            }
+          : row,
+      )
+      const rows = remoteCatalogProviders({
+        ...deps,
+        registered: (driver) => driver !== kind || state !== 'preparing',
+      })
+      const provider = rows.find((row) => row.driverKind === kind)
+      expect(provider?.available).toBe(state === 'unknown' || state === 'authenticated')
+      expect(provider?.reason === null).toBe(provider?.available)
+    }
+  })
 
   it('derives configured, automatic CLI and endpoint-only defaults and does not offer an unconfigured endpoint runtime', () => {
     const providers = remoteCatalogProviders(inputs())

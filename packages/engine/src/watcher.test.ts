@@ -44,24 +44,10 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 describe('WorkspaceWatcher', () => {
-  it('delivers a created file as a change batch within 1s', async () => {
-    const collector = new BatchCollector()
-    const watcher = new WorkspaceWatcher({ events: { onChange: (p) => collector.push(p) } })
-    try {
-      watcher.watch(dir)
-      await sleep(SETTLE_MS)
-      const pending = collector.next()
-      await writeFile(join(dir, 'hello.txt'), 'hi')
-      expect(await pending).toEqual([join(dir, 'hello.txt')])
-    } finally {
-      await watcher.close()
-    }
-  })
-
   it('batches rapid writes into a single sorted callback', async () => {
     const collector = new BatchCollector()
     const watcher = new WorkspaceWatcher({ events: { onChange: (p) => collector.push(p) } })

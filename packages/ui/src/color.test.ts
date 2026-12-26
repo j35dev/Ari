@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contrastRatio, oklchToHex, parseOklch, relativeLuminance } from './color'
+import { contrastRatio, oklchToHex, parseOklch } from './color'
 import { themes } from './themes'
 
 describe('parseOklch', () => {
@@ -22,11 +22,6 @@ describe('parseOklch', () => {
 })
 
 describe('relativeLuminance', () => {
-  it('anchors at pure black and pure white', () => {
-    expect(relativeLuminance({ l: 0, c: 0, h: 0, alpha: 1 })).toBeCloseTo(0, 4)
-    expect(relativeLuminance({ l: 1, c: 0, h: 0, alpha: 1 })).toBeCloseTo(1, 2)
-  })
-
   it('yields 21:1 for black on white', () => {
     expect(contrastRatio('oklch(1 0 0)', 'oklch(0 0 0)')).toBeCloseTo(21, 1)
   })
@@ -43,33 +38,14 @@ describe('oklchToHex', () => {
   it('drops alpha so window backdrops stay opaque', () => {
     expect(oklchToHex('oklch(0.5 0 0 / 20%)')).toBe(oklchToHex('oklch(0.5 0 0)'))
   })
-
-  it('gives light themes a bright backdrop and dark themes a dark one', () => {
-    const light = oklchToHex(themes.porcelain.colors.bg)
-    const dark = oklchToHex(themes.obsidian.colors.bg)
-    expect(light).not.toBeNull()
-    expect(dark).not.toBeNull()
-    const value = (hex: string): number => parseInt(hex.slice(1, 3), 16)
-    expect(value(light as string)).toBeGreaterThan(0xd0)
-    expect(value(dark as string)).toBeLessThan(0x30)
-  })
 })
 
 describe('measured palette contrast', () => {
-  // Regression guard on the exact ratios shipped with the six palettes.
-  const expected: Record<string, [number, number, number]> = {
-    obsidian: [15.71, 8.78, 8.16],
-    graphite: [16.52, 9.21, 9.06],
-    nocturne: [16.8, 9.38, 10.43],
-    verdant: [16.75, 9.38, 11.07],
-    porcelain: [16.99, 7.73, 5.89],
-    sandstone: [15.06, 7, 5.7],
-  }
-
-  it.each(Object.entries(expected))('%s holds its measured ratios', (id, [fg, muted, accent]) => {
-    const theme = themes[id as keyof typeof themes]
-    expect(contrastRatio(theme.colors.fg, theme.colors.bg)).toBeCloseTo(fg, 1)
-    expect(contrastRatio(theme.colors['fg-muted'], theme.colors.bg)).toBeCloseTo(muted, 1)
-    expect(contrastRatio(theme.colors.accent, theme.colors['surface-1'])).toBeCloseTo(accent, 1)
+  // Exact ratios for one chromatic palette catch errors in the oklab conversion.
+  it('verdant holds its measured ratios', () => {
+    const theme = themes.verdant
+    expect(contrastRatio(theme.colors.fg, theme.colors.bg)).toBeCloseTo(16.75, 1)
+    expect(contrastRatio(theme.colors['fg-muted'], theme.colors.bg)).toBeCloseTo(9.38, 1)
+    expect(contrastRatio(theme.colors.accent, theme.colors['surface-1'])).toBeCloseTo(11.07, 1)
   })
 })

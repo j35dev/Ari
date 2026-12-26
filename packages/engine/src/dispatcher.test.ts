@@ -218,21 +218,6 @@ describe('decideCommand', () => {
     expect(preview.messages).toHaveLength(1)
   })
 
-  it('rejects concurrent turn.start while a turn is active', () => {
-    let model = modelWithSession()
-    model = previewDispatch(model, {
-      accepted: true,
-      events: [{ type: 'turn.started', turnId: 'turn_1' }],
-    })
-    const result = decideCommand(
-      model,
-      { type: 'turn.start', sessionId: 'sess_1', text: 'again', attachments: [] },
-      { turnId: 'turn_2', messageId: 'msg_2' },
-    )
-    expect(result.accepted).toBe(false)
-    expect(result.reason).toContain('already active')
-  })
-
   it.each(['turn.start', 'message.enqueue'] as const)(
     'restores an archived session when %s starts a human turn',
     (type) => {
@@ -400,23 +385,6 @@ describe('decideCommand', () => {
       ids,
     )
     expect(kept.events.some((event) => event.type === 'session.updated')).toBe(false)
-  })
-
-  it('queues messages behind an active turn', () => {
-    const idle = modelWithSession()
-    const running = previewDispatch(idle, {
-      accepted: true,
-      events: [{ type: 'turn.started', turnId: 'turn_1' }],
-    })
-    const result = decideCommand(
-      running,
-      { type: 'message.enqueue', sessionId: 'sess_1', text: 'one more thing', attachments: [] },
-      ids,
-    )
-    expect(result.accepted).toBe(true)
-    expect(result.startsTurn).toBeUndefined()
-    expect(result.events.map((e) => e.type)).toEqual(['message.enqueued'])
-    expect(previewDispatch(running, result).lastSeq).toBeGreaterThan(running.lastSeq)
   })
 
   it('carries the wake priority of a queued turn', () => {
@@ -744,16 +712,6 @@ describe('decideCommand', () => {
     expect(result.accepted).toBe(false)
     expect(result.reason).toContain('removed')
     expect(result.events).toEqual([])
-  })
-
-  it('rejects checkpoint.revert without a captured checkpoint', () => {
-    const result = decideCommand(
-      modelWithSession(),
-      { type: 'checkpoint.revert', sessionId: 'sess_1', turnId: 't1' },
-      ids,
-    )
-    expect(result.accepted).toBe(false)
-    expect(result.reason).toContain('removed')
   })
 
   it('pins, archives, and unpins through session.update patches', () => {

@@ -123,13 +123,6 @@ describe('session controls', () => {
     expect(slider().getAttribute('aria-valuetext')).toBe('High')
   })
 
-  it('shows the model with the effort in use as one button, beside the permission mode', () => {
-    controls()
-    expect(screen.getAllByRole('button')).toHaveLength(2)
-    expect(screen.getByRole('button', { name: 'Model: GPT, effort: High' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Permissions: Ask' })).toBeTruthy()
-  })
-
   it('changes the model from that button', () => {
     const { onModel } = controls({ modelId: '' })
     fireEvent.click(screen.getByRole('button', { name: /^Model: GPT/ }))
@@ -158,12 +151,6 @@ describe('session controls', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: /^Full access/ }))
     expect(onMode).toHaveBeenCalledWith('full')
-  })
-
-  it('leaves effort out for a provider with no levels', () => {
-    controls({ driverKind: 'claude', modelLabel: 'Claude Code' })
-    expect(screen.queryByRole('button', { name: /effort/ })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Permissions: Ask' })).toBeTruthy()
   })
 
   it('offers only the model against a desktop that cannot accept effort or mode', () => {

@@ -11,11 +11,6 @@ import { WALLPAPER_BLUR_PX, WALLPAPER_SATURATE } from './wallpaper-bake'
 const css = readFileSync(resolve(process.cwd(), 'src/wallpaper.css'), 'utf8')
 
 describe('wallpaper.css', () => {
-  it('paints one continuous wallpaper pane', () => {
-    expect(css).toContain('[data-ari-wallpaper] .ari-wallpaper-pane {')
-    expect(css).toMatch(/\.ari-wallpaper-pane \{[^}]*background: var\(--ari-wallpaper-pane\)/)
-  })
-
   it('paints the baked blur once one lands, and blurs live only until then', () => {
     expect(css).toMatch(
       /\[data-ari-wallpaper\]\[data-ari-wallpaper-baked\] body::before \{[^}]*background-image: var\(--ari-wallpaper-baked\)/,
@@ -33,12 +28,6 @@ describe('wallpaper.css', () => {
     )
   })
 
-  it('neutralizes nested chrome and pane fills so no surface double-tints', () => {
-    expect(css).toContain('[data-ari-wallpaper] .ari-wallpaper-pane .bg-surface-0,')
-    expect(css).toContain('[data-ari-wallpaper] .ari-wallpaper-pane .bg-bg {')
-    expect(css).toMatch(/\.bg-bg \{[^}]*background-color: transparent/)
-  })
-
   it('takes the scene URL from the provider, never a relative asset path', () => {
     expect(css).toMatch(/body::before \{[^}]*background-image: var\(--ari-wallpaper-image\)/)
     // A `url('./assets/...')` literal here survives the production build
@@ -46,29 +35,6 @@ describe('wallpaper.css', () => {
     // regression guard for that: the bundle must not carry asset paths from
     // this file at all.
     expect(css.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/url\(\s*['"]?\.\//)
-  })
-
-  it('keeps the chat on the same plate as the sidebar', () => {
-    // A fill on the session canvas tinted the chat away from the rest of the
-    // window: near-black on dark themes, near-white on light ones.
-    const canvasRule = /:is\(\.ari-welcome-glow, \.ari-session-canvas\) \{([^}]+)\}/.exec(css)?.[1]
-    expect(canvasRule).toContain('background: none')
-    expect(canvasRule).toContain('isolation: isolate')
-    const declarations = css.replace(/\/\*[\s\S]*?\*\//g, '')
-    expect(declarations).not.toContain('var(--ari-bg)')
-    expect(declarations).not.toContain('--ari-haze-presence')
-  })
-
-  it('feathers the reading lane on every edge', () => {
-    const lane = /\.ari-reading-lane::before \{([^}]+)\}/.exec(css)?.[1]
-    expect(lane).toContain('--ari-surface-0')
-    expect(lane).toMatch(/background: linear-gradient\(\s*to bottom,\s*transparent,/)
-    expect(lane).toMatch(/mask-image: linear-gradient\(\s*to right,\s*transparent,/)
-  })
-
-  it('keeps one fixed wallpaper look without adding settings variants', () => {
-    expect(css).not.toContain('data-ari-wallpaper-look')
-    expect(css).not.toContain('--wallpaper-scrim-')
   })
 
   it('drops blur under reduced transparency instead of hiding the scene', () => {

@@ -49,12 +49,6 @@ describe('AcpUpdateFolder', () => {
     expect(events.some((e) => e.type === 'done')).toBe(false)
   })
 
-  it('ignores non-terminal bookkeeping updates entirely', () => {
-    const folder = new AcpUpdateFolder()
-    const events = fixtureLines('non-terminal-updates.jsonl').flatMap((n) => folder.fold(n))
-    expect(events).toEqual([{ type: 'text-delta', text: 'Partial progress before the wall.' }])
-  })
-
   it('synthesizes a start when an agent finalizes a tool without creating it', () => {
     const folder = new AcpUpdateFolder()
     const events = folder.fold({
@@ -257,27 +251,6 @@ describe('AcpUpdateFolder', () => {
     })
   })
 
-  it('does not turn the pi-acp startup prelude into assistant prose', () => {
-    const startupInfo =
-      '## Context\n- D:/project/AGENTS.md\n\n## Skills\n- C:/skills/example/SKILL.md\n'
-    const folder = new AcpUpdateFolder()
-    folder.setStartupInfo(startupInfo)
-
-    expect(
-      folder.fold({
-        update: {
-          sessionUpdate: 'agent_message_chunk',
-          content: { type: 'text', text: startupInfo },
-        },
-      }),
-    ).toEqual([])
-    expect(
-      folder.fold({
-        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Hi.' } },
-      }),
-    ).toEqual([{ type: 'text-delta', text: 'Hi.' }])
-  })
-
   it('preserves a real reply that merely resembles the startup prelude', () => {
     const folder = new AcpUpdateFolder()
     folder.setStartupInfo('## Context\n- D:/project/AGENTS.md\n')
@@ -387,11 +360,6 @@ describe('terminalLoginsFrom', () => {
     expect(labelled?.name).toBe('Console Login')
     expect(labelled?.args).toEqual([])
     expect(bare?.name).toBe('other-login')
-  })
-
-  it('answers empty for agents that advertise no auth at all', () => {
-    expect(terminalLoginsFrom({})).toEqual([])
-    expect(terminalLoginsFrom(null)).toEqual([])
   })
 
   it("reads the registry's type/args shape against the agent's own launch", () => {

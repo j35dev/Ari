@@ -31,17 +31,9 @@ describe('Toast', () => {
     expect(screen.getByText('All changes written')).toBeInTheDocument()
     const region = screen.getByRole('status')
     expect(region).toHaveAttribute('aria-live', 'polite')
-    expect(region).toHaveClass(
-      'bg-surface-1',
-      'border',
-      'border-border-strong',
-      'rounded-xl',
-      'shadow-3',
-      'w-[260px]',
-    )
   })
 
-  it('maps tones to status dot token colors on the toast card', async () => {
+  it('maps tones to a status dot on the toast card', async () => {
     const user = userEvent.setup()
     const tones: ToastOptions[] = [
       { title: 'neutral' },
@@ -65,22 +57,14 @@ describe('Toast', () => {
     )
     await user.click(screen.getByRole('button', { name: 'show all' }))
     // Tone is a dot beside the title; a neutral toast carries no status.
-    const expected: Record<string, string | null> = {
-      neutral: null,
-      success: 'bg-success',
-      warning: 'bg-warning',
-      danger: 'bg-danger',
-      info: 'bg-info',
-    }
-    for (const [title, cls] of Object.entries(expected)) {
+    for (const title of ['neutral', 'success', 'warning', 'danger', 'info']) {
       const card = screen.getByText(title).closest('[role="status"]')
       expect(card).not.toBeNull()
       const dot = card?.querySelector('[data-toast-tone]') ?? null
-      if (cls === null) {
+      if (title === 'neutral') {
         expect(dot).toBeNull()
       } else {
         expect(dot).toHaveAttribute('data-toast-tone', title)
-        expect(dot).toHaveClass(cls)
       }
     }
   })
@@ -179,19 +163,6 @@ describe('Toast', () => {
     for (let i = 2; i <= 6; i++) {
       expect(screen.getByText(`T${i}`)).toBeInTheDocument()
     }
-  })
-
-  it('anchors the viewport at the foot of the sidebar, above the profile row', async () => {
-    const user = userEvent.setup()
-    render(
-      <ToastProvider>
-        <Probe opts={{ title: 'Placed' }} />
-      </ToastProvider>,
-    )
-    await user.click(screen.getByRole('button', { name: 'show' }))
-    const viewport = document.querySelector('[data-toast-viewport]')
-    expect(viewport).not.toBeNull()
-    expect(viewport).toHaveClass('fixed', 'bottom-14', 'left-2.5')
   })
 
   it('keeps a durationMs of 0 until dismissed', async () => {

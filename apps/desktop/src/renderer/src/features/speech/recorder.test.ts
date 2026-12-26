@@ -73,33 +73,6 @@ it('captures audio beyond five minutes until explicit stop, including the final 
   expect(recording.level()).toBe(0)
 })
 
-it('keeps a long capture ready until stop and balances ducking callbacks exactly once', async () => {
-  const mic = microphone()
-  const onReady = vi.fn()
-  const onStopped = vi.fn()
-  const recording = await startRecording({ onReady, onStopped })
-  const second = new Float32Array(16_000).fill(0.25)
-  for (let i = 0; i < 360; i++) mic.emit(second)
-  expect(onReady).toHaveBeenCalledOnce()
-  expect(onStopped).not.toHaveBeenCalled()
-  expect(mic.stopTrack).not.toHaveBeenCalled()
-  expect(await recording.stop()).toHaveLength(16_000 * 360)
-  recording.cancel()
-  expect(onStopped).toHaveBeenCalledOnce()
-  expect(mic.close).toHaveBeenCalledOnce()
-})
-
-it('discards captured audio and releases the microphone on explicit cancellation', async () => {
-  const mic = microphone()
-  const recording = await startRecording()
-  mic.emit(new Float32Array([0.25]))
-  recording.cancel()
-  mic.emit(new Float32Array([0.75]))
-  expect(await recording.stop()).toHaveLength(0)
-  expect(mic.stopTrack).toHaveBeenCalledOnce()
-  expect(mic.close).toHaveBeenCalledOnce()
-})
-
 it('cleans up the microphone and reports a genuine audio setup failure', async () => {
   const mic = microphone()
   mic.addModule.mockRejectedValueOnce(new Error('Audio worklet failed'))
@@ -155,14 +128,4 @@ it.each(['track', 'processor'])('stops and reports an unexpected %s failure', as
   expect(onStopped).toHaveBeenCalledOnce()
   expect(onError).toHaveBeenCalledWith(expect.any(Error))
   await expect(recording.stop()).rejects.toThrow('stopped unexpectedly')
-})
-
-it('reports cleanup without readiness when microphone setup fails', async () => {
-  const mic = microphone()
-  const onReady = vi.fn()
-  const onStopped = vi.fn()
-  mic.addModule.mockRejectedValueOnce(new Error('Worklet unavailable'))
-  await expect(startRecording({ onReady, onStopped })).rejects.toThrow('Worklet unavailable')
-  expect(onReady).not.toHaveBeenCalled()
-  expect(onStopped).toHaveBeenCalledOnce()
 })

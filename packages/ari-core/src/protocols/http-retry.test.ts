@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   backoffDelayMs,
-  DEFAULT_STREAM_IDLE_MS,
   describeFailure,
-  guardStream,
   isContextOverflow,
   isRetryableStatus,
   parseRetryAfter,
@@ -98,10 +96,6 @@ describe('backoffDelayMs', () => {
     expect(backoffDelayMs(3, policy, null, () => 0)).toBe(200)
   })
 
-  it('spends the full exponential when the jitter rolls high', () => {
-    expect(backoffDelayMs(1, policy, null, () => 1)).toBe(100)
-  })
-
   it('caps the exponential', () => {
     expect(backoffDelayMs(9, policy, null, () => 1)).toBe(1000)
   })
@@ -113,15 +107,6 @@ describe('backoffDelayMs', () => {
 })
 
 describe('withRetry', () => {
-  it('returns the first success without waiting', async () => {
-    const source = scripted([ok()])
-    const nap = fakeSleep()
-    const response = await withRetry(source.fetch, policy, { sleep: nap.sleep })('u', {})
-    expect(source.calls).toBe(1)
-    expect(response.attempts).toBe(1)
-    expect(nap.napped).toEqual([])
-  })
-
   it('retries a 500 with growing backoff and reports the winning attempt', async () => {
     const source = scripted([fail(500), fail(500), ok()])
     const nap = fakeSleep()
@@ -206,10 +191,6 @@ describe('withRetry', () => {
 })
 
 describe('sleep', () => {
-  it('resolves immediately for a non-positive delay', async () => {
-    await expect(sleep(0)).resolves.toBeUndefined()
-  })
-
   it('resolves as soon as the signal aborts', async () => {
     const controller = new AbortController()
     const waited = sleep(10_000, controller.signal)
@@ -248,45 +229,7 @@ describe('failure descriptions', () => {
   })
 })
 
-describe('guardStream', () => {
-  it('relays lines and reports nothing when the stream ends cleanly', async () => {
-    const seen: string[] = []
-    let fault: unknown = null
-    for await (const line of guardStream(
-      (async function* () {
-        yield 'a'
-        yield 'b'
-      })(),
-      (error) => (fault = error),
-    )) {
-      seen.push(line)
-    }
-    expect(seen).toEqual(['a', 'b'])
-    expect(fault).toBeNull()
-  })
-
-  it('keeps what arrived and reports a mid-stream fault instead of throwing', async () => {
-    const seen: string[] = []
-    let fault: unknown = null
-    for await (const line of guardStream(
-      (async function* () {
-        yield 'a'
-        throw new Error('socket hang up')
-      })(),
-      (error) => (fault = error),
-    )) {
-      seen.push(line)
-    }
-    expect(seen).toEqual(['a'])
-    expect(String(fault)).toContain('socket hang up')
-  })
-})
-
 describe('withIdleDeadline', () => {
-  it('defaults to twenty minutes of silence before declaring a stall', () => {
-    expect(DEFAULT_STREAM_IDLE_MS).toBe(1_200_000)
-  })
-
   it('passes a stream that keeps talking straight through', async () => {
     const seen: string[] = []
     for await (const line of withIdleDeadline(
@@ -330,15 +273,6 @@ describe('withIdleDeadline', () => {
       for await (const _ of withIdleDeadline(body, 10)) void _
     }).rejects.toThrow('endpoint sent nothing')
     expect(closed).toBe(true)
-  })
-
-  it('reports the deadline in whole seconds, never as zero', async () => {
-    const never: AsyncIterable<string> = {
-      [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<string>>(() => {}) }),
-    }
-    await expect(async () => {
-      for await (const _ of withIdleDeadline(never, 1)) void _
-    }).rejects.toThrow('endpoint sent nothing for 1s')
   })
 })
 

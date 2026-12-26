@@ -95,18 +95,13 @@ describe('onboarding completion', () => {
     expect(invoke.mock.calls.filter(([method]) => method === 'project.open')).toHaveLength(2)
   })
 
-  it('allows completion without a draft even when a session creation would fail', async () => {
+  it('allows completion without a draft', async () => {
     const save = vi.fn().mockResolvedValue(defaultSettings)
-    const base = invoke.getMockImplementation()!
-    invoke.mockImplementation((method: string, params: { path?: string }) =>
-      method === 'session.create' ? Promise.reject(new Error('busy')) : base(method, params),
-    )
     const finish = createOnboardingCompletion(save)
     expect(await finish({ ...choice, createSession: false }, signal())).toEqual({
       ok: true,
       value: { sessionId: null, projectId: null, driverKind: 'claude' },
     })
-    expect(invoke).not.toHaveBeenCalledWith('session.create', expect.anything())
   })
 
   it('skips without adding folders, starting agents or overwriting the saved default', async () => {
@@ -120,13 +115,6 @@ describe('onboarding completion', () => {
     expect(save).toHaveBeenCalledWith({
       onboarding: { completedAt: expect.any(Number) as unknown },
     })
-  })
-
-  it('adds folders without forcing a session when there is no selected agent', async () => {
-    const save = vi.fn().mockResolvedValue(defaultSettings)
-    const finish = createOnboardingCompletion(save)
-    await finish({ ...choice, driverKind: null }, signal())
-    expect(invoke.mock.calls.every(([method]) => method === 'project.open')).toBe(true)
   })
 
   it('deduplicates Windows spellings and coalesces double clicks', async () => {

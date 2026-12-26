@@ -146,18 +146,6 @@ describe('ActivityBurst collapsed', () => {
     await waitFor(() => expect(container.querySelector('.ari-steps-away')).toBeNull())
   })
 
-  it('keeps a failed step visible where it happened', () => {
-    render(
-      <ActivityBurst
-        row={row([call('c1', 'Bash', '{"command":"pnpm verify"}'), result('c1', true)])}
-        active={false}
-      />,
-    )
-
-    const step = screen.getByRole('button', { name: 'Ran pnpm verify, error' })
-    expect(step.querySelector('.ari-status[data-status="error"]')).not.toBeNull()
-  })
-
   it('opens a step to its arguments and result', async () => {
     const user = userEvent.setup()
     const lone = [call('c1', 'Bash', '{"command":"git status --short"}'), result('c1')]

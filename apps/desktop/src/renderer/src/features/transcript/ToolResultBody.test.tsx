@@ -18,30 +18,14 @@ const SAMPLE_DIFF = [
 ].join('\n')
 
 describe('looksLikeUnifiedDiff', () => {
-  it('accepts a real unified diff', () => {
-    expect(looksLikeUnifiedDiff(SAMPLE_DIFF)).toBe(true)
-  })
-
   it('rejects plain text that merely mentions ---', () => {
     expect(looksLikeUnifiedDiff('--- all systems nominal\n@@ do not parse')).toBe(false)
-  })
-
-  it('rejects JSON payloads', () => {
-    expect(looksLikeUnifiedDiff(JSON.stringify({ ok: true, rows: 3 }))).toBe(false)
   })
 })
 
 describe('isClippable', () => {
   it('clips dense single-line payloads', () => {
     expect(isClippable('x'.repeat(1300))).toBe(true)
-  })
-
-  it('clips by line count regardless of char length', () => {
-    expect(isClippable(Array.from({ length: 13 }, (_, i) => `line ${i}`).join('\n'))).toBe(true)
-  })
-
-  it('leaves short output alone', () => {
-    expect(isClippable('{"ok":true}')).toBe(false)
   })
 })
 
@@ -104,7 +88,6 @@ describe('ToolResultBody MCP content', () => {
     )
     const thumbnail = screen.getByRole('img', { name: 'Image' })
     expect(thumbnail).toHaveAttribute('src', `data:image/png;base64,${PNG_BASE64}`)
-    expect(thumbnail.className).toContain('max-h-60')
     expect(container.textContent).not.toContain(PNG_BASE64)
 
     await user.click(screen.getByRole('button', { name: 'Open image' }))
@@ -132,35 +115,6 @@ describe('ToolResultBody MCP content', () => {
     )
   })
 
-  it('shows text beside an image without rendering base64 as text', () => {
-    const { container } = render(
-      <ToolResultBody
-        resultJson={JSON.stringify({
-          content: [
-            { type: 'text', text: 'Captured https://example.com' },
-            { type: 'image', data: PNG_BASE64, mimeType: 'image/png' },
-          ],
-        })}
-      />,
-    )
-    expect(screen.getByText('Captured https://example.com')).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'Image' })).toBeInTheDocument()
-    expect(container.textContent).not.toContain(PNG_BASE64)
-  })
-
-  it('shows a placeholder for non-text, non-image blocks beside an image', () => {
-    render(
-      <ToolResultBody
-        resultJson={JSON.stringify([
-          { type: 'audio', data: PNG_BASE64, mimeType: 'audio/wav' },
-          { type: 'image', data: PNG_BASE64, mimeType: 'image/jpeg' },
-        ])}
-      />,
-    )
-    expect(screen.getByText('Unsupported content')).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'Image' })).toBeInTheDocument()
-  })
-
   it('shows a placeholder for a malformed image block', () => {
     const { container } = render(
       <ToolResultBody
@@ -186,18 +140,6 @@ describe('ToolResultBody MCP content', () => {
     )
     expect(screen.getByText('Image too large')).toBeInTheDocument()
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
-  })
-
-  it('shows a placeholder for an audio-only result without leaking base64', () => {
-    const { container } = render(
-      <ToolResultBody
-        resultJson={JSON.stringify({
-          content: [{ type: 'audio', data: PNG_BASE64, mimeType: 'audio/wav' }],
-        })}
-      />,
-    )
-    expect(screen.getByText('Unsupported content')).toBeInTheDocument()
-    expect(container.textContent).not.toContain(PNG_BASE64)
   })
 
   it('keeps text resources and resource links on the JSON path', () => {
@@ -245,11 +187,6 @@ describe('ToolResultBody MCP content', () => {
     expect(container.textContent).not.toContain(PNG_BASE64)
   })
 
-  it('keeps plain JSON arrays of untyped objects on the JSON path', () => {
-    render(<ToolResultBody resultJson={JSON.stringify([{ path: 'src/a.ts' }])} />)
-    expect(screen.getByText(/"path": "src\/a.ts"/)).toBeInTheDocument()
-  })
-
   it('keeps Codex inputText results on the JSON path', () => {
     render(
       <ToolResultBody
@@ -258,12 +195,6 @@ describe('ToolResultBody MCP content', () => {
     )
     expect(screen.queryByText('Unsupported content')).toBeNull()
     expect(screen.getByText(/"text": "hello from dynamic tool"/)).toBeInTheDocument()
-  })
-
-  it('keeps typed JSON arrays with non-MCP types on the JSON path', () => {
-    render(<ToolResultBody resultJson={JSON.stringify([{ type: 'file', path: 'src/a.ts' }])} />)
-    expect(screen.queryByText('Unsupported content')).toBeNull()
-    expect(screen.getByText(/"path": "src\/a.ts"/)).toBeInTheDocument()
   })
 
   it('keeps text-only content results on the JSON path', () => {

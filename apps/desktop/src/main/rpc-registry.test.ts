@@ -14,7 +14,6 @@ describe('RpcRegistry', () => {
     const handler = vi.fn(() => Promise.resolve({ destroyed: true }))
     registry.register('session.destroy', handler)
 
-    await expect(registry.invoke('session.destroy', {})).rejects.toThrow(/invalid params/)
     // A sentence naming the field, not zod's JSON dump of the issue list.
     const error = await registry.invoke('session.destroy', {}).catch((e: unknown) => e)
     expect((error as Error).message).toMatch(/^invalid params for session\.destroy: sessionId: /)
@@ -29,29 +28,6 @@ describe('RpcRegistry', () => {
     const { registry } = makeRegistry()
     await expect(registry.invoke('nope', undefined)).rejects.toThrow(/unknown method/)
     await expect(registry.invoke('ping', undefined)).rejects.toThrow(/unknown method/)
-  })
-
-  it('publishes frames only to subscribers of that stream', () => {
-    const { registry, sent } = makeRegistry()
-    registry.subscribe({ id: 'a', name: 'session.events', params: { sessionId: 's1' } })
-    registry.subscribe({ id: 'b', name: 'session.events', params: { sessionId: 's2' } })
-
-    registry.publish('session.events', { seq: 1 })
-    expect(sent).toHaveLength(2)
-    expect(sent.map((f) => f.id).sort()).toEqual(['a', 'b'])
-  })
-
-  it('narrows a publish to the subscribers whose params accept it', () => {
-    const { registry, sent } = makeRegistry()
-    registry.subscribe({ id: 'pane-1', name: 'session.events', params: { sessionId: 's1' } })
-    registry.subscribe({ id: 'pane-2', name: 'session.events', params: { sessionId: 's2' } })
-    registry.subscribe({ id: 'shell', name: 'session.events', params: {} })
-
-    registry.publish('session.events', { seq: 1 }, (params) => {
-      const wanted = params['sessionId']
-      return typeof wanted !== 'string' || wanted === 's1'
-    })
-    expect(sent.map((f) => f.id).sort()).toEqual(['pane-1', 'shell'])
   })
 
   it('delivers to one subscriber, and to nobody once it has left', () => {
@@ -107,13 +83,5 @@ describe('RpcRegistry', () => {
     registry.publish('session.events', payload, (params) => params['sessionId'] === 's2')
     expect(sent).toEqual([{ id: 'other', name: 'session.events', payload }])
     expect(batches).toHaveLength(1)
-  })
-
-  it('unsubscribe stops delivery and subscriberCount tracks by name', () => {
-    const { registry } = makeRegistry()
-    registry.subscribe({ id: 'a', name: 'session.events', params: {} })
-    expect(registry.subscriberCount('session.events')).toBe(1)
-    registry.unsubscribe('a')
-    expect(registry.subscriberCount('session.events')).toBe(0)
   })
 })

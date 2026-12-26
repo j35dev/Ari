@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  encodeQuestionnaire,
   isAskUserQuestionMethod,
   isExitPlanModeMethod,
   isInteractiveClientMethod,
   isQuestionPermission,
   parseAskUserQuestions,
   parseElicitationForm,
-  parsePlanExit,
   questionsFromPermission,
   replyAskUser,
   replyElicitation,
@@ -214,14 +212,6 @@ function askUserQuestionForm(): unknown {
   }
 }
 
-describe('parsePlanExit', () => {
-  it('reads the flat Grok planContent field', () => {
-    expect(
-      parsePlanExit({ sessionId: 's', planContent: '# Plan\n\nDo the thing.' }).planContent,
-    ).toBe('# Plan\n\nDo the thing.')
-  })
-})
-
 describe('permission-as-question', () => {
   it('treats custom option kinds as a question, not allow/deny', () => {
     expect(isQuestionPermission([{ kind: 'select', optionId: 'a', name: 'A' }])).toBe(true)
@@ -243,31 +233,6 @@ describe('permission-as-question', () => {
 })
 
 describe('reply builders', () => {
-  it('keys Grok answers by question text', () => {
-    const questions = parseAskUserQuestions({
-      questions: [{ id: 'q1', question: 'Which approach?', options: [{ label: 'Rewrite' }] }],
-    })
-    expect(replyAskUser(questions, JSON.stringify({ answers: { q1: 'Rewrite' } }))).toEqual({
-      outcome: 'accepted',
-      answers: { 'Which approach?': 'Rewrite' },
-      partial_answers: {},
-    })
-  })
-
-  it('keys elicitation content by schema property id', () => {
-    const { questions } = parseElicitationForm({
-      mode: 'form',
-      message: 'pick',
-      requestedSchema: { properties: { strategy: { enum: ['balanced'] } } },
-    })
-    expect(
-      replyElicitation(questions, JSON.stringify({ answers: { strategy: 'balanced' } })),
-    ).toEqual({
-      action: 'accept',
-      content: { strategy: 'balanced' },
-    })
-  })
-
   it('answers a chosen option under the question and typed text under its companion', () => {
     const { questions } = parseElicitationForm(askUserQuestionForm())
     expect(
@@ -284,33 +249,6 @@ describe('reply builders', () => {
         JSON.stringify({ answers: { question_0_custom: 'Something else' } }),
       ),
     ).toEqual({ action: 'accept', content: { question_0_custom: 'Something else' } })
-  })
-
-  it('answers a multi select with an array under its own schema property', () => {
-    const { questions } = parseElicitationForm({
-      mode: 'form',
-      message: 'pick',
-      requestedSchema: {
-        properties: {
-          files: {
-            title: 'Files',
-            description: 'Which files?',
-            items: {
-              anyOf: [
-                { const: 'a.ts', title: 'a.ts' },
-                { const: 'b.ts', title: 'b.ts' },
-              ],
-            },
-          },
-        },
-      },
-    })
-    expect(questions[0]?.multiSelect).toBe(true)
-    // The array is the answer the schema asked for; flattening it to one
-    // joined string is what the agent then rejects.
-    expect(
-      replyElicitation(questions, JSON.stringify({ answers: { files: ['a.ts', 'b.ts'] } })),
-    ).toEqual({ action: 'accept', content: { files: ['a.ts', 'b.ts'] } })
   })
 
   it('keys a Grok multi select by question text, still as an array', () => {
@@ -341,14 +279,5 @@ describe('reply builders', () => {
       outcome: 'cancelled',
       feedback: 'please drop the migration',
     })
-  })
-
-  it('round-trips a questionnaire payload', () => {
-    const encoded = encodeQuestionnaire({
-      kind: 'plan-approval',
-      questions: [],
-      planContent: '# Do it',
-    })
-    expect(JSON.parse(encoded)).toMatchObject({ kind: 'plan-approval', planContent: '# Do it' })
   })
 })

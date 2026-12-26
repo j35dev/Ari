@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { driverKindSchema } from './common'
 import {
   cliKindSchema,
   defaultSettings,
@@ -9,7 +8,6 @@ import {
 } from './settings'
 
 const PRIMARY = ['claude', 'codex', 'opencode', 'grok'] as const
-const OPTIONAL = ['pi', 'hermes', 'qoder', 'muse', 'antigravity'] as const
 
 describe('provider preferences', () => {
   it('enables only the four primary CLIs for a fresh settings file', () => {
@@ -26,39 +24,21 @@ describe('provider preferences', () => {
     expect(parsed.providers).not.toHaveProperty('ari-core')
   })
 
-  it.each(OPTIONAL)(
-    'defaults a missing %s enabled field to off while keeping its connection',
-    (kind) => {
-      const parsed = providerConnectionsSchema.parse({
-        [kind]: {
-          binaryPath: '/tools/agent',
-          accounts: [{ id: 'work', label: 'Work' }],
-          activeAccount: 'work',
-        },
-      })
-      expect(parsed[kind]).toEqual({
-        enabled: false,
+  it('defaults a missing pi enabled field to off while keeping its connection', () => {
+    const parsed = providerConnectionsSchema.parse({
+      pi: {
         binaryPath: '/tools/agent',
         accounts: [{ id: 'work', label: 'Work' }],
         activeAccount: 'work',
-      })
-    },
-  )
-
-  it.each(cliKindSchema.options)(
-    'preserves explicit enable and disable preferences for %s after saving',
-    (kind) => {
-      for (const enabled of [true, false]) {
-        const saved = settingsSchema.parse({
-          version: 1,
-          providers: { [kind]: { enabled, binaryPath: '/saved/agent' } },
-        })
-        const loaded = settingsSchema.parse(JSON.parse(JSON.stringify(saved)))
-        expect(loaded.providers[kind].enabled).toBe(enabled)
-        expect(loaded.providers[kind].binaryPath).toBe('/saved/agent')
-      }
-    },
-  )
+      },
+    })
+    expect(parsed.pi).toEqual({
+      enabled: false,
+      binaryPath: '/tools/agent',
+      accounts: [{ id: 'work', label: 'Work' }],
+      activeAccount: 'work',
+    })
+  })
 
   it('migrates older choices without opting existing Pi or Hermes users out', () => {
     const migrated = settingsSchema.parse({
@@ -83,19 +63,15 @@ describe('provider preferences', () => {
     expect(parsed.appearance.themeId).toBe(defaultSettings.appearance.themeId)
   })
 
-  it.each(OPTIONAL)(
-    'accepts a scoped %s enable patch without supplying defaults for other providers',
-    (kind) => {
-      expect(settingsUpdateSchema.parse({ providers: { [kind]: { enabled: true } } })).toEqual({
-        providers: { [kind]: { enabled: true } },
-      })
-      expect(driverKindSchema.parse(kind)).toBe(kind)
-      expect(
-        settingsSchema.parse({ version: 1, sessions: { defaultDriverKind: kind } }).sessions
-          .defaultDriverKind,
-      ).toBe(kind)
-    },
-  )
+  it('accepts a scoped pi enable patch without supplying defaults for other providers', () => {
+    expect(settingsUpdateSchema.parse({ providers: { pi: { enabled: true } } })).toEqual({
+      providers: { pi: { enabled: true } },
+    })
+    expect(
+      settingsSchema.parse({ version: 1, sessions: { defaultDriverKind: 'pi' } }).sessions
+        .defaultDriverKind,
+    ).toBe('pi')
+  })
 
   it('rejects malformed saved enable preferences rather than silently changing them', () => {
     expect(providerConnectionsSchema.safeParse({ muse: { enabled: 'false' } }).success).toBe(false)

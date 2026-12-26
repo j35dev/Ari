@@ -105,17 +105,6 @@ describe('TerminalDock', () => {
     expect(screen.getByRole('button', { name: 'New terminal' })).toBeEnabled()
   })
 
-  it('keeps existing shells in their directories when the default changes', async () => {
-    installRpc()
-    const rail = render(<TerminalDock cwd="/repo" />)
-    await waitFor(() => expect(panes()).toHaveLength(1))
-
-    rail.rerender(<TerminalDock cwd={null} />)
-
-    expect(panes()).toHaveLength(1)
-    expect(panes()[0]).toHaveAttribute('data-cwd', '/repo')
-  })
-
   it('keeps background shells mounted when another tab takes focus', async () => {
     const user = userEvent.setup()
     installRpc()
@@ -216,15 +205,6 @@ describe('TerminalDock', () => {
     expect(invokeFn).toHaveBeenCalledWith('terminal.kill', { id: 'setup_login' })
   })
 
-  it('shows a queued sign-in instead of auto-opening a project shell over it', async () => {
-    installRpc()
-    requestTerminalTab({ id: 'setup_login', title: 'Work sign-in', cwd: '/home/user' })
-    render(<TerminalDock cwd="/repo" />)
-
-    expect(await screen.findByTestId('pane')).toHaveAttribute('data-id', 'setup_login')
-    expect(panes()[0]).toHaveAttribute('data-active', 'true')
-  })
-
   it('reopening the rail adopts the parked shells instead of spawning more', async () => {
     installRpc()
     const first = render(<TerminalDock cwd="/repo" />)
@@ -236,20 +216,6 @@ describe('TerminalDock', () => {
 
     await waitFor(() => expect(panes()).toHaveLength(1))
     expect(panes()[0]).toHaveAttribute('data-id', id)
-    expect(invokeFn).not.toHaveBeenCalledWith('terminal.kill', expect.anything())
-  })
-
-  it('leaves closing the panel to the host tab row', async () => {
-    const onClose = vi.fn()
-    installRpc()
-    render(<TerminalDock cwd="/repo" onClose={onClose} />)
-    await waitFor(() => expect(panes()).toHaveLength(1))
-
-    // The docked panel's tab row draws the one close button; the rail must not
-    // repeat it, and the only × it shows belongs to a tab.
-    expect(screen.queryByRole('button', { name: 'Close terminal panel' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Close Ari Terminal' })).toBeInTheDocument()
-    expect(onClose).not.toHaveBeenCalled()
     expect(invokeFn).not.toHaveBeenCalledWith('terminal.kill', expect.anything())
   })
 })

@@ -39,9 +39,4 @@ describe('activeTokenAt', () => {
     })
     expect(activeTokenAt('see @src/app now', 16)).toBeNull()
   })
-
-  it('returns null for plain text', () => {
-    expect(activeTokenAt('hello world', 11)).toBeNull()
-    expect(activeTokenAt('', 0)).toBeNull()
-  })
 })

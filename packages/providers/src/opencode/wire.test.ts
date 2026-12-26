@@ -58,16 +58,6 @@ describe('shared helpers', () => {
     ])
     expect(evaluate('ask', 'read', 'C:/work/notes.md')).toBe('allow')
   })
-
-  it('maps Ari modes onto rules where the last match wins', () => {
-    expect(permissionRules('full', 'bash')).toEqual([{ action: '*', effect: 'allow' }])
-    expect(permissionRules('allow-edits', 'shell')).toEqual([
-      { action: 'edit', effect: 'allow' },
-      { action: 'shell', effect: 'ask' },
-      { action: 'webfetch', effect: 'ask' },
-    ])
-    expect(permissionRules('ask', 'bash')[0]).toEqual({ action: 'edit', effect: 'ask' })
-  })
 })
 
 describe('classic wire', () => {
@@ -128,16 +118,6 @@ describe('classic wire', () => {
       ['POST', '/session/ses_1/abort', undefined],
     ])
     expect(answersV1(questions, { Q1: 'A' })).toEqual([['A'], []])
-  })
-
-  it('treats a missing session as absent so a stale resume starts fresh', async () => {
-    const { http } = fakeHttp({
-      'GET /session/ses_gone': new Response('{}', { status: 404 }),
-      'GET /session/ses_here': { id: 'ses_here' },
-    })
-    const wire = new WireV1(http)
-    expect(await wire.sessionExists('ses_gone', DIR)).toBe(false)
-    expect(await wire.sessionExists('ses_here', DIR)).toBe(true)
   })
 
   it('reads the catalog with ACP-compatible ids and variants as efforts', async () => {

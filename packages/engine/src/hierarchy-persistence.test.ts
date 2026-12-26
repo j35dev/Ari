@@ -74,6 +74,6 @@ it('replays legacy sessions and persists child metadata, origin and lifecycle in
   } finally {
     await store.closeJournal('root')
     await store.closeJournal('child')
-    await rm(rootDir, { recursive: true, force: true })
+    await rm(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })

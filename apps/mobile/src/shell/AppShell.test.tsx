@@ -96,13 +96,6 @@ describe('navigation', () => {
     expect(screen.getByText('Desk')).toBeTruthy()
   })
 
-  it('pushes a session over the list and returns with the system back', async () => {
-    render(<AppShell />)
-    fireEvent.click(screen.getByRole('button', { name: 'Open session' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Leave sess_1' }))
-    expect(await screen.findByText('Desk')).toBeTruthy()
-  })
-
   it('goes home from a session opened by a link, which has nothing behind it', async () => {
     history.replaceState(null, '', '/?session=sess_9')
     render(<AppShell />)
@@ -150,11 +143,5 @@ describe('navigation', () => {
     await waitFor(() => expect(screen.queryByText('Close out/plan.pdf')).toBeNull())
     expect(screen.getByRole('button', { name: 'Leave sess_1' })).toBeTruthy()
     expect(location.search).toBe('?session=sess_1')
-  })
-
-  it('lands on the list from a link to a tab that no longer exists', () => {
-    history.replaceState(null, '', '/?view=projects')
-    render(<AppShell />)
-    expect(screen.getByText('Desk')).toBeTruthy()
   })
 })

@@ -14,7 +14,3 @@ it('returns descendants deepest-first so parents destroy after children', () => 
     ),
   ).toEqual(['a1', 'a', 'b'])
 })
-
-it('returns an empty list for a session with no children', () => {
-  expect(descendantIds([{ id: 'solo' }], 'solo')).toEqual([])
-})

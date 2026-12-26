@@ -9,5 +9,6 @@ export default defineConfig({
     globals: true,
     include: ['src/**/*.test.{ts,tsx}'],
     testTimeout: 20_000,
+    setupFiles: ['../../scripts/test-waits.ts'],
   },
 })

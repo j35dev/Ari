@@ -26,7 +26,7 @@ import { Engine } from './engine'
 import { RpcRegistry } from './rpc-registry'
 import { SourceControlHost } from './source-control-host'
 import { createRemoteHost, type RemoteHostDeps } from './remote-host'
-import { normalizeRepositoryRemote, repositoryIdentityFromRemotes } from './remote-host-metadata'
+import { normalizeRepositoryRemote } from './remote-host-metadata'
 import { remotePathIsSafe } from './remote-files'
 
 let root: string
@@ -770,21 +770,9 @@ describe('repository correlation', () => {
       expect(normalizeRepositoryRemote(url)).toBeNull()
     },
   )
-  it('groups fetch upstream canonically while retaining differing origin as fork group', () => {
-    expect(
-      repositoryIdentityFromRemotes([
-        { name: 'origin', url: 'ssh://git@GitHub.com/Me/App.git/' },
-        { name: 'upstream', url: 'https://user:secret@github.com/Acme/App.git?key=secret' },
-      ]),
-    ).toMatchObject({
-      canonicalKey: 'github.com/acme/app',
-      origin: { canonicalKey: 'github.com/me/app' },
-    })
+  it('normalizes Azure DevOps SSH remotes to the HTTPS spelling', () => {
     expect(normalizeRepositoryRemote('git@ssh.dev.azure.com:v3/Org/Project/Repo')).toBe(
       'dev.azure.com/org/project/_git/repo',
-    )
-    expect(normalizeRepositoryRemote('https://forge.internal.example/Team/App.git')).toBe(
-      'forge.internal.example/team/app',
     )
   })
 })

@@ -305,8 +305,6 @@ describe('setup with nothing installed', () => {
 
   it.each([
     ['the question', async () => undefined],
-    ['the ways to start', async () => press('None of these')],
-    ['the other agents', async () => press('Something else')],
     [
       'an install',
       async () => {

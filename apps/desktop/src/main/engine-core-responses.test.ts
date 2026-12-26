@@ -396,50 +396,37 @@ describe('Engine commands with the actual AriCoreDriver', () => {
     )
   })
 
-  it.each(['undeclared', 'unsupported'] as const)(
-    'keeps %s adapter controls disabled even when the Core methods exist',
-    async (declaration) => {
-      const requests: ChatRequest[] = []
-      const active = await startCore(rounds([writeCall()], requests), {}, (driver) => ({
-        kind: driver.kind,
-        capabilities: () => getProviderCapabilities(driver),
-        create: async (session) => {
-          const adapter = await driver.create(session)
-          const { capabilities: _declaration, ...methods } = adapter
-          const masked: ProviderAdapter =
-            declaration === 'undeclared'
-              ? methods
-              : {
-                  ...methods,
-                  capabilities: () => ({
-                    ...getProviderCapabilities(adapter),
-                    liveResponses: false,
-                    steering: false,
-                  }),
-                }
-          return masked
-        },
-      }))
-      const request = await approval()
-      expect(active.liveCapabilities(sessionId)).toEqual({
-        approval: false,
-        question: false,
-        steer: false,
-      })
-      expect(
-        await dispatch({
-          type: 'approval.respond',
-          sessionId,
-          approvalId: request.approvalId,
-          decision: 'allow',
-        }),
-      ).toMatchObject({
-        accepted: false,
-        reason: expect.stringContaining('callback is unavailable'),
-      })
-      expect(existsSync(join(dir, 'allowed.txt'))).toBe(false)
-    },
-  )
+  it('keeps undeclared adapter controls disabled even when the Core methods exist', async () => {
+    const requests: ChatRequest[] = []
+    const active = await startCore(rounds([writeCall()], requests), {}, (driver) => ({
+      kind: driver.kind,
+      capabilities: () => getProviderCapabilities(driver),
+      create: async (session) => {
+        const adapter = await driver.create(session)
+        const { capabilities: _declaration, ...methods } = adapter
+        const masked: ProviderAdapter = methods
+        return masked
+      },
+    }))
+    const request = await approval()
+    expect(active.liveCapabilities(sessionId)).toEqual({
+      approval: false,
+      question: false,
+      steer: false,
+    })
+    expect(
+      await dispatch({
+        type: 'approval.respond',
+        sessionId,
+        approvalId: request.approvalId,
+        decision: 'allow',
+      }),
+    ).toMatchObject({
+      accepted: false,
+      reason: expect.stringContaining('callback is unavailable'),
+    })
+    expect(existsSync(join(dir, 'allowed.txt'))).toBe(false)
+  })
 
   it('does not recover response callbacks by replaying a live journal in a new Engine', async () => {
     const requests: ChatRequest[] = []

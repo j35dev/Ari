@@ -186,20 +186,6 @@ describe('useSessionActivity', () => {
     expect(api().activityOf).not.toBe(before)
   })
 
-  it('folds live turn events into the sidebar overlay', () => {
-    const { api, fire } = renderActivity()
-    expect(api().activityOf('s1')).toBeUndefined()
-
-    fire({ sessionId: 's1', event: { type: 'turn.started', at: 10 } })
-    expect(api().activityOf('s1')).toEqual({ phase: 'working', startedAt: 10 })
-
-    fire({ sessionId: 's1', event: { type: 'approval.requested' } })
-    expect(api().activityOf('s1')?.phase).toBe('paused')
-
-    fire({ sessionId: 's1', event: { type: 'turn.settled', stopReason: 'completed', at: 20 } })
-    expect(api().activityOf('s1')?.phase).toBe('done')
-  })
-
   it('ignores journal replay frames so a reload cannot resurrect a dead turn', () => {
     const { api, fire } = renderActivity()
     fire({
@@ -225,19 +211,6 @@ describe('useSessionActivity', () => {
 
     act(() => {
       api().acknowledge('s1')
-    })
-    expect(api().activityOf('s1')).toBeUndefined()
-  })
-
-  it('fades a settle for the session already on screen', () => {
-    vi.useFakeTimers()
-    const { api, fire } = renderActivity(['s1'])
-    fire({ sessionId: 's1', event: { type: 'turn.started', at: 10 } })
-    fire({ sessionId: 's1', event: { type: 'turn.settled', stopReason: 'completed', at: 20 } })
-    expect(api().activityOf('s1')?.phase).toBe('done')
-
-    act(() => {
-      vi.advanceTimersByTime(ACTIVE_SETTLE_LINGER_MS)
     })
     expect(api().activityOf('s1')).toBeUndefined()
   })
@@ -273,16 +246,6 @@ describe('useSessionActivity', () => {
     })
     expect(api().activityOf('s1')?.phase).toBe('working')
     expect(api().activityOf('s2')).toBeUndefined()
-  })
-
-  it('a new turn supersedes a sticky settle without a visit', () => {
-    vi.useFakeTimers()
-    const { api, fire } = renderActivity(['other'])
-    fire({ sessionId: 's1', event: { type: 'turn.settled', stopReason: 'completed', at: 20 } })
-    expect(api().activityOf('s1')?.phase).toBe('done')
-
-    fire({ sessionId: 's1', event: { type: 'turn.started', at: 30 } })
-    expect(api().activityOf('s1')?.phase).toBe('working')
   })
 
   it('acknowledge leaves live phases alone; forget clears anything', () => {

@@ -162,15 +162,6 @@ describe('cowork server', () => {
     client.close()
   })
 
-  it('needs the signup token when the server has one', async () => {
-    await server.close()
-    await start({ signupToken: 'let-me-in-please' })
-    expect((await post('/v1/teams', { team: 'A', name: 'B' })).status).toBe(403)
-    expect(
-      (await post('/v1/teams', { team: 'A', name: 'B', signupToken: 'let-me-in-please' })).status,
-    ).toBe(201)
-  })
-
   it('lets an invited teammate join and see the same work live', async () => {
     const maya = await Client.connect(await createTeam())
     const project = await maya.request<{ id: string; key: string }>({

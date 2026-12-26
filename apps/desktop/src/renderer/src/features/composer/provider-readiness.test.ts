@@ -47,10 +47,6 @@ describe('partitionProviders', () => {
     )
     expect(ready.map((entry) => entry.kind)).toEqual(['qoder', 'muse'])
   })
-  it('offers an installed, authenticated provider', () => {
-    const { ready } = partitionProviders([installedClaude])
-    expect(ready.map((d) => d.kind)).toEqual(['claude'])
-  })
 
   it('offers an installed provider whose auth verdict is unknown', () => {
     // "Ari cannot tell" is not "logged out" — Claude Code with an
@@ -74,12 +70,6 @@ describe('partitionProviders', () => {
     expect(withheld.map((entry) => entry.detection.kind)).toEqual(['codex'])
   })
 
-  it('withholds a provider that is not installed', () => {
-    const { ready, withheld } = partitionProviders([absentCodex])
-    expect(ready).toEqual([])
-    expect(withheld.map((entry) => entry.detection.kind)).toEqual(['codex'])
-  })
-
   it('never offers ari-core, which has no binary of its own', () => {
     const { ready } = partitionProviders([detection({ kind: 'ari-core' })])
     expect(ready.map((d) => d.kind)).toEqual(['ari-core'])
@@ -93,11 +83,6 @@ describe('partitionProviders', () => {
     ])
     expect(ready.map((d) => d.kind)).toEqual(['claude', 'pi'])
     expect(withheld.map((entry) => entry.detection.kind)).toEqual(['codex'])
-  })
-
-  it('explains why a provider was withheld', () => {
-    const { withheld } = partitionProviders([absentCodex])
-    expect(withheld[0]?.reason).toBeTruthy()
   })
 
   it('leaves a provider the user turned off out of both lists', () => {

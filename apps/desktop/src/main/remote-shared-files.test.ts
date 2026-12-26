@@ -44,7 +44,7 @@ beforeEach(async () => {
       },
     })
 })
-afterEach(() => rm(root, { recursive: true, force: true }))
+afterEach(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
 async function reply(text: string, sessionId = 'sess_a'): Promise<void> {
   await store.append(sessionId, {

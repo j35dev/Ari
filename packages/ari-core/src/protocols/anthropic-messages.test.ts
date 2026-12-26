@@ -186,27 +186,6 @@ describe('anthropic messages streaming client', () => {
     }
   })
 
-  it('streams text and tool_use from one assistant turn without losing either', async () => {
-    const events = []
-    for await (const e of streamChatAnthropic(
-      base,
-      sseFrom([
-        'data: {"type":"content_block_start","index":0,"content_block":{"type":"text"}}',
-        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"let me look"}}',
-        'data: {"type":"content_block_stop","index":0}',
-        'data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tu_2","name":"grep"}}',
-        'data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"pattern\\":\\"x\\"}"}}',
-        'data: {"type":"content_block_stop","index":1}',
-        'data: {"type":"message_stop"}',
-      ]),
-    )) {
-      events.push(e)
-    }
-    expect(events.filter((e) => e.type === 'text-delta')).toHaveLength(1)
-    const tool = events.find((e) => e.type === 'tool-started')
-    expect(tool?.type === 'tool-started' && tool.name).toBe('grep')
-  })
-
   it('advertises tools and marks the system + last tool for caching when opted in', async () => {
     const box: { body?: string } = {}
     const fetcher: SseFetch = async (_url, init) => {

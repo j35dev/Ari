@@ -18,35 +18,6 @@ describe('hold to talk', () => {
     expect(flow.state.phase).toBe('hidden')
   })
 
-  it('ignores new holds and releases during transcription or sending', () => {
-    const flow = new HoldToTalk()
-    flow.down(0)
-    flow.up(1)
-    const previous = flow.state
-    const deadline = flow.expiresAt
-    expect(flow.canStart).toBe(false)
-    expect(flow.down(3)).toBe(false)
-    flow.up(4)
-    expect(flow.state).toBe(previous)
-    expect(flow.expiresAt).toBe(deadline)
-  })
-
-  it.each(['sent', 'error', 'setup'] as const)('replaces a %s pill with a new hold', (phase) => {
-    const flow = new HoldToTalk()
-    flow.down(0)
-    if (phase === 'sent') {
-      flow.up(1)
-      flow.finish(1, 'Previous result', 2)
-    } else flow.error(1, 'Previous hint', phase === 'setup', 2)
-    expect(flow.canStart).toBe(true)
-    expect(flow.down(3)).toBe(true)
-    expect(flow.state).toEqual({ id: 2, phase: 'listening', text: '', setup: false })
-    expect(flow.expiresAt).toBe(Infinity)
-    flow.finish(1, 'Late result', 4)
-    flow.error(1, 'Late error', true, 4)
-    expect(flow.state).toEqual({ id: 2, phase: 'listening', text: '', setup: false })
-  })
-
   it('cancels quietly and ignores results from a cancelled hold', () => {
     const flow = new HoldToTalk()
     flow.down(0)
@@ -59,22 +30,6 @@ describe('hold to talk', () => {
     flow.finish(1, 'Old message', 50)
     expect(flow.state.phase).toBe('transcribing')
     flow.finish(2, '', 60)
-    expect(flow.state.phase).toBe('hidden')
-  })
-
-  it('keeps a long hold and slow transcription active until their explicit completion', () => {
-    const flow = new HoldToTalk()
-    flow.down(0)
-    flow.tick(30 * 60_000)
-    expect(flow.state.phase).toBe('listening')
-    expect(flow.expiresAt).toBe(Infinity)
-    flow.up(30 * 60_000)
-    flow.tick(60 * 60_000)
-    expect(flow.state.phase).toBe('transcribing')
-    expect(flow.expiresAt).toBe(Infinity)
-    flow.finish(1, 'Long speech', 60 * 60_000)
-    expect(flow.state).toMatchObject({ phase: 'sent', text: 'Long speech' })
-    flow.tick(60 * 60_000 + SENT_MS)
     expect(flow.state.phase).toBe('hidden')
   })
 

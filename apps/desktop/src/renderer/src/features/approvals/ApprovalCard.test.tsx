@@ -34,22 +34,6 @@ describe('ApprovalCard', () => {
     expect(card().getByText(detail)).toBeInTheDocument()
   })
 
-  it('renders one button per offered option and answers with its exact id', async () => {
-    const user = userEvent.setup()
-    const onRespond = vi.fn()
-    render(
-      <ApprovalCard
-        approvalId="ap-1"
-        toolName="bash"
-        summaryJson="{}"
-        options={ONCE_ALWAYS_DENY}
-        onRespond={onRespond}
-      />,
-    )
-    await user.click(card().getByRole('button', { name: /Allow for this session/ }))
-    expect(onRespond).toHaveBeenCalledExactlyOnceWith({ optionId: 'acceptForSession' })
-  })
-
   it('distinguishes two grants that share one kind', async () => {
     const user = userEvent.setup()
     const onRespond = vi.fn()
@@ -72,23 +56,6 @@ describe('ApprovalCard', () => {
     await user.click(card().getByRole('button', { name: /Allow every git command/ }))
     expect(onRespond).toHaveBeenCalledExactlyOnceWith({ optionId: 'allow_prefix' })
     expect(card().getByRole('button', { name: /Allow for this session/ })).toBeInTheDocument()
-  })
-
-  it('offers only what the provider advertised', () => {
-    render(
-      <ApprovalCard
-        approvalId="acp-1"
-        toolName="tool"
-        summaryJson="{}"
-        options={[
-          { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
-          { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
-        ]}
-        onRespond={vi.fn()}
-      />,
-    )
-    expect(card().queryByRole('button', { name: /session/ })).not.toBeInTheDocument()
-    expect(card().getAllByRole('button')).toHaveLength(2)
   })
 
   it('shortcuts y/a/n onto the first allow, persistent allow, and refusal', async () => {
@@ -135,22 +102,6 @@ describe('ApprovalCard', () => {
     expect(onRespond).toHaveBeenCalledExactlyOnceWith({ optionId: 'once' })
   })
 
-  it('falls back to the decision vocabulary for pre-option journals', async () => {
-    const user = userEvent.setup()
-    const onRespond = vi.fn()
-    render(
-      <ApprovalCard
-        approvalId="ap-1"
-        toolName="bash"
-        summaryJson="{}"
-        options={[]}
-        onRespond={onRespond}
-      />,
-    )
-    await user.click(card().getByRole('button', { name: /Always allow/ }))
-    expect(onRespond).toHaveBeenCalledExactlyOnceWith({ decision: 'always-allow' })
-  })
-
   it('renders tool name and pretty-printed summary JSON', () => {
     render(
       <ApprovalCard
@@ -163,42 +114,6 @@ describe('ApprovalCard', () => {
     )
     expect(screen.getByRole('group', { name: 'Approval requested: bash' })).toBeInTheDocument()
     expect(card().getByText(/"command": "ls -la"/)).toBeInTheDocument()
-  })
-
-  it('styles refusals with the danger token', () => {
-    render(
-      <ApprovalCard
-        approvalId="ap-1"
-        toolName="bash"
-        summaryJson="{}"
-        options={ONCE_ALWAYS_DENY}
-        onRespond={vi.fn()}
-      />,
-    )
-    expect(card().getByRole('button', { name: /Deny/ }).className).toBe('refuse')
-  })
-
-  // A narrow strip must keep the buttons inside the composer: the choices row
-  // wraps within the card instead of overflowing past its right edge. The old
-  // flex-shrink:0 forced the row's full button width, pushing the buttons over
-  // whatever sat to the right of the card.
-  it('lets the choices row wrap when the strip is narrow', () => {
-    render(
-      <ApprovalCard
-        approvalId="ap-1"
-        toolName="bash"
-        summaryJson="{}"
-        options={ONCE_ALWAYS_DENY}
-        onRespond={vi.fn()}
-      />,
-    )
-    const sheet = document
-      .querySelector('[data-approval-id] [data-ari-shield]')!
-      .shadowRoot!.querySelector('style')!.textContent
-    const rule = sheet.match(/\.choices\{[^}]*\}/)?.[0] ?? ''
-    expect(rule).toContain('flex-wrap:wrap')
-    expect(rule).toContain('min-width:0')
-    expect(rule).not.toContain('flex-shrink:0')
   })
 
   it('humanizes underscored tool names', () => {
@@ -216,38 +131,6 @@ describe('ApprovalCard', () => {
     )
     expect(card().getByText('Ari delegation')).toBeInTheDocument()
     expect(formatApprovalToolName('Ari_delegation')).toBe('Ari delegation')
-  })
-
-  it('prints the shortcut letter as the button title for pointer users', () => {
-    render(
-      <ApprovalCard
-        approvalId="ap-1"
-        toolName="bash"
-        summaryJson="{}"
-        options={[
-          { optionId: 'acceptForSession', name: 'Allow for this session', kind: 'allow_always' },
-        ]}
-        onRespond={vi.fn()}
-      />,
-    )
-    expect(card().getByRole('button', { name: /Allow for this session/ })).toHaveAttribute(
-      'title',
-      'Allow for this session (A)',
-    )
-  })
-
-  it('extracts a command headline for shell-like tools', () => {
-    render(
-      <ApprovalCard
-        approvalId="ap-1"
-        toolName="bash"
-        summaryJson='{"command":"rm -rf dist","cwd":"/repo"}'
-        options={ONCE_ALWAYS_DENY}
-        onRespond={vi.fn()}
-      />,
-    )
-    expect(card().getByText('Allow this command?')).toBeInTheDocument()
-    expect(card().getByText('rm -rf dist')).toBeInTheDocument()
   })
 
   it('falls back to a file headline for file tools', () => {

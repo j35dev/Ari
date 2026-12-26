@@ -9,7 +9,11 @@ import { ThemeAssetStore, sniffThemeAsset } from './theme-assets'
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
 const dirs: string[] = []
 afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+  await Promise.all(
+    dirs
+      .splice(0)
+      .map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })),
+  )
 })
 async function temp() {
   const dir = await mkdtemp(join(tmpdir(), 'ari-theme-assets-'))
