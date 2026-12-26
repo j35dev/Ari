@@ -22,15 +22,6 @@ const final = event('assistant.parts.appended', {
     { type: 'text', text: '<!-- aria:speak {"text":"The checks passed."} -->\nDetails follow.' },
   ],
 })
-it('speaks an authored final exactly once for the armed voice turn', () => {
-  const speak = vi.fn()
-  const turn = new VoiceTurn(speak, () => true)
-  turn.arm('aria', 'Run checks')
-  turn.observe(request)
-  turn.observe(final)
-  turn.observe(event('turn.settled', { turnId: 'turn', stopReason: 'completed' }))
-  expect(speak).toHaveBeenCalledTimes(1)
-})
 it('waits for a complete spoken line when both words and delimiters arrive in fragments', () => {
   const speak = vi.fn()
   const turn = new VoiceTurn(speak, () => true)

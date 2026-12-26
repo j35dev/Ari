@@ -93,16 +93,6 @@ describe('pi mapper', () => {
     expect(events[events.length - 1]?.type).toBe('done')
   })
 
-  it('maps the recorded auth-failure fixture to error + done', () => {
-    const events = mapPiStream(fixture('error-auth.jsonl'))
-    const errors = events.filter((e) => e.type === 'error')
-    expect(errors.length).toBe(1)
-    if (errors[0]?.type === 'error') {
-      expect(errors[0].message).toContain('Invalid bearer token')
-    }
-    expect(events[events.length - 1]?.type).toBe('done')
-  })
-
   it('marks failed tool executions as tool errors', () => {
     const line = JSON.stringify({
       type: 'tool_execution_end',

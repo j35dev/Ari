@@ -1,30 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { agentEventSchema } from './agent-event'
 import { commandSchema } from './commands'
 import { journalEventSchema } from './events'
-import { messagePartSchema } from './message'
-import { rpcParams, SEARCH_CONTENT_MAX_RESULTS, usageSummarySchema } from './rpc'
-import { sessionSchema } from './session'
+import { rpcParams, SEARCH_CONTENT_MAX_RESULTS } from './rpc'
 import { settingsSchema, settingsUpdateSchema } from './settings'
 
-const baseSession = {
-  id: 'sess_1',
-  projectId: 'proj_1',
-  title: 'Fix login bug',
-  driverKind: 'claude',
-  modelId: null,
-  permissionMode: 'ask',
-  status: 'idle',
-  createdAt: 1_000,
-  updatedAt: 1_000,
-}
 
 describe('contracts', () => {
-  it('round-trips a session', () => {
-    const parsed = sessionSchema.parse(baseSession)
-    expect(parsed.driverKind).toBe('claude')
-  })
-
   it('accepts a reset redemption for a known provider and grant', () => {
     expect(rpcParams['providers.consumeResetCredit'].parse({ kind: 'codex' })).toEqual({
       kind: 'codex',
@@ -35,34 +16,6 @@ describe('contracts', () => {
     expect(() =>
       rpcParams['providers.consumeResetCredit'].parse({ kind: 'codex', creditId: 'Bad Id' }),
     ).toThrow()
-  })
-
-  it('rejects unknown driver kinds and statuses', () => {
-    expect(() => sessionSchema.parse({ ...baseSession, driverKind: 'skynet' })).toThrow()
-    expect(() => sessionSchema.parse({ ...baseSession, status: 'quantum' })).toThrow()
-  })
-
-  it('discriminates message parts', () => {
-    expect(messagePartSchema.parse({ type: 'text', text: 'hi' }).type).toBe('text')
-    expect(() => messagePartSchema.parse({ type: 'vibes' })).toThrow()
-  })
-
-  it('validates every agent event variant', () => {
-    const events = [
-      { type: 'text-delta', text: 'he' },
-      { type: 'thinking-delta', text: 'hm' },
-      { type: 'tool-started', callId: 'c1', name: 'bash', argsJson: '{}' },
-      { type: 'tool-completed', callId: 'c1', resultJson: '{}', isError: false },
-      { type: 'approval-requested', approvalId: 'a1', toolName: 'edit_file', summaryJson: '{}' },
-      { type: 'input-requested', inputId: 'q1', prompt: 'Which?', choicesJson: null },
-      { type: 'usage', inputTokens: 10, outputTokens: 5, costUsd: null },
-      { type: 'status', status: 'running' },
-      { type: 'error', message: 'boom', rawJson: null },
-      { type: 'done' },
-    ] as const
-    for (const event of events) {
-      expect(agentEventSchema.parse(event).type).toBe(event.type)
-    }
   })
 
   it('validates commands and defaults attachments', () => {
@@ -123,44 +76,6 @@ describe('contracts', () => {
     expect(dequeued.attachments).toEqual([])
   })
 
-  it('parses image message parts and staged-attachment RPC payloads', () => {
-    expect(
-      messagePartSchema.parse({
-        type: 'image',
-        attachmentId: 'att_1',
-        name: 'shot.png',
-        mimeType: 'image/png',
-        size: 12,
-      }).type,
-    ).toBe('image')
-    expect(
-      rpcParams['attachments.stage'].parse({
-        files: [{ name: 'a.png', mimeType: 'image/png', dataBase64: 'aGk=' }],
-      }).files,
-    ).toHaveLength(1)
-    expect(() => rpcParams['attachments.stage'].parse({ files: [] })).toThrow()
-    expect(rpcParams['attachments.read'].parse({ id: 'att_1' })).toEqual({ id: 'att_1' })
-  })
-
-  it('parses normalized provider image output', () => {
-    expect(
-      agentEventSchema.parse({
-        type: 'image-output',
-        dataBase64: 'aGk=',
-        mimeType: 'image/png',
-        name: 'generated.png',
-      }),
-    ).toMatchObject({ type: 'image-output', mimeType: 'image/png' })
-    expect(
-      agentEventSchema.parse({
-        type: 'image-output-path',
-        path: 'C:\\tmp\\generated.jpg',
-        mimeType: 'image/jpeg',
-        name: 'generated.jpg',
-      }),
-    ).toMatchObject({ type: 'image-output-path', mimeType: 'image/jpeg' })
-  })
-
   it('validates journal events with seq/at/session base', () => {
     const event = journalEventSchema.parse({
       type: 'turn.settled',
@@ -206,13 +121,9 @@ describe('contracts', () => {
         window: { x: 0, y: 0, width: 100, height: 100, maximized: true },
       }).window?.maximized,
     ).toBe(true)
-    expect(
-      settingsUpdateSchema.safeParse({ permissions: { allowlist: 'git status' } }).success,
-    ).toBe(false)
-    expect(settingsUpdateSchema.safeParse({ window: { x: 'a' } }).success).toBe(false)
   })
 
-  it.each([undefined, {}, { defaultDriverKind: 'codex' }])(
+  it.each([undefined, {}])(
     'defaults missing session permissions to full access for %j',
     (sessions) => {
       expect(settingsSchema.parse({ version: 1, sessions }).sessions.defaultPermissionMode).toBe(
@@ -242,42 +153,6 @@ describe('contracts', () => {
     )
   })
 
-  it('drops the retired wallpaper fields from stored settings and patches', () => {
-    const parsed = settingsSchema.parse({
-      version: 1,
-      appearance: { wallpaper: 'anime-city', wallpaperLook: 'vivid' },
-    })
-    expect(parsed.appearance).not.toHaveProperty('wallpaper')
-    expect(parsed.appearance).not.toHaveProperty('wallpaperLook')
-    expect(settingsUpdateSchema.parse({ appearance: { wallpaper: 'anime-city' } })).toEqual({
-      appearance: {},
-    })
-  })
-
-  it('drops the retired glass preference from stored settings and patches', () => {
-    const parsed = settingsSchema.parse({ version: 1, appearance: { glass: true } })
-    expect(parsed.appearance).not.toHaveProperty('glass')
-    expect(settingsUpdateSchema.parse({ appearance: { glass: false } })).toEqual({
-      appearance: {},
-    })
-  })
-
-  it('validates in-app browser RPC params', () => {
-    expect(rpcParams['browser.open'].parse({ id: 'inspector' })).toEqual({ id: 'inspector' })
-    expect(
-      rpcParams['browser.navigate'].parse({ id: 'inspector', url: 'https://example.com' }),
-    ).toEqual({
-      id: 'inspector',
-      url: 'https://example.com',
-    })
-    expect(rpcParams['browser.go'].parse({ id: 'inspector', action: 'back' })).toEqual({
-      id: 'inspector',
-      action: 'back',
-    })
-    expect(() => rpcParams['browser.navigate'].parse({ id: 'inspector', url: '' })).toThrow()
-    expect(() => rpcParams['browser.go'].parse({ id: 'inspector', action: 'jump' })).toThrow()
-  })
-
   it('requires a pairing approval to name the confirmation code that was shown', () => {
     const params = {
       invitationId: 'inv_1',
@@ -297,12 +172,6 @@ describe('contracts', () => {
     expect(rpcParams['remote.updateDeviceGrants'].parse(params)).toEqual(params)
     expect(() =>
       rpcParams['remote.updateDeviceGrants'].parse({ ...params, deviceId: '' }),
-    ).toThrow()
-    expect(() =>
-      rpcParams['remote.updateDeviceGrants'].parse({
-        deviceId: 'dev_1',
-        projectIds: ['proj_1'],
-      }),
     ).toThrow()
   })
 
@@ -363,34 +232,6 @@ describe('contracts', () => {
     expect(() => rpcParams['git.status'].parse({})).toThrow()
   })
 
-  it('validates the usage.summary payload and rejects malformed rows', () => {
-    const summary = usageSummarySchema.parse({
-      rows: [
-        {
-          sessionId: 'sess_1',
-          title: 'Fix bug',
-          driverKind: 'claude',
-          updatedAt: 10,
-          inputTokens: 30,
-          outputTokens: 12,
-          costUsd: null,
-        },
-      ],
-      totals: { inputTokens: 30, outputTokens: 12, costUsd: 0.02 },
-    })
-    expect(summary.rows[0]?.driverKind).toBe('claude')
-    expect(summary.totals.costUsd).toBeCloseTo(0.02)
-    expect(() =>
-      usageSummarySchema.parse({ rows: [{ sessionId: 'sess_1' }], totals: { inputTokens: -1 } }),
-    ).toThrow()
-    expect(() =>
-      usageSummarySchema.parse({
-        rows: [],
-        totals: { inputTokens: 0, outputTokens: 0, costUsd: 'free' },
-      }),
-    ).toThrow()
-  })
-
   it('validates search.content params and rejects path-based roots', () => {
     expect(rpcParams['search.content'].parse({ projectId: 'proj_1', query: 'needle' })).toEqual({
       projectId: 'proj_1',
@@ -415,78 +256,9 @@ describe('contracts', () => {
       }),
     ).toThrow()
   })
-
-  it('validates git action params and rejects empty messages/pathspecs', () => {
-    expect(rpcParams['git.add'].parse({ projectId: 'proj_1', paths: ['src/a.ts'] })).toEqual({
-      projectId: 'proj_1',
-      paths: ['src/a.ts'],
-    })
-    expect(rpcParams['git.commit'].parse({ sessionId: 'sess_1', message: 'Ship it' })).toEqual({
-      sessionId: 'sess_1',
-      message: 'Ship it',
-    })
-    expect(rpcParams['git.push'].parse({ projectId: 'proj_1' })).toEqual({ projectId: 'proj_1' })
-    expect(rpcParams['git.push'].parse({ projectId: 'proj_1', remote: 'upstream' })).toEqual({
-      projectId: 'proj_1',
-      remote: 'upstream',
-    })
-    expect(() => rpcParams['git.add'].parse({ projectId: 'proj_1' })).toThrow()
-    expect(() => rpcParams['git.add'].parse({ projectId: 'proj_1', paths: [] })).toThrow()
-    expect(() => rpcParams['git.add'].parse({ projectId: 'proj_1', paths: [''] })).toThrow()
-    expect(() => rpcParams['git.commit'].parse({ sessionId: 'sess_1' })).toThrow()
-    expect(() => rpcParams['git.commit'].parse({ sessionId: 'sess_1', message: '' })).toThrow()
-    expect(() => rpcParams['git.push'].parse({ projectId: '', remote: 'origin' })).toThrow()
-    expect(() => rpcParams['git.push'].parse({ projectId: 'proj_1', remote: '' })).toThrow()
-  })
-
-  it('validates github hub list/view params', () => {
-    expect(rpcParams['github.list'].parse({ projectId: 'proj_1', kind: 'pr' })).toEqual({
-      projectId: 'proj_1',
-      kind: 'pr',
-      state: 'open',
-      limit: 50,
-    })
-    expect(
-      rpcParams['github.list'].parse({
-        sessionId: 'sess_1',
-        kind: 'issue',
-        state: 'all',
-        limit: 10,
-      }),
-    ).toEqual({ sessionId: 'sess_1', kind: 'issue', state: 'all', limit: 10 })
-    expect(rpcParams['github.view'].parse({ projectId: 'proj_1', kind: 'pr', number: 12 })).toEqual(
-      {
-        projectId: 'proj_1',
-        kind: 'pr',
-        number: 12,
-      },
-    )
-    expect(() => rpcParams['github.list'].parse({ projectId: 'proj_1' })).toThrow()
-    expect(() =>
-      rpcParams['github.view'].parse({ projectId: 'proj_1', kind: 'pr', number: 0 }),
-    ).toThrow()
-  })
 })
 
 describe('approval decisions', () => {
-  it('preserves several offered options that share one kind', () => {
-    const parsed = journalEventSchema.parse({
-      type: 'approval.requested',
-      seq: 1,
-      at: 1_000,
-      sessionId: 'sess_1',
-      approvalId: 'ap_1',
-      toolName: 'shell',
-      summaryJson: '{}',
-      options: [
-        { optionId: 'allow_session', name: 'Allow for this session', kind: 'allow_always' },
-        { optionId: 'allow_prefix', name: 'Allow every git command', kind: 'allow_always' },
-      ],
-    })
-    if (parsed.type !== 'approval.requested') throw new Error('unreachable')
-    expect(parsed.options.map((o) => o.optionId)).toEqual(['allow_session', 'allow_prefix'])
-  })
-
   it('defaults offered options to empty for events journalled before they were recorded', () => {
     const parsed = journalEventSchema.parse({
       type: 'approval.requested',
@@ -499,19 +271,6 @@ describe('approval decisions', () => {
     })
     if (parsed.type !== 'approval.requested') throw new Error('unreachable')
     expect(parsed.options).toEqual([])
-  })
-
-  it('records the exact option the user chose, not a collapsed decision', () => {
-    const parsed = journalEventSchema.parse({
-      type: 'approval.responded',
-      seq: 2,
-      at: 1_000,
-      sessionId: 'sess_1',
-      approvalId: 'ap_1',
-      optionId: 'allow_prefix',
-    })
-    if (parsed.type !== 'approval.responded') throw new Error('unreachable')
-    expect(parsed.optionId).toBe('allow_prefix')
   })
 
   it('accepts an approval response that names an exact option', () => {

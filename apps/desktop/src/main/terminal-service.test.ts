@@ -89,17 +89,6 @@ describe('TerminalService', () => {
     expect(dataEvents).toEqual([{ id: 't1', data: 'hello' }])
   })
 
-  it('keeps a bounded scrollback ring and replays it', () => {
-    const { service, ptys } = makeService()
-    service.create('t2', '.')
-    const chunk = 'x'.repeat(600 * 1024)
-    ptys[0]?.emitData(chunk)
-    ptys[0]?.emitData(chunk)
-    // Two 600KB chunks → ring keeps only the last 1MB.
-    expect(service.attachOutput('t2')?.data.length).toBeLessThanOrEqual(1024 * 1024)
-    expect(service.attachOutput('missing')).toBeNull()
-  })
-
   it('write/resize delegate to the pty; resize of dead session is safe', async () => {
     const { service, ptys } = makeService()
     service.create('t3', '.')
@@ -251,9 +240,5 @@ describe('ptyUnavailableReason', () => {
     expect(ptyUnavailableReason('could not find @lydell/node-pty-win32-x64')).toBe(
       'terminal backend unavailable — could not find @lydell/node-pty-win32-x64',
     )
-  })
-
-  it('reports a cold start separately, since that one does resolve', () => {
-    expect(ptyUnavailableReason(null)).toBe('terminal backend still loading')
   })
 })

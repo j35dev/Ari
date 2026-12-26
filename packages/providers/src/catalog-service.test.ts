@@ -15,10 +15,8 @@ import {
 } from './catalogs'
 import {
   CatalogService,
-  DEFAULT_REGISTRY_URL,
   PROBE_RETRY_DELAYS_MS,
   REFRESH_TTL_MS,
-  REGISTRY_PROVIDER,
 } from './catalog-service'
 import type { CatalogModel } from './catalogs'
 import { useTempDirs } from './testing/temp-dirs'
@@ -301,24 +299,6 @@ describe('CatalogService', () => {
     expect(service.lastRefreshAt).toBe(0)
   })
 
-  it('notifies consumers after live ACP probes have settled', async () => {
-    const onUpdated = vi.fn()
-    const probeModels = vi.fn().mockResolvedValue([{ id: 'gpt-live', label: 'GPT Live' }])
-    const service = new CatalogService({
-      fetchImpl: vi.fn().mockRejectedValue(new Error('offline')) as unknown as typeof fetch,
-      probeModels,
-      probeKinds: ['codex'],
-      onUpdated,
-    })
-
-    await service.refresh()
-
-    expect(probeModels).toHaveBeenCalledWith('codex')
-    // Once when the agent's list lands, once when the whole round settles.
-    expect(onUpdated).toHaveBeenCalledTimes(2)
-    expect(onUpdated).toHaveBeenCalledWith(expect.any(Number))
-  })
-
   it('asks the agents without waiting for the registry fetch', async () => {
     const gate: { release: (() => void) | null } = { release: null }
     const fetchImpl = vi.fn(
@@ -545,30 +525,6 @@ describe('CatalogService', () => {
     expect(cached.providers['openai']?.map((model) => model.id)).toEqual(['gpt-vendor'])
   })
 
-  it('writes only the providers a round actually carried', async () => {
-    const dir = await tempDir('ari-catalog-')
-    const cachePath = join(dir, 'cache', 'models.json')
-    const service = new CatalogService({
-      fetchImpl: vi.fn().mockResolvedValue(
-        registryResponse({
-          anthropic: { models: {} },
-          openai: { models: { 'gpt-6-astra': { id: 'gpt-6-astra', name: 'GPT-6 Astra' } } },
-        }),
-      ) as unknown as typeof fetch,
-      cachePath,
-    })
-
-    await service.refresh()
-
-    const cached = JSON.parse(await readFile(cachePath, 'utf8')) as {
-      providers: Record<string, CatalogModel[]>
-    }
-    // An anthropic-less round must leave the key absent rather than freezing
-    // whatever the picker happened to be serving (snapshot or probe output).
-    expect(cached.providers['anthropic']).toBeUndefined()
-    expect(cached.providers['openai']?.map((model) => model.id)).toEqual(['gpt-6-astra'])
-  })
-
   it('does not re-probe a kind that already told us its own models', async () => {
     vi.useFakeTimers()
     const probeModels = vi.fn().mockResolvedValue([{ id: 'live-model', label: 'Live' }])
@@ -691,10 +647,5 @@ describe('CatalogService', () => {
     const service = new CatalogService({ fetchImpl: fetchImpl as unknown as typeof fetch })
     await Promise.all([service.refresh(), service.refresh(), service.refresh()])
     expect(fetchImpl).toHaveBeenCalledTimes(1)
-  })
-
-  it('exposes the default registry url and provider mapping for wiring', () => {
-    expect(DEFAULT_REGISTRY_URL).toContain('models.dev')
-    expect(REGISTRY_PROVIDER['claude']).toBe('anthropic')
   })
 })

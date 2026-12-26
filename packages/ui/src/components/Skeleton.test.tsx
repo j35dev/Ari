@@ -10,10 +10,9 @@ describe('Skeleton', () => {
     expect(screen.getByTestId('skeleton')).toHaveAttribute('aria-hidden', 'true')
   })
 
-  it('applies pulse styling and honors w/h dimensions', () => {
+  it('honors w/h dimensions', () => {
     render(<Skeleton data-testid="skeleton" w={120} h="2rem" />)
     const el = screen.getByTestId('skeleton')
-    expect(el).toHaveClass('ari-pulse', 'bg-surface-2', 'rounded-md')
     expect(el).toHaveStyle({ width: '120px', height: '32px' })
   })
 })

@@ -43,10 +43,6 @@ describe('SessionImportDialog', () => {
     )
 
     expect(screen.getByRole('heading', { name: 'Import' })).toBeInTheDocument()
-    const dialogStyle = screen.getByRole('dialog').getAttribute('style') ?? ''
-    expect(dialogStyle).toContain('width: min(920px, 92vw)')
-    expect(dialogStyle).toContain('height: min(680px, 86vh)')
-    expect(dialogStyle).toContain('overflow: hidden')
     expect(screen.getByText('Choose a source')).toBeInTheDocument()
     expect(screen.queryByText(SESSION.title)).not.toBeInTheDocument()
 

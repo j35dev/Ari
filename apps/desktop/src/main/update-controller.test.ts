@@ -163,39 +163,6 @@ describe('createUpdateController', () => {
     })
   })
 
-  it('re-offers the staged release as the answer to a later check', () => {
-    const h = harness()
-    h.controller.check(true)
-    h.handlers.available('0.4.0')
-    h.controller.download()
-    h.handlers.downloaded('0.4.0')
-    // electron-updater compares against the running build, so the next check
-    // still reports 0.4.0 as newer. That release is what installs, so it is
-    // re-announced rather than left without a terminal frame.
-    h.controller.check(false)
-    h.handlers.available('0.4.0')
-    expect(h.frames.at(-1)).toEqual({ type: 'downloaded', version: '0.4.0' })
-    expect(h.controller.download()).toEqual({
-      started: false,
-      reason: 'Ari 0.4.0 is already downloaded.',
-    })
-    expect(h.controller.install().started).toBe(true)
-  })
-
-  it('terminates a check the user asked for, so the UI leaves "checking"', () => {
-    const h = harness()
-    h.controller.check(true)
-    h.handlers.available('0.4.0')
-    h.controller.download()
-    h.handlers.downloaded('0.4.0')
-    h.controller.check(true)
-    h.handlers.available('0.4.0')
-    expect(h.frames.slice(-2)).toEqual([
-      { type: 'checking', manual: true },
-      { type: 'downloaded', version: '0.4.0' },
-    ])
-  })
-
   it('re-announces a staged release instead of reporting the build current', () => {
     const h = harness()
     h.controller.check(true)

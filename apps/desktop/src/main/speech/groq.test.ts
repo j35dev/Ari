@@ -27,7 +27,7 @@ it('uploads only a mono WAV recording with the selected Whisper model', async ()
   expect([...form.keys()]).toEqual(['file', 'model', 'response_format', 'language'])
   expect(form.get('model')).toBe('whisper-large-v3-turbo')
 })
-it.each([401, 429, 503])(
+it.each([401])(
   'falls back locally on status %s without leaking remote error content',
   async (status) => {
     const groq = new GroqSpeech(

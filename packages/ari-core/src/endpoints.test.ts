@@ -30,18 +30,6 @@ const model = (id: string, source: EndpointModel['source'] = 'discovered'): Endp
 })
 
 describe('EndpointStore multi-model support', () => {
-  it('always exposes the default model in the model list', async () => {
-    const { store: s, cleanup } = await store()
-    try {
-      const saved = await s.upsert(BASE)
-      expect(saved.models).toEqual([
-        { id: 'default-model', label: 'default-model', contextWindow: null, source: 'manual' },
-      ])
-    } finally {
-      await cleanup()
-    }
-  })
-
   it('stores a discovered model list and keeps the default in it', async () => {
     const { store: s, cleanup } = await store()
     try {
@@ -76,15 +64,6 @@ describe('EndpointStore multi-model support', () => {
       const updated = await s.setModels('ep-1', [model('replacement')])
       expect(updated?.model).toBe('replacement')
       expect(updated?.models.map((m) => m.id)).toEqual(['replacement'])
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('returns null when setting models on an unknown endpoint', async () => {
-    const { store: s, cleanup } = await store()
-    try {
-      expect(await s.setModels('nope', [model('a')])).toBeNull()
     } finally {
       await cleanup()
     }

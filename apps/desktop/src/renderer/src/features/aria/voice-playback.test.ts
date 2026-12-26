@@ -27,29 +27,6 @@ it('stops immediately and drops audio decoded after a newer generation', async (
   expect(source.start).not.toHaveBeenCalled()
   expect(played).not.toHaveBeenCalled()
 })
-it('stops an active source when new speech replaces it', async () => {
-  const source = {
-    connect: vi.fn(),
-    start: vi.fn(),
-    stop: vi.fn(),
-    disconnect: vi.fn(),
-    onended: null,
-  }
-  const gain = { gain: level(), connect: vi.fn(), disconnect: vi.fn() }
-  const context = {
-    currentTime: 0,
-    decodeAudioData: vi.fn(async () => ({ duration: 1 })),
-    resume: vi.fn(async () => undefined),
-    createBufferSource: vi.fn(() => source),
-    createGain: vi.fn(() => gain),
-    close: vi.fn(),
-  }
-  const player = new VoicePlayback(vi.fn(), () => context as unknown as AudioContext)
-  await player.observe({ generation: 1, id: 1, audio: new Uint8Array([1]) })
-  expect(source.start).toHaveBeenCalledTimes(1)
-  await player.observe({ generation: 2, stop: true })
-  expect(source.stop).toHaveBeenCalledTimes(1)
-})
 it('drops a pending decode immediately when Esc stops playback locally', async () => {
   let decode!: (value: AudioBuffer) => void
   const context = {

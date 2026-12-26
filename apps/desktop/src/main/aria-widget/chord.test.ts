@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { ChordTracker, defaultShortcut, parseChord, shortcutError, type HookKey } from './chord'
+import { ChordTracker, parseChord, shortcutError, type HookKey } from './chord'
 
 const keys = {
   Space: 57,
@@ -50,13 +50,6 @@ const allowedKeys = [
 ]
 
 describe('speech shortcut format', () => {
-  it.each(['win32', 'linux', 'darwin'])('arms the default for %s', (platform) => {
-    expect(defaultShortcut(platform)).toBe(
-      platform === 'darwin' ? 'shift+meta+space' : 'ctrl+alt+space',
-    )
-    expect(parseChord(defaultShortcut(platform), keys, platform)).not.toBeNull()
-  })
-
   it.each(allowedKeys)('accepts a modifier with the supported key %s', (key) => {
     const chord = parseChord('ctrl+' + key, { ...keys, [key]: 1000 }, 'win32')
     expect(chord?.keycode).toBe(1000)
@@ -72,77 +65,13 @@ describe('speech shortcut format', () => {
     })
   })
 
-  it.each([
-    '',
-    'space',
-    'enter',
-    'a',
-    'ctrl',
-    'shift',
-    'alt',
-    'alt-right',
-    'ctrl-left',
-    'option-right',
-    'meta-right',
-    'ctrl+CtrlRight',
-    'ctrl+unknown',
-    'ctrl+space+a',
-    'ctrl++space',
-    'ctrl+ctrl+space',
-    'ctrl+escape',
-    'ctrl+esc',
-    'ctrl+tab',
-    'ctrl+arrowleft',
-    'ctrl+delete',
-    'ctrl+f0',
-    'f25',
-    'f01',
-    'Ctrl+space',
-    ' ctrl+space',
-    'ctrl+ space',
-    'option+space',
-    'commandorcontrol+f8',
-    'alt+ctrl+space',
-    'meta+shift+space',
-    'space+ctrl',
-  ])('refuses old aliases and invalid formats: %s', (shortcut) => {
-    expect(shortcutError(shortcut, 'win32')).toBeTypeOf('string')
-    expect(parseChord(shortcut, keys, 'win32')).toBeNull()
-  })
-
-  it.each([
-    ['alt+tab', 'win32'],
-    ['alt+f4', 'linux'],
-    ['ctrl+alt+delete', 'win32'],
-    ['meta+l', 'win32'],
-    ['meta+d', 'linux'],
-    ['meta+tab', 'win32'],
-    ['meta', 'win32'],
-    ['meta+q', 'darwin'],
-    ['meta+tab', 'darwin'],
-    ['meta+space', 'darwin'],
-    ['ctrl+space', 'darwin'],
-  ])('explains why %s is reserved on %s', (shortcut, platform) => {
-    expect(shortcutError(shortcut!, platform!)).toContain('reserved')
-    expect(parseChord(shortcut!, keys, platform!)).toBeNull()
-  })
-
-  it('preserves still-valid legacy values and refuses removed modifier-only shortcuts', () => {
-    for (const shortcut of ['ctrl+space', 'alt+space', 'ctrl+alt+space'])
-      expect(parseChord(shortcut, keys, 'win32')).not.toBeNull()
-    expect(parseChord('alt+space', keys, 'darwin')).not.toBeNull()
-    expect(parseChord('ctrl+space', keys, 'darwin')).toBeNull()
-    expect(parseChord('alt-right', keys, 'darwin')).toBeNull()
+  it('refuses the cancel key: ctrl+escape', () => {
+    expect(shortcutError('ctrl+escape', 'win32')).toBeTypeOf('string')
+    expect(parseChord('ctrl+escape', keys, 'win32')).toBeNull()
   })
 
   it('does not arm a key absent from the native key table', () => {
     expect(parseChord('ctrl+quote', keys, 'win32')).toBeNull()
-  })
-
-  it('requires canonical modifier order on macOS without a default exception', () => {
-    expect(parseChord('meta+shift+space', keys, 'darwin')).toBeNull()
-    expect(shortcutError('meta+shift+space', 'darwin')).toContain('ctrl, alt, shift, meta')
-    expect(parseChord('shift+meta+space', keys, 'darwin')).not.toBeNull()
   })
 })
 

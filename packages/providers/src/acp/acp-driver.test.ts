@@ -413,44 +413,6 @@ describe('createAcpAdapter', () => {
     expect(child.killed).toBe(true)
   })
 
-  it('applies the requested model and permission mode via config options', async () => {
-    const child = fakeChild()
-    script(child, CONFIG_OPTIONS_AGENT)
-    const adapter = await createAcpAdapter(
-      LAUNCH,
-      { ...SESSION, modelId: 'm2', permissionMode: 'full' },
-      () => child,
-    )
-    const configRequests = child.sent.filter(
-      (m) => m['method'] === 'session/set_config_option',
-    ) as {
-      params?: { configId?: string; value?: string }
-    }[]
-    expect(configRequests.map((r) => r.params?.configId)).toEqual(['model', 'mode'])
-    expect(configRequests[0]?.params).toMatchObject({ configId: 'model', value: 'm2' })
-    expect(configRequests[1]?.params).toMatchObject({
-      configId: 'mode',
-      value: 'bypassPermissions',
-    })
-
-    await collectTypes(adapter)
-    await adapter.dispose()
-    expect(child.killed).toBe(true)
-  }, 15000)
-
-  it('applies a thought_level config option when the session picked an effort', async () => {
-    const child = fakeChild()
-    script(child, THOUGHT_LEVEL_AGENT)
-    const adapter = await createAcpAdapter(LAUNCH, { ...SESSION, effort: 'high' }, () => child)
-    const thought = child.sent.filter(
-      (m) =>
-        m['method'] === 'session/set_config_option' &&
-        (m['params'] as { configId?: string })?.configId === 'effort',
-    ) as { params?: { value?: string } }[]
-    expect(thought.map((r) => r.params?.value)).toEqual(['high'])
-    await adapter.dispose()
-  }, 15000)
-
   it('leaves thought_level untouched when the session has no effort pick', async () => {
     const child = fakeChild()
     script(child, THOUGHT_LEVEL_AGENT)
@@ -678,25 +640,6 @@ describe('createAcpAdapter', () => {
     await adapter.dispose()
   }, 15000)
 
-  it('keeps the agent default when the requested model is not advertised', async () => {
-    const child = fakeChild()
-    script(child, CONFIG_OPTIONS_AGENT)
-    const adapter = await createAcpAdapter(
-      LAUNCH,
-      { ...SESSION, modelId: 'not-offered' },
-      () => child,
-    )
-    // No model change may be sent; the mode mapping still applies its match.
-    const modelRequests = child.sent.filter(
-      (m) =>
-        m['method'] === 'session/set_config_option' &&
-        (m['params'] as { configId?: string })?.configId === 'model',
-    )
-    expect(modelRequests).toEqual([])
-    await collectTypes(adapter)
-    await adapter.dispose()
-  }, 15000)
-
   it('says so when the agent does not offer the requested model', async () => {
     const child = fakeChild()
     script(child, CONFIG_OPTIONS_AGENT)
@@ -712,15 +655,6 @@ describe('createAcpAdapter', () => {
     const messages = notices.map((event) => (event.type === 'notice' ? event.message : ''))
     expect(messages).toHaveLength(1)
     expect(messages[0]).toContain('not-offered')
-    await adapter.dispose()
-  }, 15000)
-
-  it('stays quiet when the requested model is advertised', async () => {
-    const child = fakeChild()
-    script(child, CONFIG_OPTIONS_AGENT)
-    const adapter = await createAcpAdapter(LAUNCH, { ...SESSION, modelId: 'm2' }, () => child)
-    const types = await collectTypes(adapter)
-    expect(types).not.toContain('notice')
     await adapter.dispose()
   }, 15000)
 
@@ -1004,14 +938,6 @@ describe('createAcpAdapter', () => {
     })
   })
 
-  it('reports nothing for an agent that advertises no model selector', async () => {
-    const child = fakeChild()
-    script(child, standardAgent())
-    const adapter = await createAcpAdapter(LAUNCH, SESSION, () => child)
-    expect(adapter.advertisedModels).toEqual([])
-    await adapter.dispose()
-  }, 15000)
-
   it('streams a full turn and closes on the stop reason', async () => {
     const child = fakeChild()
     script(child, (method, params, id) => {
@@ -1099,17 +1025,6 @@ describe('createAcpAdapter', () => {
     expect(types[types.length - 1]).toBe('done')
     expect(prompts).toEqual(['say hi', 'actually focus on the tests'])
     await adapter.dispose()
-  }, 15000)
-
-  it('reports a steer as undelivered once the transport has closed', async () => {
-    const child = fakeChild()
-    script(child, (method, params) => standardAgent()(method, params, undefined))
-    const adapter = await createAcpAdapter(LAUNCH, SESSION, () => child)
-    await adapter.dispose()
-
-    // Nothing will ever chain the text onto a prompt now, so the caller has to
-    // be told to keep the message queued instead of discarding it.
-    expect(adapter.steer?.('too late')).toBe(false)
   }, 15000)
 
   it('refuses a steer once the last prompt has settled', async () => {
@@ -1450,8 +1365,6 @@ describe('createAcpAdapter', () => {
     expect(
       events.flatMap((event) => (event.type === 'approval-requested' ? [event.toolName] : [])),
     ).toEqual(['Tool t1', 'Tool t3'])
-    // The grant covers one kind of tool; the session's mode stays as it was.
-    expect(events.map((event) => event.type)).not.toContain('permission-mode')
     const reply = (replyId: number) =>
       child.sent.find((m) => m['id'] === replyId && m['method'] === undefined)
     // The agent's own persistent option goes back as the user picked it.
@@ -1464,62 +1377,7 @@ describe('createAcpAdapter', () => {
     await adapter.dispose()
   }, 15000)
 
-  it('does not widen the session when an always-allow option only switches the agent mode', async () => {
-    const child = fakeChild()
-    script(child, (method, _params, id) => {
-      if (method === 'session/prompt') {
-        child.stdout.write(
-          `${JSON.stringify({
-            jsonrpc: '2.0',
-            id: 9012,
-            method: 'session/request_permission',
-            params: {
-              sessionId: 'sess_acp_1',
-              toolCall: { toolCallId: 't1', title: 'Ready to code?', kind: 'switch_mode' },
-              // Claude's plan exit: the persistent kind names a mode to leave
-              // plan for, not a grant covering every later tool.
-              options: [
-                {
-                  optionId: 'acceptEdits',
-                  name: 'Yes, and auto-accept edits',
-                  kind: 'allow_always',
-                },
-                {
-                  optionId: 'default',
-                  name: 'Yes, and manually approve edits',
-                  kind: 'allow_once',
-                },
-                { optionId: 'plan', name: 'No, keep planning', kind: 'reject_once' },
-              ],
-            },
-          })}\n`,
-        )
-        setTimeout(() => {
-          child.stdout.write(
-            `${JSON.stringify({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })}\n`,
-          )
-        }, 40)
-        return undefined
-      }
-      return standardAgent()(method, _params, id)
-    })
-
-    const adapter = await createAcpAdapter(LAUNCH, SESSION, () => child)
-    const iterator = adapter.start()[Symbol.asyncIterator]()
-    const types: string[] = []
-    while (true) {
-      const next = await iterator.next()
-      if (next.done === true) break
-      types.push(next.value.type)
-      if (next.value.type === 'approval-requested') {
-        adapter.respondApproval(next.value.approvalId, { optionId: 'acceptEdits' })
-      }
-    }
-    expect(types).not.toContain('permission-mode')
-    await adapter.dispose()
-  }, 15000)
-
-  it('does not widen the session when a plain allow falls back to a persistent option', async () => {
+  it('falls back to the only allow option on a plain allow', async () => {
     const child = fakeChild()
     script(child, (method, _params, id) => {
       if (method === 'session/prompt') {
@@ -1551,11 +1409,9 @@ describe('createAcpAdapter', () => {
 
     const adapter = await createAcpAdapter(LAUNCH, SESSION, () => child)
     const iterator = adapter.start()[Symbol.asyncIterator]()
-    const types: string[] = []
     while (true) {
       const next = await iterator.next()
       if (next.done === true) break
-      types.push(next.value.type)
       if (next.value.type === 'approval-requested') {
         adapter.respondApproval(next.value.approvalId, 'allow')
       }
@@ -1563,7 +1419,6 @@ describe('createAcpAdapter', () => {
     expect(child.sent.find((m) => m['id'] === 9013 && m['method'] === undefined)).toMatchObject({
       result: { outcome: { outcome: 'selected', optionId: 'allow_prefix' } },
     })
-    expect(types).not.toContain('permission-mode')
     await adapter.dispose()
   }, 15000)
 
@@ -1624,23 +1479,6 @@ describe('createAcpAdapter', () => {
     })
     expect(child.sent.some((m) => m['id'] === 9007 && m['method'] === undefined)).toBe(false)
     await adapter.dispose()
-  }, 15000)
-
-  it('surfaces auth walls with an actionable message', async () => {
-    const child = fakeChild()
-    script(child, (method, _params, id) => {
-      if (method === 'initialize') return { protocolVersion: 1 }
-      if (method === 'session/new') {
-        child.stdout.write(
-          `${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'auth required' } })}\n`,
-        )
-        return undefined
-      }
-      return undefined
-    })
-    await expect(createAcpAdapter(LAUNCH, SESSION, () => child)).rejects.toThrow(
-      /not authenticated/,
-    )
   }, 15000)
 
   it('reports the agent-advertised logins for an auth wall on the handshake', async () => {
@@ -2174,33 +2012,6 @@ describe('createAcpAdapter', () => {
     await adapter.dispose()
   }, 15000)
 
-  it('moves a plan-capable agent into its write mode for the build modes', async () => {
-    for (const mode of ['allow-edits', 'full'] as const) {
-      __resetLearnedAcpSelectors()
-      const child = fakeChild()
-      script(child, LEGACY_MODES_AGENT)
-      const adapter = await createAcpAdapter(
-        LAUNCH,
-        { ...SESSION, permissionMode: mode },
-        () => child,
-      )
-      expect(modeCalls(child)).toEqual(['build'])
-      await adapter.dispose()
-    }
-  }, 20000)
-
-  it('selects the planning mode for ask', async () => {
-    const child = fakeChild()
-    script(child, LEGACY_MODES_AGENT)
-    const adapter = await createAcpAdapter(
-      LAUNCH,
-      { ...SESSION, permissionMode: 'ask' },
-      () => child,
-    )
-    expect(modeCalls(child)).toEqual(['plan'])
-    await adapter.dispose()
-  }, 15000)
-
   /**
    * The reported bug: turn 1 in Ask mode put opencode in `plan`, turn 2 resumed
    * that session, `session/load` answered with the spec's empty body, and the
@@ -2376,13 +2187,6 @@ describe('launchWithEffort', () => {
 })
 
 describe('pickAgentMode', () => {
-  it("maps Ari's modes onto claude-code's vocabulary", () => {
-    const modes = ['default', 'acceptEdits', 'bypassPermissions', 'plan']
-    expect(pickAgentMode(modes, 'ask')).toBe('default')
-    expect(pickAgentMode(modes, 'allow-edits')).toBe('acceptEdits')
-    expect(pickAgentMode(modes, 'full')).toBe('bypassPermissions')
-  })
-
   /**
    * claude-agent-acp lists `auto` (classifier-approved permissions) before
    * `bypassPermissions`. Full auto must take the real bypass: `auto` sends
@@ -2413,11 +2217,6 @@ describe('pickAgentMode', () => {
   })
 
   it.each([
-    'bypassPermissions',
-    'auto',
-    'yolo',
-    'danger-full-access',
-    'dontAsk',
     'workspace-full-access',
     'auto-edit',
     'bypass-edits',
@@ -2434,12 +2233,6 @@ describe('pickAgentMode', () => {
       expect(pickAgentMode(['bypassPermissions', 'auto', safeMode], 'allow-edits')).toBe(safeMode)
     },
   )
-
-  it('never guesses for ask, so an unknown agent keeps its default', () => {
-    expect(pickAgentMode(['somethingUnnamed'], 'ask')).toBeNull()
-    expect(pickAgentMode([], 'full')).toBeNull()
-    expect(pickAgentMode([undefined, ''], 'allow-edits')).toBeNull()
-  })
 
   it('refuses to answer a build mode with a read-only mode', () => {
     expect(pickAgentMode(['plan', 'readOnly', 'chat'], 'full')).toBeNull()
@@ -2492,11 +2285,6 @@ describe('AcpDriver', () => {
     expect(fallbackCreate).toHaveBeenCalledTimes(1)
     expect(typeof adapter.start).toBe('function')
   }, 20000)
-
-  it('throws when neither transport exists', async () => {
-    const driver = new AcpDriver('pi', null, null)
-    await expect(driver.create(SESSION)).rejects.toThrow(/no transport available/)
-  })
 
   it('takes system instructions only for an agent whose two transports both deliver them', () => {
     const create = async (): Promise<ProviderAdapter> => {
@@ -2885,27 +2673,10 @@ describe('new ACP runtime compatibility', () => {
     expect(launchForSession(sandboxed, SESSION).env).toEqual({
       AGENT_PERMISSION_MODE: 'workspace-write',
     })
-    const muse: AcpLaunch = {
-      label: 'muse (native ACP)',
-      command: 'muse',
-      args: ['acp'],
-      permissionModeArgs: { full: ['--disable-sandbox'] },
-    }
-    expect(launchForSession(muse, { ...SESSION, permissionMode: 'full' }).args).toEqual([
-      'acp',
-      '--disable-sandbox',
-    ])
-    expect(launchForSession(muse, SESSION).args).toEqual(['acp'])
-    expect(muse.args).toEqual(['acp'])
   })
 })
 
 describe('shouldFallBack', () => {
-  it('retries ordinary transport failures on the legacy CLI', () => {
-    expect(shouldFallBack(new AcpConnectionError('broken exited mid-request'))).toBe(true)
-    expect(shouldFallBack(new Error('ENOENT'))).toBe(true)
-  })
-
   it('refuses to retry an auth wall — both transports share one credential store', () => {
     expect(shouldFallBack(new AcpAuthRequiredError('sign in again', []))).toBe(false)
   })

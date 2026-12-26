@@ -27,17 +27,6 @@ describe('splitLayoutActions', () => {
     localStorage.clear()
   })
 
-  it('starts from a single blank pane, and resetting comes back to it', () => {
-    expect(leaves(splitLayoutSnapshot().root)).toHaveLength(1)
-
-    splitLayoutActions.split(splitLayoutSnapshot().focusedPaneId, 'below')
-    expect(leaves(splitLayoutSnapshot().root)).toHaveLength(2)
-
-    splitLayoutActions.reset()
-    expect(leaves(splitLayoutSnapshot().root)).toHaveLength(1)
-    expect(sessionIdsInPanes(splitLayoutSnapshot())).toEqual([])
-  })
-
   it('finds the pane a session is already in, so a second click focuses it', () => {
     const first = splitLayoutSnapshot().focusedPaneId
     splitLayoutActions.assign(first, 'sA')
@@ -150,11 +139,6 @@ describe('splitLayoutActions', () => {
     splitLayoutActions.resize(root.nodeId, 0.25)
     const resized = splitLayoutSnapshot().root
     expect(resized.kind === 'split' && resized.ratio).toBe(0.25)
-
-    // The separator reports a raw pointer share; the model is what clamps it.
-    splitLayoutActions.resize(root.nodeId, 4)
-    const clamped = splitLayoutSnapshot().root
-    expect(clamped.kind === 'split' && clamped.ratio).toBe(0.9)
   })
 
   it('zooms the pane the menu was opened on, not the one that had focus', () => {

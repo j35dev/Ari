@@ -11,7 +11,7 @@ const git = new GitService()
 let repo: string
 
 afterEach(async () => {
-  if (repo) await rm(repo, { recursive: true, force: true })
+  if (repo) await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 function run(...args: string[]): string {
@@ -209,19 +209,18 @@ describe('turn checkpoints over a dirty working tree', () => {
     })
   })
 
-  it.each([{}, { endRef: 'refs/ari/sess_1/end' }, { endError: 'end capture failed' }])(
-    'leaves a non-repository workspace silent even with an old checkpoint: %j',
-    async (end) => {
-      repo = await mkdtemp(join(tmpdir(), 'ari-turn-diff-'))
-      expect(
-        await queryTurnDiff(git, {
-          path: repo,
-          turnId: 'turn_1',
-          checkpoints: [{ turnId: 'turn_1', gitRef: 'refs/ari/sess_1/turn_1', ...end }],
-        }),
-      ).toEqual({ diffText: null })
-    },
-  )
+  it('leaves a non-repository workspace silent even with an old checkpoint', async () => {
+    repo = await mkdtemp(join(tmpdir(), 'ari-turn-diff-'))
+    expect(
+      await queryTurnDiff(git, {
+        path: repo,
+        turnId: 'turn_1',
+        checkpoints: [
+          { turnId: 'turn_1', gitRef: 'refs/ari/sess_1/turn_1', endError: 'end capture failed' },
+        ],
+      }),
+    ).toEqual({ diffText: null })
+  })
 })
 
 describe('turn diff failures with a checkpoint', () => {

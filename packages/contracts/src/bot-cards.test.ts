@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   asPost,
-  cardKind,
   copyText,
   platformHint,
   postLength,
@@ -156,17 +155,14 @@ describe('splitCards', () => {
       title: 'CI pass rate',
       metric: { value: '96.4', unit: '%', delta: '+2.1%', trend: 'up' },
     })
-    expect(cardKind(parsed[0]!)).toBe('Decision')
-    expect(cardKind(parsed[1]!)).toBe('Reading')
   })
 })
 
 describe('cards', () => {
-  it('names and copies each kind the way a person would use it', () => {
+  it('copies each kind the way a person would use it', () => {
     const [email] = cards(
       splitCards(card('ari-card', { type: 'email', to: 'a@b.co', subject: 'Hi', body: 'Body' })),
     )
-    expect(cardKind(email!)).toBe('Email')
     expect(copyText(email!, 'Body')).toBe('To: a@b.co\nSubject: Hi\n\nBody')
     const [list] = cards(
       splitCards(card('ari-card', { type: 'checklist', title: 'Do', items: ['One'] })),

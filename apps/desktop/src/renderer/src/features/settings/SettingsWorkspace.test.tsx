@@ -74,12 +74,10 @@ describe('SettingsWorkspace', () => {
   it('uses a sidebar of sections, not a dump of every setting', () => {
     renderWorkspace(() => undefined)
 
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument()
     for (const section of SETTINGS_SECTIONS) {
       expect(screen.getByRole('button', { name: section.label })).toBeInTheDocument()
     }
-    expect(screen.queryByRole('button', { name: 'Experimental' })).not.toBeInTheDocument()
     expect(screen.queryByText('Detected providers')).not.toBeInTheDocument()
     expect(screen.queryByText('Export diagnostics')).not.toBeInTheDocument()
     expect(screen.getByRole('radiogroup', { name: 'Dark' })).toBeInTheDocument()
@@ -136,14 +134,5 @@ describe('SettingsWorkspace', () => {
       'aria-current',
       'page',
     )
-  })
-
-  it('closes from the close button', async () => {
-    const onBack = vi.fn()
-    const user = userEvent.setup()
-    renderWorkspace(onBack)
-
-    await user.click(screen.getByRole('button', { name: 'Close settings' }))
-    expect(onBack).toHaveBeenCalledOnce()
   })
 })

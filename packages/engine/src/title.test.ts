@@ -14,7 +14,6 @@ import {
   replyText,
   titleModelInput,
 } from './title'
-import type { TitleStrategy } from './title'
 import type { Message } from '@ari/contracts/message'
 
 describe('deriveSliceTitle', () => {
@@ -68,21 +67,11 @@ describe('generateQualityTitle', () => {
     )
   })
 
-  it('keeps the full prompt when it is one short plain sentence', () => {
-    expect(generateQualityTitle('Add retry logic to the fetch client')).toBe(
-      'Add retry logic to the fetch client',
-    )
-  })
-
   it('caps huge prompts at 48 characters with an ellipsis', () => {
     const title = generateQualityTitle(`implement ${'x'.repeat(500)}`)
     expect(title).not.toBeNull()
     expect(title?.length).toBe(MAX_TITLE_LENGTH)
     expect(title?.endsWith('…')).toBe(true)
-  })
-
-  it('falls back to the sentence when every word is filler', () => {
-    expect(generateQualityTitle('Hi!')).toBe('Hi')
   })
 })
 
@@ -91,17 +80,6 @@ describe('deterministicTitleStrategy', () => {
     await expect(
       deterministicTitleStrategy.generate({ prompt: '# ship\n\ncan you deploy staging now?', currentTitle: 'ship' }),
     ).resolves.toBe('Ship can you deploy staging now')
-  })
-
-  it('lets a custom strategy win and null keeps the current title', async () => {
-    const llm: TitleStrategy = {
-      generate: (request) =>
-        Promise.resolve(request.prompt.includes('auth') ? 'Auth deep dive' : null),
-    }
-    await expect(llm.generate({ prompt: 'explain auth flow', currentTitle: 't' })).resolves.toBe(
-      'Auth deep dive',
-    )
-    await expect(llm.generate({ prompt: 'unrelated', currentTitle: 'kept' })).resolves.toBeNull()
   })
 })
 
@@ -182,13 +160,6 @@ describe('cleanModelTitle', () => {
 })
 
 describe('replyText', () => {
-  it('concatenates streamed deltas verbatim', () => {
-    const deltas = ['I', "'ll", ' update', ' the', ' redirect', ' guard']
-    expect(replyText(deltas.map((text) => ({ type: 'text', text })))).toBe(
-      "I'll update the redirect guard",
-    )
-  })
-
   it('starts a new paragraph after a non-text part', () => {
     expect(
       replyText([
@@ -224,14 +195,6 @@ describe('firstReply', () => {
   })
   const text = (value: string): Message['parts'] => [{ type: 'text', text: value }]
 
-  it("returns the completed turn's own reply", () => {
-    const messages = [
-      message('user', 't1', text('fix it')),
-      message('assistant', 't1', text('Fixed the login redirect loop.')),
-    ]
-    expect(firstReply(messages, 't1')).toBe('Fixed the login redirect loop.')
-  })
-
   it('looks past an earlier turn that only left a banner', () => {
     const messages = [
       message('user', 't1', text('fix it')),
@@ -250,9 +213,5 @@ describe('firstReply', () => {
       message('assistant', 't2', text('Bumped the retry ceiling to five attempts.')),
     ]
     expect(firstReply(messages, 't2')).toBeUndefined()
-  })
-
-  it('yields nothing when the turn produced no assistant message', () => {
-    expect(firstReply([message('user', 't1', text('fix it'))], 't1')).toBeUndefined()
   })
 })

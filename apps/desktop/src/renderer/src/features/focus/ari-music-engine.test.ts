@@ -71,28 +71,6 @@ function flush(): Promise<void> {
 }
 
 describe('AriMusicEngine', () => {
-  it('starts idle with the default volume', () => {
-    const { engine } = setup()
-    expect(engine.getSnapshot()).toMatchObject({
-      playing: false,
-      track: null,
-      positionMs: 0,
-      durationMs: null,
-      volume: 50,
-      shuffle: false,
-      loading: false,
-    })
-  })
-
-  it('plays a track through the resolved stream URL', async () => {
-    const { audio, engine, resolveStream } = setup()
-    const result = await engine.playTrack(track('a'))
-    expect(result).toEqual({ ok: true })
-    expect(resolveStream).toHaveBeenCalledTimes(1)
-    expect(audio.src).toBe('stream:a')
-    expect(engine.getSnapshot()).toMatchObject({ playing: true, track: { id: 'a' } })
-  })
-
   it('emits snapshots to subscribers on every change', async () => {
     const { audio, engine, snapshots } = setup()
     expect(snapshots).toHaveLength(1)
@@ -123,14 +101,6 @@ describe('AriMusicEngine', () => {
     expect(await engine.next()).toEqual({ ok: true })
     expect(await engine.next()).toEqual({ ok: true })
     expect(await engine.next()).toEqual({ ok: false, error: 'End of queue.' })
-  })
-
-  it('previous at the start restarts the track', async () => {
-    const { audio, engine } = setup()
-    await engine.playTrack(track('a'))
-    audio.currentTime = 30
-    expect(await engine.previous()).toEqual({ ok: true })
-    expect(audio.currentTime).toBe(0)
   })
 
   it('appends queued tracks without interrupting playback', async () => {

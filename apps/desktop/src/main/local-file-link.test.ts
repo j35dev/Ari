@@ -23,7 +23,7 @@ describe('openLocalFileLink', () => {
   })
 
   afterEach(async () => {
-    await rm(folder, { recursive: true, force: true })
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
 
   it('opens absolute paths and file URLs without looking up a workspace', async () => {
@@ -145,7 +145,7 @@ describe('openLocalFileLink reveal', () => {
       expect(actions.showItemInFolder).toHaveBeenCalledWith(await realpath(file))
       expect(actions.openPath).not.toHaveBeenCalled()
     } finally {
-      await rm(folder, { recursive: true, force: true })
+      await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 })

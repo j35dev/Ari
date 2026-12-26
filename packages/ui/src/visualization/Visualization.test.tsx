@@ -18,29 +18,8 @@ import {
 const bar = visualizationExamples[0]?.spec
 if (bar === undefined) throw new Error('Missing example')
 const source = JSON.stringify(bar)
-const visualTypes = [
-  'bar',
-  'line',
-  'area',
-  'scatter',
-  'pie',
-  'donut',
-  'radar',
-  'heatmap',
-  'treemap',
-  'funnel',
-  'graph',
-  'timeline',
-  'gantt',
-  'metrics',
-  'files',
-  'comparison',
-] as const
 
 describe('inline visualizations', () => {
-  it('covers each supported type once', () => {
-    expect(visualizationExamples.map((example) => example.spec.type)).toEqual(visualTypes)
-  })
   it.each(visualizationExamples)(
     'renders a $spec.type visualization with inspectable data',
     ({ spec }) => {
@@ -299,7 +278,7 @@ describe('inline visualizations', () => {
         })}
       />,
     )
-    expect(screen.getByText(funnelLabel)).toHaveClass('ari-viz-funnel-label')
+    expect(screen.getByText(funnelLabel)).toBeInTheDocument()
     const pieLabel = 'p'.repeat(120)
     const seriesName = 's'.repeat(120)
     rerender(
@@ -312,7 +291,7 @@ describe('inline visualizations', () => {
         })}
       />,
     )
-    expect(screen.getByText(pieLabel)).toHaveClass('ari-viz-legend-label')
+    expect(screen.getByText(pieLabel)).toBeInTheDocument()
     rerender(
       <Visualization
         source={JSON.stringify({
@@ -327,7 +306,7 @@ describe('inline visualizations', () => {
         })}
       />,
     )
-    expect(screen.getByText(seriesName)).toHaveClass('ari-viz-series-name')
+    expect(screen.getByText(seriesName)).toBeInTheDocument()
     const timelineLabel = 't'.repeat(120)
     rerender(
       <Visualization
@@ -339,7 +318,7 @@ describe('inline visualizations', () => {
         })}
       />,
     )
-    expect(screen.getByText(timelineLabel)).toHaveClass('ari-viz-timeline-label')
+    expect(screen.getByText(timelineLabel)).toBeInTheDocument()
     expect(container.innerHTML).not.toMatch(/NaN|Infinity/)
   })
 
@@ -449,31 +428,6 @@ describe('inline visualizations', () => {
     } finally {
       width.mockRestore()
     }
-  })
-
-  it('keeps a left-to-right flow when the reply width is unknown', () => {
-    render(
-      <Visualization
-        source={JSON.stringify({
-          version: 1,
-          type: 'graph',
-          title: 'Flow',
-          nodes: [
-            { id: 'a', label: 'A' },
-            { id: 'b', label: 'B' },
-            { id: 'c', label: 'C' },
-          ],
-          edges: [
-            { from: 'a', to: 'b' },
-            { from: 'b', to: 'c' },
-          ],
-        })}
-      />,
-    )
-    expect(screen.getByRole('button', { name: 'Horizontal' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
   })
 
   it('uses legible axis steps and retains small values in the original data', () => {

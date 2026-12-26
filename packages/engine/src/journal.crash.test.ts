@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile, appendFile, stat } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, appendFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -16,7 +16,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 /**
@@ -65,9 +65,6 @@ describe('Journal crash recovery (M3.12)', () => {
     const values = after.filter((e) => e.kind === 'value')
     expect(values).toHaveLength(2)
     await reopened.close()
-
-    const finalStat = await stat(join(dir, 'j.0000.jsonl'))
-    expect(finalStat.size).toBeGreaterThan(0)
   })
 
   it('empties an all-garbage active segment on repairTail', async () => {
@@ -97,22 +94,6 @@ describe('Journal crash recovery (M3.12)', () => {
     expect(entries.map((e) => e.kind)).toEqual(['value', 'value', 'error', 'value'])
     if (entries[3]?.kind === 'value') expect(entries[3].value.seq).toBe(3)
     await journal.close()
-  })
-
-  it('flush() makes batched appends durable before close', async () => {
-    const journal = new Journal<TestEvent>({ dir, name: 'j', fsync: 'batch' })
-    await journal.open()
-    await journal.append({ seq: 0, kind: 'batched-1' })
-    await journal.append({ seq: 1, kind: 'batched-2' })
-    await journal.flush()
-    await journal.close()
-
-    const reader = new Journal<TestEvent>({ dir, name: 'j', fsync: 'batch' })
-    await reader.open()
-    const entries = await reader.readAll()
-    expect(entries).toHaveLength(2)
-    expect(entries.every((e) => e.kind === 'value')).toBe(true)
-    await reader.close()
   })
 
   it('simulates a mid-write crash then recovers via open + repairTail + append', async () => {

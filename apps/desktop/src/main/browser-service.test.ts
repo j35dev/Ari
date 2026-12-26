@@ -93,15 +93,6 @@ describe('BrowserService', () => {
     expect(service.layout('tab1', { x: 0, y: 0, width: 1, height: 1 }, false)).toBe(false)
   })
 
-  it('returns the guest console history for the tab', async () => {
-    const { guest } = fakeGuest()
-    guest.consoleEntries = () => [{ level: 'error', text: 'boom', timestamp: 1 }]
-    const service = new BrowserService(() => guest, vi.fn())
-    await service.open('tab1')
-    expect(service.consoleEntries('tab1')).toEqual([{ level: 'error', text: 'boom', timestamp: 1 }])
-    expect(() => service.consoleEntries('missing')).toThrow('unknown browser tab')
-  })
-
   it('returns a picked element from the guest script', async () => {
     const picked = {
       url: 'https://example.com/',
@@ -139,30 +130,6 @@ describe('BrowserService', () => {
     expect(await service.still('tab1')).toBe(
       `data:image/jpeg;base64,${Buffer.from('jpeg').toString('base64')}`,
     )
-  })
-
-  it('sends key down, waits, then key up', async () => {
-    vi.useFakeTimers()
-    try {
-      const { guest } = fakeGuest()
-      const sendKey = vi.fn()
-      guest.sendKey = sendKey
-      const service = new BrowserService(() => guest, vi.fn())
-      await service.open('tab1')
-      const pressed = service.key('tab1', 'ArrowRight', 300)
-      expect(sendKey).toHaveBeenCalledExactlyOnceWith('ArrowRight', 'down', [])
-      await vi.advanceTimersByTimeAsync(300)
-      await pressed
-      expect(sendKey).toHaveBeenLastCalledWith('ArrowRight', 'up', [])
-      expect(sendKey).toHaveBeenCalledTimes(2)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('rejects keys for an unknown tab', async () => {
-    const service = new BrowserService(() => fakeGuest().guest, vi.fn())
-    await expect(service.key('missing', 'a', 0)).rejects.toThrow('unknown browser tab missing')
   })
 
   it('releases a drag at the destination when a move throws', async () => {

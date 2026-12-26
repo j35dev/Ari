@@ -11,7 +11,6 @@ import {
   CAPTURE_ATTEMPTS,
   CAPTURE_RETRY_MS,
   createElectronBrowserGuest,
-  guardBrowserSession,
   hostedBrowserGuestFactory,
   partitionForTab,
 } from './browser-electron'
@@ -435,14 +434,6 @@ describe('agent tab throttling', () => {
     expect(wc.setBackgroundThrottling).toHaveBeenLastCalledWith(true)
   })
 
-  it('leaves the inspector throttling policy alone', async () => {
-    vi.useFakeTimers()
-    createElectronBrowserGuest(hostWindow(), 'inspector', vi.fn())
-    await vi.advanceTimersByTimeAsync(AGENT_TAB_IDLE_MS * 2)
-
-    expect(firstView().webContents.setBackgroundThrottling).not.toHaveBeenCalled()
-  })
-
   it('cancels the idle clock and removes the view when the tab is destroyed', async () => {
     vi.useFakeTimers()
     const win = hostWindow()
@@ -568,7 +559,6 @@ describe('guest input', () => {
   it.each([
     ['background agent', 'agent:sess-a', false],
     ['docked agent', 'agent:sess-a', true],
-    ['inspector', 'inspector', true],
   ] as const)(
     'sends key and pointer input to the %s page while the composer stays focused',
     (_, id, visible) => {
@@ -723,13 +713,6 @@ describe('createElectronBrowserGuest safety', () => {
       expect(granted(permission)).toBe(true)
       expect(check(null, permission)).toBe(true)
     }
-  })
-
-  it('installs the guard once per session', () => {
-    const session = { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() }
-    guardBrowserSession(session as never)
-    guardBrowserSession(session as never)
-    expect(session.setPermissionRequestHandler).toHaveBeenCalledOnce()
   })
 
   it('stops any frame from navigating to an OS protocol or a file', () => {

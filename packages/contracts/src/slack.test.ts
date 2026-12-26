@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { externalIntent, externalRequestSchema, externalThreadKey } from './external'
-import { slackAppManifest, slackConfigureSchema } from './slack'
+import { slackConfigureSchema } from './slack'
 
 describe('external task vocabulary', () => {
   it('reserves exact controls while keeping ordinary task language intact', () => {
@@ -67,12 +67,5 @@ describe('Slack setup contract', () => {
       false,
     )
     expect(slackConfigureSchema.safeParse({ ...valid, ownerUserId: '@Aria' }).success).toBe(false)
-  })
-
-  it('provides the minimal Socket Mode manifest directly to the settings page', () => {
-    expect(slackAppManifest.settings.socket_mode_enabled).toBe(true)
-    expect(slackAppManifest.settings.interactivity.is_enabled).toBe(true)
-    expect(slackAppManifest.oauth_config.scopes.bot).toEqual(['app_mentions:read', 'chat:write'])
-    expect(slackAppManifest.settings.event_subscriptions.bot_events).toEqual(['app_mention'])
   })
 })

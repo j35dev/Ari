@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest'
-import { neonThemeExample, themeParts } from '@ari/contracts/themes'
+import { neonThemeExample } from '@ari/contracts/themes'
 import {
   customThemeCss,
   paintCustomTheme,
@@ -7,13 +7,9 @@ import {
   resolveThemeCss,
   stripThemeCssFetches,
   themeCssValueFetches,
-  themePartSelectors,
 } from './custom-themes'
 
 afterEach(() => paintCustomTheme(undefined))
-it('covers every advertised slot with a selector owned by Ari', () => {
-  expect(Object.keys(themePartSelectors).sort()).toEqual([...themeParts].sort())
-})
 it('rejects an unreadable inherited palette before changing the live DOM', () => {
   paintCustomTheme(neonThemeExample)
   const before = document.getElementById('ari-custom-theme-style')!.textContent

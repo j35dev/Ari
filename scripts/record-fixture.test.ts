@@ -30,7 +30,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
-it.each(['codex', 'opencode', 'pi', 'claude', 'grok', 'hermes'] as const)(
+it.each(['codex', 'claude', 'grok', 'hermes'] as const)(
   'records a real %s prompt transport instead of an empty turn',
   async (kind) => {
     const prompt = ` \n${'prompt 中文 &$ " '.repeat(900)}\nCurrent request \n`

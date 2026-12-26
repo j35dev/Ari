@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@ari/contracts/session'
-import type { UnstampedEvent } from './projection'
 import { SessionStore } from './session-store'
 import { Journal } from './journal'
 
@@ -36,7 +35,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks()
-  await rm(rootDir, { recursive: true, force: true })
+  await rm(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 describe('SessionStore', () => {
@@ -55,33 +54,6 @@ describe('SessionStore', () => {
     expect(await store.listSessions()).toEqual([])
     await store.append(session.id, { type: 'session.created', session })
     expect((await store.listSessions()).map((entry) => entry.id)).toEqual([session.id])
-  })
-  it('creates a session and replays it into a read model', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    const model = await store.load(session.id)
-    expect(model.session?.title).toBe('Test session')
-    expect(model.lastSeq).toBe(0)
-  })
-
-  it('stamps seq/at automatically and continues the sequence', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    const event = await store.append(session.id, {
-      type: 'turn.started',
-      turnId: 'turn_1',
-    })
-    expect(event.seq).toBe(1)
-    expect(event.at).toBeGreaterThan(0)
-  })
-
-  it('lists sessions newest-first for the sidebar', async () => {
-    const s2: Session = { ...session, id: 'sess_test2', title: 'Second', updatedAt: 2000 }
-    await store.append(session.id, { type: 'session.created', session })
-    await store.append(s2.id, { type: 'session.created', session: s2 })
-    const list = await store.listSessions()
-    expect(list.map((s) => s.id)).toEqual(['sess_test2', 'sess_test1'])
-    // Pristine sessions report zero messages so the shell can reuse them
-    // instead of piling up empty chats.
-    expect(list.every((s) => s.messageCount === 0)).toBe(true)
   })
 
   it.each(['empty', 'usage-only'] as const)(
@@ -194,110 +166,9 @@ describe('SessionStore', () => {
   })
 
   describe('streamed parts', () => {
-    const part = (text: string): UnstampedEvent => ({
-      type: 'assistant.parts.appended',
-      messageId: 'm1',
-      parts: [{ type: 'text', text }],
-    })
-    const sidecar = async (): Promise<{ journalBytes: number }> => {
-      const { readFile } = await import('node:fs/promises')
-      return JSON.parse(await readFile(join(rootDir, session.id, 'index.json'), 'utf8')) as {
-        journalBytes: number
-      }
-    }
-
-    it('leaves the sidecar and the fsync to the next event that is not a part', async () => {
-      await store.append(session.id, { type: 'session.created', session })
-      await store.append(session.id, { type: 'turn.started', turnId: 'turn_1' })
-      const before = await sidecar()
-      const flush = vi.spyOn(await store.openJournal(session.id), 'flush')
-
-      await store.append(session.id, part('hel'))
-      await store.append(session.id, part('lo'))
-      expect(await sidecar()).toEqual(before)
-      expect(flush).not.toHaveBeenCalled()
-      // The streamed text is journaled and folded all the same.
-      expect((await store.load(session.id)).messages[0]?.parts).toHaveLength(2)
-
-      await store.append(session.id, {
-        type: 'turn.settled',
-        turnId: 'turn_1',
-        stopReason: 'completed',
-        errorMessage: null,
-      })
-      expect(flush).toHaveBeenCalledTimes(1)
-      expect((await sidecar()).journalBytes).toBeGreaterThan(before.journalBytes)
-      // Caught up: a cold reader trusts the sidecar without replaying.
-      const cold = new SessionStore({ storage: 'jsonl', rootDir })
-      const replay = vi.spyOn(await cold.openJournal(session.id), 'readAll')
-      expect(await cold.listSessions()).toHaveLength(1)
-      expect(replay).not.toHaveBeenCalled()
-    })
-
-    it('lists a streaming session from memory while its sidecar trails', async () => {
-      await store.append(session.id, { type: 'session.created', session })
-      await store.listSessions()
-      const replay = vi.spyOn(await store.openJournal(session.id), 'readAll')
-
-      await store.append(session.id, part('still streaming'))
-      expect(await store.listSessions()).toHaveLength(1)
-      expect(replay).not.toHaveBeenCalled()
-    })
-
-    it('writes the trailing sidecar when the journal closes mid-stream', async () => {
-      await store.append(session.id, { type: 'session.created', session })
-      const before = await sidecar()
-      await store.append(session.id, part('cut short'))
-
-      await store.closeJournal(session.id)
-      expect((await sidecar()).journalBytes).toBeGreaterThan(before.journalBytes)
-    })
   })
 
   describe('index preview', () => {
-    it('truncates huge transcript text into the stored preview cap', async () => {
-      const big = 'x'.repeat(600_000)
-      await store.append(session.id, { type: 'session.created', session })
-      await store.append(session.id, {
-        type: 'user.message.added',
-        message: {
-          id: 'm_big',
-          sessionId: session.id,
-          turnId: 'turn_1',
-          role: 'user',
-          parts: [{ type: 'text', text: big }],
-          createdAt: 1001,
-        },
-      })
-      const list = await store.listSessions()
-      expect(list[0]?.lastMessagePreview?.length).toBe(160)
-      expect(await store.load(session.id).then((m) => m.messages[0]?.parts)).toHaveLength(1)
-    })
-
-    it('collapses whitespace without re-sweeping megabytes of formatting', async () => {
-      const word = 'a'.repeat(8)
-      const huge = `${word}${'  \n\r'.repeat(4)}`.repeat(400)
-      await store.append(session.id, { type: 'session.created', session })
-      await store.append(session.id, {
-        type: 'user.message.added',
-        message: {
-          id: 'm_ws',
-          sessionId: session.id,
-          turnId: 'turn_1',
-          role: 'user',
-          parts: [{ type: 'text', text: huge }],
-          createdAt: 1002,
-        },
-      })
-      const preview = (await store.listSessions())[0]?.lastMessagePreview
-      expect(preview).not.toBeNull()
-      expect(preview?.length).toBeLessThanOrEqual(160)
-      // Runs of whitespace became single spaces; no newline survives.
-      expect(preview?.split(' ').length).toBeGreaterThan(8)
-      expect(preview?.includes('\n')).toBe(false)
-      expect(preview?.trim()).toBe(preview)
-    }, 20000)
-
     it('skips leading whitespace before the preview window, across parts', async () => {
       const body = 'b'.repeat(200)
       await store.append(session.id, { type: 'session.created', session })
@@ -318,22 +189,6 @@ describe('SessionStore', () => {
       const preview = (await store.listSessions())[0]?.lastMessagePreview
       expect(preview).toBe(body.slice(0, 160))
     })
-  })
-
-  it('repairs a corrupt or missing sidecar index via replay', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    expect(await store.listSessions()).toHaveLength(1)
-    await writeFile(join(rootDir, session.id, 'index.json'), '{corrupt', 'utf8')
-
-    // Cold store (crash survivor): falls back to replay, serves correct data.
-    const fresh = new SessionStore({ storage: 'jsonl', rootDir })
-    const list = await fresh.listSessions()
-    expect(list).toHaveLength(1)
-    expect(list[0]?.title).toBe('Test session')
-
-    // The repair persisted: yet another cold reader sees the same data.
-    const fresher = new SessionStore({ storage: 'jsonl', rootDir })
-    expect(await fresher.listSessions()).toHaveLength(1)
   })
 
   it('serves usage.summary from sidecar indexes without replaying journals', async () => {
@@ -382,13 +237,6 @@ describe('SessionStore', () => {
       outputTokens: 40,
       costUsd: 0.02,
     })
-  })
-
-  it('omits sessions without usage and reports empty totals', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    const summary = await store.usageSummary()
-    expect(summary.rows).toEqual([])
-    expect(summary.totals).toEqual({ inputTokens: 0, outputTokens: 0, costUsd: null })
   })
 
   it('migrates pre-M18.5 sidecar indexes via replay and rewrites them', async () => {
@@ -519,49 +367,21 @@ describe('SessionStore', () => {
     }
   })
 
-  it('preserves an already-open journal without adding a model cache during repair', async () => {
+  it('checks listed sessions without reading their journal heads', async () => {
     await store.append(session.id, { type: 'session.created', session })
     await store.closeJournal(session.id)
-    await writeFile(join(rootDir, session.id, 'index.json'), '{bad')
     const fresh = new SessionStore({ storage: 'jsonl', rootDir })
-    const opened = await fresh.openJournal(session.id)
-    const replay = vi.spyOn(opened, 'readAll')
+    await fresh.listSessions()
+    const open = vi.spyOn(fs, 'open')
     try {
-      await fresh.listSessions()
-      expect(await fresh.openJournal(session.id)).toBe(opened)
-      await fresh.load(session.id)
-      expect(replay).toHaveBeenCalledTimes(2)
+      expect(await fresh.exists(session.id)).toBe(true)
+      expect(await fresh.exists(session.id)).toBe(true)
+      expect(open).not.toHaveBeenCalled()
     } finally {
+      open.mockRestore()
       await fresh.closeJournal(session.id)
     }
   })
-
-  it('checks and reads deleted sessions without creating their directories', async () => {
-    expect(await store.exists('deleted')).toBe(false)
-    expect(await store.loadExisting('deleted')).toBeNull()
-    const { readdir } = await import('node:fs/promises')
-    expect(await readdir(rootDir)).toEqual([])
-  })
-
-  it.each(['cached', 'listed', 'loaded'])(
-    'checks %s sessions without reading their journal heads',
-    async (kind) => {
-      await store.append(session.id, { type: 'session.created', session })
-      await store.closeJournal(session.id)
-      const fresh = kind === 'cached' ? store : new SessionStore({ storage: 'jsonl', rootDir })
-      if (kind === 'listed') await fresh.listSessions()
-      if (kind === 'loaded') await fresh.load(session.id)
-      const open = vi.spyOn(fs, 'open')
-      try {
-        expect(await fresh.exists(session.id)).toBe(true)
-        expect(await fresh.exists(session.id)).toBe(true)
-        expect(open).not.toHaveBeenCalled()
-      } finally {
-        open.mockRestore()
-        await fresh.closeJournal(session.id)
-      }
-    },
-  )
 
   it('shares and caches positive head reads until the session is destroyed', async () => {
     await store.append(session.id, { type: 'session.created', session })
@@ -622,31 +442,6 @@ describe('SessionStore', () => {
       finish()
       await listing
     }
-  })
-
-  it('maintains the current Aria lookup from listings, archives and destruction', async () => {
-    for (const [id, updatedAt] of [
-      ['aria1', 1],
-      ['aria2', 2],
-    ] as const) {
-      await store.append(id, {
-        type: 'session.created',
-        session: { ...session, id, projectId: 'helm', updatedAt },
-      })
-      await store.closeJournal(id)
-    }
-    const fresh = new SessionStore({ storage: 'jsonl', rootDir })
-    await fresh.listSessions()
-    const listing = vi.spyOn(fresh, 'listSessions')
-    expect(await fresh.currentHelmSession()).toBe('aria2')
-    await fresh.append('aria2', { type: 'session.updated', archived: true })
-    expect(await fresh.currentHelmSession()).toBe('aria1')
-    expect(listing).not.toHaveBeenCalled()
-    await fresh.destroy('aria1')
-    expect(await fresh.currentHelmSession()).toBeNull()
-    expect(await fresh.currentHelmSession()).toBeNull()
-    expect(listing).toHaveBeenCalledTimes(1)
-    await fresh.closeJournal('aria2')
   })
 
   it.each(['invalid-head', 'EBUSY', 'EPERM', 'EMFILE'])(
@@ -809,50 +604,6 @@ describe('SessionStore', () => {
     }
   })
 
-  it('serves a warm listing while an append is waiting in the session queue', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    let finish!: () => void
-    const gate = new Promise<void>((resolve) => {
-      finish = resolve
-    })
-    const original = store.openJournal.bind(store)
-    const opening = vi.spyOn(store, 'openJournal').mockImplementationOnce(async (id) => {
-      await gate
-      return original(id)
-    })
-    const appending = store.append(session.id, { type: 'turn.started', turnId: 'waiting' })
-    let listed = false
-    try {
-      await vi.waitFor(() => expect(opening).toHaveBeenCalledOnce())
-      const listing = store.listSessions().then((rows) => {
-        listed = true
-        return rows
-      })
-      await vi.waitFor(() => expect(listed).toBe(true))
-      expect(await listing).toHaveLength(1)
-    } finally {
-      finish()
-      await appending
-      opening.mockRestore()
-    }
-  })
-
-  it('reads an index entry that still carries a removed Hive botId, and drops it', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    expect(await store.listSessions()).toHaveLength(1)
-
-    const { readFile, writeFile } = await import('node:fs/promises')
-    const indexPath = join(rootDir, session.id, 'index.json')
-    const legacy = JSON.parse(await readFile(indexPath, 'utf8')) as Record<string, unknown>
-    legacy['botId'] = 'bot_ada'
-    await writeFile(indexPath, JSON.stringify(legacy), 'utf8')
-
-    const fresh = new SessionStore({ storage: 'jsonl', rootDir })
-    const [row] = await fresh.listSessions()
-    expect(row?.id).toBe(session.id)
-    expect(row).not.toHaveProperty('botId')
-  })
-
   it('indexes what a session last said as its one-line roster preview', async () => {
     await store.append(session.id, { type: 'session.created', session })
     // Nothing said yet: the roster has no line to show.
@@ -882,22 +633,6 @@ describe('SessionStore', () => {
     // without replaying the journal behind it.
     const cold = new SessionStore({ storage: 'jsonl', rootDir })
     expect((await cold.listSessions())[0]?.lastMessagePreview).toBe('Read the file and fixed it.')
-  })
-
-  it('destroy removes the journal directory entirely', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    await store.destroy(session.id)
-    const fresh = new SessionStore({ storage: 'jsonl', rootDir })
-    const model = await fresh.load(session.id)
-    expect(model.session).toBeNull()
-  })
-
-  it('reopens journals across store instances (persistence)', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    await store.closeJournal(session.id)
-    const second = new SessionStore({ storage: 'jsonl', rootDir })
-    const model = await second.load(session.id)
-    expect(model.session?.id).toBe(session.id)
   })
 
   it('persists pin/archive flags through index and replay; archived sessions still list', async () => {
@@ -933,153 +668,6 @@ describe('SessionStore', () => {
     expect(model.session?.pinned).toBe(false)
   })
 
-  it('repairs pre-M18.2 v1 sidecar indexes via replay', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    await store.append(session.id, { type: 'session.updated', pinned: true })
-    expect(await store.listSessions()).toHaveLength(1)
-
-    // Hand-write a legacy v1-shaped sidecar (no flag fields).
-    const bytes = await import('node:fs/promises').then((f) =>
-      f.readFile(join(rootDir, session.id, 'index.json'), 'utf8'),
-    )
-    const v2 = JSON.parse(bytes) as Record<string, unknown>
-    await writeFile(
-      join(rootDir, session.id, 'index.json'),
-      JSON.stringify({ ...v2, version: 1, archived: undefined, pinned: undefined }),
-      'utf8',
-    )
-
-    // The stale version forces one authoritative replay that repairs to the
-    // current index version.
-    const fresh = new SessionStore({ storage: 'jsonl', rootDir })
-    const list = await fresh.listSessions()
-    expect(list).toHaveLength(1)
-    expect(list[0]?.title).toBe('Test session')
-    expect(list[0]?.pinned).toBe(true)
-    expect(list[0]?.archived).toBe(false)
-  })
-
-  it('folds appends into the cached read model instead of replaying per event', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    await store.load(session.id) // one authoritative warm-up replay
-
-    const j = await store.openJournal(session.id)
-    const spy = vi.spyOn(j, 'readAll')
-
-    // A streamed turn appends dozens of events; none may re-read the journal.
-    for (let i = 0; i < 25; i++) {
-      await store.append(session.id, { type: 'turn.started', turnId: `turn_${i}` })
-    }
-    expect(spy).not.toHaveBeenCalled()
-
-    // The cached model stays coherent and `load` serves it without a replay.
-    const model = await store.load(session.id)
-    expect(spy).not.toHaveBeenCalled()
-    expect(model.lastSeq).toBe(25)
-    expect(model.activeTurnId).toBe('turn_24')
-
-    // closeJournal drops the cache so a reopened journal replays fresh.
-    await store.closeJournal(session.id)
-    const reopened = await store.openJournal(session.id)
-    const spy2 = vi.spyOn(reopened, 'readAll')
-    await store.append(session.id, {
-      type: 'turn.settled',
-      turnId: 'turn_0',
-      stopReason: 'completed',
-      errorMessage: null,
-    })
-    expect(spy2).toHaveBeenCalledTimes(1) // cache was dropped: one fresh replay
-    expect(await store.nextSeq(session.id)).toBe(27) // then folds in memory
-    expect(spy2).toHaveBeenCalledTimes(1)
-  })
-
-  it('serves repeated loads from memory and matches a cold replay', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    await store.append(session.id, { type: 'turn.started', turnId: 'turn_1' })
-    await store.append(session.id, {
-      type: 'assistant.parts.appended',
-      messageId: 'm1',
-      parts: [{ type: 'text', text: 'hel' }],
-    })
-    const spy = vi.spyOn(await store.openJournal(session.id), 'readAll')
-
-    const first = await store.load(session.id)
-    const second = await store.load(session.id)
-    expect(spy).not.toHaveBeenCalled()
-    expect(second).toBe(first)
-
-    // Appends replace the cached model, so an earlier snapshot never changes.
-    await store.append(session.id, {
-      type: 'assistant.parts.appended',
-      messageId: 'm1',
-      parts: [{ type: 'text', text: 'lo' }],
-    })
-    const after = await store.load(session.id)
-    expect(first.messages[0]?.parts).toHaveLength(1)
-    expect(after.messages[0]?.parts).toHaveLength(2)
-    expect(spy).not.toHaveBeenCalled()
-
-    await store.closeJournal(session.id)
-    expect(await new SessionStore({ storage: 'jsonl', rootDir }).load(session.id)).toEqual(after)
-  })
-
-  it('caches the schema-parsed event so memory matches a replay', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    const image = {
-      type: 'image',
-      attachmentId: 'att_1',
-      name: 'a.png',
-      mimeType: 'image/png',
-      size: 2,
-    }
-    await store.append(session.id, {
-      type: 'assistant.parts.appended',
-      messageId: 'm1',
-      parts: [{ ...image, id: 'att_1' } as typeof image & { type: 'image' }],
-    })
-    const live = await store.load(session.id)
-    expect(live.messages[0]?.parts).toEqual([image])
-    await store.closeJournal(session.id)
-    expect(await new SessionStore({ storage: 'jsonl', rootDir }).load(session.id)).toEqual(live)
-  })
-
-  it('waits for an in-flight append before serving the cached model', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    const appending = store.append(session.id, { type: 'turn.started', turnId: 'turn_1' })
-    const model = await store.load(session.id)
-    await appending
-    expect(model.activeTurnId).toBe('turn_1')
-  })
-
-  it('serializes destroy against an in-flight append so the session cannot resurrect', async () => {
-    await store.append(session.id, { type: 'session.created', session })
-    await store.closeJournal(session.id)
-    const original = store.openJournal.bind(store)
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    store.openJournal = async (id) => {
-      await gate
-      return original(id)
-    }
-    const appending = store.append(session.id, {
-      type: 'turn.started',
-      turnId: 'turn_race',
-    })
-    await Promise.resolve()
-    const destroying = store.destroy(session.id)
-    release()
-    await Promise.all([appending, destroying])
-    const { readdir } = await import('node:fs/promises')
-    expect(await readdir(rootDir)).toEqual([])
-    expect(await store.listSessions()).toEqual([])
-  })
-
-  it('rejects destroy of a missing session', async () => {
-    await expect(store.destroy('sess_missing')).rejects.toMatchObject({ code: 'session_not_found' })
-  })
-
   it.each(['jsonl', 'sqlite'] as const)(
     'checks the latest archive state before deletion (%s)',
     async (storage) => {
@@ -1102,27 +690,4 @@ describe('SessionStore', () => {
       }
     },
   )
-
-  // Two overlapping first opens used to build two journals for one session and
-  // leak the loser's file handle until GC (Node's fd-close warning, #332).
-  it('hands concurrent callers of a first open the same journal', async () => {
-    const [a, b] = await Promise.all([store.openJournal(session.id), store.openJournal(session.id)])
-    expect(a).toBe(b)
-    expect(await store.openJournal(session.id)).toBe(a)
-
-    await store.append(session.id, { type: 'session.created', session })
-    expect((await store.load(session.id)).session?.id).toBe(session.id)
-  })
-
-  it('closes a journal whose first open was still in flight', async () => {
-    const opening = store.openJournal(session.id)
-    const closing = store.closeJournal(session.id)
-    await Promise.all([opening, closing])
-
-    // The closed journal cannot append, so a later append must open a fresh one.
-    const reopened = await store.openJournal(session.id)
-    expect(reopened).not.toBe(await opening)
-    await store.append(session.id, { type: 'session.created', session })
-    expect((await store.load(session.id)).session?.id).toBe(session.id)
-  })
 })

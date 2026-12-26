@@ -24,7 +24,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const roots: string[] = []
 afterEach(async () => {
   aliases.clear()
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 async function workspace(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'ari-remote-files-'))

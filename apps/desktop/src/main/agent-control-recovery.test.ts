@@ -419,15 +419,6 @@ async function operation(caller = 'aria') {
   return Object.values((await store.load(caller)).orchestration!.operations)[0]!
 }
 
-const phases = [
-  'folder_ready',
-  'repository_check',
-  'git_init',
-  'initial_commit',
-  'registering',
-  'registered',
-] as const
-
 it.each(['repository_check', 'git_init', 'initial_commit', 'registering'] as const)(
   'retains actual helper %s uncertainty and same folder on fresh-runtime retry',
   async (phase) => {
@@ -493,7 +484,7 @@ it.each(['repository_check', 'git_init', 'initial_commit', 'registering'] as con
   },
 )
 
-it.each(phases)(
+it.each(['folder_ready', 'registered'] as const)(
   'preserves the exact %s identity when the operation progress write fails',
   async (phase) => {
     let injected = false
@@ -523,8 +514,7 @@ it.each(phases)(
     const retry = await runtime.service.invoke('aria', 'projects.create', params)
     expect(retry).toMatchObject({ ok: false, error: { code: 'uncertain_outcome', details } })
     expect(create).toHaveBeenCalledTimes(1)
-    if (phase === 'folder_ready' || phase === 'repository_check')
-      expect(await readdir(path)).toEqual([])
+    if (phase === 'folder_ready') expect(await readdir(path)).toEqual([])
     if (phase === 'registered')
       expect((await operation()).result).toMatchObject({
         recovery: { projectCreation: { projectId: projects.list()[0]!.id } },

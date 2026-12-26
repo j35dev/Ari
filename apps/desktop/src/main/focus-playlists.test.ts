@@ -34,7 +34,7 @@ describe('createFocusPlaylistStore', () => {
       await expect(store.remove(created.id)).resolves.toBe(true)
       await expect(store.list()).resolves.toEqual([])
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -69,7 +69,7 @@ describe('createFocusPlaylistStore', () => {
       ])
       await expect(store.list()).resolves.toHaveLength(1)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 })

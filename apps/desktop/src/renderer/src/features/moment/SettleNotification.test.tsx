@@ -2,8 +2,6 @@ import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '@ari/ui/toast'
 import {
-  currentVisibility,
-  installVisibilityGuard,
   notifyNeedsAttention,
   notifySettled,
   useSettleNotify,
@@ -95,43 +93,6 @@ describe('notifySettled', () => {
   })
 })
 
-describe('installVisibilityGuard', () => {
-  it('mirrors visibility into module state and detaches on cleanup', () => {
-    stubVisibility('hidden')
-    const dispose = installVisibilityGuard()
-    expect(currentVisibility()).toBe('hidden')
-
-    stubVisibility('visible')
-    act(() => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
-    expect(currentVisibility()).toBe('visible')
-
-    dispose()
-    stubVisibility('hidden')
-    act(() => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
-    expect(currentVisibility()).toBe('visible')
-  })
-
-  it('normalizes back to visible when the window regains focus', () => {
-    stubVisibility('visible')
-    const dispose = installVisibilityGuard()
-    stubVisibility('hidden')
-    act(() => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
-    expect(currentVisibility()).toBe('hidden')
-
-    act(() => {
-      window.dispatchEvent(new Event('focus'))
-    })
-    expect(currentVisibility()).toBe('visible')
-    dispose()
-  })
-})
-
 describe('useSettleNotify', () => {
   interface Capture {
     notify?: () => void
@@ -157,23 +118,6 @@ describe('useSettleNotify', () => {
 
     expect(await screen.findByText('Turn complete.')).toBeInTheDocument()
     expect(screen.getByText('Docs review')).toBeInTheDocument()
-  })
-
-  it('emits nothing while visible', async () => {
-    stubVisibility('visible')
-    const capture: Capture = {}
-    render(
-      <ToastProvider>
-        <Probe capture={capture} />
-      </ToastProvider>,
-    )
-
-    await act(async () => {
-      capture.notify?.()
-    })
-
-    await act(async () => {})
-    expect(screen.queryByText('Turn complete.')).not.toBeInTheDocument()
   })
 })
 

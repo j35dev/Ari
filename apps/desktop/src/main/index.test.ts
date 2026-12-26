@@ -253,21 +253,18 @@ describe('main window lifetime', () => {
     expect(fixture.registerRpc).toHaveBeenCalledOnce()
   })
 
-  it.each(['win32', 'linux', 'darwin'])(
-    'hides even an idle %s window without destroying its renderer',
-    async (platform) => {
-      const window = await boot(platform)
-      window.emit('ready-to-show')
-      window.close()
-      expect(window.hide).toHaveBeenCalledOnce()
-      expect(window.destroyed).toBe(false)
-      expect(window.draft).toBe('unfinished prompt')
-      expect(fixture.app.quit).not.toHaveBeenCalled()
-      expect(fixture.shutdown).not.toHaveBeenCalled()
-      expect(fixture.widgetClose).not.toHaveBeenCalled()
-      expect(fixture.tray.setBackgrounded).toHaveBeenLastCalledWith(true)
-    },
-  )
+  it('hides even an idle window without destroying its renderer', async () => {
+    const window = await boot()
+    window.emit('ready-to-show')
+    window.close()
+    expect(window.hide).toHaveBeenCalledOnce()
+    expect(window.destroyed).toBe(false)
+    expect(window.draft).toBe('unfinished prompt')
+    expect(fixture.app.quit).not.toHaveBeenCalled()
+    expect(fixture.shutdown).not.toHaveBeenCalled()
+    expect(fixture.widgetClose).not.toHaveBeenCalled()
+    expect(fixture.tray.setBackgrounded).toHaveBeenLastCalledWith(true)
+  })
 
   it('does not undo an early close when the first frame finally paints', async () => {
     const window = await boot()

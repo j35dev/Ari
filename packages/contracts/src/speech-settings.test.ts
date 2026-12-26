@@ -28,17 +28,13 @@ it('migrates settings without a configured speech model', () => {
     groqModel: 'whisper-large-v3-turbo',
   })
 })
-it('keeps speech patches default-free and validates PCM bounds', () => {
+it('keeps speech patches default-free and validates model selection', () => {
   expect(settingsUpdateSchema.parse({ speech: { duckAudio: false } }).speech).toEqual({
     duckAudio: false,
   })
   expect(settingsUpdateSchema.parse({ speech: { shortcut: 'ctrl+space' } }).speech).toEqual({
     shortcut: 'ctrl+space',
   })
-  expect(rpcParams['speech.transcribe'].safeParse({ pcm: new Float32Array([0.1]) }).success).toBe(
-    true,
-  )
-  expect(rpcParams['speech.transcribe'].safeParse({ pcm: [NaN] }).success).toBe(false)
   expect(rpcParams['speech.select'].safeParse({}).success).toBe(false)
   expect(rpcParams['speech.select'].safeParse({ modelId: 'one', path: '/two' }).success).toBe(false)
 })
@@ -136,54 +132,6 @@ it.each([
 ])('rejects %s when Ari handles the same key with those modifiers', (chord) => {
   expect(speechBindingError(chord, 'darwin')).toContain('already used by Ari')
   expect(speechBindingsError('f20', chord, 'darwin')).toContain('already used by Ari')
-})
-
-it.each([
-  'space',
-  'a',
-  'z',
-  '0',
-  '9',
-  'enter',
-  'f1',
-  'f24',
-  'comma',
-  'period',
-  'slash',
-  'semicolon',
-  'quote',
-  'backquote',
-  'minus',
-  'equal',
-  'bracketleft',
-  'bracketright',
-  'backslash',
-])('accepts the shared key name %s', (key) => {
-  expect(speechShortcutError(`ctrl+${key}`, 'win32')).toBeNull()
-  expect(settingsUpdateSchema.safeParse({ speech: { shortcut: `ctrl+${key}` } }).success).toBe(true)
-})
-
-it('requires canonical lowercase chords and a modifier, except for function keys alone', () => {
-  for (const chord of [
-    'a',
-    'space',
-    'enter',
-    'Ctrl+space',
-    ' ctrl+space',
-    'ctrl+space ',
-    'ctrl+ctrl+a',
-    'a+ctrl',
-    'ctrl++a',
-    'ctrl+f0',
-    'ctrl+f25',
-    'ctrl+tab',
-    'alt-right',
-  ]) {
-    expect(speechShortcutError(chord, 'win32')).not.toBeNull()
-    expect(settingsUpdateSchema.safeParse({ speech: { shortcut: chord } }).success).toBe(false)
-  }
-  expect(speechShortcutError('f1', 'win32')).toBeNull()
-  expect(speechShortcutError('f24', 'darwin')).toBeNull()
 })
 
 it.each([

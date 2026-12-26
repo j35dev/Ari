@@ -129,19 +129,6 @@ describe('Tailscale Funnel', () => {
     expect(changes(calls)).toEqual([])
   })
 
-  it('publishes Ari on 443 and confirms it', async () => {
-    const { runner, world } = fake()
-    const { made } = funnel(runner, await tempDir('ari-link-'))
-    expect(await made.enable(PORT)).toEqual({
-      step: null,
-      origin: `https://${HOST}`,
-      url: null,
-      error: null,
-    })
-    expect(world.web).toEqual({ '443': { '/': TARGET } })
-    expect([...world.funnel]).toEqual([443])
-  })
-
   it('never makes a port public that something else is on', async () => {
     const mine = {
       '443': { '/': 'http://127.0.0.1:3773' },

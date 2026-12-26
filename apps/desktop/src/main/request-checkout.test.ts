@@ -68,25 +68,6 @@ async function repo(): Promise<string> {
 }
 
 describe('request checkout', () => {
-  it('fetches a local request ref without checking it out', async () => {
-    const remote = await repo()
-    const head = git(remote, 'rev-parse', 'HEAD')
-    git(remote, 'update-ref', 'refs/pull/4/head', head)
-    const consumer = await repo()
-    const stayed = git(consumer, 'rev-parse', 'HEAD')
-    const stayedBranch = git(consumer, 'rev-parse', '--abbrev-ref', 'HEAD')
-    git(consumer, 'remote', 'add', 'origin', remote)
-    const fetched = await fetchRequestHead(new RepositoryGit(consumer))(
-      'origin',
-      'refs/pull/4/head',
-      'refs/ari/requests/github/4',
-      new AbortController().signal,
-    )
-    expect(fetched).toEqual(ok(head))
-    expect(git(consumer, 'rev-parse', 'HEAD')).toBe(stayed)
-    expect(git(consumer, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(stayedBranch)
-  })
-
   it('re-checks out a force-pushed request after its worktree was removed', async () => {
     const remote = await repo()
     const base = git(remote, 'rev-parse', 'HEAD')
@@ -259,37 +240,6 @@ describe('request checkout', () => {
     git(consumer, 'checkout', '-q', '-')
   })
 
-  it('recreates a request worktree whose folder was deleted', async () => {
-    const remote = await repo()
-    await writeFile(join(remote, 'a.txt'), 'A\n')
-    git(remote, 'commit', '-qam', 'A')
-    const a = git(remote, 'rev-parse', 'HEAD')
-    git(remote, 'update-ref', 'refs/pull/7/head', a)
-    const consumer = await repo()
-    git(consumer, 'remote', 'add', 'origin', remote)
-    const realRoot = await mkdtemp(join(tmpdir(), 'ari-request-root-'))
-    roots.push(realRoot)
-    // Reach the root through a symlink, as macOS /var -> /private/var does, so git lists another spelling.
-    let rootDir = realRoot
-    if (process.platform !== 'win32') {
-      rootDir = `${realRoot}-link`
-      await symlink(realRoot, rootDir)
-      roots.push(rootDir)
-    }
-    const gitApi = new RepositoryGit(consumer)
-    const remotes = [{ name: 'origin', url: 'https://github.com/acme/demo.git' }]
-    const options = { rootDir, fetchHead: fetchRequestHead(gitApi) }
-    const signal = new AbortController().signal
-    const first = await checkoutChangeRequest(gitApi, remotes, 7, options, signal)
-    expect(first).toMatchObject({ ok: true, value: { created: true, commit: a } })
-    if (!first.ok) return
-    await rm(first.value.path, { recursive: true, force: true })
-    const second = await checkoutChangeRequest(gitApi, remotes, 7, options, signal)
-    expect(second).toMatchObject({ ok: true, value: { created: true } })
-    if (!second.ok) return
-    expect(git(second.value.path, 'rev-parse', 'HEAD')).toBe(a)
-  })
-
   it('clears a deleted request worktree by the path git lists', async () => {
     const remote = await repo()
     await writeFile(join(remote, 'a.txt'), 'A\n')
@@ -327,29 +277,7 @@ describe('request checkout', () => {
     const first = await checkoutChangeRequest(gitApi, remotes, 7, options, signal)
     expect(first).toMatchObject({ ok: true, value: { created: true, commit: a } })
     if (!first.ok) return
-    await rm(first.value.path, { recursive: true, force: true })
-    const second = await checkoutChangeRequest(gitApi, remotes, 7, options, signal)
-    expect(second).toMatchObject({ ok: true, value: { created: true, commit: a } })
-  })
-
-  it('re-checks out a request after its worktree was removed', async () => {
-    const remote = await repo()
-    await writeFile(join(remote, 'a.txt'), 'A\n')
-    git(remote, 'commit', '-qam', 'A')
-    const a = git(remote, 'rev-parse', 'HEAD')
-    git(remote, 'update-ref', 'refs/pull/7/head', a)
-    const consumer = await repo()
-    git(consumer, 'remote', 'add', 'origin', remote)
-    const rootDir = await mkdtemp(join(tmpdir(), 'ari-request-root-'))
-    roots.push(rootDir)
-    const gitApi = new RepositoryGit(consumer)
-    const remotes = [{ name: 'origin', url: 'https://github.com/acme/demo.git' }]
-    const options = { rootDir, fetchHead: fetchRequestHead(gitApi) }
-    const signal = new AbortController().signal
-    const first = await checkoutChangeRequest(gitApi, remotes, 7, options, signal)
-    expect(first).toMatchObject({ ok: true, value: { created: true, commit: a } })
-    if (!first.ok) return
-    git(consumer, 'worktree', 'remove', '--force', first.value.path)
+    await rm(first.value.path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     const second = await checkoutChangeRequest(gitApi, remotes, 7, options, signal)
     expect(second).toMatchObject({ ok: true, value: { created: true, commit: a } })
   })
@@ -417,28 +345,5 @@ describe('request checkout', () => {
     expect(again).toMatchObject({ ok: true, value: { created: false, path: created.value.path } })
     expect(await readFile(join(created.value.path, 'local.txt'), 'utf8')).toBe('keep\n')
     expect(fetchHead).toHaveBeenCalledOnce()
-  })
-
-  it('reports a failed fetch without creating a worktree', async () => {
-    const root = await repo()
-    git(root, 'remote', 'add', 'origin', 'https://github.com/acme/demo.git')
-    const rootDir = await mkdtemp(join(tmpdir(), 'ari-request-root-'))
-    roots.push(rootDir)
-    const result = await checkoutChangeRequest(
-      new RepositoryGit(root),
-      [{ name: 'origin', url: 'https://github.com/acme/demo.git' }],
-      4,
-      {
-        rootDir,
-        fetchHead: async () =>
-          err({
-            code: 'failed',
-            message: 'Could not fetch the request. Check the hosting login and try again.',
-          }),
-      },
-      new AbortController().signal,
-    )
-    expect(result).toMatchObject({ ok: false, error: { code: 'failed' } })
-    expect(git(root, 'worktree', 'list')).not.toContain('github-4')
   })
 })

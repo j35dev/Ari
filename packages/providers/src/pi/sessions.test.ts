@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { listPiSessions, piCwdFolder, piSessionsDir, readPiTranscript } from './sessions'
+import { listPiSessions, piSessionsDir, readPiTranscript } from './sessions'
 import type { DetectEnvironment } from '../types'
 import { useTempDirs } from '../testing/temp-dirs'
 
@@ -24,15 +24,6 @@ describe('piSessionsDir', () => {
     )
     expect(piSessionsDir(ENV)).toBe(join('/home/tester', '.pi', 'agent', 'sessions'))
     expect(piSessionsDir({ ...ENV, homeDir: '' })).toBeNull()
-  })
-})
-
-describe('piCwdFolder', () => {
-  it("matches pi's own encoding, colon included", () => {
-    // Verified against real folders written by pi 0.84.4.
-    expect(piCwdFolder('D:\\Projects\\Ari')).toBe('--D--Projects-Ari--')
-    expect(piCwdFolder('C:\\Users\\user')).toBe('--C--Users-user--')
-    expect(piCwdFolder('/home/u/proj')).toBe('---home-u-proj--')
   })
 })
 

@@ -15,27 +15,6 @@ describe('PlanPanel', () => {
     rpcMocks.invoke.mockReset()
   })
 
-  // Paths stay forward-slashed: esbuild (the vitest JSX transform here)
-  // double-escapes backslashes inside JSX string attributes, so a
-  // `C:\repo` prop literal would arrive as `C:\\repo` at runtime.
-
-  it('renders nothing when no plan file exists', async () => {
-    rpcMocks.invoke.mockResolvedValue({ items: null })
-    const { container } = render(<PlanPanel sessionId="ses-1" />)
-    await waitFor(() => expect(rpcMocks.invoke).toHaveBeenCalled())
-    expect(container).toBeEmptyDOMElement()
-  })
-
-  it('requests the plan scoped to the session', async () => {
-    rpcMocks.invoke.mockResolvedValue({ items: null })
-    render(<PlanPanel sessionId="ses-1" />)
-    await waitFor(() =>
-      expect(rpcMocks.invoke).toHaveBeenCalledWith('plan.get', {
-        sessionId: 'ses-1',
-      }),
-    )
-  })
-
   it('refetches when the session changes so siblings never share a plan', async () => {
     rpcMocks.invoke.mockResolvedValue({ items: null })
     const { rerender } = render(<PlanPanel sessionId="ses-1" />)

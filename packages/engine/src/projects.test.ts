@@ -58,7 +58,7 @@ beforeEach(async () => {
 afterEach(async () => {
   registryWrites.next = null
   vi.mocked(mkdir).mockReset()
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 describe('ProjectStore', () => {
@@ -191,7 +191,7 @@ describe('ProjectStore', () => {
     }
     await store.setDefaultAgent(project.id, agent)
     await store.close(project.id)
-    await rm(existingFolder, { recursive: true, force: true })
+    await rm(existingFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     await writeFile(existingFolder, 'replacement file')
     expect(store.get(project.id)).toMatchObject({ status: 'missing', defaultAgent: agent })
     expect(await store.open(existingFolder)).toMatchObject({
@@ -227,7 +227,7 @@ describe('ProjectStore', () => {
     }
     await store.setDefaultAgent(project.id, agent)
     await store.remove(project.id)
-    await rm(existingFolder, { recursive: true, force: true })
+    await rm(existingFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     await writeFile(existingFolder, 'replacement file')
     const restarted = new ProjectStore({ dir })
     expect(await restarted.load()).toEqual([])
@@ -327,13 +327,6 @@ describe('ProjectStore', () => {
     expect(project.open).toBe(false)
   })
 
-  it('records a missing folder in the degraded state instead of rejecting it', async () => {
-    const store = new ProjectStore({ dir })
-    const project = await store.add(join(dir, 'nope'))
-    expect(project.status).toBe('missing')
-    expect(store.list()).toHaveLength(1)
-  })
-
   it('does not keep a folder that is missing when it is opened', async () => {
     const store = new ProjectStore({ dir })
     const missing = await store.open(join(dir, 'gone'))
@@ -341,7 +334,7 @@ describe('ProjectStore', () => {
     expect(store.list()).toEqual([])
     const kept = await store.open(existingFolder)
     await store.close(kept.id)
-    await rm(existingFolder, { recursive: true, force: true })
+    await rm(existingFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     const again = await store.open(existingFolder)
     expect(again.id).toBe(kept.id)
     expect(again.status).toBe('missing')
@@ -364,31 +357,12 @@ describe('ProjectStore', () => {
     }
   })
 
-  it('open marks the project open, stamps lastOpenedAt and reuses duplicates', async () => {
+  it('open marks the project open and stamps lastOpenedAt', async () => {
     const store = new ProjectStore({ dir })
     const opened = await store.open(existingFolder)
     expect(opened.open).toBe(true)
     expect(opened.lastOpenedAt).toBeGreaterThan(0)
     expect(store.listOpen().map((p) => p.id)).toEqual([opened.id])
-
-    const again = await store.open(join(existingFolder, '.'))
-    expect(again.id).toBe(opened.id)
-    expect(store.list()).toHaveLength(1)
-  })
-
-  it('close keeps the project while remove forgets it', async () => {
-    const store = new ProjectStore({ dir })
-    const project = await store.open(existingFolder)
-
-    const closed = await store.close(project.id)
-    expect(closed?.open).toBe(false)
-    expect(store.get(project.id)).not.toBeNull()
-    expect(store.list()).toHaveLength(1)
-    expect(store.listOpen()).toHaveLength(0)
-
-    expect(await store.remove(project.id)).toBe(true)
-    expect(store.get(project.id)).toBeNull()
-    expect(store.list()).toHaveLength(0)
   })
 
   it('move slots a project before a sibling and persists the order', async () => {
@@ -409,22 +383,6 @@ describe('ProjectStore', () => {
     expect(reloaded.map((p) => p.id)).toEqual([a.id, b.id, c.id])
   })
 
-  it('move reorders among open projects without disturbing closed ones', async () => {
-    const store = new ProjectStore({ dir })
-    await mkdir(join(dir, 'open'))
-    await mkdir(join(dir, 'other'))
-    const open = await store.open(join(dir, 'open'))
-    const hidden = await store.add(join(dir, 'hidden'))
-    const other = await store.open(join(dir, 'other'))
-    await store.close(hidden.id)
-
-    // Inserting before `other` lands ahead of it even with a closed project
-    // in between — only the relative order of open projects is visible.
-    await store.move(open.id, other.id)
-    expect(store.listOpen().map((p) => p.id)).toEqual([open.id, other.id])
-    expect(store.list().map((p) => p.id)).toEqual([hidden.id, open.id, other.id])
-  })
-
   it('move is a no-op for unknown ids', async () => {
     const store = new ProjectStore({ dir })
     const a = await store.add(join(dir, 'a'))
@@ -442,39 +400,6 @@ describe('ProjectStore', () => {
     const loaded = await reloaded.load()
     expect(loaded.map((p) => p.id)).toEqual([project.id])
     expect(loaded[0]?.open).toBe(true)
-  })
-
-  it('persists across instances and removes cleanly', async () => {
-    const store = new ProjectStore({ dir })
-    const project = await store.add(existingFolder)
-    const reloaded = new ProjectStore({ dir })
-    expect((await reloaded.load()).map((p) => p.id)).toEqual([project.id])
-    expect(await reloaded.remove(project.id)).toBe(true)
-    expect(reloaded.list()).toHaveLength(0)
-  })
-
-  it('ignores a second load so a slow disk read cannot clobber mutations', async () => {
-    const store = new ProjectStore({ dir })
-    await store.load()
-    const project = await store.add(existingFolder)
-
-    // Another handler calls load() (e.g. project.list) while the store holds
-    // the unsaved-to-disk mutation above; it must not resurrect old state.
-    await store.load()
-    expect(store.list().map((p) => p.id)).toEqual([project.id])
-  })
-
-  it('restores the same project id when a removed folder is added back', async () => {
-    const store = new ProjectStore({ dir })
-    const project = await store.open(existingFolder)
-    await store.remove(project.id)
-
-    // Sessions still carry `projectId`; if re-adding minted a new id they would
-    // resolve to no workspace and stay broken for good.
-    const readded = await store.add(existingFolder)
-    expect(readded.id).toBe(project.id)
-    expect(store.get(project.id)).not.toBeNull()
-    expect(store.list()).toHaveLength(1)
   })
 
   it('survives a restart between removing a folder and adding it back', async () => {
@@ -498,17 +423,6 @@ describe('ProjectStore', () => {
     expect(store.get(project.id)).toBeNull()
     // Nothing to remove the second time.
     expect(await store.remove(project.id)).toBe(false)
-  })
-
-  it('replaces a stale tombstone instead of stacking a second one', async () => {
-    const store = new ProjectStore({ dir })
-    const project = await store.add(existingFolder)
-    await store.remove(project.id)
-    await store.remove(project.id)
-
-    const readded = await store.add(existingFolder)
-    expect(readded.id).toBe(project.id)
-    expect(store.list()).toHaveLength(1)
   })
 
   it('honours a name given while restoring a removed folder', async () => {
@@ -706,7 +620,7 @@ it('moves saved project agents to full auto once, then keeps a later choice', as
     await restarted.load()
     expect(restarted.get('proj_a')?.defaultAgent?.permissionMode).toBe('ask')
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 

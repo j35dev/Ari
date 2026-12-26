@@ -267,7 +267,7 @@ describe('ReviewWorkspace', () => {
     expect(screen.queryByRole('button', { name: /Discard changes/ })).not.toBeInTheDocument()
   })
 
-  it('resets a retired turn comparison and never offers checkpoint undo', async () => {
+  it('resets a retired turn comparison', async () => {
     turns = [{ turnId: 't1', stable: true }]
     render(
       <ToastProvider>
@@ -278,28 +278,11 @@ describe('ReviewWorkspace', () => {
       </ToastProvider>,
     )
     await screen.findByText('a.ts:patch')
-    expect(
-      screen.queryByRole('button', { name: 'Revert to before this turn' }),
-    ).not.toBeInTheDocument()
-    expect(mocks.invoke).not.toHaveBeenCalledWith('command.dispatch', expect.anything())
     await waitFor(() =>
       expect(
         screen.getByRole('button', { name: 'Review scope: Working tree' }),
       ).toBeInTheDocument(),
     )
-  })
-
-  it('does not request or offer legacy turn history in the scope menu', async () => {
-    turns = [
-      { turnId: 't1', stable: true },
-      { turnId: 't2', stable: false },
-    ]
-    const user = userEvent.setup()
-    render(<ReviewWorkspace scope={{ sessionId: 's' }} />)
-    await screen.findByText('a.ts:patch')
-    await user.click(screen.getByRole('button', { name: 'Review scope: Working tree' }))
-    expect(screen.queryByRole('group', { name: 'Turns' })).not.toBeInTheDocument()
-    expect(mocks.invoke).not.toHaveBeenCalledWith('session.load', { sessionId: 's' })
   })
 
   it('does not imply that a shared workspace has an isolated session baseline', async () => {

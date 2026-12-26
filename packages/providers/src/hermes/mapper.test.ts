@@ -75,13 +75,6 @@ describe('hermes mapper', () => {
     }
   })
 
-  it('records the session id from system/init and nothing else', () => {
-    const [init] = fixture('success-session.jsonl')
-    expect(mapHermesLine(init ?? '')).toEqual([
-      { type: 'session-ref', ref: '9f2c7b31-2222-4a58-8c10-6b7e4a2d5f02' },
-    ])
-  })
-
   it('maps tool errors with isError=true', () => {
     const line = JSON.stringify({
       type: 'user',

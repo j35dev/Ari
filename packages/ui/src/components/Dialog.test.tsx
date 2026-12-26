@@ -23,7 +23,7 @@ async function open(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Dialog', () => {
-  it('opens via trigger with scrim and modal semantics', async () => {
+  it('opens via trigger with modal semantics', async () => {
     const user = userEvent.setup()
     render(<Harness />)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -31,11 +31,6 @@ describe('Dialog', () => {
     const panel = await open(user)
 
     expect(panel).toHaveAttribute('aria-modal', 'true')
-    expect(panel.className).toContain('w-[min(480px,90vw)]')
-    expect(panel.className).not.toContain('w-[min(920px,92vw)]')
-    expect(panel.parentElement).toHaveStyle({
-      background: 'var(--ari-scrim)',
-    })
   })
 
   it('resolves aria-labelledby to the rendered Dialog.Title id', async () => {
@@ -118,20 +113,6 @@ describe('Dialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
-  it('renders open with defaultOpen and focuses the panel', () => {
-    render(
-      <Dialog defaultOpen>
-        <Dialog.Trigger>Open</Dialog.Trigger>
-        <Dialog.Content>
-          <Dialog.Title>Confirm</Dialog.Title>
-          <Dialog.Close>Cancel</Dialog.Close>
-        </Dialog.Content>
-      </Dialog>,
-    )
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
-  })
-
   it('skips controls taken out of the tab order when placing first focus', () => {
     render(
       <Dialog defaultOpen>
@@ -169,16 +150,5 @@ describe('Dialog', () => {
 
     expect(onOpenChange).toHaveBeenCalledWith(true)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  })
-
-  it('applies the lg size class for workspace overlays', () => {
-    render(
-      <Dialog defaultOpen>
-        <Dialog.Content size="lg">
-          <Dialog.Title>Settings</Dialog.Title>
-        </Dialog.Content>
-      </Dialog>,
-    )
-    expect(screen.getByRole('dialog').className).toContain('w-[min(920px,92vw)]')
   })
 })

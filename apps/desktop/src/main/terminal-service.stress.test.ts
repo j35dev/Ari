@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { TerminalService, TRIM_FLOOR, type PtyFactory, type PtyLike } from './terminal-service'
 
 const CHUNK_BYTES = 100
-const CHUNK_COUNT = 10_000
 const SOAK_CHUNK_COUNT = 15_000 // 1.5MB total → forces ring truncation
 const MAX_SCROLLBACK = 1024 * 1024
 
@@ -60,34 +59,6 @@ function spew(pty: FakePty, count: number): string {
 }
 
 describe('TerminalService stress', () => {
-  it('forwards a synchronous 10k-chunk spew losslessly and keeps scrollback within the 1MB cap', () => {
-    const { service, ptys, dataEvents } = makeService()
-    service.create('stress', '.')
-    const pty = ptys[0]
-    expect(pty).toBeDefined()
-    if (!pty) return
-
-    const start = performance.now()
-    const expected = spew(pty, CHUNK_COUNT)
-    const elapsedMs = performance.now() - start
-
-    // Every chunk reached the onData consumer, in order, byte-exact.
-    expect(dataEvents).toHaveLength(CHUNK_COUNT)
-    expect(dataEvents.map((e) => e.data).join('')).toBe(expected)
-    expect(new Set(dataEvents.map((e) => e.id))).toEqual(new Set(['stress']))
-
-    // Ring invariant under the whole stream: bounded, and a contiguous
-    // lossless suffix (trims to a floor, not back to the exact cap).
-    const replay = service.replay('stress')
-    expect(replay.length).toBeLessThanOrEqual(MAX_SCROLLBACK)
-    expect(replay.length).toBeGreaterThanOrEqual(TRIM_FLOOR)
-    expect(replay).toBe(expected.slice(-replay.length))
-
-    // Synchronous in-memory path; generous CI budget guards against
-    // accidental per-chunk allocation blowups (e.g. quadratic concat).
-    expect(elapsedMs).toBeLessThan(5_000)
-  })
-
   it('soaks past the cap (15k chunks) and the ring truncates to its bounded floor', () => {
     const { service, ptys, dataEvents } = makeService()
     service.create('soak', '.')

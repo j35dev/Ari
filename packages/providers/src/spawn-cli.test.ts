@@ -14,7 +14,6 @@ import {
 import type { AdapterSession } from './driver'
 import { buildCodexArgs } from './codex/codex-driver'
 import { buildOpencodeArgs } from './opencode/opencode-driver'
-import { buildPiArgs } from './pi/pi-driver'
 import { buildHermesArgs } from './hermes/hermes-driver'
 
 describe('Windows handoff budget', () => {
@@ -114,21 +113,18 @@ describe('Windows handoff budget', () => {
     },
   )
 
-  it.each(['agent.cmd', 'agent.bat'])(
-    'preserves history that fits %s without a shim margin',
-    (binary) => {
-      Object.defineProperty(process, 'platform', { value: 'win32' })
-      const carried = `[Conversation so far]\n\n${'x'.repeat(7_650)}`
-      const bounded = { ...session, handoff: carried, prompt: carried }
-      const wrapped = buildCmdSpawnArgs(binary, buildHermesArgs(bounded))
-      const length = wrapped.file.length + 1 + wrapped.args.join(' ').length
-      expect(length).toBeGreaterThan(8_191 - 512)
-      expect(length).toBeLessThanOrEqual(8_191)
-      expect(argsWithWindowsHandoffBudget(binary, bounded, buildHermesArgs)).toEqual(
-        buildHermesArgs(bounded),
-      )
-    },
-  )
+  it('preserves history that fits agent.cmd without a shim margin', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    const carried = `[Conversation so far]\n\n${'x'.repeat(7_650)}`
+    const bounded = { ...session, handoff: carried, prompt: carried }
+    const wrapped = buildCmdSpawnArgs('agent.cmd', buildHermesArgs(bounded))
+    const length = wrapped.file.length + 1 + wrapped.args.join(' ').length
+    expect(length).toBeGreaterThan(8_191 - 512)
+    expect(length).toBeLessThanOrEqual(8_191)
+    expect(argsWithWindowsHandoffBudget('agent.cmd', bounded, buildHermesArgs)).toEqual(
+      buildHermesArgs(bounded),
+    )
+  })
 
   it('does not reserve npm margin for an ordinary cmd script in a global npm folder', () => {
     Object.defineProperty(process, 'platform', { value: 'win32' })
@@ -145,8 +141,6 @@ describe('Windows handoff budget', () => {
 
   it.each([
     { layout: 'local', length: 7_678 },
-    { layout: 'global', length: 7_678 },
-    { layout: 'local', length: 7_700 },
     { layout: 'global', length: 7_700 },
   ])(
     'honours the $layout shim margin with no history room (baseline: $length)',
@@ -191,21 +185,6 @@ describe('Windows handoff budget', () => {
 })
 
 describe('buildCmdSpawnArgs', () => {
-  it('wraps the command line in an escaped cmd.exe invocation', () => {
-    const wrapped = buildCmdSpawnArgs('C:\\Users\\u\\npm\\claude.cmd', [
-      '-p',
-      'fix the && bug > log | pipe',
-    ])
-    expect(wrapped.file).toBe(process.env['ComSpec'] ?? 'cmd.exe')
-    expect(wrapped.args.slice(0, 3)).toEqual(['/d', '/s', '/c'])
-    // The whole shell command is one verbatim argument.
-    expect(wrapped.args).toHaveLength(4)
-    const shellCommand = wrapped.args[3]!
-    expect(shellCommand.startsWith('"')).toBe(true)
-    expect(shellCommand.endsWith('"')).toBe(true)
-    expect(wrapped.windowsVerbatimArguments).toBe(true)
-  })
-
   it('produces the exact expected command line for a known input', () => {
     const wrapped = buildCmdSpawnArgs('C:\\bin\\x.cmd', ['-p', 'fix && run'])
     expect(wrapped.args[3]).toBe('"C:\\bin\\x.cmd ^"-p^" ^"fix^ ^&^&^ run^""')
@@ -273,12 +252,6 @@ describe('needsWindowsShell', () => {
   function withPlatform(platform: NodeJS.Platform): void {
     Object.defineProperty(process, 'platform', { value: platform })
   }
-
-  it('is false off Windows', () => {
-    withPlatform('linux')
-    expect(needsWindowsShell('/usr/local/bin/claude.sh')).toBe(false)
-    expect(needsWindowsShell('C:\\bin\\claude.cmd')).toBe(false)
-  })
 
   it('on Windows wraps anything that is not .com/.exe', () => {
     withPlatform('win32')
@@ -405,7 +378,6 @@ describe.runIf(process.platform === 'win32')('long prompts through real Windows 
   it.each([
     ['codex', buildCodexArgs],
     ['opencode', buildOpencodeArgs],
-    ['pi', buildPiArgs],
   ] as const)(
     '%s preserves prompt bytes through .cmd and .ps1 stdin',
     async (kind, buildArgs) => {

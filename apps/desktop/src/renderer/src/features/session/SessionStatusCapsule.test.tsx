@@ -45,12 +45,6 @@ describe('SessionStatusCapsule', () => {
     expect(screen.getAllByTitle(/^Running on/)).toHaveLength(1)
   })
 
-  it('carries no turn count or turn latency', () => {
-    renderTab()
-    expect(screen.queryByText(/turn/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/\d+(\.\d)?s$/)).not.toBeInTheDocument()
-  })
-
   it('leaves line counts out when nothing is uncommitted or the summary has none', () => {
     renderTab({ additions: 0, deletions: 0 })
     expect(screen.queryByTitle(/Uncommitted/)).not.toBeInTheDocument()

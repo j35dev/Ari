@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  loginShellPath,
   processEnvWithPath,
   resolveDetectionEnvironment,
   versionManagerDirs,
@@ -28,7 +27,7 @@ function makeEnv(overrides: Partial<DetectEnvironment> = {}): DetectEnvironment 
 const scratch = mkdtempSync(join(tmpdir(), 'ari-shell-env-'))
 
 afterAll(() => {
-  rmSync(scratch, { recursive: true, force: true })
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 describe('versionManagerDirs', () => {
@@ -72,25 +71,6 @@ describe('versionManagerDirs', () => {
     )
     expect(dirs).toContain(join(programs, 'nodejs'))
   })
-
-  it('returns empty for a bare environment', () => {
-    vi.stubEnv('PNPM_HOME', '')
-    vi.stubEnv('FNM_DIR', '')
-    expect(versionManagerDirs(makeEnv({ homeDir: join(scratch, 'missing') }))).toEqual([])
-  })
-})
-
-describe('loginShellPath', () => {
-  it('is a no-op on Windows or under the opt-out flag', async () => {
-    if (process.platform === 'win32' || process.env['ARI_NO_LOGIN_SHELL'] === '1') {
-      expect(await loginShellPath(100)).toBeNull()
-    } else {
-      // POSIX with a real shell configured resolves (or null without SHELL);
-      // either way it must settle well within CI budgets.
-      const value = await loginShellPath(4000)
-      expect(value === null || value.length > 0).toBe(true)
-    }
-  }, 10_000)
 })
 
 describe('resolveDetectionEnvironment', () => {

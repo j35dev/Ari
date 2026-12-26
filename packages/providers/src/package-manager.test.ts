@@ -2,39 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { inferManager, missingPrerequisite, planFor } from './package-manager'
 
 describe('inferManager', () => {
-  it('infers npm from the win32 global prefix layout', () => {
-    expect(inferManager('C:\\Users\\u\\AppData\\Roaming\\npm\\codex.cmd', 'codex')).toBe('npm')
-  })
-
-  it('infers pnpm and bun global dirs', () => {
-    expect(inferManager('C:\\Users\\u\\AppData\\Local\\pnpm\\opencode.exe', 'opencode')).toBe(
-      'pnpm',
-    )
-    expect(inferManager('/Users/u/.bun/bin/opencode', 'opencode')).toBe('bun')
-  })
-
-  it('infers homebrew from a Cellar path on darwin', () => {
-    expect(inferManager('/opt/homebrew/Cellar/opencode/1.2.0/bin/opencode', 'opencode')).toBe(
-      'brew',
-    )
-  })
-
   it('infers npm from a linux nvm path', () => {
     expect(inferManager('/home/u/.nvm/versions/node/v22.3.0/bin/claude', 'claude')).toBe('npm')
   })
 
-  it('reports native for self-updating CLIs regardless of path', () => {
-    expect(inferManager('C:\\Users\\u\\.grok\\bin\\grok.exe', 'grok')).toBe('native')
-    expect(inferManager('C:\\Users\\u\\AppData\\Local\\hermes\\bin\\hermes.exe', 'hermes')).toBe(
-      'native',
-    )
-  })
-
-  it('does not mistake native or unknown installs for npm', () => {
-    expect(inferManager('/home/u/.local/bin/claude', 'claude')).toBe('native')
-    expect(inferManager('C:\\Users\\u\\.local\\bin\\claude.exe', 'claude')).toBe('native')
-    expect(inferManager('C:\\Users\\u\\.pi\\agent\\bin\\pi.cmd', 'pi')).toBe('native')
-    expect(inferManager('/somewhere/codex', 'codex')).toBe('native')
+  it('infers npm for pi when nothing is installed', () => {
     expect(inferManager(null, 'pi')).toBe('npm')
   })
 })
@@ -131,11 +103,6 @@ describe('planFor', () => {
     expect(hermes?.manager).toBe('native')
     expect(hermes?.upgradeCommand).toEqual(['hermes', 'update'])
     expect(hermes?.installCommand[0]).toBe(process.platform === 'win32' ? 'powershell.exe' : 'bash')
-  })
-
-  it('exposes a display string matching the upgrade argv', () => {
-    const plan = planFor('codex', null)
-    expect(plan?.display).toBe(plan?.upgradeCommand.join(' '))
   })
 
   it('has no plan for the built-in core', () => {

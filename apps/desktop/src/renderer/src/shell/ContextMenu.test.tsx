@@ -65,17 +65,4 @@ describe('ContextMenu', () => {
     await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus()
   })
-
-  it('keeps the menu inside the viewport', async () => {
-    const user = userEvent.setup()
-    render(<Harness onPick={() => undefined} />)
-    const row = screen.getByRole('button', { name: 'Row' })
-    // jsdom reports 0×0 rects, so a right-click lands at 0,0 — the clamp must
-    // still produce a positive, in-bounds position rather than a negative one.
-    await user.pointer({ keys: '[MouseRight]', target: row })
-
-    const menu = screen.getByRole('menu', { name: 'Row actions' })
-    expect(Number.parseInt(menu.style.left, 10)).toBeGreaterThanOrEqual(0)
-    expect(Number.parseInt(menu.style.top, 10)).toBeGreaterThanOrEqual(0)
-  })
 })

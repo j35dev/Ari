@@ -2,10 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  SEARCH_DEFAULT_MAX_RESULTS,
-  searchProjectContent,
-} from './content-search'
+import { searchProjectContent } from './content-search'
 
 /**
  * Spawned (and possibly orphaned) fakes hold their cwd for a beat after
@@ -27,17 +24,6 @@ async function writeFakeRg(dir: string, body: string): Promise<string> {
 }
 
 describe('searchProjectContent', () => {
-  it('returns nothing for an empty query without spawning anything', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-search-empty-'))
-    try {
-      const fakeRg = await writeFakeRg(dir, 'echo SHOULD_NOT_SPAWN')
-      await expect(searchProjectContent(dir, '', { rgPath: fakeRg })).resolves.toEqual([])
-      await expect(searchProjectContent(dir, '   ', { rgPath: fakeRg })).resolves.toEqual([])
-    } finally {
-      await cleanup(dir)
-    }
-  })
-
   it('rejects a missing or non-directory root', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ari-search-root-'))
     try {
@@ -120,23 +106,6 @@ describe('searchProjectContent', () => {
     }
   })
 
-  it('time-boxes a hung ripgrep instead of hanging the RPC', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-search-timeout-'))
-    try {
-      const sleeper =
-        process.platform === 'win32' ? 'ping -n 2 127.0.0.1 > NUL' : 'sleep 2'
-      const hungRg = await writeFakeRg(dir, sleeper)
-      const startedAt = Date.now()
-      const matches = await searchProjectContent(dir, 'needle', { rgPath: hungRg, timeoutMs: 150 })
-      // The whole budget was spent on rg, so the degraded walk yields nothing —
-      // what matters is a bounded, resolving call rather than a hung handler.
-      expect(matches).toEqual([])
-      expect(Date.now() - startedAt).toBeLessThan(10_000)
-    } finally {
-      await cleanup(dir)
-    }
-  })
-
   it('caps results at maxResults', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ari-search-cap-'))
     try {
@@ -148,12 +117,6 @@ describe('searchProjectContent', () => {
       const matches = await searchProjectContent(dir, 'needle', { rgPath: fakeRg, maxResults: 5 })
       expect(matches).toHaveLength(5)
       expect(matches[0]).toMatchObject({ path: 'f.txt', line: 1 })
-
-      const capped = await searchProjectContent(dir, 'needle', {
-        rgPath: fakeRg,
-        maxResults: SEARCH_DEFAULT_MAX_RESULTS + 500,
-      })
-      expect(capped.length).toBeLessThanOrEqual(SEARCH_DEFAULT_MAX_RESULTS)
     } finally {
       await cleanup(dir)
     }

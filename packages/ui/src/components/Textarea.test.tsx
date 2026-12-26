@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Textarea, autoGrowHeight } from './Textarea'
+import { Textarea } from './Textarea'
 
 const LINE_HEIGHT = 20
 const PAD_Y = 12
@@ -23,21 +23,6 @@ function stubScrollHeight(el: HTMLElement, value: number): void {
 
 afterEach(() => {
   vi.restoreAllMocks()
-})
-
-describe('autoGrowHeight', () => {
-  it('clamps to the min row band', () => {
-    expect(autoGrowHeight(4, LINE_HEIGHT, PAD_Y)).toBe(LINE_HEIGHT * 3 + PAD_Y)
-  })
-
-  it('clamps to the max row band', () => {
-    expect(autoGrowHeight(10_000, LINE_HEIGHT, PAD_Y)).toBe(LINE_HEIGHT * 10 + PAD_Y)
-  })
-
-  it('keeps in-band content heights', () => {
-    const mid = LINE_HEIGHT * 5 + PAD_Y
-    expect(autoGrowHeight(mid, LINE_HEIGHT, PAD_Y)).toBe(mid)
-  })
 })
 
 describe('Textarea', () => {

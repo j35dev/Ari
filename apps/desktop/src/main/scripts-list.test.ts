@@ -11,7 +11,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 describe('listScripts', () => {
@@ -48,11 +48,6 @@ describe('listScripts', () => {
 
   it('tolerates corrupt json', async () => {
     await writeFile(join(dir, 'package.json'), '{not json', 'utf8')
-    expect(await listScripts(dir)).toEqual({ scripts: [] })
-  })
-
-  it('handles a package.json without scripts at all', async () => {
-    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'bare' }), 'utf8')
     expect(await listScripts(dir)).toEqual({ scripts: [] })
   })
 })

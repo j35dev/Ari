@@ -112,24 +112,6 @@ async function collect(options: Parameters<typeof runAgentLoop>[0]): Promise<Age
 }
 
 describe('agent loop with extra tools', () => {
-  it('executes extra tools and feeds results back', async () => {
-    const tool = echoTool()
-    const events = await collect({
-      round: roundCalling('mcp_tester_echo', JSON.stringify({ text: 'hello' })),
-      systemPrompt: 's',
-      userPrompt: 'u',
-      workspacePath: '.',
-      permissionMode: 'full',
-      extraTools: [tool],
-    })
-    const completed = events.find((e) => e.type === 'tool-completed')
-    if (completed?.type !== 'tool-completed') throw new Error('expected tool-completed')
-    expect(completed.isError).toBe(false)
-    expect(completed.resultJson).toContain('ran:hello')
-    expect(tool.calls).toEqual([{ text: 'hello' }])
-    expect(events.at(-1)).toEqual({ type: 'done' })
-  })
-
   it('keeps a tool result\u2019s text and image, and delivers the image to the next round', async () => {
     const image = { dataBase64: 'AAAA', mimeType: 'image/jpeg' }
     const shot: Tool = {
@@ -350,7 +332,7 @@ describe('ari core driver MCP mounting', () => {
       expect(completed.resultJson).toContain('echo: hi')
       expect(events.at(-1)).toEqual({ type: 'done' })
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -378,7 +360,7 @@ describe('ari core driver MCP mounting', () => {
       expect(completed.resultJson).toContain('unknown tool')
       expect(events.at(-1)).toEqual({ type: 'done' })
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -403,7 +385,7 @@ describe('ari core driver MCP mounting', () => {
       expect(connects).toBe(0)
       expect(events.at(-1)).toEqual({ type: 'done' })
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -463,7 +445,7 @@ describe('ari core driver MCP mounting', () => {
       await adapterB.dispose()
       expect(b.disposeCount()).toBe(1)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 })

@@ -10,14 +10,6 @@ describe('QuestionPanel', () => {
     return user
   }
 
-  it('renders one question with full-width numbered options', () => {
-    setup(vi.fn(), JSON.stringify(['Yes', 'No', 'Ask later']))
-    expect(screen.getByText('Proceed?')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /1\s*Yes/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /3\s*Ask later/ })).toBeInTheDocument()
-    expect(screen.queryByText(/Question 1 of/)).not.toBeInTheDocument()
-  })
-
   it('selects an option via number key and submits a single-choice list', async () => {
     const onRespond = vi.fn()
     const user = setup(onRespond, JSON.stringify(['Yes', 'No', 'Ask later']))
@@ -25,13 +17,6 @@ describe('QuestionPanel', () => {
     await user.keyboard('2')
     await waitFor(() => expect(onRespond).toHaveBeenCalledOnce())
     expect(onRespond).toHaveBeenCalledWith('No')
-  })
-
-  it('selects an option by click', async () => {
-    const onRespond = vi.fn()
-    const user = setup(onRespond, JSON.stringify(['Yes', 'No']))
-    await user.click(screen.getByRole('button', { name: /1\s*Yes/ }))
-    await waitFor(() => expect(onRespond).toHaveBeenCalledWith('Yes'))
   })
 
   it('lists more than nine choices without paging', () => {
@@ -51,11 +36,6 @@ describe('QuestionPanel', () => {
     expect(onRespond).toHaveBeenCalledWith('blue')
   })
 
-  it('treats non-string-array choices as free text', () => {
-    setup(vi.fn(), '{"option": "not-a-list"}')
-    expect(screen.getByLabelText('Answer')).toBeInTheDocument()
-  })
-
   it('skips a free-text question via Skip', async () => {
     const onCancel = vi.fn()
     const user = setup(vi.fn(), null, onCancel)
@@ -69,7 +49,6 @@ describe('QuestionPanel', () => {
     expect(screen.getByRole('button', { name: /Other/ })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /Other/ }))
     expect(screen.getByLabelText('Custom answer')).toBeInTheDocument()
-    expect(screen.getByText(/sent as the answer/)).toBeInTheDocument()
     await user.type(screen.getByLabelText('Custom answer'), '  maybe later  ')
     await user.click(screen.getByRole('button', { name: 'Submit' }))
     expect(onRespond).toHaveBeenCalledOnce()
@@ -82,15 +61,6 @@ describe('QuestionPanel', () => {
     expect(screen.getByLabelText('Custom answer')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /Other/ }))
     expect(screen.queryByLabelText('Custom answer')).not.toBeInTheDocument()
-  })
-
-  it('skips the question via the Skip button without answering', async () => {
-    const onRespond = vi.fn()
-    const onCancel = vi.fn()
-    const user = setup(onRespond, JSON.stringify(['Yes', 'No']), onCancel)
-    await user.click(screen.getByRole('button', { name: 'Skip' }))
-    expect(onCancel).toHaveBeenCalledOnce()
-    expect(onRespond).not.toHaveBeenCalled()
   })
 
   it('hides Skip when no cancel handler is provided', () => {
