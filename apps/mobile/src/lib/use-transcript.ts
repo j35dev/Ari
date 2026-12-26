@@ -5,6 +5,7 @@ import {
   applyEvents,
   fromSnapshot,
   prependPage,
+  readSnapshot,
   type Reconcile,
   type StreamedEvent,
   type Transcript,
@@ -36,7 +37,8 @@ export interface TranscriptView {
  * One session's conversation, kept current from its event stream.
  *
  * Reads are paged and only happen at open, after a gap or a reconnect, for
- * changes the phone cannot fold itself, and as a slow reconcile. Streamed
+ * changes the phone cannot fold itself, and as a slow reconcile. Once a page is
+ * held a read brings only what is newer, unless events were missed. Streamed
  * events are batched to one state update per animation frame, so a fast
  * stream costs one render per frame rather than one per token.
  */
@@ -70,10 +72,10 @@ export function useTranscript(sessionId: string): TranscriptView {
       try {
         do {
           again.current = false
-          const snapshot = await session.query<TranscriptSnapshot | null>('session.get', {
-            sessionId,
-            limit: PAGE_SIZE,
-          })
+          const snapshot = await readSnapshot(
+            (known) => session.query('session.get', { sessionId, limit: PAGE_SIZE, ...known }),
+            current.current,
+          )
           if (!alive.current) return
           if (snapshot === null) {
             setFailure('This session is no longer available on your computer.')

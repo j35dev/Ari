@@ -480,6 +480,12 @@ export const remoteQuerySchema = z.discriminatedUnion('op', [
     limit: z.number().int().min(1).max(500).optional(),
     /** Page backwards: messages strictly before this message id. */
     before: z.string().min(1).max(256).optional(),
+    /**
+     * The sequence the phone's copy already reaches. The answer then holds the
+     * events since instead of the messages, unless only a page can bring that
+     * copy up to date. Desktops before this ignore it and send the page.
+     */
+    known: z.number().int().nonnegative().optional(),
   }),
   z
     .object({
