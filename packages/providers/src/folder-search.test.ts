@@ -252,11 +252,16 @@ describe('looking for CLIs by listing folders', () => {
       const cli = join(root, 'closed', 'grok')
       await mkdir(join(root, 'closed'))
       await writeFile(cli, '')
-      await chmod(join(root, 'closed'), 0o311)
       const pathEnv = join(root, 'closed')
-      expect(
-        await findBinaries('grok', { platform: 'linux', pathEnv, homeDir: join(root, 'home') }),
-      ).toContain(cli)
+      await chmod(pathEnv, 0o311)
+      try {
+        expect(
+          await findBinaries('grok', { platform: 'linux', pathEnv, homeDir: join(root, 'home') }),
+        ).toContain(cli)
+      } finally {
+        // The cleanup has to list the folder to empty it.
+        await chmod(pathEnv, 0o755)
+      }
     },
   )
 })
