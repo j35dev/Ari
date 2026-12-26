@@ -17,6 +17,7 @@ import {
 } from '@ari/contracts/remote'
 import { sessionSummarySchema, type SessionSummary } from '@ari/contracts/rpc'
 import { visibleSessions } from '@ari/contracts/helm'
+import { keepEqual } from '../../lib/keep-equal'
 import { rpc } from '../../lib/rpc'
 import { messageOf, remoteQuery } from './remote-client'
 import { queryMachineMetadata } from './machine-inventory'
@@ -58,6 +59,18 @@ const Context = createContext<MachinesState>({
   refreshInventory: () => Promise.resolve(),
 })
 
+/** The same map when `keep` drops nothing from it. */
+function keepEntries<V>(old: ReadonlyMap<string, V>, keep: (id: string, value: V) => boolean): ReadonlyMap<string, V> {
+  const kept = [...old].filter(([id, value]) => keep(id, value))
+  return kept.length === old.size ? old : new Map(kept)
+}
+
+/** The same map when `id` already holds an equal value. */
+function putEntry<V>(old: ReadonlyMap<string, V>, id: string, value: V): ReadonlyMap<string, V> {
+  const before = old.get(id)
+  return before !== undefined && keepEqual(before, value) === before ? old : new Map(old).set(id, value)
+}
+
 /** What an inventory read depends on: which machines there are and whether they answer. */
 const generationOf = (machines: readonly MachineView[]): string =>
   machines.map((machine) => `${machine.id}:${machine.status}:${machine.identity?.machineId ?? ''}`).join('|')
@@ -77,24 +90,25 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
   const inventoryRevision = useRef(0)
   const revision = useRef(0)
   const alive = useRef(true)
-  const acceptMachines = useCallback((next: MachineView[]) => {
+  const acceptMachines = useCallback((listed: MachineView[]) => {
+    const next = keepEqual(machinesRef.current, listed)
     for (const previous of machinesRef.current) {
       const current = next.find((machine) => machine.id === previous.id)
       if (current?.status !== 'connected' || previous.status !== 'connected' ||
         current.identity?.machineId !== previous.identity?.machineId) {
         resourceGenerations.current.set(previous.id, (resourceGenerations.current.get(previous.id) ?? 0) + 1)
-        setResources((old) => { const kept = new Map(old); kept.delete(previous.id); return kept })
+        setResources((old) => keepEntries(old, (id) => id !== previous.id))
       }
     }
     // An unchanged list starts no new read, so it must not discard the one under way.
     if (generationOf(next) !== generationOf(machinesRef.current)) inventoryRevision.current++
     machinesRef.current = next
     setMachines(next)
-    setInventories((old) => new Map([...old].filter(([id, inventory]) => {
+    setInventories((old) => keepEntries(old, (id, inventory) => {
       const machine = next.find((item) => item.id === id)
-      return machine && !['revoked', 'unpaired'].includes(machine.status) &&
+      return machine !== undefined && !['revoked', 'unpaired'].includes(machine.status) &&
         inventory.identityMachineId === machine.identity?.machineId
-    })))
+    }))
   }, [])
   const refresh = useCallback(async () => {
     const started = ++revision.current
@@ -114,13 +128,16 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
     const results = await Promise.allSettled([
       rpc.invoke('machines.localSnapshot').then((raw) => {
         if (alive.current && inventoryRevision.current === generation) {
-          setLocal(machinesLocalSnapshotSchema.parse(raw))
+          const snapshot = machinesLocalSnapshotSchema.parse(raw)
+          setLocal((old) => keepEqual(old, snapshot))
           const models = remoteModelCatalogSchema.safeParse((raw as { models?: unknown }).models)
-          setLocalModels(models.success ? models.data : null)
+          setLocalModels((old) => keepEqual(old, models.success ? models.data : null))
         }
       }),
       rpc.invoke('machines.preferences').then((raw) => {
-        if (alive.current && inventoryRevision.current === generation) setPreferences(machinesPreferencesSchema.parse(raw))
+        if (!alive.current || inventoryRevision.current !== generation) return
+        const saved = machinesPreferencesSchema.parse(raw)
+        setPreferences((old) => keepEqual(old, saved))
       }),
       ...currentMachines.filter((machine) => machine.status === 'connected').map(async (machine) => {
         try {
@@ -143,12 +160,12 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
           if (!alive.current || inventoryRevision.current !== generation) return
           const current = machinesRef.current.find((item) => item.id === machine.id)
           if (current?.status !== 'connected' || current.identity?.machineId !== machine.identity?.machineId) return
-          setInventories((old) => new Map(old).set(machine.id, next))
+          setInventories((old) => putEntry(old, machine.id, next))
         } catch (error) {
           if (!alive.current || inventoryRevision.current !== generation) return
           const current = machinesRef.current.find((item) => item.id === machine.id)
           if (current?.status !== 'connected' || current.identity?.machineId !== machine.identity?.machineId) return
-          setInventories((old) => new Map(old).set(machine.id, { ...old.get(machine.id) ?? emptyInventory,
+          setInventories((old) => putEntry(old, machine.id, { ...old.get(machine.id) ?? emptyInventory,
             identityMachineId: machine.identity?.machineId, catalog: null, permissions: null, error: messageOf(error) }))
         }
       }),
@@ -188,7 +205,7 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setInventoryReady(false)
     const allowed = new Set(machines.filter((machine) => !['revoked', 'unpaired'].includes(machine.status)).map((machine) => machine.id))
-    setInventories((old) => new Map([...old].filter(([id]) => allowed.has(id))))
+    setInventories((old) => keepEntries(old, (id) => allowed.has(id)))
     void refreshInventory()
     // Polls only while Ari is on screen; the next tick catches up after a restore.
     const timer = setInterval(() => { if (!document.hidden) void refreshInventory() }, 10_000)

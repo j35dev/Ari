@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { resetSessionOrderCache } from '../features/session/session-order'
 import { SESSION_MIME } from '../features/split/drag-split'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import type { SessionActivity } from '../features/session/session-activity'
 import { formatRelativeTime } from './relative-time'
@@ -1348,6 +1348,41 @@ describe('SessionsUnderProjects', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByText('3 selected')).not.toBeInTheDocument()
     expect(onToggleArchive).not.toHaveBeenCalled()
+  })
+
+  describe('while no session changes', () => {
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+    afterEach(() => {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    })
+
+    it('keeps the ages current, and catches up when Ari is shown again', () => {
+      vi.useFakeTimers()
+      renderSidebar([session('a', 5 / 60, 'proj-1')])
+      expect(screen.getByText('5m')).toBeInTheDocument()
+      wait(60_000)
+      expect(screen.getByText('6m')).toBeInTheDocument()
+
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      wait(10 * 60_000)
+      expect(screen.getByText('6m')).toBeInTheDocument()
+      hidden.mockReturnValue(false)
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(screen.getByText('16m')).toBeInTheDocument()
+    })
+
+    it('moves sessions out of Today at midnight', () => {
+      vi.useFakeTimers({ now: new Date(2026, 5, 10, 23, 50) })
+      renderSidebar([session('a', 1, 'proj-1')])
+      fireEvent.click(screen.getByRole('button', { name: 'Sessions' }))
+      expect(screen.getByText('Today')).toBeInTheDocument()
+      wait(11 * 60_000)
+      expect(screen.queryByText('Today')).toBeNull()
+      expect(screen.getByText('Yesterday')).toBeInTheDocument()
+    })
   })
 
   it('calls the latest handler after a re-render that only replaced handlers', async () => {

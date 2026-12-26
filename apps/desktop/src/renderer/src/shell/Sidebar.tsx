@@ -61,6 +61,7 @@ import { isLooseGroup, LOOSE_GROUP_ID } from '../features/machines/loose-group'
 import { useProjectDrag } from './use-project-drag'
 import { useProjectExpand } from './use-project-expand'
 import { toggleListFull, useFullLists } from './use-list-fold'
+import { useClock, useToday } from './use-clock'
 import { useStableHandlers } from './use-stable-handlers'
 import { useSessionCollapse } from './use-session-collapse'
 import { leaveBotsView, useSidebarView, type SidebarView } from './use-sidebar-view'
@@ -279,6 +280,11 @@ function activityStatus(activity: SessionActivity): { label: string; hint: strin
     case 'error':
       return { label: 'Failed', hint: 'Turn failed' }
   }
+}
+
+/** A row's age. It keeps itself current: the list renders only when a session changes. */
+function RowAge({ at }: { at: number }) {
+  return useClock((now) => formatRelativeTime(at, now))
 }
 
 /** Repaints the turn's age on the shared clock without a React render. */
@@ -643,7 +649,7 @@ function SessionRow({
               {activity !== undefined ? (
                 <SessionActivityMark activity={activity} />
               ) : (
-                formatRelativeTime(session.updatedAt)
+                <RowAge at={session.updatedAt} />
               )}
             </span>
           </>
@@ -732,7 +738,7 @@ function SessionRow({
                     ) : null}
                   </span>
                   <span className="flex shrink-0 items-center ps-1 leading-4 tabular-nums">
-                    {formatRelativeTime(session.updatedAt)}
+                    <RowAge at={session.updatedAt} />
                   </span>
                 </span>
               </>
@@ -2039,17 +2045,19 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
   )
   const sessionOrder = useSessionOrder()
   const fullLists = useFullLists()
+  const today = useToday()
   const look = useMemo<SidebarLook>(
     () => ({
       phaseOf: activityOf ? treePhaseOf(sessions, activityOf) : () => undefined,
       activeSessionId,
       full: fullLists,
+      today,
     }),
-    [sessions, activityOf, activeSessionId, fullLists],
+    [sessions, activityOf, activeSessionId, fullLists, today],
   )
   const inbox = useMemo(
     () =>
-      view === 'sessions' ? inboxSections(sessions, look.phaseOf, Date.now(), sessionOrder) : null,
+      view === 'sessions' ? inboxSections(sessions, look.phaseOf, look.today, sessionOrder) : null,
     [sessions, view, look, sessionOrder],
   )
   const needsYou = useMemo(

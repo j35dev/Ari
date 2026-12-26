@@ -293,6 +293,8 @@ export interface SidebarLook {
   activeSessionId: string | null
   /** Lists shown whole, by project id or `earlier`. */
   full: ReadonlySet<string>
+  /** When today began; the present day when left out. */
+  today?: number
 }
 
 /** The rows of one list under a sidebar's current look. */
@@ -321,7 +323,7 @@ export function sessionsViewOrder(
   sessions: SessionSummary[],
   look?: SidebarLook,
 ): SessionSummary[] {
-  return inboxSections(sessions, look?.phaseOf).flatMap((section) =>
+  return inboxSections(sessions, look?.phaseOf, look?.today).flatMap((section) =>
     look && section.id === 'earlier'
       ? visibleRows('earlier', section.sessions, EARLIER_FOLD, look).shown
       : section.sessions,
