@@ -16,6 +16,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ControlFailure } from '@ari/contracts/agent-control'
 import type { Session } from '@ari/contracts/session'
 import { err } from '@ari/shared/result'
+import { snapshotPathspecs } from './git-service'
 import { ManagedWorkspaces } from './managed-workspaces'
 import { orchestrationBranch } from './orchestration-branch'
 
@@ -235,6 +236,134 @@ it('isolates staged, unstaged and untracked state without changing the parent in
   expect(git(repo, 'rev-parse', 'HEAD')).toBe(head)
   expect(git(repo, 'show', ':file.txt')).toBe('staged')
 }, 20_000)
+
+/** The tree Git builds when it reads every file: HEAD in an empty index, then all of the folder. */
+function fullTree(cwd: string): string {
+  const env = { ...process.env, GIT_INDEX_FILE: join(dir, 'full-index') }
+  const run = (...args: string[]) =>
+    execFileSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true }).trim()
+  run('read-tree', 'HEAD')
+  run('add', '--all', ...snapshotPathspecs(['.']))
+  return run('write-tree')
+}
+
+const write = (path: string, text: string) => writeFile(join(repo, path), text)
+
+it.each<[string, () => Promise<unknown>]>([
+  [
+    'staged, unstaged, deleted, untracked and ignored files together',
+    async () => {
+      await write('staged.txt', 'staged\n')
+      await write('gone.txt', 'gone\n')
+      await write('forced.ignored', 'forced\n')
+      git(repo, 'add', '-f', 'staged.txt', 'gone.txt', 'forced.ignored')
+      git(repo, 'update-index', '--chmod=+x', 'two.txt')
+      git(repo, 'rm', '-q', '--cached', 'three.txt')
+      await rm(join(repo, 'gone.txt'))
+      await write('file.txt', 'edit\n')
+      await write('intended.txt', 'intended\n')
+      git(repo, 'add', '-N', 'intended.txt')
+      await write('untracked.txt', 'untracked\n')
+      await write('left.ignored', 'ignored\n')
+    },
+  ],
+  [
+    'an unresolved conflict',
+    async () => {
+      git(repo, 'checkout', '-qb', 'other')
+      await write('file.txt', 'theirs\n')
+      git(repo, 'commit', '-qam', 'theirs')
+      git(repo, 'checkout', '-q', '-')
+      await write('file.txt', 'ours\n')
+      git(repo, 'commit', '-qam', 'ours')
+      expect(() => git(repo, 'merge', '-q', 'other')).toThrow()
+    },
+  ],
+  [
+    'an edit hidden by assume-unchanged',
+    async () => {
+      git(repo, 'update-index', '--assume-unchanged', 'file.txt')
+      await write('file.txt', 'hidden\n')
+    },
+  ],
+  [
+    'an edit hidden by skip-worktree',
+    async () => {
+      git(repo, 'update-index', '--skip-worktree', 'file.txt')
+      await write('file.txt', 'hidden\n')
+    },
+  ],
+  [
+    'a sparse checkout',
+    async () => git(repo, 'sparse-checkout', 'set', '--no-cone', 'file.txt', '.gitignore'),
+  ],
+  [
+    'a split index',
+    async () => {
+      git(repo, 'update-index', '--split-index')
+      await write('file.txt', 'edit\n')
+    },
+  ],
+  [
+    'an index another Git process holds',
+    async () => {
+      await write('.git/index.lock', '')
+      await write('file.txt', 'edit\n')
+    },
+  ],
+  ['a missing index', async () => rm(join(repo, '.git', 'index'))],
+  ['a damaged index', async () => write('.git/index', 'not an index')],
+])(
+  'snapshots exactly what reading every file would with %s',
+  async (_state, prepare) => {
+    await write('two.txt', 'two\n')
+    await write('three.txt', 'three\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-qm', 'more files')
+    await prepare()
+    const files = await fs.readdir(join(repo, '.git'))
+    const index = await readFile(join(repo, '.git', 'index')).catch(() => null)
+
+    const commit = await manager.snapshot(repo, 'refs/ari/orchestration/same/base')
+    expect(git(repo, 'rev-parse', `${commit}^{tree}`)).toBe(fullTree(repo))
+    expect(await readFile(join(repo, '.git', 'index')).catch(() => null)).toEqual(index)
+    expect(await fs.readdir(join(repo, '.git'))).toEqual(files)
+  },
+  30_000,
+)
+
+it('reads only changed files for a snapshot, and every file before a session folder goes', async () => {
+  // Git runs a clean filter on each file it reads.
+  const log = join(dir, 'reads.log')
+  const reads = async () => {
+    const text = await readFile(log, 'utf8').catch(() => '')
+    await rm(log, { force: true })
+    return [...new Set(text.split('\n').filter(Boolean))].sort()
+  }
+  const age = async (cwd: string) => {
+    // Files as new as the index are read again to be safe.
+    for (const path of git(cwd, 'ls-files').split('\n'))
+      await utimes(join(cwd, path), 1_700_000_000, 1_700_000_000)
+    git(cwd, 'update-index', '--refresh')
+  }
+  await write('.gitattributes', '* filter=count\n')
+  await write('two.txt', 'two\n')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-qm', 'four files')
+  const workspace = await manager.isolate(root, repo, 'counted-child')
+  if (workspace.kind !== 'managed-worktree') throw new Error('expected managed workspace')
+  await age(repo)
+  await age(workspace.path)
+  git(repo, 'config', 'filter.count.clean', `echo %f >> "${log.replaceAll('\\', '/')}"; cat`)
+
+  await write('file.txt', 'an edit\n')
+  const commit = await manager.snapshot(repo, 'refs/ari/orchestration/counted/base')
+  expect(git(repo, 'show', `${commit}:file.txt`)).toBe('an edit')
+  expect(await reads()).toEqual(['file.txt'])
+
+  await manager.release('counted-child')
+  expect(await reads()).toEqual(['.gitattributes', '.gitignore', 'file.txt', 'two.txt'])
+}, 30_000)
 
 it('diffs untracked files and integrates exact snapshots incrementally into a dirty parent', async () => {
   const workspace = await manager.isolate(root, repo, 'child')
