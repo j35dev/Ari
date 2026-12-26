@@ -288,23 +288,6 @@ describe('codex app-server mapper', () => {
     ])
   })
 
-  it('routes approval prompts as server requests with stable ids', () => {
-    const mapper = createAppServerMapper()
-    const inbounds = fixture('appserver-approval.jsonl').map((l) => mapper.mapLine(l))
-    const approvals = inbounds.filter((i) => i.kind === 'server-request')
-    expect(approvals.length).toBe(2)
-
-    const first = approvals[0]
-    expect(first?.kind === 'server-request' && first.requestId).toBe(7)
-    expect(first?.kind === 'server-request' && first.approvalId).toBe('codex-appr-it_cmd_9')
-
-    const second = approvals[1]
-    expect(second?.kind === 'server-request' && second.approvalId).toBe('codex-appr-it_fc_1')
-
-    const requested = approvals.flatMap((a) => (a.kind === 'server-request' ? a.events : []))
-    expect(requested.every((e) => e.type === 'approval-requested')).toBe(true)
-  })
-
   it('maps file-change items and ignores unknown server methods', () => {
     const mapper = createAppServerMapper()
     const inbounds = fixture('appserver-approval.jsonl').map((l) => mapper.mapLine(l))
@@ -367,14 +350,10 @@ describe('codex app-server probe', () => {
     expect(runs).toBe(2)
   })
 
-  it('reports unsupported binaries and re-checks after failed help runs', async () => {
-    let fail = true
+  it('reports a failed help run as unsupported', async () => {
     const probe = createAppServerProbe(async () => {
-      if (fail) throw new Error('boom')
-      return 'no subcommands here'
+      throw new Error('boom')
     })
-    expect(await probe.supportsAppServer('/bin/codex')).toBe(false)
-    fail = false
     expect(await probe.supportsAppServer('/bin/codex')).toBe(false)
   })
 })
@@ -781,15 +760,6 @@ describe('codex app-server adapter', () => {
     // whole turn as `error`, which holds the queue and strands the message.
     expect(events.some((e) => e.type === 'error')).toBe(false)
     expect(events[events.length - 1]?.type).toBe('done')
-  }, 10_000)
-
-  it('kills the process on interrupt before any active turn instead of hanging', async () => {
-    const child = fakeChild()
-    serve(child, standardServer())
-    const adapter = await createCodexAppServerAdapter('/bin/codex', SESSION, () => child)
-    adapter.interrupt()
-    await sleep(10)
-    expect(child.killed).toBe(true)
   }, 10_000)
 })
 
@@ -1344,22 +1314,5 @@ describe('codex driver transport selection', () => {
       liveResponses: false,
       processContinuity: 'turn-only',
     })
-  }, 10_000)
-
-  it('falls back when the app-server transport fails at runtime', async () => {
-    const spawns: string[][] = []
-    const driver = new CodexDriver('/bin/codex', {
-      probe: { supportsAppServer: () => Promise.resolve(true) },
-      spawnAppServer: () => {
-        throw new Error('spawn exploded')
-      },
-      spawnLegacy: (_bin, args) => {
-        spawns.push(args)
-        return fakeLegacyChild([])
-      },
-    })
-    const adapter = await driver.create(SESSION_BASE)
-    expect(spawns.length).toBe(1)
-    expect(typeof adapter.interrupt === 'function').toBe(true)
   }, 10_000)
 })

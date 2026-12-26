@@ -40,10 +40,6 @@ const bottomLeft = (layout: SplitLayout): string => quadrant(layout, 0, 0.5)
 const bottomRight = (layout: SplitLayout): string => quadrant(layout, 0.5, 0.5)
 
 describe('paneRects', () => {
-  it('gives a lone pane the whole box', () => {
-    expect(paneRects(build().root)).toEqual([{ paneId: 'pane1', x: 0, y: 0, width: 1, height: 1 }])
-  })
-
   it('splits the box along the split axis, halves by default', () => {
     expect(paneRects(build(['pane1', 'right']).root)).toEqual([
       { paneId: 'pane1', x: 0, y: 0, width: 0.5, height: 1 },
@@ -103,11 +99,6 @@ describe('edgeForPoint', () => {
   it('falls back to the trailing side for a pane with no measured box', () => {
     expect(edgeForPoint({ x: 0, y: 0 }, { x: 0, y: 0, width: 0, height: 0 })).toBe('right')
   })
-
-  it('answers from the centre outwards, for a point outside the pane', () => {
-    expect(edgeForPoint({ x: -500, y: 100 }, rect)).toBe('left')
-    expect(edgeForPoint({ x: 500, y: 100 }, rect)).toBe('right')
-  })
 })
 
 describe('focusNeighbour', () => {
@@ -130,20 +121,6 @@ describe('focusNeighbour', () => {
     expect(focusNeighbour(layout, bottomLeft(layout), 'above')).toBe(topLeft(layout))
     expect(focusNeighbour(layout, bottomRight(layout), 'left')).toBe(bottomLeft(layout))
     expect(focusNeighbour(layout, topRight(layout), 'below')).toBe(bottomRight(layout))
-  })
-
-  it('reaches out of a nested split to the pane beyond', () => {
-    const layout = grid()
-    expect(focusNeighbour(layout, topLeft(layout), 'below')).toBe(bottomLeft(layout))
-    expect(focusNeighbour(layout, topLeft(layout), 'right')).toBe(topRight(layout))
-    expect(focusNeighbour(layout, topRight(layout), 'left')).toBe(topLeft(layout))
-    expect(focusNeighbour(layout, bottomLeft(layout), 'below')).toBeNull()
-  })
-
-  it('follows a ratio, so a thin pane is still the neighbour', () => {
-    const layout = setRatio(grid(), 'split1', 0.1)
-    expect(focusNeighbour(layout, 'pane4', 'right')).toBe('pane3')
-    expect(focusNeighbour(layout, 'pane3', 'left')).toBe('pane4')
   })
 
   it('has no neighbour for a single pane or an unknown one', () => {

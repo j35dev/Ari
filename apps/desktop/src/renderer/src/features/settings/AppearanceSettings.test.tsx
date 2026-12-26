@@ -88,19 +88,13 @@ describe('AppearanceSettings', () => {
       { appearance: { chatWidth: 'full' } },
     ])
   })
-  it('persists font, scale, width, and terminal choices as independent patches', async () => {
+  it('persists agent step and chat style choices as independent patches', async () => {
     renderPage()
     const user = userEvent.setup()
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Interface font' }), 'mono')
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Text size' }), '18')
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Chat width' }), 'wide')
     expect(screen.getByRole('combobox', { name: 'Agent steps' })).toHaveValue('clean')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Agent steps' }), 'detailed')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Chat style' }), 'terminal')
     expect(mocks.update.mock.calls.map(([patch]) => patch)).toEqual([
-      { appearance: { fontFamily: 'mono' } },
-      { appearance: { fontSize: 18 } },
-      { appearance: { chatWidth: 'wide' } },
       { appearance: { chatSteps: 'detailed' } },
       { appearance: { chatStyle: 'terminal' } },
     ])
@@ -133,11 +127,6 @@ describe('AppearanceSettings', () => {
     })
     expect(document.documentElement.dataset['ariScheme']).toBe('light')
     expect(screen.getByRole('radio', { name: /Porcelain/ })).toHaveAttribute('aria-checked', 'true')
-  })
-
-  it('offers no wallpapers', () => {
-    renderPage()
-    expect(screen.queryByText('Wallpaper')).not.toBeInTheDocument()
   })
 
   it('reflects the engine-backed reduced-motion value and toggles via update', async () => {

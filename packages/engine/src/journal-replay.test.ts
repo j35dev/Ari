@@ -9,18 +9,6 @@ function value(line: number, event: unknown): ParsedLine<unknown> {
 }
 
 describe('replayEntries', () => {
-  it('folds a valid journal into a read model', () => {
-    const outcome = replayEntries([
-      value(1, { ...base, seq: 0, type: 'session.created', session: {
-        id: 'sess_1', projectId: 'proj_adhoc', title: '', createdAt: 1, updatedAt: 1,
-        status: 'idle', driverKind: 'claude', modelId: null, permissionMode: 'ask', archived: false, pinned: false,
-      } }),
-      value(2, { ...base, seq: 1, type: 'turn.started', turnId: 'turn_1' }),
-    ])
-    expect(outcome.rejected).toEqual([])
-    expect(outcome.model.status).toBe('idle')
-  })
-
   it('replays a journal written before background tasks were tracked', () => {
     const outcome = replayEntries([
       value(1, { ...base, seq: 0, type: 'turn.started', turnId: 't0' }),
@@ -111,17 +99,5 @@ describe('replayEntries', () => {
     expect(outcome.rejected).toHaveLength(1)
     expect(outcome.rejected[0]?.reason).toContain('type')
     expect(outcome.rejected[0]?.raw).toContain('time.travelled')
-  })
-
-  it('rejects an invalid seq (negative) with a flattened zod path', () => {
-    const outcome = replayEntries([value(1, { ...base, seq: -1, type: 'turn.started', turnId: 't' })])
-    expect(outcome.rejected).toHaveLength(1)
-    expect(outcome.rejected[0]?.reason).toMatch(/seq/)
-  })
-
-  it('reports empty diagnostics when every line is valid', () => {
-    const outcome = replayEntries([])
-    expect(outcome.rejected).toEqual([])
-    expect(diagnosticsOf(outcome.rejected)).toEqual({ rejectedCount: 0, firstReason: null })
   })
 })

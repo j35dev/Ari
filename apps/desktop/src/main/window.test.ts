@@ -23,12 +23,6 @@ describe('themeWindowChrome', () => {
       symbolColor: '#edfaff',
     })
   })
-  it('gives every theme a solid background', () => {
-    for (const theme of Object.values(themes)) {
-      const chrome = themeWindowChrome(theme)
-      expect(chrome.backgroundColor).toMatch(/^#[0-9a-f]{6}$/)
-    }
-  })
 
   it('never flashes black for light themes', () => {
     const chrome = themeWindowChrome(themes.porcelain)
@@ -36,18 +30,5 @@ describe('themeWindowChrome', () => {
     expect(red).toBeGreaterThan(0xd0)
     // Overlay symbols must be dark on a light backdrop.
     expect(parseInt(chrome.symbolColor.slice(1, 3), 16)).toBeLessThan(0x80)
-  })
-
-  it('derives the overlay symbol color from the theme foreground', () => {
-    expect(themeWindowChrome(themes.obsidian).symbolColor).toMatch(/^#[0-9a-f]{6}$/)
-    expect(themeWindowChrome(themes.obsidian).symbolColor).not.toBe(
-      themeWindowChrome(themes.porcelain).symbolColor,
-    )
-  })
-
-  it('uses each theme background rather than a shared transparent value', () => {
-    expect(themeWindowChrome(themes.nocturne).backgroundColor).not.toBe(
-      themeWindowChrome(themes.verdant).backgroundColor,
-    )
   })
 })

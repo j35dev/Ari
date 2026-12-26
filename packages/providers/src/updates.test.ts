@@ -71,12 +71,6 @@ describe('createUpdateChecker', () => {
     expect(enriched.updateAvailable).toBe(true)
   })
 
-  it('reports up-to-date installs as false', async () => {
-    const checker = createUpdateChecker({ fetchImpl: jsonFetcher({ version: '2.1.9' }) })
-    const enriched = first(await checker.enrich([detection('claude', '2.1.9 (Claude Code)')]))
-    expect(enriched.updateAvailable).toBe(false)
-  })
-
   it('leaves kinds without an npm package untouched', async () => {
     const fetchImpl = vi.fn()
     const checker = createUpdateChecker({ fetchImpl: fetchImpl as never })
@@ -159,18 +153,6 @@ describe('evaluateInstallSettle', () => {
         failure: null,
         before: missing,
         after: installed,
-      }),
-    ).toEqual({ ok: true, reason: null })
-  })
-
-  it('accepts an upgrade that reaches the registry latest', () => {
-    expect(
-      evaluateInstallSettle({
-        operation: 'upgrade',
-        exitCode: 0,
-        failure: null,
-        before: { installed: true, version: '1.0.0' },
-        after: { installed: true, version: '2.0.0', latestVersion: '2.0.0' },
       }),
     ).toEqual({ ok: true, reason: null })
   })

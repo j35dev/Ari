@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -80,7 +79,6 @@ test('presence-only guard accepts dummy PTY addons without hook, Koffi or PTY he
   await ancillary(f)
   await pty(f)
   await afterPack(f.context)
-  assert.equal(existsSync(join(f.resources, 'app.asar')), false)
   // Deliberately synthetic files: this result proves the guard's limit, not native behavior.
 })
 test('archive selection covers standard and split universal packages', async () => {

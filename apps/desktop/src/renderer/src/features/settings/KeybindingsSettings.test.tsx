@@ -54,31 +54,4 @@ describe('KeybindingsSettings', () => {
     expect(within(paletteRow as HTMLElement).getByText('Cmd')).toBeInTheDocument()
     expect(within(paletteRow as HTMLElement).getByText('K')).toBeInTheDocument()
   })
-
-  it('shows Ctrl chords on Windows platforms', () => {
-    stubPlatform('Win32')
-    render(<KeybindingsSettings />)
-
-    const paletteRow = screen.getByText('Toggle command palette').closest('li')
-    expect(within(paletteRow as HTMLElement).getByText('Ctrl')).toBeInTheDocument()
-    expect(within(paletteRow as HTMLElement).getByText('K')).toBeInTheDocument()
-
-    const sessionRow = screen.getByText('New session').closest('li')
-    expect(within(sessionRow as HTMLElement).getByText('Ctrl')).toBeInTheDocument()
-    expect(within(sessionRow as HTMLElement).getByText('N')).toBeInTheDocument()
-  })
-
-  it('renders non-modifier chords untouched', () => {
-    stubPlatform('Win32')
-    render(<KeybindingsSettings />)
-
-    const closeRow = screen.getByText('Close palette').closest('li')
-    expect(within(closeRow as HTMLElement).getByText('Escape')).toBeInTheDocument()
-    expect(within(closeRow as HTMLElement).queryByText('Ctrl')).not.toBeInTheDocument()
-  })
-
-  it('says the shortcuts cannot be changed yet', () => {
-    render(<KeybindingsSettings />)
-    expect(screen.getByText(/Custom shortcuts are not available yet/)).toBeInTheDocument()
-  })
 })

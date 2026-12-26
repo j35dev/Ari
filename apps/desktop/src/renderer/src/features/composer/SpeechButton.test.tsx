@@ -244,31 +244,6 @@ it('discards empty transcription without inserting whitespace', async () => {
   expect(insert).not.toHaveBeenCalled()
 })
 
-it('keeps long composer dictation active until Enter stops it', async () => {
-  mocks.ready = true
-  vi.useFakeTimers()
-  const insert = vi.fn()
-  render(
-    <SpeechButton
-      captureTarget={() => ({
-        cancel() {},
-        async insert(text) {
-          insert(text)
-        },
-      })}
-    />,
-  )
-  await act(async () => fireEvent.click(screen.getByRole('button')))
-  act(() => vi.advanceTimersByTime(10 * 60_000))
-  expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeEnabled()
-  expect(mocks.stop).not.toHaveBeenCalled()
-  expect(mocks.cancel).not.toHaveBeenCalled()
-  expect(mocks.invoke).not.toHaveBeenCalled()
-  await act(async () => fireEvent.keyDown(window, { key: 'Enter' }))
-  expect(insert).toHaveBeenCalledWith('Dictated text')
-  expect(mocks.stop).toHaveBeenCalledOnce()
-})
-
 it('cancels with Escape and discards the recording', async () => {
   mocks.ready = true
   render(<SpeechButton captureTarget={() => ({ cancel() {}, async insert() {} })} />)

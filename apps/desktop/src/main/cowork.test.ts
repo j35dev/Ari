@@ -148,7 +148,7 @@ describe('CoworkService', () => {
 
   afterEach(async () => {
     vi.useRealTimers()
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
 
   it('reads an invite before joining', async () => {
@@ -350,7 +350,7 @@ describe('CoworkService when a server moves', () => {
     sockets = []
   })
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
 
   it('follows the same server to a new address', async () => {

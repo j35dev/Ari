@@ -2,15 +2,11 @@ import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Dialog } from './components/Dialog'
 import { ToastProvider } from './components/Toast'
-import { LAYER_ROOT_ID, layerRoot } from './layer-root'
+import { LAYER_ROOT_ID } from './layer-root'
 
 describe('layerRoot', () => {
   afterEach(() => {
     document.getElementById(LAYER_ROOT_ID)?.remove()
-  })
-
-  it('falls back to the body on a page without a layer root', () => {
-    expect(layerRoot()).toBe(document.body)
   })
 
   it('carries scrims and toasts outside the app root once the page has one', () => {

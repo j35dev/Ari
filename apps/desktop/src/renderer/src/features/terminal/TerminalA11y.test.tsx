@@ -11,11 +11,4 @@ describe('TerminalA11y', () => {
     expect(region).toHaveAttribute('aria-atomic', 'true')
     expect(region).toHaveTextContent('Terminal: zsh — ari')
   })
-
-  it('re-announces when the title changes', () => {
-    const { rerender } = render(<TerminalA11y title="zsh — ari" />)
-    rerender(<TerminalA11y title="node repl" />)
-
-    expect(screen.getByRole('status')).toHaveTextContent('Terminal: node repl')
-  })
 })

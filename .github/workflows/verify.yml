@@ -1,5 +1,6 @@
-# Typecheck, lint and test on every supported OS; Linux also builds the release
-# bundles. Linux and Windows run the browser e2e. Runs once per PR and main push.
+# Typecheck, lint and build once on Linux; test on every supported OS, split
+# across runners. Linux and Windows run the browser e2e. Runs once per PR and
+# main push.
 name: verify
 
 on:
@@ -13,14 +14,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  platform:
-    # macOS has the shortest socket paths and Windows its own paths and quoting,
-    # so each OS catches failures the others miss. Keep going when one fails.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # tsc and eslint give the same answer on every OS, so they run once, on the
+  # OS with the strictest file-name casing.
+  check:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -35,43 +32,91 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck, lint and test
-        env:
-          # Hosted macOS runs out of Node's default heap on the desktop suite.
-          NODE_OPTIONS: --max-old-space-size=6144
-          # Limit worker contention during the parallel workspace tests on Windows.
-          VITEST_MAX_WORKERS: ${{ runner.os == 'Windows' && '2' || '' }}
-        run: pnpm verify
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
 
       # A bad import only the bundler resolves, or a broken PWA build, would
       # otherwise surface at release time.
       - name: Build desktop and mobile bundles
-        if: runner.os == 'Linux'
         run: |
           pnpm --filter @ari/desktop build
           pnpm --filter @ari/mobile build
 
       # Vitest does not collect `*.e2e.ts`; this drives a real Electron window.
       - name: Browser input e2e
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update && sudo apt-get install -y xvfb
           xvfb-run -a pnpm --filter @ari/desktop e2e
 
+  platform:
+    # macOS has the shortest socket paths and Windows its own paths and quoting,
+    # so each OS catches failures the others miss. Keep going when one fails.
+    # Desktop holds most of the test time. Windows starts processes slowest, so
+    # it gets a third desktop shard and a runner for the git-heavy engine suites.
+    name: platform (${{ matrix.os }}, ${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        suite: [packages, desktop 1/2, desktop 2/2]
+        exclude:
+          - { os: windows-latest, suite: desktop 1/2 }
+          - { os: windows-latest, suite: desktop 2/2 }
+        include:
+          - { os: windows-latest, suite: engine }
+          - { os: windows-latest, suite: desktop 1/3 }
+          - { os: windows-latest, suite: desktop 2/3 }
+          - { os: windows-latest, suite: desktop 3/3 }
+    runs-on: ${{ matrix.os }}
+    env:
+      # Hosted macOS runs out of Node's default heap on the desktop suite.
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test
+        shell: bash
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          case "$SUITE" in
+            engine) pnpm --filter @ari/engine test ;;
+            desktop*) pnpm --filter @ari/desktop test --shard="${SUITE#desktop }" ;;
+            packages)
+              # `ari` is the workspace root, whose own test script runs every package.
+              skip=(--filter '!ari' --filter '!@ari/desktop')
+              if [ "$RUNNER_OS" = Windows ]; then skip+=(--filter '!@ari/engine'); fi
+              pnpm -r --no-bail "${skip[@]}" test
+              ;;
+          esac
+
       - name: Windows browser input e2e
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.suite == 'packages'
         run: pnpm --filter @ari/desktop e2e
 
   # The `protect main` ruleset requires a check named exactly `verify`; a matrix
   # reports per-OS names, so this job carries the one name for all of them.
   verify:
     if: always()
-    needs: platform
+    needs: [check, platform]
     runs-on: ubuntu-latest
     steps:
-      - name: Every OS passed
+      - name: Every job passed
         run: |
-          if [ "${{ needs.platform.result }}" != "success" ]; then
-            echo "::error::A platform job ${{ needs.platform.result }}. Open the run for the failing OS; a job cancelled before any step ran needs a re-run, not a fix."
+          if [ "${{ needs.check.result }}" != "success" ] || [ "${{ needs.platform.result }}" != "success" ]; then
+            echo "::error::check: ${{ needs.check.result }}, platform: ${{ needs.platform.result }}. Open the run for the failing job; a job cancelled before any step ran needs a re-run, not a fix."
             exit 1
           fi

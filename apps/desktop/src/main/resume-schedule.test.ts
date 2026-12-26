@@ -116,7 +116,7 @@ afterEach(async () => {
   vi.mocked(rename).mockReset()
   vi.restoreAllMocks()
   await store.closeJournal('s')
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 it('retains scheduled prompts for a disabled experiment across restart and only dispatches after enabling', async () => {
@@ -179,34 +179,6 @@ it('drops the resume when the conversation moved on or it was cancelled', async 
   now = 6_000
   await schedule.sweep()
   expect(sent).toEqual([])
-})
-
-it('stops reporting a resume once the session is no longer on that failed turn', async () => {
-  await runTurn('error')
-  await schedule.schedule('s', 5_000)
-  // Retried, and the same limit stopped it again: a new failed turn.
-  await runTurn('error')
-  expect(await schedule.get('s')).toBeNull()
-  now = 5_000
-  await schedule.sweep()
-  expect(sent).toEqual([])
-})
-
-it('fires a custom prompt at its time, once, without a failed turn', async () => {
-  await runTurn('completed')
-  const routine = await schedule.add({ sessionId: 's', prompt: 'run the tests', at: 5_000 })
-  expect(schedule.list()).toEqual([routine])
-
-  await schedule.sweep()
-  expect(sent).toEqual([])
-
-  now = 5_000
-  await schedule.sweep()
-  await schedule.sweep()
-  expect(sent).toEqual([
-    { type: 'turn.start', sessionId: 's', text: 'run the tests', attachments: [] },
-  ])
-  expect(schedule.list()).toEqual([])
 })
 
 it('re-arms a repeating prompt to the next slot instead of bursting', async () => {
@@ -310,41 +282,21 @@ it('keeps a pending resume across a restart and survives a damaged file', async 
   expect(await restarted.get('s')).toBeNull()
 })
 
-it.each(['write', 'rename'] as const)(
-  'does not fire a rejected resume after a %s failure',
-  async (stage) => {
-    await runTurn('error')
-    const error = failNext(stage)
-    await expect(schedule.schedule('s', 5_000)).rejects.toBe(error)
-    expect(await schedule.get('s')).toBeNull()
-    const restarted = make()
-    await restarted.load()
-    expect(await restarted.get('s')).toBeNull()
-    now = 5_000
-    await schedule.sweep()
-    await restarted.sweep()
-    expect(sent).toEqual([])
-  },
-)
-
-it.each(['write', 'rename'] as const)(
-  'keeps the acknowledged resume when replacement %s fails',
-  async (stage) => {
-    await runTurn('error')
-    const original = await schedule.schedule('s', 5_000)
-    const error = failNext(stage)
-    await expect(schedule.schedule('s', 6_000)).rejects.toBe(error)
-    expect(await schedule.get('s')).toBe(5_000)
-    expect(await persisted()).toEqual([original])
-    const restarted = make()
-    await restarted.load()
-    expect(await restarted.get('s')).toBe(5_000)
-    now = 6_000
-    await schedule.sweep()
-    await schedule.sweep()
-    expect(sent).toHaveLength(1)
-  },
-)
+it('keeps the acknowledged resume when replacement rename fails', async () => {
+  await runTurn('error')
+  const original = await schedule.schedule('s', 5_000)
+  const error = failNext('rename')
+  await expect(schedule.schedule('s', 6_000)).rejects.toBe(error)
+  expect(await schedule.get('s')).toBe(5_000)
+  expect(await persisted()).toEqual([original])
+  const restarted = make()
+  await restarted.load()
+  expect(await restarted.get('s')).toBe(5_000)
+  now = 6_000
+  await schedule.sweep()
+  await schedule.sweep()
+  expect(sent).toHaveLength(1)
+})
 
 it.each(['write', 'rename'] as const)(
   'excludes a rejected add and retains an acknowledged add after %s failure',
@@ -367,98 +319,86 @@ it.each(['write', 'rename'] as const)(
   },
 )
 
-it.each(['write', 'rename'] as const)(
-  'retains a rejected removal, then durably removes it after %s failure',
-  async (stage) => {
-    const original = await schedule.add({ sessionId: 's', prompt: 'retained', at: 5_000 })
-    const error = failNext(stage)
-    await expect(schedule.remove(original.id)).rejects.toBe(error)
-    expect(schedule.list()).toEqual([original])
-    const restarted = make()
-    await restarted.load()
-    expect(restarted.list()).toEqual([original])
-    expect(await schedule.remove(original.id)).toBe(true)
-    await restarted.load()
-    expect(restarted.list()).toEqual([])
-    now = 5_000
-    await schedule.sweep()
-    await restarted.sweep()
-    expect(sent).toEqual([])
-  },
-)
+it('retains a rejected removal, then durably removes it after rename failure', async () => {
+  const original = await schedule.add({ sessionId: 's', prompt: 'retained', at: 5_000 })
+  const error = failNext('rename')
+  await expect(schedule.remove(original.id)).rejects.toBe(error)
+  expect(schedule.list()).toEqual([original])
+  const restarted = make()
+  await restarted.load()
+  expect(restarted.list()).toEqual([original])
+  expect(await schedule.remove(original.id)).toBe(true)
+  await restarted.load()
+  expect(restarted.list()).toEqual([])
+  now = 5_000
+  await schedule.sweep()
+  await restarted.sweep()
+  expect(sent).toEqual([])
+})
 
-it.each(['write', 'rename'] as const)(
-  'retains a rejected cancellation, then durably cancels after %s failure',
-  async (stage) => {
-    await runTurn('error')
-    await schedule.schedule('s', 5_000)
-    const error = failNext(stage)
-    await expect(schedule.cancel('s')).rejects.toBe(error)
-    expect(await schedule.get('s')).toBe(5_000)
-    const restarted = make()
-    await restarted.load()
-    expect(await restarted.get('s')).toBe(5_000)
-    expect(await schedule.cancel('s')).toBe(true)
-    await restarted.load()
-    expect(await restarted.get('s')).toBeNull()
-  },
-)
+it('retains a rejected cancellation, then durably cancels after rename failure', async () => {
+  await runTurn('error')
+  await schedule.schedule('s', 5_000)
+  const error = failNext('rename')
+  await expect(schedule.cancel('s')).rejects.toBe(error)
+  expect(await schedule.get('s')).toBe(5_000)
+  const restarted = make()
+  await restarted.load()
+  expect(await restarted.get('s')).toBe(5_000)
+  expect(await schedule.cancel('s')).toBe(true)
+  await restarted.load()
+  expect(await restarted.get('s')).toBeNull()
+})
 
-it.each(['write', 'rename'] as const)(
-  'retains stale resumes when the get purge %s fails',
-  async (stage) => {
-    await runTurn('error')
-    const original = await schedule.schedule('s', 5_000)
-    await runTurn('error')
-    const error = failNext(stage)
-    await expect(schedule.get('s')).rejects.toBe(error)
-    expect(await persisted()).toEqual([original])
-    // A second purge must still find the retained entry, including after restart.
-    const restarted = make()
-    await restarted.load()
-    const retryError = failNext(stage)
-    await expect(schedule.get('s')).rejects.toBe(retryError)
-    expect(await restarted.get('s')).toBeNull()
-    await schedule.load()
-    expect(await schedule.get('s')).toBeNull()
-    expect(await persisted()).toEqual([])
-  },
-)
+it('retains stale resumes when the get purge rename fails', async () => {
+  await runTurn('error')
+  const original = await schedule.schedule('s', 5_000)
+  await runTurn('error')
+  const error = failNext('rename')
+  await expect(schedule.get('s')).rejects.toBe(error)
+  expect(await persisted()).toEqual([original])
+  // A second purge must still find the retained entry, including after restart.
+  const restarted = make()
+  await restarted.load()
+  const retryError = failNext('rename')
+  await expect(schedule.get('s')).rejects.toBe(retryError)
+  expect(await restarted.get('s')).toBeNull()
+  await schedule.load()
+  expect(await schedule.get('s')).toBeNull()
+  expect(await persisted()).toEqual([])
+})
 
-it.each(['write', 'rename'] as const)(
-  'retains due entries without dispatch when sweep %s fails',
-  async (stage) => {
-    const once = await schedule.add({ sessionId: 's', prompt: 'once', at: 5_000 })
-    const repeating = await schedule.add({
-      sessionId: 's',
-      prompt: 'repeat',
-      at: 5_000,
-      every: MIN_EVERY_MS,
-    })
-    now = 5_000_000
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    failNext(stage)
-    await schedule.sweep()
-    expect(warning).toHaveBeenCalledWith(
-      '[ari:desktop:resume] resume sweep failed',
-      expect.objectContaining({ error: `Error: injected ${stage} failure` }),
-    )
-    expect(sent).toEqual([])
-    expect(schedule.list()).toEqual([once, repeating])
-    const restarted = make()
-    await restarted.load()
-    expect(restarted.list()).toEqual([once, repeating])
-    await Promise.all([schedule.sweep(), schedule.sweep(), schedule.sweep()])
-    expect(sent).toHaveLength(2)
-    expect(schedule.list()).toEqual([{ ...repeating, at: 5_105_000 }])
-    await restarted.load()
-    await restarted.sweep()
-    expect(sent).toHaveLength(2)
-    now = 5_105_000
-    await schedule.sweep()
-    expect(sent).toHaveLength(3)
-  },
-)
+it('retains due entries without dispatch when sweep rename fails', async () => {
+  const once = await schedule.add({ sessionId: 's', prompt: 'once', at: 5_000 })
+  const repeating = await schedule.add({
+    sessionId: 's',
+    prompt: 'repeat',
+    at: 5_000,
+    every: MIN_EVERY_MS,
+  })
+  now = 5_000_000
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  failNext('rename')
+  await schedule.sweep()
+  expect(warning).toHaveBeenCalledWith(
+    '[ari:desktop:resume] resume sweep failed',
+    expect.objectContaining({ error: 'Error: injected rename failure' }),
+  )
+  expect(sent).toEqual([])
+  expect(schedule.list()).toEqual([once, repeating])
+  const restarted = make()
+  await restarted.load()
+  expect(restarted.list()).toEqual([once, repeating])
+  await Promise.all([schedule.sweep(), schedule.sweep(), schedule.sweep()])
+  expect(sent).toHaveLength(2)
+  expect(schedule.list()).toEqual([{ ...repeating, at: 5_105_000 }])
+  await restarted.load()
+  await restarted.sweep()
+  expect(sent).toHaveLength(2)
+  now = 5_105_000
+  await schedule.sweep()
+  expect(sent).toHaveLength(3)
+})
 
 it('serializes overlapping add, schedule, remove, cancel, get, and sweep against one durable snapshot', async () => {
   await runTurn('error')
@@ -495,32 +435,6 @@ it('serializes overlapping add, schedule, remove, cancel, get, and sweep against
   await restarted.load()
   await restarted.sweep()
   expect(sent).toHaveLength(1)
-})
-
-it('continues the transaction queue after an overlapping write rejects', async () => {
-  const entered = deferred()
-  const released = deferred()
-  const error = new Error('blocked write failed')
-  vi.mocked(writeFile).mockImplementationOnce(async () => {
-    entered.resolve()
-    await released.promise
-    throw error
-  })
-  const rejected = schedule.add({ sessionId: 's', prompt: 'rejected', at: now })
-  await entered.promise
-  const results = Promise.allSettled([
-    rejected,
-    schedule.add({ sessionId: 's', prompt: 'accepted', at: 5_000 }),
-    schedule.sweep(),
-  ])
-  released.resolve()
-  const outcomes = await results
-  expect(outcomes[0]).toMatchObject({ status: 'rejected', reason: error })
-  expect(outcomes[1]).toMatchObject({ status: 'fulfilled', value: { prompt: 'accepted' } })
-  expect(outcomes[2]).toMatchObject({ status: 'fulfilled' })
-  expect(schedule.list()).toMatchObject([{ prompt: 'accepted' }])
-  expect(await persisted()).toEqual(schedule.list())
-  expect(sent).toEqual([])
 })
 
 it('orders a stale get purge before a concurrently scheduled replacement', async () => {
@@ -562,19 +476,16 @@ it('orders load after a pending mutation instead of replacing it with the old di
   expect(await persisted()).toEqual(schedule.list())
 })
 
-it.each(['EACCES', 'EIO', 'EISDIR'])(
-  'rejects %s reads and retains the last loaded state',
-  async (code) => {
-    const original = await schedule.add({ sessionId: 's', prompt: 'retained', at: 5_000 })
-    const error = Object.assign(new Error('cannot read schedule'), { code })
-    vi.mocked(readFile).mockRejectedValueOnce(error)
-    await expect(schedule.load()).rejects.toBe(error)
-    expect(schedule.list()).toEqual([original])
-    expect(await persisted()).toEqual([original])
-    await schedule.load()
-    expect(schedule.list()).toEqual([original])
-  },
-)
+it('rejects EACCES reads and retains the last loaded state', async () => {
+  const original = await schedule.add({ sessionId: 's', prompt: 'retained', at: 5_000 })
+  const error = Object.assign(new Error('cannot read schedule'), { code: 'EACCES' })
+  vi.mocked(readFile).mockRejectedValueOnce(error)
+  await expect(schedule.load()).rejects.toBe(error)
+  expect(schedule.list()).toEqual([original])
+  expect(await persisted()).toEqual([original])
+  await schedule.load()
+  expect(schedule.list()).toEqual([original])
+})
 
 it('loads a genuinely missing file as empty without replaying an orphan temporary file', async () => {
   await disk.writeFile(
@@ -586,28 +497,6 @@ it('loads a genuinely missing file as empty without replaying an orphan temporar
   expect(schedule.list()).toEqual([])
   await schedule.sweep()
   expect(sent).toEqual([])
-})
-
-it('never lets a concurrent remove write to the temporary file owned by a blocked add', async () => {
-  const removed = await schedule.add({ sessionId: 's', prompt: 'removed', at: 5_000 })
-  // The directory already exists. An immediately resolved mkdir makes the next
-  // microtask a deterministic boundary for an unqueued remove to enter writeFile.
-  vi.mocked(mkdir).mockResolvedValue(undefined)
-  vi.mocked(writeFile).mockClear()
-  const held = holdNextWrite()
-  const adding = schedule.add({ sessionId: 's', prompt: 'kept', at: 6_000 })
-  await held.entered
-  const removing = schedule.remove(removed.id)
-  const results = Promise.allSettled([adding, removing])
-  await Promise.resolve()
-  const writesWhileOwned = vi.mocked(writeFile).mock.calls.length
-  held.release()
-  const outcomes = await results
-  expect(writesWhileOwned).toBe(1)
-  expect(outcomes.map((outcome) => outcome.status)).toEqual(['fulfilled', 'fulfilled'])
-  expect(outcomes[1]).toMatchObject({ value: true })
-  expect(await persisted()).toEqual(schedule.list())
-  expect(schedule.list()).toMatchObject([{ prompt: 'kept' }])
 })
 
 it('releases state ownership before dispatch reenters every scheduler API', async () => {

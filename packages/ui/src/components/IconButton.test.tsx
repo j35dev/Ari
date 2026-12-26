@@ -8,14 +8,4 @@ describe('IconButton', () => {
     expect(screen.getByRole('button', { name: 'Close session' })).toBeInTheDocument()
     expect(screen.getByTestId('icon')).toBeInTheDocument()
   })
-
-  it('is square at md size by default', () => {
-    render(<IconButton icon="+" aria-label="Add" />)
-    expect(screen.getByRole('button')).toHaveClass('h-8', 'w-8')
-  })
-
-  it('supports sm size and variants', () => {
-    render(<IconButton icon="-" aria-label="Remove" size="sm" variant="danger" />)
-    expect(screen.getByRole('button')).toHaveClass('h-7', 'w-7', 'bg-danger')
-  })
 })

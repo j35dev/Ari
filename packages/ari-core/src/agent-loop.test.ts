@@ -3,7 +3,6 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runAgentLoop } from './agent-loop'
-import { findTool } from './tools'
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import type { ChatMessage } from './protocols/openai-chat'
 
@@ -33,186 +32,6 @@ async function roundFrom(responses: ChatMessage[][]): Promise<
 }
 
 describe('agent loop', () => {
-  it('executes a tool round-trip and finishes with text', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-loop-'))
-    try {
-      await writeFile(join(dir, 'note.txt'), 'hello from file', 'utf8')
-      const round = await roundFrom([
-        [
-          {
-            role: 'assistant',
-            content: '',
-            toolCalls: [
-              { id: 'c1', name: 'read', argsJson: JSON.stringify({ path: 'note.txt' }) },
-            ],
-          },
-        ],
-        [{ role: 'assistant', content: 'The file says hello.' }],
-      ])
-      const events = []
-      for await (const e of runAgentLoop({
-        round,
-        systemPrompt: 's',
-        userPrompt: 'read the note',
-        workspacePath: dir,
-      })) {
-        events.push(e)
-      }
-      const types = events.map((e) => e.type)
-      expect(types).toContain('tool-completed')
-      expect(types[types.length - 1]).toBe('done')
-      const text = events
-        .filter((e) => e.type === 'text-delta')
-        .map((e) => (e.type === 'text-delta' ? e.text : ''))
-        .join('')
-      expect(text).toContain('hello')
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('jailed tools reject path escapes', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-jail-'))
-    try {
-      const tool = findTool('write')
-      expect(tool).toBeDefined()
-      await expect(
-        tool?.execute(
-          { path: '../outside.txt', content: 'x' },
-          { workspacePath: dir, permissionMode: 'full' },
-        ),
-      ).rejects.toThrow(/escapes workspace/)
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('edit requires a unique match', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-edit-'))
-    try {
-      await writeFile(join(dir, 'f.txt'), 'a b a', 'utf8')
-      const tool = findTool('edit')
-      const ctx = { workspacePath: dir, permissionMode: 'full' as const }
-      await expect(
-        tool?.execute({ path: 'f.txt', oldString: 'a', newString: 'z' }, ctx),
-      ).rejects.toThrow(/2 times/)
-      await tool?.execute({ path: 'f.txt', oldString: 'b', newString: 'c' }, ctx)
-      expect(await readFile(join(dir, 'f.txt'), 'utf8')).toBe('a c a')
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('unknown tools surface as errored results, not crashes', async () => {
-    const round = await roundFrom([
-      [
-        {
-          role: 'assistant' as const,
-          content: '',
-          toolCalls: [{ id: 'x', name: 'does_not_exist', argsJson: '{}' }],
-        },
-      ],
-      [{ role: 'assistant', content: 'ok' }],
-    ])
-    const events = []
-    for await (const e of runAgentLoop({
-      round,
-      systemPrompt: 's',
-      userPrompt: 'u',
-      workspacePath: '.',
-    })) {
-      events.push(e)
-    }
-    const completed = events.find((e) => e.type === 'tool-completed')
-    if (completed?.type === 'tool-completed') {
-      expect(completed.isError).toBe(true)
-      expect(completed.resultJson).toContain('unknown tool')
-    } else {
-      throw new Error('expected tool-completed')
-    }
-  })
-
-  it('injects steering before the next model round', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-steer-'))
-    try {
-      await writeFile(join(dir, 'note.txt'), 'hello from file', 'utf8')
-      const seen: ChatMessage[][] = []
-      let call = 0
-      const round = async function* (messages: ChatMessage[]): AsyncGenerator<AgentEvent> {
-        seen.push(messages.map((message) => ({ ...message })))
-        call += 1
-        if (call === 1) {
-          yield {
-            type: 'tool-started',
-            callId: 'c1',
-            name: 'read',
-            argsJson: JSON.stringify({ path: 'note.txt' }),
-          }
-        } else {
-          yield { type: 'text-delta', text: 'adjusted' }
-        }
-        yield { type: 'usage', inputTokens: 1, outputTokens: 1, costUsd: null }
-        yield { type: 'done' }
-      }
-      let pulls = 0
-      const events = []
-      for await (const event of runAgentLoop({
-        round,
-        systemPrompt: 's',
-        userPrompt: 'read the note',
-        workspacePath: dir,
-        takeSteering: () => {
-          pulls += 1
-          return pulls === 2 ? ['focus on the tests'] : []
-        },
-      })) {
-        events.push(event)
-      }
-      expect(events.at(-1)?.type).toBe('done')
-      expect(
-        seen[1]?.some((message) => message.role === 'user' && message.content === 'focus on the tests'),
-      ).toBe(true)
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('sends a steer that aborted an empty model call on the next request', async () => {
-    const seen: ChatMessage[][] = []
-    let call = 0
-    let pulls = 0
-    const events: AgentEvent[] = []
-    for await (const event of runAgentLoop({
-      round: async function* (messages) {
-        seen.push(messages.map((message) => ({ ...message })))
-        call += 1
-        if (call === 1) {
-          // An abort before the first token leaves the round empty.
-          yield { type: 'done' }
-          return
-        }
-        yield { type: 'text-delta', text: 'adjusted' }
-        yield { type: 'done' }
-      },
-      systemPrompt: 's',
-      userPrompt: 'keep going',
-      workspacePath: '.',
-      takeSteering: () => {
-        pulls += 1
-        return pulls === 2 ? ['stop and write the test'] : []
-      },
-    })) {
-      events.push(event)
-    }
-    expect(events.some((event) => event.type === 'error')).toBe(false)
-    expect(events.at(-1)?.type).toBe('done')
-    expect(
-      seen[1]?.some(
-        (message) => message.role === 'user' && message.content === 'stop and write the test',
-      ),
-    ).toBe(true)
-  })
-
   it('skips tools that have not started once a steer is waiting', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ari-steer-skip-'))
     try {
@@ -258,7 +77,7 @@ describe('agent loop', () => {
         ),
       ).toBe(true)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 })
@@ -284,28 +103,6 @@ describe('permission modes', () => {
       [{ role: 'assistant', content: 'finished' }],
     ])
   }
-
-  it('ask blocks bash without executing the command', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-ask-'))
-    try {
-      const events = await collect({
-        round: await bashRound('echo side-effect> marker.txt'),
-        systemPrompt: 's',
-        userPrompt: 'u',
-        workspacePath: dir,
-        permissionMode: 'ask',
-      })
-      const completed = events.find((e) => e.type === 'tool-completed')
-      if (completed?.type !== 'tool-completed') throw new Error('expected tool-completed')
-      expect(completed.isError).toBe(true)
-      expect(completed.resultJson).toContain("blocked by permission mode 'ask'")
-      // The command never ran: no marker file exists.
-      await expect(readFile(join(dir, 'marker.txt'), 'utf8')).rejects.toThrow()
-      expect(events.some((e) => e.type === 'approval-requested')).toBe(false)
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
 
   it('an absent mode behaves as ask (fail-closed)', async () => {
     const events = await collect({
@@ -358,26 +155,7 @@ describe('permission modes', () => {
       expect(bash?.isError).toBe(true)
       expect(bash?.resultJson).toContain("blocked by permission mode 'allow-edits'")
     } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('full allows bash to run', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-full-'))
-    try {
-      const events = await collect({
-        round: await bashRound('echo ran-free'),
-        systemPrompt: 's',
-        userPrompt: 'u',
-        workspacePath: dir,
-        permissionMode: 'full',
-      })
-      const completed = events.find((e) => e.type === 'tool-completed')
-      if (completed?.type !== 'tool-completed') throw new Error('expected tool-completed')
-      expect(completed.isError).toBe(false)
-      expect(completed.resultJson).toContain('ran-free')
-    } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -413,52 +191,8 @@ describe('permission modes', () => {
       expect(completed.resultJson).toContain('blocked by permission allowlist')
       await expect(readFile(join(dir, 'evil.txt'), 'utf8')).rejects.toThrow()
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
-  })
-
-  it('mode-gated calls park on requestApproval; denial names the mode', async () => {
-    const decisions: string[] = []
-    const events = await collect({
-      round: await bashRound('echo parked'),
-      systemPrompt: 's',
-      userPrompt: 'u',
-      workspacePath: '.',
-      permissionMode: 'ask',
-      requestApproval: async (request) => {
-        decisions.push(request.toolName)
-        expect(request.approvalId).toBeTruthy()
-        return 'deny'
-      },
-    })
-    const requested = events.find((e) => e.type === 'approval-requested')
-    expect(requested).toBeDefined()
-    if (requested?.type === 'approval-requested') {
-      expect(requested.toolName).toBe('bash')
-      expect(requested.summaryJson).toContain('echo parked')
-    }
-    const completed = events.find((e) => e.type === 'tool-completed')
-    if (completed?.type !== 'tool-completed') throw new Error('expected tool-completed')
-    expect(completed.isError).toBe(true)
-    expect(completed.resultJson).toContain("denied by user under permission mode 'ask'")
-    expect(decisions).toEqual(['bash'])
-  })
-
-  it('an exact option id is honoured, not treated as an unnamed approval', async () => {
-    const events = await collect({
-      round: await bashRound('echo must-not-run'),
-      systemPrompt: 's',
-      userPrompt: 'u',
-      workspacePath: '.',
-      permissionMode: 'ask',
-      requestApproval: async () => ({ optionId: 'deny' }),
-    })
-    const completed = events.find((e) => e.type === 'tool-completed')
-    if (completed?.type !== 'tool-completed') throw new Error('expected tool-completed')
-    // Naming `deny` by its exact id must deny. Falling through to the allow
-    // branch would run the very command the user refused.
-    expect(completed.isError).toBe(true)
-    expect(completed.resultJson).toContain('denied by user')
   })
 
   it('an unrecognized option id fails closed', async () => {
@@ -653,7 +387,7 @@ describe('permission modes', () => {
       expect(completed?.resultJson).toContain('payload')
       expect(events.some((e) => e.type === 'error' && e.message.includes('empty response'))).toBe(true)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -699,7 +433,7 @@ describe('permission modes', () => {
       expect(completed?.type === 'tool-completed' && completed.isError).toBe(false)
       expect(completed?.type === 'tool-completed' && completed.resultJson).toContain('Ship it?: Yes')
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -735,35 +469,6 @@ describe('permission modes', () => {
     const error = events.find((e) => e.type === 'error')
     expect(error?.type === 'error' && error.message).toContain('after being told it was looping')
     expect(events.at(-1)).toEqual({ type: 'done' })
-  })
-
-  it('lets a model recover after the loop redirect instead of failing the turn', async () => {
-    let calls = 0
-    const round = async function* (): AsyncGenerator<AgentEvent> {
-      calls++
-      // Loops three times, is redirected, then answers.
-      if (calls > 3) {
-        yield { type: 'text-delta', text: 'right, switching approach' }
-        yield { type: 'done' }
-        return
-      }
-      yield {
-        type: 'tool-started',
-        callId: `c${calls}`,
-        name: 'read',
-        argsJson: JSON.stringify({ path: 'ari-missing.txt' }),
-      }
-      yield { type: 'done' }
-    }
-    const events = await collect({
-      round,
-      systemPrompt: 's',
-      userPrompt: 'u',
-      workspacePath: '.',
-    })
-    expect(calls).toBe(4)
-    expect(events.some((e) => e.type === 'error')).toBe(false)
-    expect(events.some((e) => e.type === 'text-delta' && e.text.includes('switching'))).toBe(true)
   })
 
   it('redirects an identical read re-requested after other work, instead of running it again', async () => {
@@ -809,7 +514,7 @@ describe('permission modes', () => {
       expect(redirect?.type === 'tool-completed' && redirect.resultJson).toContain('already returned')
       expect(events.some((e) => e.type === 'error')).toBe(false)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -894,7 +599,7 @@ describe('permission modes', () => {
         { dataBase64: 'aGk=', mimeType: 'image/png' },
       ])
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 })

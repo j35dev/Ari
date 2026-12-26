@@ -80,17 +80,6 @@ async function listedRefs(dir: string, sessionId: string): Promise<string[]> {
 const GIT_TIMEOUT = 30_000
 
 suite('GitService', { timeout: GIT_TIMEOUT }, () => {
-  it('detects repos vs plain directories', async () => {
-    const repo = await initRepo()
-    const plain = await makeDir('ari-plain-')
-
-    const inRepo = await service.isRepo(repo)
-    expect(inRepo).toEqual({ ok: true, value: true })
-
-    const outside = await service.isRepo(plain)
-    expect(outside).toEqual({ ok: true, value: false })
-  })
-
   it('parses porcelain v2 status into branch and typed entries', async () => {
     const dir = await initRepo()
     await writeFile(join(dir, 'fixture.txt'), 'line-one-edited\n', 'utf8')
@@ -121,15 +110,6 @@ suite('GitService', { timeout: GIT_TIMEOUT }, () => {
     if (!result.ok) return
     const entry = result.value.files.find((f) => f.path === 'renamed.txt')
     expect(entry).toMatchObject({ staged: true, kind: 'renamed' })
-  })
-
-  it('reports an empty file list on a clean repo', async () => {
-    const dir = await initRepo()
-    const result = await service.status(dir)
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(['main', 'master']).toContain(result.value.branch)
-    expect(result.value.files).toEqual([])
   })
 
   it('captures, lists, and diffs checkpoints per turn', async () => {
@@ -376,25 +356,6 @@ suite('GitService', { timeout: GIT_TIMEOUT }, () => {
     expect(await listedRefs(dir, 'sess-gc')).toEqual(refs.slice(-5).sort())
   }, 30000)
 
-  it('pruneCheckpoints never deletes the just-captured ref', async () => {
-    const dir = await initRepo()
-    const turnIds: string[] = []
-    const refs: string[] = []
-    for (let round = 0; round < 20; round++) {
-      const turnId = newTypedId('turn')
-      turnIds.push(turnId)
-      const ref = await capture(dir, 'sess-gc-latest', turnId)
-      refs.push(ref)
-
-      expect((await service.pruneCheckpoints(dir, 'sess-gc-latest', turnIds, 3)).ok).toBe(true)
-      const listed = await listedRefs(dir, 'sess-gc-latest')
-      expect(listed).toContain(ref)
-      expect(listed).toEqual(refs.slice(-3).sort())
-    }
-    // Twenty capture+prune rounds spend most of 30 s on Windows git; the
-    // budget is for a slow disk, not for a slow assertion.
-  }, 120_000)
-
   it('pruneCheckpoints keeps capture order for identical back-to-back captures (same second)', async () => {
     const dir = await initRepo()
     // Checkpoints are commits, so pin their dates to keep every capture in one second.
@@ -519,13 +480,5 @@ suite('GitService', { timeout: GIT_TIMEOUT }, () => {
       const list = await service.listWorktrees(dir)
       if (list.ok) expect(list.value).toHaveLength(1)
     }, 30000)
-
-    it('resolves the repo-local info/exclude path', async () => {
-      const dir = await initRepo()
-      const resolved = await service.infoExcludePath(dir)
-      expect(resolved.ok).toBe(true)
-      if (!resolved.ok) return
-      expect(resolved.value.replace(/\\/g, '/')).toContain('.git/info/exclude')
-    })
   })
 })

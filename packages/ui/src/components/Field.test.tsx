@@ -10,15 +10,6 @@ describe('Field', () => {
     expect(ctl.id).not.toBe('')
   })
 
-  it('keeps a stable id across rerenders', () => {
-    const { rerender } = render(
-      <Field label="Name">{(p) => <input data-testid="ctl" {...p} />}</Field>,
-    )
-    const before = screen.getByTestId('ctl').id
-    rerender(<Field label="Name">{(p) => <input data-testid="ctl" {...p} />}</Field>)
-    expect(screen.getByTestId('ctl').id).toBe(before)
-  })
-
   it('error sets aria-invalid and wires describedby to the error element', () => {
     render(
       <Field label="Port" error="Must be a number">

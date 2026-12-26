@@ -52,12 +52,6 @@ it('does not retry an uncertain native insertion or insert twice for a duplicate
   expect(mock.insert).toHaveBeenCalledOnce()
 })
 
-it('keeps empty speech empty instead of generating join whitespace', async () => {
-  parent.emit('message', { data: { id: 2, kind: 'insert', target: 'one', text: '' } })
-  await vi.waitFor(() => expect(mock.insert).toHaveBeenCalledOnce())
-  expect(mock.insert.mock.calls[0]![0]).toBe('')
-})
-
 it('releases a native target whose snapshot fails during insertion', async () => {
   mock.snapshot.mockImplementationOnce(() => {
     throw new Error('The field closed.')

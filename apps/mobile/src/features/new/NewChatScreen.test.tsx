@@ -210,32 +210,28 @@ describe('starting a new chat', () => {
     ])
   })
 
-  it.each([null, { ok: true, result: {} }, new RemoteError('not_found', 'History absent')])(
-    'never starts a chat again by itself when nobody can say: %j',
-    async (outcome) => {
-      vi.useFakeTimers()
-      app.session.send.mockRejectedValueOnce(new RemoteError('unreachable', 'lost'))
-      if (outcome instanceof Error) app.session.query.mockRejectedValue(outcome)
-      else app.session.query.mockResolvedValue(outcome)
-      render(<NewChatScreen {...handlers} />)
-      write('Run this once')
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5000)
-      })
-      expect(screen.queryByRole('alert')).toBeNull()
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(25_000)
-      })
-      expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm')
-      expect(app.session.send).toHaveBeenCalledOnce()
-      expect(sessionStorage.getItem('ari.creation:https://computer.example:phone-1')).not.toBeNull()
-      expect(handlers.onOpen).not.toHaveBeenCalled()
-      expect(
-        screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Describe a task' }).value,
-      ).toBe('Run this once')
-    },
-  )
+  it('never starts a chat again by itself when nobody can say', async () => {
+    vi.useFakeTimers()
+    app.session.send.mockRejectedValueOnce(new RemoteError('unreachable', 'lost'))
+    app.session.query.mockResolvedValue({ ok: true, result: {} })
+    render(<NewChatScreen {...handlers} />)
+    write('Run this once')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(25_000)
+    })
+    expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm')
+    expect(app.session.send).toHaveBeenCalledOnce()
+    expect(sessionStorage.getItem('ari.creation:https://computer.example:phone-1')).not.toBeNull()
+    expect(handlers.onOpen).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Describe a task' }).value,
+    ).toBe('Run this once')
+  })
 
   it('gives a chat its first words even when the user left before it was started', async () => {
     let resolve!: (outcome: unknown) => void

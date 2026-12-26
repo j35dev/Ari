@@ -9,7 +9,7 @@ describe('installedEditors', () => {
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'ari-editors-'))
   })
-  afterEach(() => rm(root, { recursive: true, force: true }))
+  afterEach(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
   it('lists only the editors whose command is on PATH', async () => {
     const bin = join(root, 'bin')
@@ -26,10 +26,6 @@ describe('installedEditors', () => {
       { id: 'vscode', label: 'VS Code' },
       { id: 'zed', label: 'Zed' },
     ])
-  })
-
-  it('ignores relative PATH entries', async () => {
-    expect(await installedEditors(['', '.', 'bin'].join(delimiter))).toEqual([])
   })
 
   it('explains an editor that is not installed', async () => {

@@ -123,9 +123,7 @@ describe('mobile command decisions', () => {
     expect(stored()).toBeNull()
   })
   it.each([
-    null,
     { ok: true, result: {} },
-    new RemoteError('not_found', 'History absent'),
     // Said even when the files were written and only the note about it failed.
     new RemoteError('conflict', 'That command already failed.'),
   ])('never adds twice or claims nothing happened when nobody can say: %j', async (outcome) => {

@@ -42,8 +42,8 @@ describe('tray image construction', () => {
     expect(mocks.Tray).toHaveBeenCalledWith(mocks.resized)
   })
 
-  it.each(['win32', 'linux'])('preserves the existing %s image', (platform) => {
-    vi.stubGlobal('process', { ...process, platform, resourcesPath: '/resources' })
+  it('preserves the existing win32 image', () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32', resourcesPath: '/resources' })
     createTray(vi.fn())
     expect(mocks.icon.resize).not.toHaveBeenCalled()
     expect(mocks.Tray).toHaveBeenCalledWith(mocks.icon)

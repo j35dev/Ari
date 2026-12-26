@@ -58,7 +58,6 @@ describe('ThemeProvider', () => {
     )
     await waitFor(() => expect(root()['ariTheme']).toBe('obsidian'))
     expect(root()['ariScheme']).toBe('dark')
-    expect(root()['ariGlass']).toBeUndefined()
     expect(screen.getByTestId('state')).toHaveTextContent('obsidian|system|dark')
   })
 
@@ -71,7 +70,6 @@ describe('ThemeProvider', () => {
     )
     await waitFor(() => expect(root()['ariTheme']).toBe('porcelain'))
     expect(root()['ariScheme']).toBe('light')
-    expect(root()['ariGlass']).toBeUndefined()
   })
 
   it('swaps both attributes when a theme is pinned', async () => {
@@ -206,12 +204,11 @@ describe('applyCachedTheme', () => {
   })
 
   it('paints the cached theme before React mounts', () => {
-    localStorage.setItem('ari.theme', JSON.stringify({ mode: 'porcelain', glass: true }))
+    localStorage.setItem('ari.theme', JSON.stringify({ mode: 'porcelain' }))
     stubMatchMedia([])
     applyCachedTheme()
     expect(root()['ariTheme']).toBe('porcelain')
     expect(root()['ariScheme']).toBe('light')
-    expect(root()['ariGlass']).toBeUndefined()
   })
 
   it('paints no picture for a cached wallpaper Ari no longer ships', () => {
@@ -229,6 +226,5 @@ describe('applyCachedTheme', () => {
     stubMatchMedia(['prefers-color-scheme: dark'])
     applyCachedTheme()
     expect(root()['ariTheme']).toBe('obsidian')
-    expect(root()['ariGlass']).toBeUndefined()
   })
 })

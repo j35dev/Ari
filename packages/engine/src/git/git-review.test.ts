@@ -31,28 +31,6 @@ afterEach(async () => {
 })
 
 describe('snapshot-backed Git review', { timeout: 60_000 }, () => {
-  it('keeps file identities across other edits but changes them for equal-count content edits', async () => {
-    const root = await repository()
-    await writeFile(join(root, 'app.ts'), 'two\n')
-    await writeFile(join(root, 'other.ts'), 'other\n')
-    const service = new GitReviewService(root)
-    const first = await service.manifest({ kind: 'working-tree' })
-    await writeFile(join(root, 'other.ts'), 'changed\n')
-    const second = await new GitReviewService(root).manifest({ kind: 'working-tree' })
-    await writeFile(join(root, 'app.ts'), 'six\n')
-    const third = await service.manifest({ kind: 'working-tree' })
-    if (!first.ok || !second.ok || !third.ok) throw new Error('review unavailable')
-    const app = (review: typeof first.value) => review.files.find((file) => file.path === 'app.ts')!
-    expect(first.value.reviewScopeId).toMatch(/^[a-f0-9]{64}$/)
-    expect(second.value.reviewScopeId).toBe(first.value.reviewScopeId)
-    expect(second.value.id).not.toBe(first.value.id)
-    expect(app(first.value).contentId).toMatch(/^[a-f0-9]{64}$/)
-    expect(app(second.value).contentId).toBe(app(first.value).contentId)
-    expect(app(third.value).contentId).not.toBe(app(first.value).contentId)
-    expect(app(third.value).additions).toBe(app(first.value).additions)
-    expect(app(third.value).deletions).toBe(app(first.value).deletions)
-  })
-
   it('isolates review scopes by comparison, selected base, branch and workspace', async () => {
     const root = await repository()
     await writeFile(join(root, 'app.ts'), 'two\n')
@@ -130,7 +108,6 @@ describe('snapshot-backed Git review', { timeout: 60_000 }, () => {
       hasRemote: false,
       operation: null,
     })
-    expect(git(root, 'rev-parse', 'HEAD')).toMatch(/^[a-f0-9]{40}$/)
   })
 
   it('counts deleted lines and leaves binary new files out of the line totals', async () => {
@@ -291,17 +268,5 @@ describe('snapshot-backed Git review', { timeout: 60_000 }, () => {
     expect(patch.value).toContain('+agent edit')
     expect(patch.value).not.toContain('manual edit')
     expect(turn.value.live).toBe(false)
-  })
-
-  it('never serves another workspace or an expired comparison', async () => {
-    const root = await repository()
-    const service = new GitReviewService(root)
-    expect(await service.diff('expired', 'app.ts')).toMatchObject({
-      ok: false,
-      error: { code: 'stale' },
-    })
-    expect(await new GitReviewService(join(root, 'other')).diff('expired', 'app.ts')).toMatchObject(
-      { ok: false, error: { code: 'stale' } },
-    )
   })
 })

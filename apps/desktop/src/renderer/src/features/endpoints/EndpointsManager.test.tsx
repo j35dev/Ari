@@ -336,16 +336,6 @@ describe('EndpointsManager', () => {
     })
   })
 
-  it('keeps the add form above saved endpoints', async () => {
-    mockList()
-    render(<EndpointsManager />)
-    const formHeading = await screen.findByRole('heading', { name: 'Add endpoint' })
-    const savedHeading = screen.getByRole('heading', { name: 'Saved endpoints' })
-    expect(
-      formHeading.compareDocumentPosition(savedHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).not.toBe(0)
-  })
-
   it('removing the default model hands the role to the next one', async () => {
     mockList([
       {

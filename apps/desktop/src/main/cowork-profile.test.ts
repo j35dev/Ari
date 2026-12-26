@@ -13,7 +13,7 @@ let dir: string
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'ari-cowork-profile-'))
 })
-afterEach(() => rm(dir, { recursive: true, force: true }))
+afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
 function setup(me: Partial<CoworkMember>, profile: { name: string; picture: Buffer | null }) {
   const member: CoworkMember = {

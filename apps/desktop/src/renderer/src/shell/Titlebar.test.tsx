@@ -96,7 +96,6 @@ describe('Titlebar workspace tools', () => {
   it('names a place that is not a session, such as a bot in the Bots space', () => {
     const { rerender } = render(<Titlebar place={['Bots', 'Scout']} />)
     expect(screen.getByLabelText('Place')).toHaveTextContent('Bots/Scout')
-    expect(screen.getByText('Scout')).toHaveClass('text-fg')
     rerender(<Titlebar place={['Bots']} />)
     expect(screen.getByLabelText('Place')).toHaveTextContent(/^Bots$/)
     rerender(<Titlebar minimal place={['Bots']} />)

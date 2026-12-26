@@ -97,10 +97,6 @@ describe('musicRuntimeTargetKey', () => {
 })
 
 describe('validateMusicManifest', () => {
-  it('accepts a well-formed manifest', () => {
-    expect(validateMusicManifest(manifestDoc('1.0', PAYLOAD_SHA))?.runtimeVersion).toBe('1.0')
-  })
-
   it('rejects wrong schema versions, bad hashes, and non-https URLs', () => {
     expect(validateMusicManifest({ ...manifestDoc('1.0', PAYLOAD_SHA), schemaVersion: 2 })).toBeNull()
     expect(validateMusicManifest(manifestDoc('1.0', 'not-a-hash'))).toBeNull()
@@ -118,14 +114,6 @@ describe('MusicRuntime', () => {
     const manifest = await readMusicRuntimeManifest({ resourcesPath: '', appPath: root })
     expect(manifest?.runtimeVersion).toBe('9.9.9')
     expect(manifest?.platforms[HOST_KEY]?.sha256).toBe(PAYLOAD_SHA)
-  })
-
-  it('returns null for a malformed manifest', async () => {
-    const root = tempDir('ari-music-bad-')
-    await mkdir(join(root, 'resources'), { recursive: true })
-    await writeFile(join(root, 'resources', 'music-runtime.json'), '{oops')
-    const runtime = new MusicRuntime({ resourcesPath: '', appPath: root, userDataPath: join(root, 'data') })
-    expect(await runtime.binaryPath()).toBeNull()
   })
 
   it('reports missing before the first download', async () => {

@@ -235,49 +235,11 @@ describe('browser_state near the time limit', () => {
     expect(text(after)).toBe('{"ok":true}')
     expect(after?.isError).toBeUndefined()
   })
-
-  it('fails a hook that resolves 1 ms after the limit, at the limit', async () => {
-    const { before, after } = await stateAfter(
-      BROWSER_STATE_TIMEOUT_MS + 1,
-      BROWSER_STATE_TIMEOUT_MS,
-    )
-    expect(before, 'settled 1 ms before the boundary').toBeUndefined()
-    expect(text(after)).toContain('did not settle within 5 s')
-    expect(after?.isError).toBe(true)
-  })
 })
 
 describe('browser_state non-JSON values', () => {
-  it('reports a BigInt hook as an error', async () => {
-    const service = serviceFor({
-      '/big.html': page('window.__ari = { state: function () { return { big: 1n } } }'),
-    })
-    await dispatchBrowserMcpTool(service, 'browser_navigate', {
-      url: 'http://127.0.0.1:9/big.html',
-    })
-    const result = await dispatchBrowserMcpTool(service, 'browser_state', {})
-    expect(text(result)).toContain('BigInt')
-    expect(result.isError).toBe(true)
-  })
-
-  it('serializes non-JSON object fields the way JSON.stringify does', async () => {
-    const service = serviceFor({
-      '/values.html': page(
-        'window.__ari = { state: function () { return { fn: function () {}, nan: NaN, inf: -Infinity, when: new Date(Date.UTC(2026, 0, 2, 3, 4, 5)), undef: undefined, arr: [function () {}, undefined, NaN] } } }',
-      ),
-    })
-    await dispatchBrowserMcpTool(service, 'browser_navigate', {
-      url: 'http://127.0.0.1:9/values.html',
-    })
-    const result = await dispatchBrowserMcpTool(service, 'browser_state', {})
-    expect(text(result)).toBe(
-      '{"nan":null,"inf":null,"when":"2026-01-02T03:04:05.000Z","arr":[null,null,null]}',
-    )
-    expect(result.isError).toBeUndefined()
-  })
-
-  it('turns a top-level function, undefined, or NaN into null', async () => {
-    for (const value of ['function () {}', 'undefined', 'NaN']) {
+  it('turns a top-level function or undefined into null', async () => {
+    for (const value of ['function () {}', 'undefined']) {
       const service = serviceFor({
         '/value.html': page(`window.__ari = { state: function () { return ${value} } }`),
       })

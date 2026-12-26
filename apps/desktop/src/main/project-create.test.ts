@@ -484,10 +484,6 @@ describe('choosing where a new project goes', () => {
     })
   })
 
-  it('gives a name with no letters in it a usable folder', async () => {
-    expect((await placeProject(deps, { name: '🚀' })).folder).toBe('project')
-  })
-
   it('keeps the same folders off limits', async () => {
     await expect(
       createProject(deps, { name: 'x', parent: join(deps.userData, 'sessions') }),

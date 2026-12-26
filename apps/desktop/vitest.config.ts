@@ -46,7 +46,7 @@ export default defineConfig({
           environment: 'jsdom',
           include: testGlobs,
           exclude: [...configDefaults.exclude, ...nodeSuites],
-          setupFiles: ['./src/test-setup.dom.ts'],
+          setupFiles: ['../../scripts/test-waits.ts', './src/test-setup.dom.ts'],
         },
       },
       {
@@ -55,6 +55,7 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           include: nodeSuites,
+          setupFiles: ['../../scripts/test-waits.ts'],
         },
       },
     ],

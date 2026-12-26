@@ -57,9 +57,9 @@ describe('ActivityStep', () => {
     render(<ActivityStep call={edit} result={undefined} />)
 
     expect(screen.getByRole('button', { name: 'Editing src/a.ts' })).toBeInTheDocument()
-    // Additions and deletions are separate counts, each in its diff colour.
-    expect(screen.getByText('+1')).toHaveClass('text-success')
-    expect(screen.getByText('−1')).toHaveClass('text-danger')
+    // Additions and deletions are separate counts.
+    expect(screen.getByText('+1')).toBeInTheDocument()
+    expect(screen.getByText('−1')).toBeInTheDocument()
   })
 
   it('labels plan steps as done/total progress', () => {

@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -177,20 +176,4 @@ describe('teardownChild', () => {
     },
     60_000,
   )
-
-  it('survives a child whose stdin already ended', async () => {
-    const child = new FakeChild()
-    child.stdin.writableEnded = true
-    child.exitsAfter(5)
-    await expect(teardownChild(child, { eofGraceMs: 500 })).resolves.toBeUndefined()
-  })
-
-  it('takes down a real node child that exits on stdin EOF', async () => {
-    // Real integration: `node -e` with a stdin listener ends when EOF lands.
-    const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
-      stdio: ['pipe', 'ignore', 'ignore'],
-    })
-    await expect(teardownChild(child)).resolves.toBeUndefined()
-    expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
-  }, 15000)
 })

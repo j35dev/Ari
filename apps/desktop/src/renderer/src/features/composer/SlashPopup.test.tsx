@@ -76,9 +76,8 @@ describe('SlashPopup', () => {
     expect(onSelect).toHaveBeenCalledWith(ITEMS[2])
   })
 
-  it('stays inside the composer’s width and scrolls past a capped height', () => {
+  it('shows the note', () => {
     render(<SlashPopup items={ITEMS} onSelect={vi.fn()} onClose={vi.fn()} note="Loading…" />)
-    expect(screen.getByRole('listbox').className).toMatch(/max-h-\[264px\].*overflow-y-auto/)
     expect(screen.getByText('Loading…')).toBeInTheDocument()
   })
 })

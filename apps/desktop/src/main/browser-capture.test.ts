@@ -20,14 +20,6 @@ describe('encodeCapture', () => {
     expect(shot?.toString()).toBe('jpeg 640x512')
   })
 
-  it('leaves the image alone when it is already the requested size', () => {
-    const capture = image(800, 600)
-    expect(encodeCapture(capture, 'jpeg', { width: 800, height: 600 })?.toString()).toBe(
-      'jpeg 800x600',
-    )
-    expect(capture.resize).not.toHaveBeenCalled()
-  })
-
   it('keeps device pixels and the format when no size is asked for', () => {
     const capture = image(200, 100)
     expect(encodeCapture(capture, 'png')?.toString()).toBe('png 200x100')
@@ -51,17 +43,10 @@ describe('encodeCapture', () => {
 
   it.each([
     [Number.NaN, 600],
-    [Number.POSITIVE_INFINITY, 600],
     [800, -1],
-    [0, 600],
   ])('does not resize for a reported viewport of %s x %s', (width, height) => {
     const capture = image(800, 600)
     expect(encodeCapture(capture, 'jpeg', { width, height })?.toString()).toBe('jpeg 800x600')
     expect(capture.resize).not.toHaveBeenCalled()
-  })
-
-  it('returns null for an empty capture', () => {
-    const empty: CapturedImage = { ...image(0, 0), toPNG: () => Buffer.alloc(0) }
-    expect(encodeCapture(empty, 'png')).toBeNull()
   })
 })

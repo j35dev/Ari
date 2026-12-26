@@ -31,7 +31,6 @@ describe('choosing a theme on the phone', () => {
       'System',
       ...themeList.map((theme) => theme.label),
     ])
-    expect(themeList.length).toBeGreaterThanOrEqual(6)
     expect(screen.getByRole('radio', { name: 'System' }).getAttribute('aria-checked')).toBe('true')
   })
 

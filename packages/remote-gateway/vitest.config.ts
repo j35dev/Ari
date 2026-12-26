@@ -6,5 +6,6 @@ export default defineConfig({
     // `pnpm verify` the default 5s is not enough on a loaded Windows runner.
     // Same reasoning as apps/desktop.
     testTimeout: 20_000,
+    setupFiles: ['../../scripts/test-waits.ts'],
   },
 })

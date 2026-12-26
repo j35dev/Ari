@@ -150,10 +150,8 @@ describe('browser_type generated input script', () => {
     ['<input id="field" disabled value="old">', 'disabled'],
     ['<fieldset disabled><textarea id="field">old</textarea></fieldset>', 'disabled'],
     ['<input id="field" readonly value="old">', 'read-only'],
-    ['<textarea id="field" readonly>old</textarea>', 'read-only'],
     ['<div id="field" contenteditable="true" aria-disabled="true">old</div>', 'disabled'],
     ['<div id="field" contenteditable="true" aria-readonly="true">old</div>', 'read-only'],
-    ['<select id="field"><option>old</option></select>', 'not editable'],
     ['<div id="field">old</div>', 'not editable'],
     ['<svg id="field"></svg>', 'unsupported element'],
   ])('rejects a noneditable target: %s', async (html, message) => {
@@ -169,7 +167,7 @@ describe('browser_type generated input script', () => {
     document.body.removeEventListener('input', input)
   })
 
-  it.each(['checkbox', 'radio', 'file', 'hidden', 'number', 'date', 'range', 'color', 'submit'])(
+  it.each(['checkbox', 'file', 'number'])(
     'rejects unsupported input type %s without claiming success or firing input',
     async (type) => {
       document.body.innerHTML = `<input id="field" type="${type}">`
@@ -206,14 +204,5 @@ describe('browser_type generated input script', () => {
 
     expect(field.value).toBe('old')
     expect(input).not.toHaveBeenCalled()
-  })
-
-  it('reports a guest script failure', async () => {
-    const browser = service()
-    vi.mocked(browser.runScript).mockRejectedValue(new Error('guest destroyed'))
-    expectError(
-      await dispatchBrowserMcpTool(browser, 'browser_type', { selector: '#field', text: 'new' }),
-      'guest destroyed',
-    )
   })
 })

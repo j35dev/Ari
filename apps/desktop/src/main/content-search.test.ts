@@ -2,10 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  SEARCH_DEFAULT_MAX_RESULTS,
-  searchProjectContent,
-} from './content-search'
+import { SEARCH_DEFAULT_MAX_RESULTS, searchProjectContent } from './content-search'
 
 /**
  * Spawned (and possibly orphaned) fakes hold their cwd for a beat after
@@ -123,8 +120,7 @@ describe('searchProjectContent', () => {
   it('time-boxes a hung ripgrep instead of hanging the RPC', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ari-search-timeout-'))
     try {
-      const sleeper =
-        process.platform === 'win32' ? 'ping -n 2 127.0.0.1 > NUL' : 'sleep 2'
+      const sleeper = process.platform === 'win32' ? 'ping -n 2 127.0.0.1 > NUL' : 'sleep 2'
       const hungRg = await writeFakeRg(dir, sleeper)
       const startedAt = Date.now()
       const matches = await searchProjectContent(dir, 'needle', { rgPath: hungRg, timeoutMs: 150 })

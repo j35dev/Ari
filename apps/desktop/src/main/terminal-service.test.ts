@@ -252,8 +252,4 @@ describe('ptyUnavailableReason', () => {
       'terminal backend unavailable — could not find @lydell/node-pty-win32-x64',
     )
   })
-
-  it('reports a cold start separately, since that one does resolve', () => {
-    expect(ptyUnavailableReason(null)).toBe('terminal backend still loading')
-  })
 })

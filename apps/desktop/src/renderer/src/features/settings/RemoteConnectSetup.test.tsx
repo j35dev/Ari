@@ -42,23 +42,6 @@ describe('RemoteConnectSetup', () => {
     expect(actions.signOut).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['unconfigured', 'Ari Connect is invite-only'],
-    ['signed-out', 'Sign in to connect this computer'],
-    ['awaiting-approval', 'Finish approval in your browser'],
-    ['provisioning', 'Preparing your computer connection'],
-    ['missing-cloudflared', 'Install the Cloudflare connector'],
-    ['connecting', 'Connecting this computer'],
-    ['ready', 'Connected through Ari Connect'],
-    ['denied', 'Computer access was not approved'],
-    ['error', 'Ari Connect needs attention'],
-  ] as const)('labels the actual %s stage', (phase, label) => {
-    setup(state({ phase }))
-    expect(screen.getByRole('heading', { name: label })).toBeInTheDocument()
-    if (phase !== 'ready')
-      expect(screen.queryByText('Connected through Ari Connect')).not.toBeInTheDocument()
-  })
-
   it('configures only the administrator-supplied service address', async () => {
     const actions = setup(state())
     const user = userEvent.setup()

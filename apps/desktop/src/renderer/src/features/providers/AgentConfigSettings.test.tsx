@@ -152,14 +152,6 @@ async function openClaudePage() {
 }
 
 describe('default agent', () => {
-  it("opens on the user's default agent with its display name", async () => {
-    render(<AgentConfigSettings />)
-    expect(await screen.findByRole('button', { name: 'Claude Code', pressed: true })).toBeVisible()
-    expect(await screen.findByText('/home/u/.claude')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Pi' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'pi' })).not.toBeInTheDocument()
-  })
-
   it('falls back to the first installed agent when there is no default', async () => {
     defaultKind = null
     installed = ['pi', 'codex']

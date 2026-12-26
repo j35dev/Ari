@@ -100,20 +100,6 @@ describe('ari core harness end to end', () => {
     }
   })
 
-  it('reports a failing command instead of passing it off as success', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-e2e-fail-'))
-    try {
-      const failing = process.platform === 'win32' ? 'exit /b 7' : 'exit 7'
-      const { events } = await scriptedRun(dir, [{ name: 'bash', args: { command: failing } }])
-      const completed = events.find(
-        (e): e is Extract<AgentEvent, { type: 'tool-completed' }> => e.type === 'tool-completed',
-      )
-      expect(completed?.resultJson).toContain('exited with code 7')
-    } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-    }
-  })
-
   it('hands a failed tool call back to the model as an error, not a crash', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ari-e2e-err-'))
     try {

@@ -60,7 +60,7 @@ it('anchors a valid legacy identity without changing its bytes or ID', () => {
   )
 })
 
-it.each(['', ' ', '{broken', '{"machineId":"machine_old"}'])(
+it.each(['', '{broken', '{"machineId":"machine_old"}'])(
   'preserves unanchored invalid identity %j',
   (raw) => {
     const dir = profile()

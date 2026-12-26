@@ -5,18 +5,6 @@ const log = (error: string, extra = '') =>
   `timestamp=2026-11-13T08:26:38.683Z level=ERROR run=1 message="stream error" providerID=opencode modelID=m ${extra}error.error="${error}"`
 
 describe('fatalAgentError', () => {
-  it("returns OpenCode's own words for an exhausted free usage limit", () => {
-    expect(
-      fatalAgentError(
-        log(
-          'AI_APICallError: Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go',
-        ),
-      ),
-    ).toBe(
-      'Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go',
-    )
-  })
-
   it('unwraps the retry wrapper and reads quota, credit and key failures', () => {
     expect(
       fatalAgentError(

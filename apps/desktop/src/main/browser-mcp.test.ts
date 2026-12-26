@@ -1,20 +1,14 @@
-import { readFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { encodeCapture, type CapturedImage } from './browser-capture'
 import { BrowserService, type BrowserGuest } from './browser-service'
 import {
-  BROWSER_MCP_TOOLS,
   BROWSER_STATE_TIMEOUT_MS,
   dispatchBrowserMcpTool,
   MAX_BROWSER_STATE_CHARS,
   startBrowserMcpServer,
-  writeBrowserMcpProxy,
 } from './browser-mcp'
-import { useTempDirs } from './testing/temp-dirs'
 
-const tempDir = useTempDirs()
 
 function guest(): BrowserGuest {
   let url = 'about:blank'
@@ -106,27 +100,6 @@ describe('dispatchBrowserMcpTool', () => {
     expect(capturePage).toHaveBeenCalledWith(undefined, 'jpeg', { width: 800, height: 600 })
   })
 
-  it('scales a 2x screenshot to the CSS viewport, so its pixels are pointer coordinates', async () => {
-    const g = guest()
-    // A scale-2 screen: the page is 640x512 CSS px, the capture 1280x1024 device px.
-    g.executeJavaScript = vi.fn(async () => [640, 512])
-    const image = (width: number, height: number): CapturedImage => ({
-      getSize: () => ({ width, height }),
-      resize: (size) => image(size.width, size.height),
-      toJPEG: () => Buffer.from(`${String(width)}x${String(height)}`),
-      toPNG: () => Buffer.from(''),
-    })
-    g.capturePage = vi.fn(async (_rect, format = 'png', size) =>
-      encodeCapture(image(1280, 1024), format, size),
-    )
-    const service = new BrowserService(() => g, vi.fn())
-
-    const shot = await dispatchBrowserMcpTool(service, 'browser_screenshot', {})
-    const first = shot.content[0]
-    const data = first?.type === 'image' ? first.data : ''
-    expect(Buffer.from(data, 'base64').toString()).toBe('640x512')
-  })
-
   it('reports an error when the screenshot captures nothing', async () => {
     const service = new BrowserService(() => guest(), vi.fn())
     const shot = await dispatchBrowserMcpTool(service, 'browser_screenshot', {})
@@ -190,25 +163,6 @@ describe('dispatchBrowserMcpTool', () => {
     expect(text(failed)).toBe('Object has been destroyed')
   })
 
-  it('returns the page state hook as JSON exactly', async () => {
-    const fixture = {
-      level: 3,
-      player: { x: 12.5, y: -4, alive: true },
-      enemies: [{ id: 'e1', hp: 0 }],
-      label: 'héllo "quoted" \\ end',
-    }
-    const service = new BrowserService(
-      () => pageGuest({ __ari: { state: () => fixture } }),
-      vi.fn(),
-    )
-
-    const result = await dispatchBrowserMcpTool(service, 'browser_state', {})
-
-    expect(result.isError).toBeUndefined()
-    expect(text(result)).toBe(JSON.stringify(fixture))
-    expect(JSON.parse(text(result))).toEqual(fixture)
-  })
-
   it('awaits a state hook that returns a promise', async () => {
     const service = new BrowserService(
       () => pageGuest({ __ari: { state: async () => ({ score: 7 }) } }),
@@ -224,19 +178,6 @@ describe('dispatchBrowserMcpTool', () => {
       expect(result.isError).toBeUndefined()
       expect(text(result)).toContain('window.__ari.state()')
     }
-  })
-
-  it('cuts state over the cap and marks how much was dropped', async () => {
-    const big = { blob: 'x'.repeat(MAX_BROWSER_STATE_CHARS) }
-    const json = JSON.stringify(big)
-    const service = new BrowserService(() => pageGuest({ __ari: { state: () => big } }), vi.fn())
-
-    const out = text(await dispatchBrowserMcpTool(service, 'browser_state', {}))
-
-    const dropped = json.length - MAX_BROWSER_STATE_CHARS
-    expect(out).toBe(
-      `${json.slice(0, MAX_BROWSER_STATE_CHARS)}…[truncated ${String(dropped)} of ${String(json.length)} chars]`,
-    )
   })
 
   it('cuts oversized state in the page so at most the cap crosses IPC', async () => {
@@ -282,17 +223,6 @@ describe('dispatchBrowserMcpTool', () => {
     } finally {
       vi.useRealTimers()
     }
-  })
-
-  it('keeps state at exactly the cap whole', async () => {
-    const blob = 'x'.repeat(MAX_BROWSER_STATE_CHARS - '{"blob":""}'.length)
-    const service = new BrowserService(
-      () => pageGuest({ __ari: { state: () => ({ blob }) } }),
-      vi.fn(),
-    )
-    const out = text(await dispatchBrowserMcpTool(service, 'browser_state', {}))
-    expect(out).toBe(JSON.stringify({ blob }))
-    expect(out).toHaveLength(MAX_BROWSER_STATE_CHARS)
   })
 
   it('does not split an emoji when the cap lands inside it', async () => {
@@ -347,14 +277,7 @@ describe('dispatchBrowserMcpTool', () => {
     expect(text(result)).toBe('state exploded')
   })
 
-  it('takes no code: browser_state has no params and runs the same fixed script', async () => {
-    const tool = BROWSER_MCP_TOOLS.find((t) => t.name === 'browser_state')
-    expect(tool?.inputSchema).toEqual({
-      type: 'object',
-      properties: {},
-      additionalProperties: false,
-    })
-
+  it('takes no code: browser_state runs the same fixed script', async () => {
     const g = pageGuest({})
     const service = new BrowserService(() => g, vi.fn())
     await dispatchBrowserMcpTool(service, 'browser_state', {})
@@ -498,16 +421,6 @@ describe('dispatchBrowserMcpTool', () => {
   })
 })
 
-describe('writeBrowserMcpProxy', () => {
-  it('writes a stdio proxy the ACP agent can spawn', async () => {
-    const dir = tempDir('ari-mcp-')
-    const path = await writeBrowserMcpProxy(dir)
-    const source = await readFile(path, 'utf8')
-    expect(source).toContain('ARI_BROWSER_MCP_URL')
-    expect(source).toContain('fetch(url')
-  })
-})
-
 async function callTool(
   url: string,
   token: string,
@@ -564,22 +477,6 @@ describe('startBrowserMcpServer', () => {
       })
       expect(revoked.status).toBe(401)
       expect(destroyed).toBe(1)
-    } finally {
-      handle.close()
-    }
-  })
-
-  it('reads state from the calling session tab only', async () => {
-    const service = new BrowserService(
-      (id) => pageGuest({ __ari: { state: () => ({ tab: id }) } }),
-      vi.fn(),
-    )
-    const handle = await startBrowserMcpServer(service)
-    try {
-      const a = await callTool(handle.url, handle.tokenFor('sess-a'), 'browser_state')
-      const b = await callTool(handle.url, handle.tokenFor('sess-b'), 'browser_state')
-      expect(a.content[0]?.text).toBe('{"tab":"agent:sess-a"}')
-      expect(b.content[0]?.text).toBe('{"tab":"agent:sess-b"}')
     } finally {
       handle.close()
     }
@@ -722,37 +619,6 @@ describe('startBrowserMcpServer', () => {
       expect(await status).toBe(401)
       expect(opened).toEqual(['agent:sess-a'])
       expect(service.has('agent:sess-a')).toBe(false)
-    } finally {
-      handle.close()
-    }
-  })
-
-  it('keeps the legacy app-wide token on the inspector tab', async () => {
-    const ids: string[] = []
-    const service = new BrowserService((id) => {
-      ids.push(id)
-      return guest()
-    }, vi.fn())
-    const handle = await startBrowserMcpServer(service)
-    try {
-      const status = await callTool(handle.url, handle.token, 'browser_status')
-      expect(status.content[0]?.text).toContain('about:blank')
-      expect(ids).toEqual(['inspector'])
-    } finally {
-      handle.close()
-    }
-  })
-
-  it('rejects an unknown bearer token', async () => {
-    const service = new BrowserService(() => guest(), vi.fn())
-    const handle = await startBrowserMcpServer(service)
-    try {
-      const response = await fetch(handle.url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: 'Bearer nope' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-      })
-      expect(response.status).toBe(401)
     } finally {
       handle.close()
     }

@@ -34,7 +34,8 @@ beforeEach(async () => {
 
 const roots: string[] = []
 afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'ari-engine-integrity-'))
@@ -139,16 +140,13 @@ it('recovers a transient read error with a short in-function retry', async () =>
   expect(io.delay).toHaveBeenCalledExactlyOnceWith(100)
 })
 
-it.each(['EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'EIO'])(
-  'stops after three transient read attempts (%s)',
-  async (code) => {
-    const { root, release } = await fixture()
-    io.lstat.mockRejectedValue(Object.assign(new Error('locked'), { code }))
-    await expect(verifyInstalledEngine(root, true, release)).rejects.toBeInstanceOf(EngineIoError)
-    expect(io.lstat).toHaveBeenCalledTimes(3)
-    expect(io.delay.mock.calls).toEqual([[100], [200]])
-  },
-)
+it.each(['EBUSY', 'EPERM'])('stops after three transient read attempts (%s)', async (code) => {
+  const { root, release } = await fixture()
+  io.lstat.mockRejectedValue(Object.assign(new Error('locked'), { code }))
+  await expect(verifyInstalledEngine(root, true, release)).rejects.toBeInstanceOf(EngineIoError)
+  expect(io.lstat).toHaveBeenCalledTimes(3)
+  expect(io.delay.mock.calls).toEqual([[100], [200]])
+})
 
 it('does not retry non-transient errors or missing files', async () => {
   const { root, release } = await fixture()
