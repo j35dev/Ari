@@ -532,3 +532,21 @@ it.each(['session.spawn', 'projects.ask'] as const)(
     expect(existsSync(recovery.workspace.path)).toBe(false)
   },
 )
+
+it('admits a root alongside a shared descendant in the same folder', async () => {
+  await seed('parent')
+  await seed('other')
+  await engine.createSession({
+    ...base,
+    id: 'descendant',
+    projectId: 'p',
+    title: 'Descendant',
+    parentSessionId: 'parent',
+    rootSessionId: 'parent',
+    workspace: { kind: 'project' },
+  })
+  expect(await start('descendant')).toEqual({ accepted: true })
+  expect(await start('other')).toEqual({ accepted: true })
+  await stop('descendant')
+  await stop('other')
+})
