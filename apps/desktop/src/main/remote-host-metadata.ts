@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { cpus, freemem, totalmem, type CpuInfo } from 'node:os'
+import { cpus, freemem, homedir, totalmem, type CpuInfo } from 'node:os'
 import { open, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { GitService, RepositoryGit } from '@ari/engine/git'
@@ -11,6 +12,7 @@ import type {
   RemoteProjectWorkspaces,
   RemoteRepositoryIdentity,
 } from '@ari/contracts/remote'
+import { readLocalRemotes, withGitTurn } from './git-remotes'
 
 /** Repository correlation only: never grants access or chooses an execution host. */
 export function normalizeRepositoryRemote(raw: string): string | null {
@@ -99,6 +101,56 @@ export async function readRepositoryIdentity(
     return at >= 0 && name ? [{ name, url: record.slice(at + 1) }] : []
   })
   return repositoryIdentityFromRemotes(remotes)
+}
+
+const IDENTITY_TTL_MS = 5 * 60_000
+const MAX_IDENTITIES = 512
+
+/**
+ * The repository behind each project, for lists that every poll asks for again. An answer is kept for
+ * five minutes, because remote URLs rarely change, and polls that overlap wait for the same read.
+ */
+export class RepositoryIdentities {
+  readonly #known = new Map<
+    string,
+    { at: number; value: Promise<RemoteRepositoryIdentity | null> }
+  >()
+  #shared: { at: number; value: Promise<boolean> } | null = null
+
+  read(path: string): Promise<RemoteRepositoryIdentity | null> {
+    const known = this.#known.get(path)
+    if (known && Date.now() - known.at < IDENTITY_TTL_MS) return known.value
+    const value = this.#read(path).catch(() => null)
+    if (this.#known.size >= MAX_IDENTITIES) this.#known.delete(this.#known.keys().next().value!)
+    this.#known.set(path, { at: Date.now(), value })
+    return value
+  }
+
+  async #read(path: string): Promise<RemoteRepositoryIdentity | null> {
+    const [local, shared] = await Promise.all([readLocalRemotes(path), this.#sharedConfig()])
+    return local && !local.includes && !shared
+      ? repositoryIdentityFromRemotes(local.remotes)
+      : withGitTurn(() => readRepositoryIdentity(path))
+  }
+
+  /** Whether the user's or the machine's config can add remotes to a project; asked once for all. */
+  #sharedConfig(): Promise<boolean> {
+    if (this.#shared && Date.now() - this.#shared.at < IDENTITY_TTL_MS) return this.#shared.value
+    const value = withGitTurn(() =>
+      new RepositoryGit(homedir()).run(
+        ['config', '--null', '--name-only', '--get-regexp', '^(remote\\..*\\.url|includeif\\..*)$'],
+        {
+          allowExitOne: true,
+          timeoutMs: 5000,
+          maxBytes: 64 * 1024,
+          // No repository here, so git answers from the shared files alone.
+          env: { GIT_DIR: join(homedir(), '.ari-no-repository') },
+        },
+      ),
+    ).then((listed) => !listed.ok || listed.value !== '')
+    this.#shared = { at: Date.now(), value }
+    return value
+  }
 }
 
 const run = promisify(execFile)

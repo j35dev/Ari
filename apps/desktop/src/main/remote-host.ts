@@ -81,8 +81,8 @@ import {
 } from '@ari/contracts/remote'
 import {
   HostResourceSampler,
-  readRepositoryIdentity,
   RemoteWorkspaceSelections,
+  RepositoryIdentities,
 } from './remote-host-metadata'
 import {
   indexRemoteFiles,
@@ -363,10 +363,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     deps.attachments === undefined ? null : new RemoteAttachments(deps.attachments)
   const workspaces = new RemoteWorkspaceSelections()
   const reviews = new Map<string, { workspace: string; manifest: GitReviewManifest }>()
-  const identities = new Map<
-    string,
-    { at: number; value: Awaited<ReturnType<typeof readRepositoryIdentity>> }
-  >()
+  const identities = new RepositoryIdentities()
   const currentCaller = (caller: RemoteCaller): RemoteCaller | undefined =>
     caller.revalidate ? caller.revalidate() : caller
 
@@ -380,21 +377,16 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           defaultAgent: null,
         }))
     const sessions = await store.listSessions()
+    const listed = projects.slice(0, 512)
+    const identityOf = (project: (typeof listed)[number]) =>
+      project.status === 'ok' && project.path ? identities.read(project.path) : null
+    // All at once: the window's first page waits for this list, however many projects there are.
+    for (const project of listed) if (granted(caller, project.id)) void identityOf(project)
     const rows = []
-    for (const project of projects.slice(0, 512)) {
+    for (const project of listed) {
       const live = currentCaller(caller)
       if (!live || !granted(live, project.id)) continue
-      let identity = null
-      if (project.status === 'ok' && project.path) {
-        const cached = identities.get(project.path)
-        // Remote URLs rarely change, and each read launches git.
-        if (cached && Date.now() - cached.at < 5 * 60_000) identity = cached.value
-        else {
-          identity = await readRepositoryIdentity(project.path)
-          if (identities.size >= 512) identities.delete(identities.keys().next().value!)
-          identities.set(project.path, { at: Date.now(), value: identity })
-        }
-      }
+      const identity = await identityOf(project)
       rows.push({
         id: project.id,
         name: project.name,
