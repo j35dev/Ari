@@ -69,7 +69,11 @@ function start() {
     const result = await host.replayRange!(
       CALLER,
       's',
-      { ...(afterSeq === undefined ? {} : { afterSeq }), throughSeq },
+      {
+        ...(afterSeq === undefined ? {} : { afterSeq }),
+        throughSeq,
+        signal: new AbortController().signal,
+      },
       async (chunk) => {
         events.push(...chunk)
       },
