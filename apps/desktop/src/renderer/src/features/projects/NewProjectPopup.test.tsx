@@ -92,6 +92,23 @@ describe('NewProjectPopup', () => {
     expect(screen.getByRole('button', { name: 'Add an emoji' })).toBeInTheDocument()
   })
 
+  it('keeps asking for a name when the folder lookup finishes afterwards', async () => {
+    const answer = invoke.getMockImplementation()!
+    let finish = (): void => undefined
+    invoke.mockImplementation((method: string, params: { name: string }) =>
+      method === 'project.place'
+        ? new Promise((resolve) => (finish = () => resolve(answer(method, params))))
+        : answer(method, params),
+    )
+    const user = userEvent.setup()
+    open()
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('project.place', expect.anything()))
+    await user.keyboard('{Enter}')
+    finish()
+    expect(await screen.findByText('C:\\Projects')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Give the project a name first.')
+  })
+
   it('finds an emoji by word with the keyboard, and Escape only closes the list', async () => {
     const user = userEvent.setup()
     const { onClose, name } = open('Garden')
