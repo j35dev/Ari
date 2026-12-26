@@ -7,7 +7,10 @@ import { grantSpeechMicrophone, isSpeechPage } from './permissions'
 
 const switches = vi.hoisted(() => ({ hasSwitch: vi.fn(() => false) }))
 vi.mock('electron', () => ({ app: { commandLine: switches } }))
+const frontend = vi.hoisted(() => ({ windowFileUrl: vi.fn<() => string | undefined>() }))
+vi.mock('../frontend-window', () => frontend)
 afterEach(() => {
+  frontend.windowFileUrl.mockReset()
   switches.hasSwitch.mockReturnValue(false)
   vi.unstubAllEnvs()
 })
@@ -40,6 +43,36 @@ it('defaults to the main window and widget entry files', () => {
   expect(
     isSpeechPage(pathToFileURL(join(import.meta.dirname, '../renderer/index.html')).href, ''),
   ).toBe(true)
+})
+
+it('grants audio to the custom frontend only while it is the open window page', () => {
+  vi.stubEnv('ELECTRON_RENDERER_URL', '')
+  const request = vi.fn()
+  const check = vi.fn()
+  grantSpeechMicrophone({
+    setPermissionRequestHandler: request,
+    setPermissionCheckHandler: check,
+  } as unknown as Session)
+  const url = 'file:///C:/Ari/frontends/builds/mine-1/index.html'
+  const contents = { getURL: () => url }
+  const granted = (mediaType: 'audio' | 'video'): boolean[] => {
+    const callback = vi.fn()
+    request.mock.calls[0]![0](contents, 'media', callback, {
+      requestingUrl: url,
+      mediaTypes: [mediaType],
+    })
+    return [
+      callback.mock.calls[0]![0],
+      check.mock.calls[0]![0](contents, 'media', '', { requestingUrl: url, mediaType }),
+    ]
+  }
+  // The window opens a frontend after the handlers are installed.
+  expect(granted('audio')).toEqual([false, false])
+  frontend.windowFileUrl.mockReturnValue(url)
+  expect(granted('audio')).toEqual([true, true])
+  expect(granted('video')).toEqual([false, false])
+  frontend.windowFileUrl.mockReturnValue('file:///C:/Ari/frontends/builds/other-1/index.html')
+  expect(granted('audio')).toEqual([false, false])
 })
 
 it('preserves Electron default clipboard and ordinary permission decisions', () => {
