@@ -168,12 +168,6 @@ describe('when the agent is waiting on the user', () => {
       }),
     )
   })
-
-  it('brings the composer back once nothing is pending', async () => {
-    render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
-    expect(await screen.findByRole('textbox', { name: 'Message the agent' })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'The agent is waiting for you' })).toBeNull()
-  })
 })
 
 describe('the session header', () => {

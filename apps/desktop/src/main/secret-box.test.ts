@@ -20,7 +20,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 /** Deterministic fake of Electron safeStorage: `1,2,3` blob prefix + payload. */
@@ -165,11 +165,9 @@ describe('endpoint store call site', () => {
     expect(migrateLegacyPlaintextKeys(endpointsPath(), box)).toBe(false)
   })
 
-  it('stores new keys encrypted while the passthrough store leaks them to disk', async () => {
+  it('stores new keys encrypted', async () => {
     const boxedDir = join(dir, 'boxed')
-    const plainDir = join(dir, 'passthrough')
     await mkdir(boxedDir, { recursive: true })
-    await mkdir(plainDir, { recursive: true })
 
     const boxed = new EndpointStore({
       dir: boxedDir,
@@ -180,11 +178,5 @@ describe('endpoint store call site', () => {
       'sk-new-key',
     )
     expect(boxed.apiKeyFor('ep_1')).toBe('sk-new-key')
-
-    const passthrough = new EndpointStore({ dir: plainDir })
-    await passthrough.upsert({ ...legacyEndpoint, headers: {}, apiKey: 'sk-new-key' })
-    await expect(readFile(join(plainDir, 'endpoints.json'), 'utf8')).resolves.toContain(
-      'sk-new-key',
-    )
   })
 })

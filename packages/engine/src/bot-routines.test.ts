@@ -130,7 +130,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'ari-routines-'))
 })
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 it('stores routines: add, pause, resume, reschedule, remove, cap', async () => {

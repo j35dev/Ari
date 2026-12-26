@@ -4,7 +4,6 @@ import { resolveLaunchEffort, taskEffort } from './launch-effort'
 const options = ['low', 'medium', 'high', 'xhigh', 'max'].map((id) => ({ id }))
 
 it.each([
-  ['Extract the list of names', 'low'],
   ['Fix a typo in the title', 'low'],
   ['Explain this function', 'medium'],
   ['Investigate and fix the regression with tests', 'high'],

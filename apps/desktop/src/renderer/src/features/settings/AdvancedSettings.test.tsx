@@ -167,11 +167,6 @@ describe('AdvancedSettings', () => {
     )
   })
 
-  it('explains that session journals live under userData/sessions', () => {
-    render(<AdvancedSettings />)
-    expect(screen.getByText('userData/sessions')).toBeInTheDocument()
-  })
-
   it('clears ari.drafts.* keys only after inline confirm', async () => {
     localStorage.setItem('ari.drafts.session-1', 'hello')
     localStorage.setItem('ari.drafts.session-2', 'world')

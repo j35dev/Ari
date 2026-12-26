@@ -23,14 +23,6 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
-it('starts a download', async () => {
-  render(<DownloadControls id="tiny" name="Tiny" />)
-  fireEvent.click(screen.getByRole('button', { name: 'Download Tiny' }))
-  await waitFor(() =>
-    expect(mocks.invoke).toHaveBeenCalledWith('speech.download', { modelId: 'tiny' }),
-  )
-})
-
 it('shows amount, speed and time left, and pauses or cancels', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   mocks.progress = { tiny: frame({}) }

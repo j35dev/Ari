@@ -154,7 +154,7 @@ it('is not out of date when events land after it was read', async () => {
   expect(outline).toEqual(outlineOf(await reopened.load('one')))
 })
 
-it('imports a conversation from before SQLite once and does not keep it open', async () => {
+it('imports a conversation from before SQLite once, and keeps it open', async () => {
   const legacy = open('jsonl')
   await write(legacy, 'one')
   const full = await legacy.load('one')
@@ -169,7 +169,7 @@ it('imports a conversation from before SQLite once and does not keep it open', a
   expect(saved).toHaveBeenCalledTimes(1)
   transcript.mockClear()
   expect((await store.load('one')).messages).toEqual(full.messages)
-  expect(transcript).toHaveBeenCalledTimes(1)
+  expect(transcript).not.toHaveBeenCalled()
   await store.close()
 
   expect(await open().loadOutline('one')).toEqual(outlineOf(full))

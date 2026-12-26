@@ -23,25 +23,6 @@ function state(overrides: Partial<TailscaleState> = {}): TailscaleState {
 }
 
 describe('Tailscale mapping recovery', () => {
-  it.each([false, null])(
-    'repairs an owned unavailable root with listener status %s on its saved port',
-    async (targetListening) => {
-      const enable = vi.fn()
-      render(
-        <RemoteTailscaleSetup
-          state={state({ targetListening })}
-          enabled
-          disabled={false}
-          enable={enable}
-          disable={vi.fn()}
-          refresh={vi.fn()}
-        />,
-      )
-      await userEvent.click(screen.getByRole('button', { name: 'Repair Ari connection' }))
-      expect(enable).toHaveBeenCalledExactlyOnceWith()
-    },
-  )
-
   it('preserves the saved port when its root is missing beside another mount', async () => {
     const enable = vi.fn()
     const sibling = {

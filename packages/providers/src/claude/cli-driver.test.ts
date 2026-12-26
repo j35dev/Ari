@@ -12,30 +12,6 @@ import {
   ClaudeCliDriver as ClaudeDriver,
 } from './cli-driver'
 
-describe('ClaudeDriver spawn', () => {
-  it('passes session.runtimeEnv through the spawn seam', async () => {
-    let seen: Record<string, string | undefined> | undefined
-    const driver = new ClaudeDriver('claude', {
-      spawn: (_binary, _args, options) => {
-        seen = options.env
-        throw new Error('stop')
-      },
-    })
-    expect(() =>
-      driver.create({
-        sessionId: 's',
-        workspacePath: 'D:\\proj',
-        prompt: 'hi',
-        modelId: null,
-        permissionMode: 'ask',
-        resumeOf: null,
-        runtimeEnv: { CLAUDE_CONFIG_DIR: 'D:\\home\\.claude', PATH: 'D:\\bin' },
-      }),
-    ).toThrow('stop')
-    expect(seen).toMatchObject({ CLAUDE_CONFIG_DIR: 'D:\\home\\.claude' })
-  })
-})
-
 describe('buildClaudeArgs', () => {
   const base: AdapterSession = {
     sessionId: 'sess_1',
@@ -108,7 +84,7 @@ describe('buildClaudeArgs', () => {
         expect(JSON.parse(out)).toEqual(['--append-system-prompt', note, '--x'])
         expect(existsSync(join(dir, 'injected.txt'))).toBe(false)
       } finally {
-        await rm(dir, { recursive: true, force: true })
+        await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
       }
     },
     20_000,

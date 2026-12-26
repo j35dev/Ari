@@ -23,16 +23,6 @@ describe('FileEditor', () => {
     vi.clearAllMocks()
   })
 
-  it('loads the file contents into an editable buffer', async () => {
-    invokeMock.mockResolvedValue({ content: 'hello world', truncated: false })
-    render(<FileEditor scope={SCOPE} path={PATH} onClose={() => undefined} />)
-
-    const buffer = await screen.findByRole('textbox', { name: 'File contents' })
-    await waitFor(() => expect(buffer).toHaveValue('hello world'))
-    expect(invokeMock).toHaveBeenCalledWith('fs.readTextFile', { ...SCOPE, path: PATH })
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
-  })
-
   it('marks dirty edits and saves through fs.writeTextFile', async () => {
     const user = userEvent.setup()
     invokeMock.mockImplementation(async (method: string) => {

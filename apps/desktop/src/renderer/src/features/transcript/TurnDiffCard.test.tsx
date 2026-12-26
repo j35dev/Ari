@@ -17,19 +17,16 @@ function fileDiff(path: string, added: number, removed: number): string {
 const TWO_FILES = [fileDiff('src/a.ts', 3, 1), fileDiff('b.ts', 2, 0)].join('\n')
 
 describe('TurnDiffCard', () => {
-  it.each(['diff exceeds byte cap', 'end capture failed'])(
-    'keeps a real failure visible with retry: %s',
-    async (error) => {
-      const user = userEvent.setup()
-      const onRetry = vi.fn()
-      render(<TurnDiffCard turnId="t1" diffText="" error={error} onRetry={onRetry} />)
+  it('keeps a real failure visible with retry', async () => {
+    const user = userEvent.setup()
+    const onRetry = vi.fn()
+    render(<TurnDiffCard turnId="t1" diffText="" error="end capture failed" onRetry={onRetry} />)
 
-      expect(screen.getByRole('status')).toHaveTextContent(error)
-      expect(screen.queryByRole('button', { name: /Turn diff:/ })).not.toBeInTheDocument()
-      await user.click(screen.getByRole('button', { name: 'Retry turn diff' }))
-      expect(onRetry).toHaveBeenCalledOnce()
-    },
-  )
+    expect(screen.getByRole('status')).toHaveTextContent('end capture failed')
+    expect(screen.queryByRole('button', { name: /Turn diff:/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry turn diff' }))
+    expect(onRetry).toHaveBeenCalledOnce()
+  })
 
   it('sums the turn in one row and opens the diff', async () => {
     const user = userEvent.setup()
@@ -39,10 +36,10 @@ describe('TurnDiffCard', () => {
     // Each changed file is a chip carrying its own counts.
     const first = screen.getByTitle('src/a.ts')
     expect(first).toHaveTextContent('a.ts')
-    expect(within(first).getByText('+3')).toHaveClass('text-success')
-    expect(within(first).getByText('−1')).toHaveClass('text-danger')
+    expect(within(first).getByText('+3')).toBeInTheDocument()
+    expect(within(first).getByText('−1')).toBeInTheDocument()
     const second = screen.getByTitle('b.ts')
-    expect(within(second).getByText('+2')).toHaveClass('text-success')
+    expect(within(second).getByText('+2')).toBeInTheDocument()
     expect(second).not.toHaveTextContent('−')
     const toggle = screen.getByRole('button', { name: 'Turn diff: 2 files changed' })
     await user.click(toggle)

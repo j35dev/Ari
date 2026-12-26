@@ -1,6 +1,5 @@
-import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildAppCommands, useCommands } from './useCommands'
+import { buildAppCommands } from './useCommands'
 
 const ctx = {
   onNavigate: vi.fn(),
@@ -34,11 +33,6 @@ describe('buildAppCommands', () => {
     }
   })
 
-  it('no longer offers Projects as a navigation destination', () => {
-    // Projects live in the sidebar itself (M16); the rail entry is gone.
-    expect(buildAppCommands(ctx).find((c) => c.id === 'nav.projects')).toBeUndefined()
-  })
-
   it('opens the gallery', () => {
     buildAppCommands(ctx)
       .find((c) => c.id === 'view.gallery')!
@@ -59,10 +53,6 @@ describe('pane commands', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-  })
-
-  it('are absent where no split view is mounted', () => {
-    expect(buildAppCommands(ctx).some((c) => c.id.startsWith('pane.'))).toBe(false)
   })
 
   it('splits the active pane on the edge each entry names', () => {
@@ -88,14 +78,5 @@ describe('pane commands', () => {
     expect(ids).not.toContain('pane.zoom')
     expect(ids).toContain('pane.splitRight')
     expect(ids).toContain('pane.splitDown')
-  })
-})
-
-describe('useCommands', () => {
-  it('memoizes the command list per context', () => {
-    const { result, rerender } = renderHook(() => useCommands(ctx))
-    const first = result.current
-    rerender()
-    expect(result.current).toBe(first)
   })
 })

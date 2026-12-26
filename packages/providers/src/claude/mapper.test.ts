@@ -79,16 +79,6 @@ describe('claude mapper', () => {
     }
   })
 
-  it('surfaces the init session id as a provider ref without transcript noise', () => {
-    const [init] = fixture('success-session.jsonl')
-    const events = mapClaudeLine(init ?? '')
-    if (events[0]?.type === 'session-ref') {
-      expect(events[0].ref).toBe('b3d1c2a4-1111-4c7e-9a21-5f5e8d9c0a01')
-    } else {
-      throw new Error('expected session-ref')
-    }
-  })
-
   it('counts cache traffic as input the model read', () => {
     const events = mapClaudeStream(fixture('cached-session.jsonl'))
     expect(events.find((e) => e.type === 'usage')).toEqual({

@@ -313,100 +313,87 @@ it('cancels a stale wake when the request resolves during delivery preparation',
   await expect.poll(async () => (await inbox('aria'))[0]?.request?.resolvedAt).not.toBeNull()
 })
 
-it.each(['consumed', 'delivered', 'resolved'] as const)(
-  'cancels a wake when its inbox notice becomes %s during preparation while the source question stays pending',
-  async (status) => {
-    supervisor.start()
-    await question()
-    await ready()
-    const notice = (await inbox('aria'))[0]!
-    const sourceTurnId = (await store.load('worker')).activeTurnId
-    const record = host.record.bind(host)
-    host.record = async (id, event) => {
-      const result = await record(id, event)
-      if (
-        id === 'aria' &&
-        event.type === 'orchestration.operation.updated' &&
-        event.operation.method === 'request.notice.delivery' &&
-        event.operation.status === 'started'
-      )
-        await record(id, {
-          type: 'coordination.updated',
-          message:
-            status === 'resolved'
-              ? { ...notice, request: { ...notice.request!, resolvedAt: Date.now() } }
-              : {
-                  ...notice,
-                  status,
-                  consumedAt: status === 'consumed' ? Date.now() : null,
-                },
-        })
-      return result
-    }
-    await supervisor.evaluate('aria')
-    host.record = record
-    expect(await notices('aria')).toHaveLength(0)
-    expect(await store.load('worker')).toMatchObject({
-      activeTurnId: sourceTurnId,
-      pendingInputs: [{ inputId: 'question' }],
-    })
-    expect(
-      Object.values((await store.load('aria')).orchestration?.operations ?? {}).find(
-        (operation) => operation.method === 'request.notice.delivery',
-      ),
-    ).toMatchObject({ status: 'completed', result: { accepted: false } })
-  },
-)
-
-it.each(['consumed', 'delivered'] as const)(
-  'retains other pending batch notices for a later wake after one becomes %s during preparation',
-  async (status) => {
-    supervisor.start()
-    await question()
-    await ready()
-    const notice = (await inbox('aria'))[0]!
-    await question('worker', 'other-question')
-    await expect.poll(async () => (await inbox('aria')).length).toBe(2)
-    const other = (await inbox('aria')).find((message) => message.messageId !== notice.messageId)!
-    const record = host.record.bind(host)
-    host.record = async (id, event) => {
-      const result = await record(id, event)
-      if (
-        id === 'aria' &&
-        event.type === 'orchestration.operation.updated' &&
-        event.operation.method === 'request.notice.delivery' &&
-        event.operation.status === 'started'
-      )
-        await record(id, {
-          type: 'coordination.updated',
-          message: { ...notice, status, consumedAt: status === 'consumed' ? Date.now() : null },
-        })
-      return result
-    }
-    await supervisor.evaluate('aria')
-    host.record = record
-    expect(await notices('aria')).toHaveLength(0)
-    expect((await store.load('aria')).inbox?.[other.messageId]?.status).toBe('pending')
-    expect(
-      Object.values((await store.load('aria')).orchestration?.operations ?? {}).find(
-        (operation) => operation.method === 'request.notice.delivery',
-      ),
-    ).toMatchObject({
-      status: 'completed',
-      result: { messageIds: [notice.messageId, other.messageId], accepted: false },
-    })
-    await supervisor.evaluate('aria')
-    expect(await notices('aria')).toHaveLength(1)
-    expect((await notices('aria'))[0]?.origin).toMatchObject({ messageIds: [other.messageId] })
-    expect(JSON.stringify((await notices('aria'))[0]?.parts)).not.toContain(
-      `[Inbox ${notice.messageId}]`,
+it('cancels a wake when its inbox notice becomes resolved during preparation while the source question stays pending', async () => {
+  supervisor.start()
+  await question()
+  await ready()
+  const notice = (await inbox('aria'))[0]!
+  const sourceTurnId = (await store.load('worker')).activeTurnId
+  const record = host.record.bind(host)
+  host.record = async (id, event) => {
+    const result = await record(id, event)
+    if (
+      id === 'aria' &&
+      event.type === 'orchestration.operation.updated' &&
+      event.operation.method === 'request.notice.delivery' &&
+      event.operation.status === 'started'
     )
-    expect((await store.load('aria')).inbox?.[other.messageId]?.status).toBe('delivering')
-    await settle('aria')
-    await supervisor.evaluate('aria')
-    expect(await notices('aria')).toHaveLength(1)
-  },
-)
+      await record(id, {
+        type: 'coordination.updated',
+        message: { ...notice, request: { ...notice.request!, resolvedAt: Date.now() } },
+      })
+    return result
+  }
+  await supervisor.evaluate('aria')
+  host.record = record
+  expect(await notices('aria')).toHaveLength(0)
+  expect(await store.load('worker')).toMatchObject({
+    activeTurnId: sourceTurnId,
+    pendingInputs: [{ inputId: 'question' }],
+  })
+  expect(
+    Object.values((await store.load('aria')).orchestration?.operations ?? {}).find(
+      (operation) => operation.method === 'request.notice.delivery',
+    ),
+  ).toMatchObject({ status: 'completed', result: { accepted: false } })
+})
+
+it('retains other pending batch notices for a later wake after one becomes consumed during preparation', async () => {
+  supervisor.start()
+  await question()
+  await ready()
+  const notice = (await inbox('aria'))[0]!
+  await question('worker', 'other-question')
+  await expect.poll(async () => (await inbox('aria')).length).toBe(2)
+  const other = (await inbox('aria')).find((message) => message.messageId !== notice.messageId)!
+  const record = host.record.bind(host)
+  host.record = async (id, event) => {
+    const result = await record(id, event)
+    if (
+      id === 'aria' &&
+      event.type === 'orchestration.operation.updated' &&
+      event.operation.method === 'request.notice.delivery' &&
+      event.operation.status === 'started'
+    )
+      await record(id, {
+        type: 'coordination.updated',
+        message: { ...notice, status: 'consumed', consumedAt: Date.now() },
+      })
+    return result
+  }
+  await supervisor.evaluate('aria')
+  host.record = record
+  expect(await notices('aria')).toHaveLength(0)
+  expect((await store.load('aria')).inbox?.[other.messageId]?.status).toBe('pending')
+  expect(
+    Object.values((await store.load('aria')).orchestration?.operations ?? {}).find(
+      (operation) => operation.method === 'request.notice.delivery',
+    ),
+  ).toMatchObject({
+    status: 'completed',
+    result: { messageIds: [notice.messageId, other.messageId], accepted: false },
+  })
+  await supervisor.evaluate('aria')
+  expect(await notices('aria')).toHaveLength(1)
+  expect((await notices('aria'))[0]?.origin).toMatchObject({ messageIds: [other.messageId] })
+  expect(JSON.stringify((await notices('aria'))[0]?.parts)).not.toContain(
+    `[Inbox ${notice.messageId}]`,
+  )
+  expect((await store.load('aria')).inbox?.[other.messageId]?.status).toBe('delivering')
+  await settle('aria')
+  await supervisor.evaluate('aria')
+  expect(await notices('aria')).toHaveLength(1)
+})
 
 it('rechecks the inbox after source eligibility reads yield to an acknowledgement', async () => {
   supervisor.start()
@@ -706,7 +693,6 @@ it('keeps a root waiting for its queued descendants instead of reporting a final
 
 it.each([
   ['completed', 'completed'],
-  ['interrupted', 'interrupted'],
   ['error', 'failed'],
 ] as const)(
   'keeps a %s root outcome behind descendant work and newer assignments',

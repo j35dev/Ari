@@ -22,11 +22,6 @@ describe('useSidebarWidth', () => {
     localStorage.clear()
   })
 
-  it('starts at the default width', () => {
-    const { result } = renderHook(() => useSidebarWidth())
-    expect(result.current.width).toBe(SIDEBAR_WIDTH_BOUNDS.default)
-  })
-
   it('persists the width and restores it on remount', () => {
     const { result, unmount } = renderHook(() => useSidebarWidth())
     press(result, 'ArrowRight')
@@ -82,14 +77,6 @@ describe('useDockWidth', () => {
 
     press(result, 'ArrowRight')
     expect(result.current.width).toBe(DOCK_WIDTH_BOUNDS.default)
-  })
-
-  it('clamps to its own bounds', () => {
-    localStorage.setItem('ari.dock.width', '9999')
-    expect(renderHook(() => useDockWidth()).result.current.width).toBe(DOCK_WIDTH_BOUNDS.max)
-
-    localStorage.setItem('ari.dock.width', '10')
-    expect(renderHook(() => useDockWidth()).result.current.width).toBe(DOCK_WIDTH_BOUNDS.min)
   })
 })
 

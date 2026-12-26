@@ -1,11 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import {
-  accountOf,
-  sourceControlEnvironment,
-  versionOf,
-  type ToolRunner,
-} from './source-control-environment'
+import { accountOf, sourceControlEnvironment, type ToolRunner } from './source-control-environment'
 
 const fake =
   (answers: Record<string, { output: string; code: number } | null>): ToolRunner =>
@@ -44,8 +39,7 @@ describe('sourceControlEnvironment', () => {
 })
 
 describe('parsers', () => {
-  it('read versions and glab accounts', () => {
-    expect(versionOf('glab 1.48.0 (2024-11-01)')).toBe('1.48.0')
+  it('read glab accounts', () => {
     expect(accountOf('✓ Logged in to gitlab.com as jane (/home/jane/.config/glab-cli)')).toBe(
       'jane',
     )

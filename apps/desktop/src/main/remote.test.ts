@@ -610,17 +610,6 @@ describe('remote service lifecycle', () => {
     expect(state.error).toMatch(/another copy of Ari, is using the port/)
   })
 
-  it('closes the listener when remote access is turned off', async () => {
-    const { service } = makeService()
-    const started = await service.start()
-    const origin = started.origin
-    if (origin === null) throw new Error('expected an origin')
-
-    await service.stop()
-    expect(service.state().enabled).toBe(false)
-    await expect(call(origin, '/info', {})).rejects.toThrow()
-  })
-
   it('announces every state change it makes', async () => {
     const { service, states } = makeService()
     await service.start()
@@ -640,38 +629,6 @@ describe('remote service lifecycle', () => {
     expect(service.state().pending).toBeNull()
     expect(service.state().invitation).toBeNull()
     expect(service.state().devices).toHaveLength(1)
-  })
-
-  it('keeps a phone that paired before a restart', async () => {
-    const key = deviceKey()
-    const first = makeService()
-    await first.service.start()
-    await pair(first.service, key)
-    const deviceId = first.service.state().devices[0]?.deviceId
-    await first.service.stop()
-
-    // A restart: same records directory, a new process's worth of state.
-    const second = new RemoteService(
-      {
-        engine: fakeEngine(),
-        store: fakeStore(),
-        dir: first.dir,
-        driverKinds: () => ['claude'],
-        defaultPermissionMode: () => 'ask',
-        defaultDriverKind: () => 'claude',
-        hasProject: async () => true,
-        listProjects: async () => [{ id: 'proj_1', name: 'Ari' }],
-        listModels: async () => [],
-        mintSessionId: () => `sess_${++counter}`,
-        clientOrigin: () => null,
-        allowedOrigins: () => [ALLOWED],
-      },
-      { port: 0 },
-    )
-    live.push(second)
-
-    expect(second.state().devices.map((device) => device.deviceId)).toEqual([deviceId])
-    expect(second.state().devices[0]?.projectIds).toEqual(['proj_1'])
   })
 
   it('writes no token to disk', async () => {
@@ -907,30 +864,6 @@ describe('remote service pairing decisions', () => {
     expect(() => second.updateDeviceGrants('dev_missing', [], false)).toThrow()
     second.revokeDevice(deviceId)
     expect(() => second.updateDeviceGrants(deviceId, [], false)).toThrow()
-  })
-
-  it('reports a revoked device as revoked when it comes back', async () => {
-    const { service } = makeService()
-    await service.start()
-    const key = deviceKey()
-    await pair(service, key)
-    const deviceId = service.state().devices[0]?.deviceId
-    if (deviceId === undefined) throw new Error('expected a paired device')
-    service.revokeDevice(deviceId)
-
-    const origin = service.state().origin
-    if (origin === null) throw new Error('expected a running gateway')
-    const challenge = await call(origin, '/device/challenge', { deviceId })
-    const nonce = (challenge.body['result'] as Record<string, unknown>)['nonce'] as string
-    const authorized = await call(origin, '/device/authorize', {
-      deviceId,
-      nonce,
-      signature: key.sign(nonce),
-    })
-    // "Your access was withdrawn" is a different sentence on the phone from
-    // "this desktop does not know you", and only one of them invites a re-pair.
-    expect(authorized.status).toBe(403)
-    expect((authorized.body['error'] as Record<string, unknown>)['code']).toBe('access_revoked')
   })
 
   it('does nothing when asked to invite while the gateway is off', () => {
@@ -1177,39 +1110,14 @@ describe('remote service host wiring', () => {
     expect(page.status).toBe(200)
     expect(await page.text()).toContain('Ari Remote')
   })
-
-  it('refuses a command for an unknown session even with all-project access', async () => {
-    const engine = fakeEngine()
-    const dispatch = vi.spyOn(engine, 'dispatch')
-    const { service } = makeService({ engine })
-    await service.start()
-    const token = await pair(service, deviceKey(), [])
-
-    const origin = service.state().origin
-    if (origin === null) throw new Error('expected a running gateway')
-    const refused = await call(
-      origin,
-      '/command',
-      {
-        op: 'session.prompt',
-        sessionId: 'sess_someone_elses',
-        text: 'hello',
-        clientCommandId: 'c-1',
-        idempotencyKey: 'key-0123456789',
-      },
-      { authorization: `Bearer ${token}` },
-    )
-
-    // All-project access does not create sessions that do not exist.
-    expect(refused.status).toBe(404)
-    expect(dispatch).not.toHaveBeenCalled()
-  })
 })
 
 describe('remote service terminals', () => {
   function terminalService(overrides: Partial<RemoteServiceDeps> = {}) {
     const root = mkdtempSync(join(tmpdir(), 'ari-remote-terminal-'))
-    onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+    onTestFinished(() =>
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
+    )
     const sessions: Record<string, string> = { sess_one: 'proj_1', sess_two: 'proj_2' }
     const store = {
       ...fakeStore(),

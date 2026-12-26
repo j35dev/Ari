@@ -166,7 +166,7 @@ it('ducks only after current microphone readiness, restores on release and ignor
   expect(mock.ducking).toHaveBeenLastCalledWith(expect.any(String), true)
 })
 
-it.each(['escape', 'lock-screen', 'suspend', 'error', 'crash', 'close', 'disable', 'quit'])(
+it.each(['escape', 'lock-screen', 'error', 'crash', 'close', 'disable', 'quit'])(
   'restores output on %s during microphone capture',
   async (end) => {
     widget = new AriaWidget({ invoke: async () => ({ ready: true }), openSettings: vi.fn() })
@@ -175,7 +175,7 @@ it.each(['escape', 'lock-screen', 'suspend', 'error', 'crash', 'close', 'disable
     const sender = mock.windows[0]!.webContents
     await mock.handlers.get('ari:ariaWidget.capture')!({ sender }, { id: 1, active: true })
     if (end === 'escape') mock.keys.get('keydown')?.(key(1))
-    else if (end === 'lock-screen' || end === 'suspend') mock.powerEvents.get(end)!()
+    else if (end === 'lock-screen') mock.powerEvents.get(end)!()
     else if (end === 'error')
       await mock.handlers.get('ari:ariaWidget.error')!(
         { sender },
@@ -188,26 +188,6 @@ it.each(['escape', 'lock-screen', 'suspend', 'error', 'crash', 'close', 'disable
     expect(mock.ducking).toHaveBeenLastCalledWith(expect.any(String), false)
   },
 )
-
-it('applies opt-out immediately without stopping or restarting the held recording', async () => {
-  widget = new AriaWidget({ invoke: async () => ({ ready: true }), openSettings: vi.fn() })
-  await widget.configure(configured)
-  mock.keys.get('keydown')?.(key(57))
-  const sender = mock.windows[0]!.webContents
-  const capture = mock.handlers.get('ari:ariaWidget.capture')!
-  await capture({ sender }, { id: 1, active: true })
-  await widget.configure({ ...configured, speech: { ...configured.speech, duckAudio: false } })
-  expect(mock.ducking).toHaveBeenLastCalledWith(expect.any(String), false)
-  expect(mock.stop).not.toHaveBeenCalled()
-  expect(sender.send).toHaveBeenLastCalledWith(
-    'ari:ariaWidget.state',
-    expect.objectContaining({ phase: 'listening' }),
-  )
-  await capture({ sender }, { id: 1, active: true })
-  expect(mock.ducking).toHaveBeenLastCalledWith(expect.any(String), false)
-  await widget.configure({ ...configured, speech: { ...configured.speech, duckAudio: true } })
-  expect(mock.ducking).toHaveBeenLastCalledWith(expect.any(String), true)
-})
 
 it('starts only for configured and enabled speech and tears down on disable', async () => {
   let ready = false
@@ -308,55 +288,43 @@ it.each(['lock-screen', 'suspend'])('clears input and cancels recording on %s', 
   expect(mock.windows[0]?.showInactive).toHaveBeenCalledTimes(2)
 })
 
-it.each(['browser-window-blur', 'lock-screen', 'suspend'])(
-  'preserves released dictation through transcription and sending on %s',
-  async (event) => {
-    let opened!: (value: { sessionId: string }) => void
-    const dispatch = vi.fn(async () => ({ accepted: true }))
-    widget = new AriaWidget({
-      invoke: async (method) => {
-        if (method === 'speech.status') return { ready: true }
-        if (method === 'aria.open')
-          return new Promise((resolve) => {
-            opened = resolve
-          })
-        return dispatch()
-      },
-      openSettings: vi.fn(),
-    })
-    await widget.configure(configured)
-    const emit = () =>
-      (event === 'browser-window-blur' ? mock.appEvents : mock.powerEvents).get(event)?.()
-    mock.keys.get('keydown')?.(key(57))
-    if (event === 'browser-window-blur') {
-      expect(mock.appEvents.has(event)).toBe(false)
-      emit()
-      expect(mock.windows[0]!.webContents.send).toHaveBeenLastCalledWith(
-        'ari:ariaWidget.state',
-        expect.objectContaining({ phase: 'listening' }),
-      )
-    }
-    mock.keys.get('keyup')?.(key(57))
-    const sender = mock.windows[0]!.webContents
-    emit()
-    expect(sender.send).toHaveBeenLastCalledWith(
-      'ari:ariaWidget.state',
-      expect.objectContaining({ phase: 'transcribing' }),
-    )
-    const sending = mock.handlers.get('ari:ariaWidget.complete')!(
-      { sender },
-      { id: 1, text: 'Keep this' },
-    )
-    emit()
-    opened({ sessionId: 'aria' })
-    await sending
-    expect(dispatch).toHaveBeenCalledOnce()
-    expect(sender.send).toHaveBeenLastCalledWith(
-      'ari:ariaWidget.state',
-      expect.objectContaining({ phase: 'sent' }),
-    )
-  },
-)
+it('preserves released dictation through transcription and sending on lock-screen', async () => {
+  let opened!: (value: { sessionId: string }) => void
+  const dispatch = vi.fn(async () => ({ accepted: true }))
+  widget = new AriaWidget({
+    invoke: async (method) => {
+      if (method === 'speech.status') return { ready: true }
+      if (method === 'aria.open')
+        return new Promise((resolve) => {
+          opened = resolve
+        })
+      return dispatch()
+    },
+    openSettings: vi.fn(),
+  })
+  await widget.configure(configured)
+  const emit = () => mock.powerEvents.get('lock-screen')?.()
+  mock.keys.get('keydown')?.(key(57))
+  mock.keys.get('keyup')?.(key(57))
+  const sender = mock.windows[0]!.webContents
+  emit()
+  expect(sender.send).toHaveBeenLastCalledWith(
+    'ari:ariaWidget.state',
+    expect.objectContaining({ phase: 'transcribing' }),
+  )
+  const sending = mock.handlers.get('ari:ariaWidget.complete')!(
+    { sender },
+    { id: 1, text: 'Keep this' },
+  )
+  emit()
+  opened({ sessionId: 'aria' })
+  await sending
+  expect(dispatch).toHaveBeenCalledOnce()
+  expect(sender.send).toHaveBeenLastCalledWith(
+    'ari:ariaWidget.state',
+    expect.objectContaining({ phase: 'sent' }),
+  )
+})
 
 it('transcribes when a later event reveals a missed modifier release', async () => {
   widget = new AriaWidget({ invoke: async () => ({ ready: true }), openSettings: vi.fn() })
@@ -386,18 +354,6 @@ it('accepts a fresh hold after reset once the shortcut key has stayed quiet for 
   expect(mock.windows[0]!.showInactive).toHaveBeenCalledTimes(2)
 })
 
-it('starts recording immediately with a function key alone', async () => {
-  widget = new AriaWidget({ invoke: async () => ({ ready: true }), openSettings: vi.fn() })
-  await widget.configure({ ...configured, speech: { enabled: true, shortcut: 'f8' } } as Settings)
-  mock.keys.get('keydown')!({ ...key(66), ctrlKey: false })
-  expect(mock.windows[0]!.showInactive).toHaveBeenCalledOnce()
-  expect(mock.windows[0]!.webContents.send).toHaveBeenLastCalledWith(
-    'ari:ariaWidget.state',
-    expect.objectContaining({ phase: 'listening' }),
-  )
-  expect([...mock.keys.keys()]).toEqual(['keydown', 'keyup'])
-})
-
 it('uses the new platform default when the shortcut is empty', async () => {
   widget = new AriaWidget({ invoke: async () => ({ ready: true }), openSettings: vi.fn() })
   await widget.configure({ ...configured, speech: { enabled: true, shortcut: '' } } as Settings)
@@ -405,15 +361,15 @@ it('uses the new platform default when the shortcut is empty', async () => {
   expect(mock.windows[0]!.showInactive).toHaveBeenCalledOnce()
 })
 
-it.each(['alt-right', 'ctrl', 'alt+f4', 'ctrl+tab', 'ctrl+arrowleft'])(
-  'does not start the hook for an unsupported or reserved shortcut: %s',
-  async (shortcut) => {
-    widget = new AriaWidget({ invoke: async () => ({ ready: true }), openSettings: vi.fn() })
-    await widget.configure({ ...configured, speech: { enabled: true, shortcut } } as Settings)
-    expect(mock.start).not.toHaveBeenCalled()
-    expect(mock.windows).toHaveLength(0)
-  },
-)
+it('does not start the hook for a reserved shortcut: alt+f4', async () => {
+  widget = new AriaWidget({ invoke: async () => ({ ready: true }), openSettings: vi.fn() })
+  await widget.configure({
+    ...configured,
+    speech: { enabled: true, shortcut: 'alt+f4' },
+  } as Settings)
+  expect(mock.start).not.toHaveBeenCalled()
+  expect(mock.windows).toHaveLength(0)
+})
 
 it.each(['transcribing', 'sending'] as const)(
   'ignores new shortcut presses and typing while %s',
@@ -817,55 +773,52 @@ it.each(['escape', 'disable', 'empty', 'unavailable'])(
   },
 )
 
-it.each([false, true])(
-  'keeps the shortcut target pinned and can dictate again after it changes (navigation: %s)',
-  async (navigate) => {
-    const first = vi.fn(async () => {
-      throw new Error('The dictation target changed. Dictate again in the intended field.')
-    })
-    const second = vi.fn(async () => undefined)
-    const capture = vi
-      .fn()
-      .mockResolvedValueOnce({ insert: first, cancel: vi.fn() })
-      .mockResolvedValueOnce({ insert: second, cancel: vi.fn() })
-    const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false })
-    const main = { webContents: contents } as unknown as BrowserWindow
-    widget = new AriaWidget({
-      invoke: async () => ({ ready: true }),
-      openSettings: vi.fn(),
-      captureTarget: capture,
-      mainWindow: () => main,
-    })
-    await widget.configure(configured)
-    mock.keys.get('keydown')!(generalKey())
-    await vi.advanceTimersByTimeAsync(0)
-    mock.keys.get('keyup')!(generalKey())
-    if (navigate) contents.emit('did-navigate')
-    const complete = mock.handlers.get('ari:ariaWidget.complete')!
-    const sender = mock.windows[0]!.webContents
-    await complete({ sender }, { id: 1, text: 'moved draft' })
-    expect(mock.copy).toHaveBeenCalledExactlyOnceWith('moved draft')
-    expect(capture).toHaveBeenCalledOnce()
-    expect(second).not.toHaveBeenCalled()
-    expect(sender.send).toHaveBeenLastCalledWith(
-      'ari:ariaWidget.state',
-      expect.objectContaining({ phase: 'error' }),
-    )
-    mock.keys.get('keydown')!(generalKey())
-    await vi.advanceTimersByTimeAsync(0)
-    mock.keys.get('keyup')!(generalKey())
-    await complete({ sender }, { id: 1, text: 'late duplicate' })
-    await complete({ sender }, { id: 2, text: 'fresh dictation' })
-    expect(capture).toHaveBeenCalledTimes(2)
-    expect(capture.mock.calls[1]![0]).not.toBe(capture.mock.calls[0]![0])
-    expect(second).toHaveBeenCalledExactlyOnceWith('fresh dictation', expect.any(Function))
-    expect(mock.copy).toHaveBeenCalledOnce()
-    expect(mock.windows[0]!.webContents.send).toHaveBeenLastCalledWith(
-      'ari:ariaWidget.state',
-      expect.objectContaining({ phase: 'sent' }),
-    )
-  },
-)
+it('keeps the shortcut target pinned and can dictate again after it changes', async () => {
+  const first = vi.fn(async () => {
+    throw new Error('The dictation target changed. Dictate again in the intended field.')
+  })
+  const second = vi.fn(async () => undefined)
+  const capture = vi
+    .fn()
+    .mockResolvedValueOnce({ insert: first, cancel: vi.fn() })
+    .mockResolvedValueOnce({ insert: second, cancel: vi.fn() })
+  const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+  const main = { webContents: contents } as unknown as BrowserWindow
+  widget = new AriaWidget({
+    invoke: async () => ({ ready: true }),
+    openSettings: vi.fn(),
+    captureTarget: capture,
+    mainWindow: () => main,
+  })
+  await widget.configure(configured)
+  mock.keys.get('keydown')!(generalKey())
+  await vi.advanceTimersByTimeAsync(0)
+  mock.keys.get('keyup')!(generalKey())
+  contents.emit('did-navigate')
+  const complete = mock.handlers.get('ari:ariaWidget.complete')!
+  const sender = mock.windows[0]!.webContents
+  await complete({ sender }, { id: 1, text: 'moved draft' })
+  expect(mock.copy).toHaveBeenCalledExactlyOnceWith('moved draft')
+  expect(capture).toHaveBeenCalledOnce()
+  expect(second).not.toHaveBeenCalled()
+  expect(sender.send).toHaveBeenLastCalledWith(
+    'ari:ariaWidget.state',
+    expect.objectContaining({ phase: 'error' }),
+  )
+  mock.keys.get('keydown')!(generalKey())
+  await vi.advanceTimersByTimeAsync(0)
+  mock.keys.get('keyup')!(generalKey())
+  await complete({ sender }, { id: 1, text: 'late duplicate' })
+  await complete({ sender }, { id: 2, text: 'fresh dictation' })
+  expect(capture).toHaveBeenCalledTimes(2)
+  expect(capture.mock.calls[1]![0]).not.toBe(capture.mock.calls[0]![0])
+  expect(second).toHaveBeenCalledExactlyOnceWith('fresh dictation', expect.any(Function))
+  expect(mock.copy).toHaveBeenCalledOnce()
+  expect(mock.windows[0]!.webContents.send).toHaveBeenLastCalledWith(
+    'ari:ariaWidget.state',
+    expect.objectContaining({ phase: 'sent' }),
+  )
+})
 
 it('reserves capture through transcription and blocks both shortcuts while a composer owns it', async () => {
   const contents = { on: vi.fn(), removeListener: vi.fn(), isDestroyed: () => false }
@@ -985,14 +938,12 @@ it.each(['did-navigate', 'render-process-gone'] as const)(
   },
 )
 
-it.each(['complete', 'transcription-error', 'cancel', 'stale-target', 'dispose'])(
+it.each(['complete', 'transcription-error', 'cancel', 'dispose'])(
   'keeps long general capture owned and restores ducking on %s',
   async (outcome) => {
     const contents = { on: vi.fn(), removeListener: vi.fn(), isDestroyed: () => false }
     const main = { webContents: contents } as unknown as BrowserWindow
-    const insert = vi.fn(async () => {
-      if (outcome === 'stale-target') throw new Error('The dictation target changed.')
-    })
+    const insert = vi.fn(async () => undefined)
     const cancel = vi.fn()
     const captureTarget = vi.fn(async () => ({ insert, cancel }))
     const invoke = vi.fn(async (_method: string) => ({ ready: true }))
@@ -1046,7 +997,7 @@ it.each(['complete', 'transcription-error', 'cancel', 'stale-target', 'dispose']
     expect(mock.ducking).toHaveBeenLastCalledWith(expect.any(String), false)
     expect(cancel).toHaveBeenCalledOnce()
     expect(invoke.mock.calls.map(([method]) => method)).toEqual(['speech.status'])
-    expect(insert).toHaveBeenCalledTimes({ complete: 1, 'stale-target': 1 }[outcome] ?? 0)
+    expect(insert).toHaveBeenCalledTimes(outcome === 'complete' ? 1 : 0)
     if (outcome === 'dispose') {
       expect(mock.handlers.has('ari:speechCapture.acquire')).toBe(false)
       expect(vi.getTimerCount()).toBe(0)

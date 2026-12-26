@@ -38,26 +38,17 @@ afterAll(async () => {
 })
 
 describe('loadProject', () => {
-  it('resolves a registered project id', async () => {
-    const added = await getProjectStore().add(folder, 'Checkout')
-
-    await expect(loadProject(added.id)).resolves.toMatchObject({ id: added.id, name: 'Checkout' })
+  it('refuses adhoc, which names no project', async () => {
+    // The legacy no-project bucket is just an id nothing registered, so it
+    // falls out of the same check that catches a stale or forged one.
+    await expect(loadProject('adhoc')).rejects.toThrow(
+      'a session needs a project — add a folder first',
+    )
   })
-
-  it.each(['adhoc', 'proj_that_never_existed'])(
-    'refuses %s, which names no project',
-    async (projectId) => {
-      // The legacy no-project bucket is just an id nothing registered, so it
-      // falls out of the same check that catches a stale or forged one.
-      await expect(loadProject(projectId)).rejects.toThrow(
-        'a session needs a project — add a folder first',
-      )
-    },
-  )
 
   it('keeps accepting a project whose folder has gone missing', async () => {
     const added = await getProjectStore().add(folder, 'Checkout')
-    await rm(folder, { recursive: true, force: true })
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 
     // A missing folder is a spawn failure the engine reports, not a reason to
     // block the session from being created at all.

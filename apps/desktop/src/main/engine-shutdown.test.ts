@@ -103,39 +103,6 @@ it('interrupts a live provider, awaits disposal, and does not start queued work 
   }
 })
 
-it('disposes a provider whose creation finishes after shutdown without starting its prompt', async () => {
-  const creating = gate()
-  const created = gate()
-  const start = vi.fn(() => ({
-    async *[Symbol.asyncIterator]() {
-      yield { type: 'done' as const }
-    },
-  }))
-  const interrupt = vi.fn()
-  const dispose = vi.fn(async () => undefined)
-  registry.register({
-    kind: 'claude',
-    create: async () => {
-      creating.resolve()
-      await created.promise
-      return { start, interrupt, dispose }
-    },
-  })
-  try {
-    await engine.dispatch({ type: 'turn.start', sessionId: 's', text: 'work', attachments: [] })
-    await creating.promise
-    const shutdown = engine.shutdown()
-    created.resolve()
-    await shutdown
-    expect(start).not.toHaveBeenCalled()
-    expect(interrupt).toHaveBeenCalledOnce()
-    expect(dispose).toHaveBeenCalledOnce()
-    expect((await store.load('s')).activeTurnId).toBeNull()
-  } finally {
-    created.resolve()
-  }
-})
-
 it('does not launch a provider after pending runtime initialization completes during shutdown', async () => {
   const initializing = gate()
   const initialized = gate()

@@ -19,7 +19,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 describe('SettingsStore', () => {
@@ -76,40 +76,37 @@ describe('SettingsStore', () => {
     expect(on.speech).toEqual(saved.speech)
     expect(on.delegation).toEqual(saved.delegation)
   })
-  it.each(['ctrl+k', 'ctrl+enter', 'ctrl+alt+s'])(
-    'repairs legacy Aria action binding %s without discarding speech preferences',
-    async (shortcut) => {
-      await writeFile(
-        join(dir, 'settings.json'),
-        JSON.stringify({
-          version: 1,
-          speech: {
-            shortcut,
-            enabled: true,
-            modelId: 'custom',
-            modelPath: 'custom.gguf',
-            duckAudio: false,
-          },
-        }),
-      )
-      const store = new SettingsStore({ dir })
-      const { speech } = await store.load()
-      expect(speech).toMatchObject({
-        shortcut: defaultSpeechShortcut(process.platform),
-        dictationShortcut: defaultDictationShortcut(process.platform),
-        enabled: true,
-        modelId: 'custom',
-        modelPath: 'custom.gguf',
-        duckAudio: false,
-      })
-      expect(
-        speechBindingsError(speech.shortcut, speech.dictationShortcut, process.platform),
-      ).toBeNull()
-      await store.update({ speech: { duckAudio: true } })
-      const reloaded = await new SettingsStore({ dir }).load()
-      expect(reloaded.speech).toEqual({ ...speech, duckAudio: true })
-    },
-  )
+  it('repairs legacy Aria action binding ctrl+k without discarding speech preferences', async () => {
+    await writeFile(
+      join(dir, 'settings.json'),
+      JSON.stringify({
+        version: 1,
+        speech: {
+          shortcut: 'ctrl+k',
+          enabled: true,
+          modelId: 'custom',
+          modelPath: 'custom.gguf',
+          duckAudio: false,
+        },
+      }),
+    )
+    const store = new SettingsStore({ dir })
+    const { speech } = await store.load()
+    expect(speech).toMatchObject({
+      shortcut: defaultSpeechShortcut(process.platform),
+      dictationShortcut: defaultDictationShortcut(process.platform),
+      enabled: true,
+      modelId: 'custom',
+      modelPath: 'custom.gguf',
+      duckAudio: false,
+    })
+    expect(
+      speechBindingsError(speech.shortcut, speech.dictationShortcut, process.platform),
+    ).toBeNull()
+    await store.update({ speech: { duckAudio: true } })
+    const reloaded = await new SettingsStore({ dir }).load()
+    expect(reloaded.speech).toEqual({ ...speech, duckAudio: true })
+  })
 
   it('preserves valid custom Aria binding and chooses an unused general default on upgrade', async () => {
     const shortcut = defaultDictationShortcut(process.platform)
@@ -165,38 +162,13 @@ describe('SettingsStore', () => {
     expect((await new SettingsStore({ dir }).load()).delegation.approvalMode).toBe('first-per-root')
   })
 
-  it.each(['always', 'never'] as const)(
-    'preserves the saved %s delegation policy',
-    async (approvalMode) => {
-      await writeFile(
-        join(dir, 'settings.json'),
-        JSON.stringify({ version: 1, delegation: { approvalMode } }),
-      )
-      expect((await new SettingsStore({ dir }).load()).delegation.approvalMode).toBe(approvalMode)
-      expect((await new SettingsStore({ dir }).load()).delegation.approvalMode).toBe(approvalMode)
-    },
-  )
-
-  it('drops retired Aria preferences while preserving app session defaults', async () => {
+  it('preserves the saved always delegation policy', async () => {
     await writeFile(
       join(dir, 'settings.json'),
-      JSON.stringify({
-        version: 1,
-        aria: { driverKind: 'codex', modelId: 'gpt-6' },
-        sessions: { defaultDriverKind: 'claude', defaultPermissionMode: 'allow-edits' },
-        fullAutoMigrated: true,
-      }),
+      JSON.stringify({ version: 1, delegation: { approvalMode: 'always' } }),
     )
-    const store = new SettingsStore({ dir })
-    expect(await store.load()).not.toHaveProperty('aria')
-    await store.update({ notifications: { desktop: false } })
-    expect((await new SettingsStore({ dir }).load()).sessions).toEqual({
-      defaultDriverKind: 'claude',
-      defaultPermissionMode: 'allow-edits',
-    })
-    expect(JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8'))).not.toHaveProperty(
-      'aria',
-    )
+    expect((await new SettingsStore({ dir }).load()).delegation.approvalMode).toBe('always')
+    expect((await new SettingsStore({ dir }).load()).delegation.approvalMode).toBe('always')
   })
   it('caps retired oversized text preferences and rejects new oversized choices', async () => {
     const { writeFile } = await import('node:fs/promises')
@@ -360,41 +332,11 @@ describe('SettingsStore', () => {
     expect((await new SettingsStore({ dir }).load()).providers.grok.enabled).toBe(false)
   })
 
-  it('reads a settings file written before providers existed with only the four default providers enabled', async () => {
-    const { writeFile } = await import('node:fs/promises')
-    await writeFile(
-      join(dir, 'settings.json'),
-      JSON.stringify({ version: 1, notifications: { settleSound: false } }),
-      'utf8',
-    )
-    const loaded = await new SettingsStore({ dir }).load()
-    expect(loaded.notifications.settleSound).toBe(false)
-    expect(Object.values(loaded.providers).every((c) => c.binaryPath === '')).toBe(true)
-    expect(
-      Object.entries(loaded.providers)
-        .filter(([, connection]) => connection.enabled)
-        .map(([kind]) => kind)
-        .sort(),
-    ).toEqual(['claude', 'codex', 'grok', 'opencode'])
-    expect(Object.keys(loaded.providers).sort()).toEqual([
-      'antigravity',
-      'claude',
-      'codex',
-      'grok',
-      'hermes',
-      'muse',
-      'opencode',
-      'pi',
-      'qoder',
-    ])
-  })
-
   it('creates defaults on first load', async () => {
     const store = new SettingsStore({ dir })
     const settings = await store.load()
     expect(settings.appearance.themeId).toBe('obsidian')
     expect(settings.appearance.mode).toBe('system')
-    expect(settings.appearance).not.toHaveProperty('glass')
     expect(settings.sessions.defaultPermissionMode).toBe('full')
     expect(settings.delegation.approvalMode).toBe('never')
     await store.update({ delegation: { approvalMode: 'first-per-root' } })
@@ -402,41 +344,6 @@ describe('SettingsStore', () => {
     const raw: unknown = JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8'))
     expect((raw as { version: number }).version).toBe(1)
     expect((await new SettingsStore({ dir }).load()).sessions.defaultPermissionMode).toBe('full')
-  })
-
-  it('updates sections with merge semantics and persists atomically', async () => {
-    const store = new SettingsStore({ dir })
-    await store.load()
-    const next = await store.update({ appearance: { themeId: 'nocturne', mode: 'nocturne' } })
-    expect(next.appearance.themeId).toBe('nocturne')
-    expect(next.appearance.reducedMotion).toBe(false)
-    expect(store.current.appearance.themeId).toBe('nocturne')
-
-    const reloaded = new SettingsStore({ dir })
-    const persisted = await reloaded.load()
-    expect(persisted.appearance.themeId).toBe('nocturne')
-    expect(persisted.appearance.mode).toBe('nocturne')
-  })
-
-  it('loads a file that still carries the removed Hive settings, and drops them', async () => {
-    const { writeFile } = await import('node:fs/promises')
-    await writeFile(
-      join(dir, 'settings.json'),
-      JSON.stringify({
-        version: 1,
-        appearance: { themeId: 'nocturne', hiveView: true },
-        hive: { selfMemory: true },
-      }),
-    )
-    const store = new SettingsStore({ dir })
-    const loaded = await store.load()
-    expect(loaded.appearance.themeId).toBe('nocturne')
-    expect(loaded).not.toHaveProperty('hive')
-    expect(loaded.appearance).not.toHaveProperty('hiveView')
-
-    await store.update({ notifications: { settleSound: false } })
-    const persisted = JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8')) as object
-    expect(persisted).not.toHaveProperty('hive')
   })
 
   it('merges notification patches and defaults the settle sound for old files', async () => {

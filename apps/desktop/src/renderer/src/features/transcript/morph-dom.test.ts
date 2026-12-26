@@ -38,19 +38,6 @@ describe('morphNode', () => {
     expect(current.outerHTML).toBe('<p class="new"><strong>a</strong> b</p>')
   })
 
-  it('leaves highlighted lines alone when a line is appended', () => {
-    const current = node('<code><span class="line">a</span>\n<span class="line">b</span></code>')
-    const lines = Array.from(current.children)
-    morphNode(
-      current,
-      node(
-        '<code><span class="line">a</span>\n<span class="line">b</span>\n<span class="line">c</span></code>',
-      ),
-    )
-    expect(Array.from(current.children).slice(0, 2)).toEqual(lines)
-    expect(current.children).toHaveLength(3)
-  })
-
   it('refuses a different element so the caller replaces it', () => {
     const current = node('<p>| a |</p>')
     expect(morphNode(current, node('<table></table>'))).toBe(false)

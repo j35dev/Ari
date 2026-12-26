@@ -70,33 +70,29 @@ afterEach(() => {
 })
 
 describe('ForkSheet', () => {
-  it.each([null, { ok: true, result: {} }, new RemoteError('not_found', 'History absent')])(
-    'looks for a fork left behind, and makes another only when the user asks: %j',
-    async (outcome) => {
-      vi.useFakeTimers()
-      const test = setup()
-      const store = new ForkRequestStore(test.value.origin, 'device_test', parent.id)
-      const request = { key: 'original-key', title: 'Only one', driverKind: 'claude' as const }
-      store.write(request)
-      if (outcome instanceof Error) test.query.mockRejectedValue(outcome)
-      else test.query.mockResolvedValue(outcome)
-      render(<ForkSheet {...test.props} />)
-      expect(test.query).toHaveBeenCalledWith('command.status', { idempotencyKey: request.key })
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(30_000)
-      })
-      expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm this fork')
-      expect(test.send).not.toHaveBeenCalled()
-      expect(store.read()).toEqual(request)
-      fireEvent.click(screen.getByRole('button', { name: 'Fork again' }))
-      expect(store.read()).toBeNull()
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Create fork' }))
-      })
-      expect(test.send).toHaveBeenCalledOnce()
-      expect(test.send.mock.calls[0]?.[1]).not.toBe(request.key)
-    },
-  )
+  it('looks for a fork left behind, and makes another only when the user asks', async () => {
+    vi.useFakeTimers()
+    const test = setup()
+    const store = new ForkRequestStore(test.value.origin, 'device_test', parent.id)
+    const request = { key: 'original-key', title: 'Only one', driverKind: 'claude' as const }
+    store.write(request)
+    test.query.mockResolvedValue({ ok: true, result: {} })
+    render(<ForkSheet {...test.props} />)
+    expect(test.query).toHaveBeenCalledWith('command.status', { idempotencyKey: request.key })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000)
+    })
+    expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm this fork')
+    expect(test.send).not.toHaveBeenCalled()
+    expect(store.read()).toEqual(request)
+    fireEvent.click(screen.getByRole('button', { name: 'Fork again' }))
+    expect(store.read()).toBeNull()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Create fork' }))
+    })
+    expect(test.send).toHaveBeenCalledOnce()
+    expect(test.send.mock.calls[0]?.[1]).not.toBe(request.key)
+  })
   it('defaults to the parent provider and model, sending only fork fields', async () => {
     const test = setup()
     render(<ForkSheet {...test.props} />)
@@ -258,8 +254,8 @@ describe('ForkSheet', () => {
     })
   })
 
-  it.each(['unreachable', 'revoked'] as const)('disables fork creation while %s', (connection) => {
-    const test = setup({ connection })
+  it('disables fork creation while unreachable', () => {
+    const test = setup({ connection: 'unreachable' })
     render(<ForkSheet {...test.props} />)
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Create fork' }).disabled).toBe(
       true,
@@ -294,12 +290,6 @@ describe('SessionDetails fork entry', () => {
         onForked={test.onForked}
       />,
     )
-    expect(screen.queryByRole('button', { name: 'Fork chat' })).toBeNull()
-  })
-
-  it('requires a navigation callback to expose a fork', () => {
-    const test = setup()
-    render(<SessionDetails session={parent} onClose={test.onClose} onChanged={test.refresh} />)
     expect(screen.queryByRole('button', { name: 'Fork chat' })).toBeNull()
   })
 

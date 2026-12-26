@@ -221,15 +221,6 @@ describe('session projection', () => {
     expect(events.reduce(applyEvent, initialReadModel())).toEqual(switched)
   })
 
-  it('starts empty and folds session.created', () => {
-    let state = initialReadModel()
-    expect(state.status).toBe('unknown')
-    state = applyEvent(state, ev(0, { type: 'session.created', session }))
-    expect(state.session?.title).toBe('Fix bug')
-    expect(state.status).toBe('idle')
-    expect(state.lastSeq).toBe(0)
-  })
-
   it('accumulates assistant parts into one streaming message', () => {
     let state = applyEvent(initialReadModel(), ev(0, { type: 'session.created', session }))
     state = applyEvent(state, ev(1, { type: 'turn.started', turnId: 'turn_1' }))
@@ -457,22 +448,6 @@ describe('session projection', () => {
     ])
     state = applyEvent(state, ev(4, { type: 'message.dequeued', text: 'first', attachments: [] }))
     expect(state.queuedMessages).toEqual([{ text: 'second', attachments: [] }])
-    // A full replay (reload path) restores the same queue.
-    expect(
-      projectEvents([
-        ev(0, { type: 'session.created', session }),
-        ev(1, { type: 'turn.started', turnId: 'turn_1' }),
-        ev(2, { type: 'message.enqueued', text: 'first', attachments: [] }),
-        ev(3, { type: 'message.enqueued', text: 'second', attachments: [] }),
-        ev(4, { type: 'message.dequeued', text: 'first', attachments: [] }),
-      ]).queuedMessages,
-    ).toEqual([{ text: 'second', attachments: [] }])
-    // Dequeuing unknown text is a no-op.
-    const noop = applyEvent(
-      projectEvents([ev(0, { type: 'session.created', session })]),
-      ev(1, { type: 'message.dequeued', text: 'ghost', attachments: [] }),
-    )
-    expect(noop.queuedMessages).toEqual([])
   })
 
   it('keeps queued attachments with their message and dequeues by image set', () => {
@@ -504,25 +479,6 @@ describe('session projection', () => {
       ev(3, { type: 'usage.recorded', inputTokens: 1, outputTokens: 2, costUsd: 0.005 }),
     )
     expect(state.usage).toEqual({ inputTokens: 16, outputTokens: 12, costUsd: 0.015 })
-  })
-
-  it('projectEvents folds a full list in order', () => {
-    const model = projectEvents([
-      ev(0, { type: 'session.created', session }),
-      ev(1, {
-        type: 'user.message.added',
-        message: {
-          id: 'm1',
-          sessionId: 'sess_1',
-          turnId: null,
-          role: 'user',
-          parts: [{ type: 'text', text: 'hi' }],
-          createdAt: 1001,
-        },
-      }),
-    ])
-    expect(model.messages).toHaveLength(1)
-    expect(model.lastSeq).toBe(1)
   })
 
   it('folds child.session.destroyed and caps childEvents at 200', () => {

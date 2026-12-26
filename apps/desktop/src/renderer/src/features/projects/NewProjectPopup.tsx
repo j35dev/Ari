@@ -50,7 +50,10 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
   const [found, setFound] = useState<DiscoveredProject[]>([])
   const [active, setActive] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [failed, setError] = useState<string | null>(null)
+  // Kept apart, so a lookup that ends late cannot clear what an action said.
+  const [placeError, setPlaceError] = useState<string | null>(null)
+  const error = failed ?? placeError
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const alive = useRef(true)
@@ -86,12 +89,12 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
           .then((next) => {
             if (!current) return
             setPlace(next)
-            setError(null)
+            setPlaceError(null)
           })
           .catch((failure: unknown) => {
             if (!current) return
             setPlace(null)
-            setError(explain(failure))
+            setPlaceError(explain(failure))
           })
       },
       place === null ? 0 : 120,
@@ -106,6 +109,7 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
     if (busy) return
     setBusy(true)
     setError(null)
+    setPlaceError(null)
     try {
       const id = await work()
       if (id !== null && alive.current) {
@@ -197,7 +201,8 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
         onChange={(next) => {
           setNaming(next)
           setActive(0)
-          if (error !== null) setError(null)
+          setError(null)
+          setPlaceError(null)
         }}
         inputRef={inputRef}
         picking={picking}

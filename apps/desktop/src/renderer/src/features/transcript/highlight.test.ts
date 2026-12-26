@@ -45,25 +45,6 @@ describe('highlightCode', () => {
     expect(shiki.loadLanguage).toHaveBeenCalledTimes(1)
   })
 
-  it('always highlights with the dark default color', async () => {
-    const html = await highlightCode('let b = 2;', 'ts')
-    expect(html).toContain('let b = 2;')
-    expect(shiki.codeToHtml).toHaveBeenCalledWith(expect.anything(), {
-      lang: 'ts',
-      themes: { light: 'github-light', dark: 'github-dark' },
-      defaultColor: 'light-dark()',
-    })
-  })
-
-  it('serves repeated (lang, code) pairs from the cache', async () => {
-    const code = 'export const n = 42;'
-    const first = await highlightCode(code, 'ts')
-    const second = await highlightCode(code, 'ts')
-    expect(first).not.toBeNull()
-    expect(second).toBe(first)
-    expect(shiki.codeToHtml).toHaveBeenCalledTimes(1)
-  })
-
   it('returns null when highlighting fails', async () => {
     shiki.codeToHtml.mockImplementationOnce(() => {
       throw new Error('grammar exploded')

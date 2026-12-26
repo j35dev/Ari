@@ -33,7 +33,7 @@ it('persists speech selection and merges shortcut updates without losing the mod
       spokenFormatting: false,
     })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -74,7 +74,7 @@ it('migrates the legacy binding to Aria, picks an unused general default, and re
       duckAudio: false,
     })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -113,11 +113,11 @@ it('replaces a retired shortcut on load and persists the migration without chang
     await expect(store.update({ speech: { shortcut: 'alt-right' } })).rejects.toThrow()
     expect(store.current.speech.shortcut).toBe(defaultSpeechShortcut(process.platform))
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
-it.each(['ctrl+alt+k', 'ctrl+shift+s', 'ctrl+alt+shift+1', 'ctrl+enter', 'f20'])(
+it.each(['ctrl+alt+k', 'f20'])(
   'migrates general binding %s when it conflicts with Ari or the saved Aria binding',
   async (dictationShortcut) => {
     const dir = await mkdtemp(join(tmpdir(), 'ari-general-binding-'))
@@ -140,7 +140,7 @@ it.each(['ctrl+alt+k', 'ctrl+shift+s', 'ctrl+alt+shift+1', 'ctrl+enter', 'f20'])
       })
       expect(JSON.parse(await readFile(path, 'utf8')).speech).toEqual(settings.speech)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   },
 )

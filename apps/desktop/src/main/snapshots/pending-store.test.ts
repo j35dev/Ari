@@ -7,7 +7,11 @@ import { PendingSnapshots } from './pending-store'
 
 const dirs: string[] = []
 afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+  await Promise.all(
+    dirs
+      .splice(0)
+      .map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })),
+  )
 })
 const item = {
   id: 'ba92a835-75c9-40d7-b266-6208b845c3ad',

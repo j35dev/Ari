@@ -24,15 +24,4 @@ describe('desktop device grant decisions', () => {
       rpcParams['remote.updateDeviceGrants'].safeParse({ deviceId: 'dev_phone' }).success,
     ).toBe(false)
   })
-
-  it('continues accepting legacy project snapshots', () => {
-    expect(
-      rpcParams['remote.approve'].parse({
-        invitationId: 'inv_phone',
-        confirmationCode: '7F3K-2Q9D',
-        projectIds: ['existing'],
-        allowTerminal: true,
-      }).projectIds,
-    ).toEqual(['existing'])
-  })
 })

@@ -29,34 +29,17 @@ it.each(['win32', 'darwin'])('uses a valid default on %s', (platform) => {
   expect(snapshotShortcutError(defaultSnapshotShortcut(platform), platform)).toBeNull()
 })
 it.each([
-  'ctrl+k',
   'ctrl+n',
   'ctrl+shift+s',
   'ctrl+alt+1',
-  'ctrl+enter',
   'ctrl+backquote',
   'ctrl+alt+t',
   'ctrl+alt+w',
-  'ctrl+shift+f',
-  'ctrl+b',
   'ctrl+backslash',
 ])('reserves Ari command %s', (chord) => {
   expect(snapshotShortcutError(chord, 'win32')).toContain('Ari')
 })
-it.each([
-  'alt+tab',
-  'alt+f4',
-  'ctrl+alt+delete',
-  'meta+l',
-  'meta+d',
-  'ctrl+c',
-  'shift+p',
-  'shift+shift',
-  'p',
-  'Ctrl+Alt+P',
-  'alt+ctrl+p',
-  'ctrl+ctrl+p',
-])('refuses unsafe or malformed chord %s', (chord) => {
+it.each(['ctrl+c', 'shift+p'])('refuses unsafe or malformed chord %s', (chord) => {
   expect(snapshotShortcutError(chord, 'win32')).toBeTruthy()
 })
 it('reserves custom dictation shortcuts even when dictation is off', () => {

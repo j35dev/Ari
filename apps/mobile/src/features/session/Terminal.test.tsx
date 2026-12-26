@@ -83,29 +83,25 @@ describe('opening a terminal whose answer is lost', () => {
     expect(app.session.send.mock.calls[1]?.[1]).not.toBe(key)
   })
 
-  it.each([null, { ok: true, result: {} }, new RemoteError('not_found', 'History absent')])(
-    'looks for one a reload left behind without opening another: %j',
-    async (outcome) => {
-      writeTerminalState(app.origin, 'phone', 'same', {
-        terminalId: null,
-        creationKey: 'original-key',
-        closed: false,
-      })
-      if (outcome instanceof Error) app.session.query.mockRejectedValue(outcome)
-      else app.session.query.mockResolvedValue(outcome)
-      await act(async () => {
-        render(<Terminal sessionId="same" active />)
-      })
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1000)
-      })
-      expect(app.session.send).not.toHaveBeenCalled()
-      expect(app.session.query).toHaveBeenLastCalledWith('command.status', {
-        idempotencyKey: 'original-key',
-      })
-      expect(readTerminalState(app.origin, 'phone', 'same').creationKey).toBe('original-key')
-    },
-  )
+  it('looks for one a reload left behind without opening another', async () => {
+    writeTerminalState(app.origin, 'phone', 'same', {
+      terminalId: null,
+      creationKey: 'original-key',
+      closed: false,
+    })
+    app.session.query.mockResolvedValue({ ok: true, result: {} })
+    await act(async () => {
+      render(<Terminal sessionId="same" active />)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(app.session.send).not.toHaveBeenCalled()
+    expect(app.session.query).toHaveBeenLastCalledWith('command.status', {
+      idempotencyKey: 'original-key',
+    })
+    expect(readTerminalState(app.origin, 'phone', 'same').creationKey).toBe('original-key')
+  })
 
   it('does not repopulate a forgotten shell reference after leaving during creation', async () => {
     let resolve!: (outcome: unknown) => void

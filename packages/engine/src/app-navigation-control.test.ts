@@ -60,7 +60,7 @@ beforeEach(async () => {
   service = new AgentControlService(host)
 })
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 const open = (params: object, caller = 'aria', key = JSON.stringify(params)) =>
   service.invoke(caller, 'app.open', { ...params, idempotencyKey: key })
