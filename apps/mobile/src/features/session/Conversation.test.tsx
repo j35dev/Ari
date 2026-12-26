@@ -78,6 +78,29 @@ it('folds a finished run into one line that says what it did and that a step fai
   expect(screen.getByRole('button', { name: 'Ran pnpm verify, failed' })).toBeTruthy()
 })
 
+it.each([5, 200])('reads none of the %i calls before it again when more words arrive', (calls) => {
+  const done = message(
+    'assistant',
+    Array.from({ length: calls }, (_, index) => [
+      call(`${index}`, 'Read', { path: `${index}.ts` }),
+      result(`${index}`, 'contents'),
+    ]).flat(),
+  )
+  const written = (words: string) => (
+    <Conversation
+      messages={[{ ...done, parts: [...done.parts, text(words)] }]}
+      sessionId="session-1"
+      running
+    />
+  )
+  const { rerender } = render(written('Almost'))
+  const parse = vi.spyOn(JSON, 'parse')
+  rerender(written('Almost there'))
+  expect(screen.getByText('Almost there')).toBeTruthy()
+  expect(parse).not.toHaveBeenCalled()
+  parse.mockRestore()
+})
+
 it('says only what the agent is doing now while it works, with every step one tap away', () => {
   show(
     [

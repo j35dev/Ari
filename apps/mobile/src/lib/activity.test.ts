@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { MessagePart } from '@ari/contracts/message'
 import { activitySteps, activitySummary, failedSteps } from './activity'
 import { conversationParts } from './conversation-parts'
@@ -82,6 +82,18 @@ describe('agent activity as steps', () => {
       label: 'Result',
       output: 'late output',
     })
+  })
+
+  it('reads a call once however often its run is gone through, and its detail only when asked', () => {
+    const parts = [call('1', 'Read', { path: 'a.ts' }), result('1', 'contents')]
+    steps(parts)
+    const parse = vi.spyOn(JSON, 'parse')
+    const [step] = steps(parts)
+    expect(step).toMatchObject({ label: 'Read', target: 'a.ts', failed: false, pending: false })
+    expect(parse).not.toHaveBeenCalled()
+    expect(step?.output).toBe('contents')
+    expect(parse).toHaveBeenCalledOnce()
+    parse.mockRestore()
   })
 
   it('summarises a run of steps, saying when any failed', () => {

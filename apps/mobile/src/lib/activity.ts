@@ -4,7 +4,9 @@ import {
   humanizeToolName,
   thoughtPreview,
   type ToolKind,
+  type ToolStepLabel,
 } from '@ari/ui/tool-labels'
+import type { MessagePart } from '@ari/contracts/message'
 import type { ConversationPart } from './conversation-parts'
 
 export interface ActivityStep {
@@ -19,6 +21,19 @@ export interface ActivityStep {
   failed: boolean
   /** A call whose result has not arrived. */
   pending: boolean
+}
+
+type ToolCall = Extract<MessagePart, { type: 'tool-call' }>
+
+/** Read once per call: a turn's calls are gone through again for every few words of its reply. */
+const described = new WeakMap<ToolCall, ToolStepLabel>()
+export function describedCall(part: ToolCall): ToolStepLabel {
+  let words = described.get(part)
+  if (words === undefined) {
+    words = describeToolCall(part)
+    described.set(part, words)
+  }
+  return words
 }
 
 function readable(json: string): string {
@@ -37,7 +52,7 @@ function readable(json: string): string {
  */
 export function activitySteps(parts: readonly ConversationPart[], live: boolean): ActivityStep[] {
   const steps: ActivityStep[] = []
-  const calls = new Map<string, ActivityStep>()
+  const calls = new Map<string, CallStep>()
   for (const { part, sourceIndex } of parts) {
     const key = String(sourceIndex)
     if (part.type === 'thinking') {
@@ -52,14 +67,7 @@ export function activitySteps(parts: readonly ConversationPart[], live: boolean)
         pending: false,
       })
     } else if (part.type === 'tool-call') {
-      const step: ActivityStep = {
-        key,
-        ...describe(part, false),
-        input: readable(part.argsJson),
-        output: null,
-        failed: false,
-        pending: true,
-      }
+      const step = callStep(key, part)
       calls.set(part.callId, step)
       steps.push(step)
     } else if (part.type === 'tool-result') {
@@ -71,12 +79,14 @@ export function activitySteps(parts: readonly ConversationPart[], live: boolean)
           label: 'Result',
           target: '',
           input: null,
-          output: readable(part.resultJson),
+          get output() {
+            return readable(part.resultJson)
+          },
           failed: part.isError,
           pending: part.isPartial === true,
         })
       else {
-        step.output = readable(part.resultJson)
+        step.resultJson = part.resultJson
         step.failed = part.isError
         step.pending = part.isPartial === true
       }
@@ -92,11 +102,28 @@ export function activitySteps(parts: readonly ConversationPart[], live: boolean)
   return steps
 }
 
-function describe(
-  part: { name: string; argsJson: string },
-  live: boolean,
-): Pick<ActivityStep, 'kind' | 'label' | 'target'> {
-  const { kind, verb, target } = describeToolCall(part, live)
+interface CallStep extends ActivityStep {
+  resultJson: string | null
+}
+/** What went in and came out can be megabytes, so it is read only when the step is opened. */
+function callStep(key: string, part: ToolCall): CallStep {
+  return {
+    key,
+    ...describe(part, false),
+    get input() {
+      return readable(part.argsJson)
+    },
+    get output() {
+      return this.resultJson === null ? null : readable(this.resultJson)
+    },
+    resultJson: null,
+    failed: false,
+    pending: true,
+  }
+}
+
+function describe(part: ToolCall, live: boolean): Pick<ActivityStep, 'kind' | 'label' | 'target'> {
+  const { kind, verb, target } = live ? describeToolCall(part, true) : describedCall(part)
   return {
     kind,
     label: verb,
