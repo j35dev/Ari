@@ -249,7 +249,7 @@ export async function* streamChatCompletion(
     return
   }
 
-  const pendingTools = new Map<number, { id: string; name: string; args: string }>()
+  const pendingTools = new Map<number, { id: string; name: string; args: StreamedArgs }>()
   let inputTokens = 0
   let outputTokens = 0
   let sawNativeTool = false
@@ -274,21 +274,21 @@ export async function* streamChatCompletion(
     const reasoning = delta?.reasoning_content ?? delta?.reasoning
     if (reasoning) yield { type: 'thinking-delta', text: reasoning }
     for (const call of delta?.tool_calls ?? []) {
-      const entry = pendingTools.get(call.index) ?? { id: '', name: '', args: '' }
+      const entry = pendingTools.get(call.index) ?? { id: '', name: '', args: new StreamedArgs() }
       if (call.id) entry.id = call.id
       if (call.function?.name) entry.name = call.function.name
-      if (call.function?.arguments) entry.args += call.function.arguments
+      if (call.function?.arguments) entry.args.push(call.function.arguments)
       pendingTools.set(call.index, entry)
       // Emit as soon as the name is known and args look complete-ish; the
       // agent loop re-parses strictly anyway.
-      if (entry.name && looksComplete(entry.args)) {
+      if (entry.name && entry.args.complete()) {
         pendingTools.delete(call.index)
         sawNativeTool = true
         yield {
           type: 'tool-started',
           callId: entry.id || `call_${call.index}`,
           name: entry.name,
-          argsJson: entry.args,
+          argsJson: entry.args.text,
         }
       }
     }
@@ -319,7 +319,7 @@ export async function* streamChatCompletion(
       type: 'tool-started',
       callId: entry.id || `call_${index}`,
       name: entry.name,
-      argsJson: entry.args,
+      argsJson: entry.args.text,
     }
   }
 
@@ -341,11 +341,47 @@ export async function* streamChatCompletion(
   yield { type: 'done' }
 }
 
-function looksComplete(args: string): boolean {
-  try {
-    JSON.parse(args)
-    return true
-  } catch {
-    return false
+/**
+ * The arguments of one tool call as they stream in. Parsing the whole text at
+ * every delta costs time in the square of its length, seconds for a call that
+ * writes a large file. So each delta is read once, and the text is parsed only
+ * when its brackets and quotes have closed.
+ */
+class StreamedArgs {
+  text = ''
+  #depth = 0
+  #inString = false
+  #escaped = false
+  /** A top-level object, array or string has ended. */
+  #closed = false
+  #broken = false
+
+  push(delta: string): void {
+    this.text += delta
+    for (let i = 0; i < delta.length; i++) {
+      const char = delta[i]
+      if (this.#inString) {
+        if (this.#escaped) this.#escaped = false
+        else if (char === '\\') this.#escaped = true
+        else if (char === '"') this.#inString = false
+      } else if (char === '"') this.#inString = true
+      else if (char === '{' || char === '[') this.#depth++
+      else if (char === '}' || char === ']') this.#depth--
+      else continue
+      if (this.#depth <= 0 && !this.#inString) this.#closed = true
+    }
+  }
+
+  /** True once the text is one whole JSON value. */
+  complete(): boolean {
+    if (this.#broken || this.#inString || this.#depth > 0) return false
+    try {
+      JSON.parse(this.text)
+      return true
+    } catch {
+      // A value that has ended and does not parse stays wrong, whatever follows.
+      this.#broken = this.#closed
+      return false
+    }
   }
 }
