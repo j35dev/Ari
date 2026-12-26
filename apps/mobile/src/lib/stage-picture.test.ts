@@ -33,7 +33,9 @@ describe('putting a picture on the computer', () => {
     const gone = new DOMException('A requested file could not be found.', 'NotFoundError')
     vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (this: FileReader) {
       Object.defineProperty(this, 'error', { value: gone })
-      queueMicrotask(() => this.onerror?.(new ProgressEvent('error') as ProgressEvent<FileReader>))
+      queueMicrotask(() => {
+        this.dispatchEvent(new ProgressEvent('error'))
+      })
     })
     const send = vi.fn(async () => null)
     await expect(stagePicture({ send }, 'sess_1', picture())).rejects.toBe(gone)
