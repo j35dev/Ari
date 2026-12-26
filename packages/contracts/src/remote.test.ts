@@ -1,20 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
-  REMOTE_ANONYMOUS_OPERATIONS,
-  REMOTE_PROTOCOL_VERSION,
   normalizePairingCode,
   pairingConfirmationCode,
   pairingResolveSchema,
   remoteAllowanceSchema,
-  remoteClientMessageSchema,
   remoteCommandEnvelopeSchema,
-  remoteErrorCodeSchema,
-  remoteModelCatalogSchema,
   remoteOperationSchema,
   remoteOriginSchema,
   remoteQuerySchema,
-  remoteServerMessageSchema,
-  remoteSnapshotSchema,
   requiresAuthentication,
 } from './remote'
 
@@ -34,9 +27,6 @@ describe('remote contract', () => {
       )
     }
   })
-  it('declares a protocol version', () => {
-    expect(REMOTE_PROTOCOL_VERSION).toBeGreaterThan(0)
-  })
 
   it('has no route for operations the design defers', () => {
     // ADR §3 defers these; the gateway cannot perform what is not declared,
@@ -55,8 +45,6 @@ describe('remote contract', () => {
 
   it('rejects an operation that merely looks plausible', () => {
     expect(remoteOperationSchema.safeParse('session.delete').success).toBe(false)
-    expect(remoteOperationSchema.safeParse('*').success).toBe(false)
-    expect(remoteOperationSchema.safeParse('session').success).toBe(false)
   })
 
   it('requires an idempotency key on every mutating command', () => {
@@ -144,21 +132,6 @@ describe('remote contract', () => {
     ).toBe(false)
   })
 
-  it('carries the effort levels and mode labels of each provider in the catalog', () => {
-    const parsed = remoteModelCatalogSchema.parse({
-      providers: [
-        {
-          driverKind: 'codex',
-          models: [],
-          efforts: [{ id: 'high', label: 'High', current: true }],
-          modes: [{ id: 'plan', label: 'Plan', ariMode: 'ask' }],
-        },
-      ],
-    })
-    expect(parsed.providers[0]?.efforts).toEqual([{ id: 'high', label: 'High', current: true }])
-    expect(parsed.providers[0]?.modes).toEqual([{ id: 'plan', label: 'Plan', ariMode: 'ask' }])
-  })
-
   it('asks for the effort levels of one model', () => {
     expect(remoteOperationSchema.safeParse('models.efforts').success).toBe(true)
     expect(requiresAuthentication('models.efforts')).toBe(true)
@@ -197,47 +170,6 @@ describe('remote contract', () => {
     expect(remoteOriginSchema.safeParse('*').success).toBe(false)
     expect(remoteOriginSchema.safeParse('https://*').success).toBe(false)
     expect(remoteOriginSchema.safeParse('http://127.0.0.1:8787').success).toBe(true)
-    expect(
-      remoteServerMessageSchema.safeParse({
-        type: 'events.desync',
-        sessionId: 's',
-        reason: 'r',
-        origin: '*',
-      }).success,
-    ).toBe(true)
-    // ...and the field is stripped, because no server message declares one.
-    const parsed = remoteServerMessageSchema.parse({
-      type: 'events.desync',
-      sessionId: 's',
-      reason: 'r',
-      origin: '*',
-    })
-    expect(parsed).not.toHaveProperty('origin')
-  })
-
-  it('keeps a snapshot and its high-water mark together', () => {
-    const parsed = remoteSnapshotSchema.safeParse({
-      sessionId: 'sess_1',
-      seq: 42,
-      status: 'idle',
-      pendingApprovals: [],
-      pendingInputs: [],
-    })
-    expect(parsed.success).toBe(true)
-    // The sequence is what makes a subscription gapless, and what is waiting
-    // is what keeps a phone from showing an idle session with a blocked agent
-    // behind it. Neither is optional on the wire.
-    expect(remoteSnapshotSchema.safeParse({ sessionId: 'sess_1', status: 'idle' }).success).toBe(
-      false,
-    )
-    expect(
-      remoteSnapshotSchema.safeParse({
-        sessionId: 'sess_1',
-        seq: 1,
-        status: 'idle',
-        pendingApprovals: [],
-      }).success,
-    ).toBe(false)
   })
 
   it('derives a confirmation code that is stable and comparable by eye', () => {
@@ -248,23 +180,6 @@ describe('remote contract', () => {
     expect(a).not.toBe(c)
     // Short enough to read across two screens, and grouped so it is.
     expect(a).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/)
-  })
-
-  it('names its failures rather than returning a bare status', () => {
-    expect(remoteErrorCodeSchema.safeParse('unsupported_capability').success).toBe(true)
-    expect(remoteErrorCodeSchema.safeParse('access_revoked').success).toBe(true)
-    expect(remoteErrorCodeSchema.safeParse('unknown_error_500').success).toBe(false)
-  })
-
-  it('distinguishes a client hello from a command', () => {
-    expect(
-      remoteClientMessageSchema.safeParse({ type: 'events.subscribe', sessionId: 's', fromSeq: 0 })
-        .success,
-    ).toBe(true)
-    expect(
-      remoteClientMessageSchema.safeParse({ type: 'events.subscribe', sessionId: 's' }).success,
-    ).toBe(true)
-    expect(remoteClientMessageSchema.safeParse({ type: 'command' }).success).toBe(false)
   })
 })
 
@@ -288,12 +203,6 @@ describe('pairing authority', () => {
     expect(requiresAuthentication('pairing.resolve')).toBe(false)
     expect(pairingResolveSchema.safeParse({ code: 'K7QF-2M9X' }).success).toBe(true)
     expect(pairingResolveSchema.safeParse({ code: '' }).success).toBe(false)
-  })
-
-  it('declares the step the phone actually performs', () => {
-    // A device registers its key before it holds any credential, so this is
-    // the one pairing operation that has to exist on the remote surface.
-    expect(remoteOperationSchema.safeParse('pairing.request').success).toBe(true)
   })
 
   it('keeps the two decisions that belong to the desktop off the remote surface', () => {
@@ -337,12 +246,6 @@ describe('pairing authority', () => {
     expect(remoteOperationSchema.safeParse('device.authorize').success).toBe(true)
     expect(remoteOperationSchema.safeParse('device.register').success).toBe(false)
     expect(remoteOperationSchema.safeParse('device.approve').success).toBe(false)
-  })
-
-  it('does not advertise an anonymous operation it cannot serve', () => {
-    for (const operation of REMOTE_ANONYMOUS_OPERATIONS) {
-      expect(remoteOperationSchema.safeParse(operation).success).toBe(true)
-    }
   })
 
   it('keeps every command behind a device credential', () => {

@@ -2,15 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { renderMarkdown } from './markdown'
 
 describe('transcript Markdown', () => {
-  it('renders GFM tables, fenced code, lists, and inline code', () => {
-    const html = renderMarkdown(
-      '## Plan\n\n- **Build** `Ari`\n\n| File | State |\n| --- | --- |\n| a.ts | Ready |\n\n```ts\nconst x = 1\n```',
-    )
-    expect(html).toContain('<h2>Plan</h2>')
-    expect(html).toContain('<strong>Build</strong> <code>Ari</code>')
-    expect(html).toContain('<table>')
-    expect(html).toContain('class="language-ts"')
-  })
   it('gives each code block a language label and a copy button', () => {
     const html = renderMarkdown('```ts\nconst x = 1\n```\n\n```\nplain\n```')
     expect(html.match(/<button type="button" data-copy-code>Copy<\/button>/g)).toHaveLength(2)

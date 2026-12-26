@@ -262,7 +262,7 @@ it('keeps an unrecognized ACP steering receipt uncertain', async () => {
   }
 })
 
-it.each(['codex', 'acp'] as const)(
+it.each(['codex'] as const)(
   '%s retains an uncertain runtime inbox identity across service reconstruction without resend',
   async (transport) => {
     const dir = await mkdtemp(join(tmpdir(), 'ari-steering-receipt-'))

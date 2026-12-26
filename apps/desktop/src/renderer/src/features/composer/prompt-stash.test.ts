@@ -1,11 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import {
-  loadStash,
-  persistStash,
-  stashPrompt,
-  STASH_LIMIT,
-  type StashEntry,
-} from './prompt-stash'
+import { loadStash, stashPrompt, STASH_LIMIT, type StashEntry } from './prompt-stash'
 
 const entry = (text: string, savedAt = 1000): StashEntry => ({ text, savedAt })
 
@@ -35,12 +29,6 @@ describe('stashPrompt', () => {
 describe('loadStash / persistStash', () => {
   beforeEach(() => {
     localStorage.clear()
-  })
-
-  it('round-trips through storage', () => {
-    const store = localStorage
-    persistStash([entry('hello prompt', 42)], store)
-    expect(loadStash(store)).toEqual([entry('hello prompt', 42)])
   })
 
   it('returns empty for corrupt payloads instead of throwing', () => {

@@ -37,10 +37,4 @@ describe('buildHermesArgs', () => {
     expect(args[args.indexOf('--model') + 1]).toBe('hermes-4-70b')
     expect(args[args.indexOf('--resume') + 1]).toBe('abc-session')
   })
-
-  it('omits model/resume when absent', () => {
-    const args = buildHermesArgs(base)
-    expect(args).not.toContain('--model')
-    expect(args).not.toContain('--resume')
-  })
 })

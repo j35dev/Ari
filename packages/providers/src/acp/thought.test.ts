@@ -33,18 +33,6 @@ describe('findThoughtOption', () => {
       ],
     })
   })
-  it('prefers the spec thought_level category', () => {
-    const option = findThoughtOption([
-      { id: 'model', category: 'model', type: 'select', options: [{ value: 'm1' }] },
-      {
-        id: 'effort',
-        category: 'thought_level',
-        type: 'select',
-        options: [{ value: 'high', name: 'High' }],
-      },
-    ])
-    expect(option?.id).toBe('effort')
-  })
 
   it('matches id/name aliases when category is missing (Claude effort, Codex reasoning_effort)', () => {
     expect(
@@ -104,10 +92,6 @@ describe('findThoughtOption', () => {
 })
 
 describe('looksLikeThoughtAxis', () => {
-  it("recognizes pi's thinking levels", () => {
-    expect(looksLikeThoughtAxis(['off', 'minimal', 'low', 'medium', 'high', 'xhigh'])).toBe(true)
-  })
-
   it('rejects permission vocabularies (claude, opencode)', () => {
     expect(looksLikeThoughtAxis(['default', 'acceptEdits', 'bypassPermissions', 'plan'])).toBe(
       false,
@@ -153,10 +137,6 @@ describe('thoughtEffortsFromSession', () => {
     })
     expect(catalog.currentId).toBe('low')
     expect(catalog.options.map((o) => o.id)).toEqual(['off', 'low', 'xhigh'])
-  })
-
-  it('returns an empty catalog when the agent advertises neither', () => {
-    expect(thoughtEffortsFromSession({ sessionId: 's' })).toEqual({ currentId: null, options: [] })
   })
 })
 

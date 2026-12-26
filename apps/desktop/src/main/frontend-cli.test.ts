@@ -19,7 +19,7 @@ let dir = ''
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'ari-frontend-cli-'))
 })
-afterAll(() => rm(dir, { recursive: true, force: true }))
+afterAll(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
 function app() {
   return vi.fn((method: string) => ({

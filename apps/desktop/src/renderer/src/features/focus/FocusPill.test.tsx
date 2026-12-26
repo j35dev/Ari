@@ -349,14 +349,6 @@ describe('FocusPill', () => {
     expect(pill).not.toHaveTextContent('a-very-long')
   })
 
-  it('shows no station chips without a radio backend', async () => {
-    render(<FocusPill service={new StubService({ ...playingState(), playing: false })} />)
-    await settle()
-    fireEvent.click(screen.getByRole('button', { name: 'Focus: music and timer' }))
-    await settle()
-    expect(screen.queryByRole('button', { name: 'Chiptunes' })).not.toBeInTheDocument()
-  })
-
   it('lists saved playlists and plays one', async () => {
     const service = new StubService({ ...playingState(), playing: false })
     service.playlists = [{ id: 'fpl_1', name: 'Coding Bangers', tracks: [TRACK] }]

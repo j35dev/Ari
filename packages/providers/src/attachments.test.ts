@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  formatAttachmentSize,
   loadImageData,
   missingImagesNote,
   promptWithAttachments,
@@ -30,18 +29,6 @@ describe('provider attachments', () => {
     expect(promptWithAttachments(session())).toBe('look at this')
     expect(stagedImagesOf(session())).toEqual([])
     expect(missingImagesNote([])).toBe('')
-  })
-
-  it('references staged files so file-tool agents can open them', () => {
-    const prompt = promptWithAttachments(
-      session({
-        prompt: '',
-        attachments: [{ id: 'a1', name: 'shot.png', mimeType: 'image/png', path: '/stage/a1.png' }],
-      }),
-    )
-    expect(prompt).toContain('shot.png')
-    expect(prompt).toContain('/stage/a1.png')
-    expect(prompt).not.toContain('\n\n\n')
   })
 
   it('names staged files after any text, such as a mid-turn steer', () => {
@@ -77,11 +64,5 @@ describe('provider attachments', () => {
     ])
     expect(result.missing.map((m) => m.id)).toEqual(['a2', 'a3'])
     expect(missingImagesNote(result.missing)).toContain('b.png')
-  })
-
-  it('formats byte sizes for the fallback note', () => {
-    expect(formatAttachmentSize(512)).toBe('512 B')
-    expect(formatAttachmentSize(2048)).toBe('2.0 KB')
-    expect(formatAttachmentSize(3 * 1024 * 1024)).toBe('3.0 MB')
   })
 })

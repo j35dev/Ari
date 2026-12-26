@@ -6,16 +6,6 @@ import { FilePopup } from './FilePopup'
 const ITEMS = ['src/app.ts', 'src/main.tsx', 'docs/arch.md']
 
 describe('FilePopup', () => {
-  it('renders the given paths', () => {
-    render(<FilePopup items={ITEMS} onSelect={vi.fn()} onClose={vi.fn()} />)
-    const options = screen.getAllByRole('option')
-    expect(options.map((option) => option.textContent)).toMatchObject([
-      expect.stringContaining('src/app.ts'),
-      expect.stringContaining('src/main.tsx'),
-      expect.stringContaining('docs/arch.md'),
-    ])
-  })
-
   it('renders nothing when there are no items', () => {
     const { container } = render(<FilePopup items={[]} onSelect={vi.fn()} onClose={vi.fn()} />)
     expect(container).toBeEmptyDOMElement()

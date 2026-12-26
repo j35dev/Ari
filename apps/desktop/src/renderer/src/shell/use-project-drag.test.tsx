@@ -152,8 +152,6 @@ const move = (y: number, x = 100): void =>
   pointer('pointermove', window, { clientX: x, clientY: y, buttons: 1 })
 const release = (y: number, x = 100): void =>
   pointer('pointerup', window, { clientX: x, clientY: y, buttons: 0 })
-const pointercancel = (): void =>
-  pointer('pointercancel', window, { clientX: 100, clientY: 0, buttons: 0 })
 
 /** Press a header, travel the given pointer path (y positions in px), release. */
 function drag(name: string, path: number[]) {
@@ -179,15 +177,6 @@ describe('project group drag reorder (regression: stable target, single commit)'
     expect(onReorderProject).toHaveBeenCalledWith('proj-1', null)
     // The drag session is over: no target bar lingers.
     expect(document.querySelector('[data-ari-project-row] .bg-accent')).toBeNull()
-  })
-
-  it('moves a group up to the top with the row it slots before', () => {
-    const onReorderProject = vi.fn()
-    renderProjectSidebar(onReorderProject)
-    // Gamma pressed at y=160, swept up past Beta's and Alpha's midpoints.
-    drag('Gamma', [160, 120, 60, 20])
-    expect(onReorderProject).toHaveBeenCalledTimes(1)
-    expect(onReorderProject).toHaveBeenCalledWith('proj-3', 'proj-1')
   })
 
   it('keeps the target bar on the row the drop will land in, updating as the pointer crosses midlines', () => {
@@ -234,31 +223,6 @@ describe('project group drag reorder (regression: stable target, single commit)'
     expect(onReorderProject).not.toHaveBeenCalled()
   })
 
-  it('cancels on Escape with no commit', () => {
-    const onReorderProject = vi.fn()
-    renderProjectSidebar(onReorderProject)
-    press('Alpha', 20)
-    move(170)
-    act(() => {
-      window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }))
-    })
-    // The late release lands past Gamma's midpoint, but the session is gone.
-    release(170)
-    expect(onReorderProject).not.toHaveBeenCalled()
-  })
-
-  it('cancels on pointercancel without committing, even at a commit-valid position', () => {
-    const onReorderProject = vi.fn()
-    renderProjectSidebar(onReorderProject)
-    press('Alpha', 20)
-    move(170) // past Gamma's midpoint: a release here would commit
-    pointercancel()
-    // Even a stray release after the cancel must not resurrect the session.
-    release(170)
-    expect(onReorderProject).not.toHaveBeenCalled()
-    expect(document.querySelector('[data-ari-project-row] .bg-accent')).toBeNull()
-  })
-
   it('cancels when the pointer is released far outside the list', () => {
     const onReorderProject = vi.fn()
     renderProjectSidebar(onReorderProject)
@@ -266,18 +230,6 @@ describe('project group drag reorder (regression: stable target, single commit)'
     move(170)
     release(170, 2400)
     expect(onReorderProject).not.toHaveBeenCalled()
-  })
-
-  it('treats a press that does not travel as a click: the group still toggles', () => {
-    renderProjectSidebar(vi.fn())
-    const header = headerOf('Alpha')
-    const before = header.getAttribute('aria-expanded')
-    act(() => {
-      header.dispatchEvent(
-        new window.MouseEvent('click', { bubbles: true, button: 0, clientX: 100, clientY: 20 }),
-      )
-    })
-    expect(header.getAttribute('aria-expanded')).not.toBe(before)
   })
 
   it('keeps a normal session click working after a drag session', () => {

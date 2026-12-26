@@ -68,7 +68,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   for (const accounts of built) accounts.close()
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 describe('ProviderAccounts', () => {

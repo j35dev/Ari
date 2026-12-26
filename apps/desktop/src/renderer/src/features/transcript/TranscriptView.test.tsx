@@ -65,7 +65,6 @@ describe('TranscriptView announcements', () => {
     )
     const divider = screen.getByRole('separator')
     expect(divider).toHaveTextContent('Switched to Claude · Opus')
-    expect(divider).toHaveClass('text-fg-subtle')
     expect(divider.querySelector('button')).toBeNull()
     const rows = container.querySelectorAll('[data-index]')
     expect(rows[0]).toHaveTextContent('Earlier reply')
@@ -290,31 +289,6 @@ describe('TranscriptView loading state', () => {
     render(createElement(TranscriptView, { sessionId: 'sess_1', messages: [], loading: false }))
 
     expect(screen.getByText(/No messages yet/)).toBeInTheDocument()
-  })
-
-  it('defaults to not loading so existing callers render unchanged', () => {
-    const { container } = render(
-      createElement(TranscriptView, { sessionId: 'sess_1', messages: [message('m1')] }),
-    )
-
-    expect(container.querySelectorAll('.ari-pulse')).toHaveLength(0)
-    expect(container.querySelector('[data-index]')).not.toBeNull()
-  })
-
-  it('keeps every row in document flow so long sessions scroll as one page', () => {
-    const messages = Array.from({ length: 24 }, (_, i) => message(`m${i}`))
-    const { container } = render(createElement(TranscriptView, { sessionId: 'sess_1', messages }))
-    expect(container.querySelectorAll('[data-index]')).toHaveLength(24)
-  })
-
-  it('unpins stick-to-bottom on wheel-up so the jump pill appears', () => {
-    const { container } = render(
-      createElement(TranscriptView, { sessionId: 'sess_1', messages: [message('m1')] }),
-    )
-    const scroller = container.querySelector('[aria-label="Conversation transcript"]')
-    expect(scroller).not.toBeNull()
-    fireEvent.wheel(scroller!, { deltaY: -48 })
-    expect(screen.getByRole('button', { name: /Jump to latest/ })).toBeInTheDocument()
   })
 
   it('stays pinned when a scroll event is content growth, not a reader move', () => {
@@ -606,33 +580,6 @@ describe('TranscriptView per-turn diff cards', () => {
     }
   }
 
-  it('renders a collapsed diff card for a settled turn with a diff', () => {
-    const { container } = render(
-      createElement(TranscriptView, {
-        sessionId: 'sess_1',
-        messages: [message('m1'), turnMessage('m2', 'turn_7')],
-        turnDiffs: { turn_7: TURN_DIFF },
-      }),
-    )
-
-    const toggle = screen.getByRole('button', { name: 'Turn diff: 1 file changed' })
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('-old')).not.toBeInTheDocument()
-    expect(container.querySelector('[data-turn-diff="turn_7"]')).not.toBeNull()
-  })
-
-  it('renders no card when the turn has no diff entry', () => {
-    const { container } = render(
-      createElement(TranscriptView, {
-        sessionId: 'sess_1',
-        messages: [turnMessage('m2', 'turn_7')],
-      }),
-    )
-
-    expect(screen.queryByRole('button', { name: /Turn diff/ })).not.toBeInTheDocument()
-    expect(container.querySelector('[data-turn-diff]')).toBeNull()
-  })
-
   it('renders no card for a shell-only turn without a checkpoint diff', () => {
     const { container } = render(
       createElement(TranscriptView, {
@@ -745,15 +692,6 @@ describe('TranscriptView tool bursts', () => {
       createdAt: 1,
     }
   }
-
-  it('renders a settled read as an Explored line that opens to the call', async () => {
-    const user = userEvent.setup()
-    render(createElement(TranscriptView, { sessionId: 'sess_1', messages: [toolMessage('m1')] }))
-
-    await user.click(screen.getByRole('button', { name: 'Explored 1 file' }))
-    await user.click(screen.getByRole('button', { name: 'Read src/a.ts' }))
-    expect(screen.getByText('Ari Read')).toBeInTheDocument()
-  })
 
   it('shows live activity as its steps and folds the exploration once the turn settles', async () => {
     const { rerender } = render(

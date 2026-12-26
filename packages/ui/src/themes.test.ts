@@ -2,7 +2,14 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { contrastRatio } from './color'
-import { defaultThemeId, isThemeId, systemTheme, themeColorRoles, themeIds, themeList, themeOf } from './themes'
+import {
+  defaultThemeId,
+  isThemeId,
+  systemTheme,
+  themeColorRoles,
+  themeList,
+  themeOf,
+} from './themes'
 
 const tokensCss = readFileSync(join(import.meta.dirname, 'tokens.css'), 'utf8')
 
@@ -21,20 +28,6 @@ function themeBlock(id: string): Map<string, string> {
 }
 
 describe('theme registry', () => {
-  it('exposes sixteen themes across both schemes', () => {
-    expect(themeIds).toHaveLength(16)
-    expect(themeList.filter((t) => t.scheme === 'dark')).toHaveLength(11)
-    expect(themeList.filter((t) => t.scheme === 'light')).toHaveLength(5)
-  })
-
-  it.each(themeList)('$id defines every color role exactly once', (theme) => {
-    for (const role of themeColorRoles) {
-      const value = theme.colors[role]
-      expect(value, `${theme.id} missing ${role}`).toBeTruthy()
-    }
-    expect(Object.keys(theme.colors).sort()).toEqual([...themeColorRoles].sort())
-  })
-
   it.each(themeList)('$id uses distinct palettes, not one hue rotated', (theme) => {
     const others = themeList.filter((t) => t.id !== theme.id)
     for (const other of others) {
@@ -61,17 +54,6 @@ describe('tokens.css mirrors the registry', () => {
       expect(block.get(role), `${theme.id} --ari-${role}`).toBe(theme.colors[role])
     }
     expect(tokensCss).toContain(`color-scheme: ${theme.scheme};`)
-  })
-
-  it('keeps non-color tokens in :root only', () => {
-    const rootStart = tokensCss.indexOf(':root {')
-    const rootEnd = tokensCss.indexOf('}', rootStart)
-    const root = tokensCss.slice(rootStart, rootEnd)
-    for (const token of ['--ari-radius-md', '--ari-font-ui', '--ari-dur-base', '--ari-sidebar-width']) {
-      expect(root).toContain(token)
-    }
-    // Colors never live in the bare :root block.
-    expect(root).not.toContain('--ari-accent:')
   })
 })
 

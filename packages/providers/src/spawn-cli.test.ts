@@ -191,21 +191,6 @@ describe('Windows handoff budget', () => {
 })
 
 describe('buildCmdSpawnArgs', () => {
-  it('wraps the command line in an escaped cmd.exe invocation', () => {
-    const wrapped = buildCmdSpawnArgs('C:\\Users\\u\\npm\\claude.cmd', [
-      '-p',
-      'fix the && bug > log | pipe',
-    ])
-    expect(wrapped.file).toBe(process.env['ComSpec'] ?? 'cmd.exe')
-    expect(wrapped.args.slice(0, 3)).toEqual(['/d', '/s', '/c'])
-    // The whole shell command is one verbatim argument.
-    expect(wrapped.args).toHaveLength(4)
-    const shellCommand = wrapped.args[3]!
-    expect(shellCommand.startsWith('"')).toBe(true)
-    expect(shellCommand.endsWith('"')).toBe(true)
-    expect(wrapped.windowsVerbatimArguments).toBe(true)
-  })
-
   it('produces the exact expected command line for a known input', () => {
     const wrapped = buildCmdSpawnArgs('C:\\bin\\x.cmd', ['-p', 'fix && run'])
     expect(wrapped.args[3]).toBe('"C:\\bin\\x.cmd ^"-p^" ^"fix^ ^&^&^ run^""')

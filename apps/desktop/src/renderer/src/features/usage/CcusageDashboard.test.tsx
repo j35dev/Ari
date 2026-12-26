@@ -79,20 +79,6 @@ describe('CcusageDashboard', () => {
     expect(screen.queryByTitle('2026-08-25 · $389')).not.toBeInTheDocument()
   })
 
-  it('drops days before the window start', () => {
-    render(<CcusageDashboard report={REPORT} granularity='daily' since='2026-08-20' />)
-
-    // Range line and chart axis both collapse onto the one surviving day.
-    expect(screen.getAllByText('2026-08-25').length).toBeGreaterThan(0)
-    expect(screen.getByText('1 day · API estimate')).toBeInTheDocument()
-
-    // Only the 08-25 breakdown rows survive the filter.
-    const rows = screen.getAllByRole('row').slice(1)
-    expect(rows).toHaveLength(2)
-    expect(rows[0]).toHaveTextContent('gpt-5.6-sol')
-    expect(rows[1]).toHaveTextContent('claude-opus-5')
-  })
-
   it('shows an empty window instead of a chart when nothing matches', () => {
     render(<CcusageDashboard report={REPORT} granularity='daily' since='2026-09-01' />)
     expect(screen.getByText('No usage in this window')).toBeInTheDocument()

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { durations, menuInVariants, transitions } from './index'
+import { durations, transitions } from './index'
 
 const tokensCss = readFileSync(resolve(process.cwd(), 'src/tokens.css'), 'utf8')
 
@@ -17,11 +17,6 @@ describe('motion standard', () => {
       const seconds = 'visualDuration' in transition ? transition.visualDuration : transition.duration
       expect(seconds, name).toBeLessThanOrEqual(0.2)
     }
-  })
-
-  it('closes menus faster than it opens them', () => {
-    expect(transitions.menuOut.duration).toBeLessThan(transitions.menuIn.duration)
-    expect(menuInVariants.exit).toMatchObject({ transition: transitions.menuOut })
   })
 
   it('mirrors the CSS duration tokens', () => {

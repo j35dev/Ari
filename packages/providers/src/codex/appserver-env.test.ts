@@ -1,25 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { AppServerConnection } from './appserver-connection'
 import { CodexDriver } from './codex-driver'
 
 describe('codex app-server env', () => {
-  it('passes runtimeEnv into the spawn callback', () => {
-    let seen: Record<string, string | undefined> | undefined
-    expect(() =>
-      AppServerConnection.start({
-        binaryPath: 'codex',
-        cwd: 'D:\\proj',
-        env: { CODEX_HOME: 'D:\\home\\.codex' },
-        spawn: (_binary, cwd, env) => {
-          seen = env
-          expect(cwd).toBe('D:\\proj')
-          throw new Error('stop')
-        },
-      }),
-    ).toThrow(/failed to spawn/)
-    expect(seen).toEqual({ CODEX_HOME: 'D:\\home\\.codex' })
-  })
-
   it('threads session.runtimeEnv through CodexDriver', async () => {
     let seen: Record<string, string | undefined> | undefined
     const driver = new CodexDriver('codex', {

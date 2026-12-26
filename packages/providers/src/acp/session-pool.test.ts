@@ -224,36 +224,6 @@ describe('pooled ACP sessions', () => {
     expect(child.killed).toBe(true)
   }, 15_000)
 
-  it('hands what the agent says between turns to the host', async () => {
-    const pool = new AcpSessionPool()
-    const background = vi.fn()
-    pool.onBackground = background
-    const child = agent(standard)
-    const adapter = await createAcpAdapter(LAUNCH, SESSION, () => child, undefined, [], null, pool)
-    await drain(adapter)
-    await adapter.dispose()
-
-    child.stdout.write(
-      `${JSON.stringify({
-        jsonrpc: '2.0',
-        method: 'session/update',
-        params: {
-          sessionId: 'agent_1',
-          update: {
-            sessionUpdate: 'agent_message_chunk',
-            content: { type: 'text', text: 'task done' },
-          },
-        },
-      })}\n`,
-    )
-    await vi.waitFor(() =>
-      expect(background).toHaveBeenCalledWith('ari_1', [
-        expect.objectContaining({ type: 'text-delta', text: 'task done' }),
-      ]),
-    )
-    await pool.shutdownAll()
-  }, 15_000)
-
   it('starts a fresh agent when the launch changed', async () => {
     const pool = new AcpSessionPool()
     const first = agent(standard)

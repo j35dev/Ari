@@ -84,7 +84,7 @@ describe('FileConversationStore resilience', () => {
       await writeFile(join(dir, 's1.json'), '{not json', 'utf8')
       expect(await new FileConversationStore(dir).load('s1')).toEqual([])
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -100,7 +100,7 @@ describe('FileConversationStore resilience', () => {
         { role: 'user', content: 'keep' },
       ])
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -115,7 +115,7 @@ describe('FileConversationStore resilience', () => {
       // plain filename instead of escaping it.
       expect(await readdir(dir)).toEqual(['.._escape.json'])
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 })

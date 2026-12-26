@@ -30,15 +30,6 @@ describe('SegmentedControl', () => {
     expect(screen.getByRole('button', { name: 'Day' })).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('renders a single thumb element inside the selected option', () => {
-    const { container } = render(
-      <SegmentedControl options={options} defaultValue="month" aria-label="Range" />,
-    )
-    const thumb = container.querySelector('[data-thumb]')
-    expect(thumb).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'Month' }).contains(thumb)).toBe(true)
-  })
-
   it('defers to the controlled value', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()

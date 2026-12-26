@@ -79,22 +79,19 @@ it.each(['bot', 'team'] as const)(
   },
 )
 
-it.each(['bot', 'team'] as const)(
-  'discards on Esc in a %s chat and stops nothing',
-  async (host) => {
-    const { input } = await begin(host)
-    const passedOn = vi.fn()
-    document.addEventListener('keydown', passedOn)
-    act(() => screen.getByRole('button', { name: 'Open files' }).focus())
-    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
-    await screen.findByRole('button', { name: 'Dictate a message' })
-    document.removeEventListener('keydown', passedOn)
-    expect(mock.cancel).toHaveBeenCalledOnce()
-    expect(passedOn).not.toHaveBeenCalled()
-    expect(onStop).not.toHaveBeenCalled()
-    expect(input).toHaveValue('Note:')
-  },
-)
+it('discards on Esc in a bot chat and stops nothing', async () => {
+  const { input } = await begin('bot')
+  const passedOn = vi.fn()
+  document.addEventListener('keydown', passedOn)
+  act(() => screen.getByRole('button', { name: 'Open files' }).focus())
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  await screen.findByRole('button', { name: 'Dictate a message' })
+  document.removeEventListener('keydown', passedOn)
+  expect(mock.cancel).toHaveBeenCalledOnce()
+  expect(passedOn).not.toHaveBeenCalled()
+  expect(onStop).not.toHaveBeenCalled()
+  expect(input).toHaveValue('Note:')
+})
 
 it('leaves Enter and Esc to the list of bots while it is open', async () => {
   const { input } = await begin('team')

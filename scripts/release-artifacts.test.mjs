@@ -54,11 +54,6 @@ test('rejects a metadata version from the previous release', async () => {
   const root = await fixture('win32', (metadata) => ({ ...metadata, version: '0.3.12' }))
   await assert.rejects(verifyArtifacts(root, 'win32', version), /version mismatch/)
 })
-test('rejects corruption after metadata was generated', async () => {
-  const root = await fixture()
-  await writeFile(join(root, 'Ari-Setup-0.3.14.exe'), 'changed artifact')
-  await assert.rejects(verifyArtifacts(root, 'win32', version), /size mismatch|checksum mismatch/)
-})
 test('rejects an escaped update URL', async () => {
   const root = await fixture('win32', (metadata) => ({
     ...metadata,

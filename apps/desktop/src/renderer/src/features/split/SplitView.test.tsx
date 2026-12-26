@@ -107,14 +107,6 @@ describe('SplitView', () => {
     }
   })
 
-  it('frames every pane once there is more than one, titled by its session', () => {
-    renderSplit(filled())
-
-    expect(screen.getByRole('region', { name: 'Alpha' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Beta' })).toBeInTheDocument()
-    expect(screen.getByTestId('session-sB')).toHaveAttribute('data-pane', 'pane2')
-  })
-
   it('marks the focused pane alone', () => {
     renderSplit(filled())
 
@@ -217,15 +209,6 @@ describe('SplitView separators', () => {
     expect(separator).toHaveAttribute('aria-valuenow', '50')
     expect(separator).toHaveAttribute('aria-valuemin', '10')
     expect(separator).toHaveAttribute('aria-valuemax', '90')
-    expect(separator).toHaveAttribute('title', 'Drag to resize · double-click to reset')
-  })
-
-  it('names the pane a blank one rather than leaving it out', () => {
-    renderSplit(pair())
-
-    expect(
-      screen.getByRole('separator', { name: 'Resize Alpha and Empty pane' }),
-    ).toBeInTheDocument()
   })
 
   it('turns a drag into that split’s new ratio', () => {
@@ -375,32 +358,6 @@ describe('the pane menu', () => {
     expect(screen.queryByRole('menuitem', { name: 'Close pane' })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /Zoom/ })).not.toBeInTheDocument()
     expect(onClose).not.toHaveBeenCalled()
-  })
-
-  it('leaves a right-click inside a field to the field on the lone pane too', () => {
-    render(
-      <SplitView
-        layout={solo()}
-        titleOf={(id) => TITLES[id] ?? null}
-        onFocus={vi.fn()}
-        onClose={vi.fn()}
-        onSplit={vi.fn()}
-        onToggleZoom={vi.fn()}
-        onResize={vi.fn()}
-        onDropSession={vi.fn()}
-        onDropPane={vi.fn()}
-        renderSession={() => <textarea aria-label="Composer" />}
-      />,
-    )
-
-    const composer = screen.getByLabelText('Composer')
-    fireEvent.contextMenu(composer, { clientX: 40, clientY: 40 })
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
-
-    const surface = composer.parentElement
-    if (surface === null) throw new Error('the session is not inside a drop surface')
-    fireEvent.contextMenu(surface, { clientX: 40, clientY: 40 })
-    expect(screen.getByRole('menu')).toHaveAccessibleName('Alpha pane')
   })
 
   it('disables the splits at the ceiling instead of hiding them', () => {

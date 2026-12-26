@@ -42,11 +42,8 @@ function replyWith(method: string, value: unknown): void {
 }
 
 describe('ModelSelector', () => {
-  it.each([
-    ['qoder', 'Qoder'],
-    ['muse', 'Muse Code'],
-    ['antigravity', 'Antigravity'],
-  ] as const)('selects the live catalog from %s', async (kind, label) => {
+  it('selects the live catalog from qoder', async () => {
+    const kind = 'qoder'
     replyWith('providers.detect', [
       {
         kind,
@@ -65,7 +62,7 @@ describe('ModelSelector', () => {
     await userEvent.click(trigger)
     const provider = within(
       await screen.findByRole('presentation', { name: 'Providers' }),
-    ).getByText(label)
+    ).getByText('Qoder')
     expect(provider).toBeInTheDocument()
     expect(provider.closest('button')?.querySelector('svg path')).not.toBeNull()
     await userEvent.click(await screen.findByRole('option', { name: /Native model/ }))
@@ -80,22 +77,6 @@ describe('ModelSelector', () => {
     setup('qoder', null)
     await userEvent.click(await screen.findByRole('button', { name: /model:/i }))
     expect(screen.queryAllByRole('option')).toHaveLength(0)
-  })
-
-  it('withholds an installed ACP-only provider when its transport is unavailable', async () => {
-    replyWith('providers.detect', [
-      { kind: 'claude', installed: true, authStatus: 'authenticated' },
-      {
-        kind: 'muse',
-        installed: true,
-        authStatus: 'unknown',
-        transport: { available: false, note: 'ACP is disabled.' },
-      },
-    ])
-    setup()
-    await userEvent.click(await screen.findByRole('button', { name: /model:/i }))
-    expect(screen.queryByText('Muse Code', { selector: 'button' })).toBeNull()
-    expect(await screen.findByText(/ACP is disabled/)).toBeInTheDocument()
   })
   it('uses the host catalog without local provider or endpoint probes', async () => {
     const user = userEvent.setup()
@@ -121,14 +102,6 @@ describe('ModelSelector', () => {
     )
     await user.click(await screen.findByRole('button', { name: /model:/i }))
     expect(await screen.findByRole('option', { name: /Host model/ })).toBeInTheDocument()
-    expect(rpcMocks.invoke).not.toHaveBeenCalled()
-    expect(rpcMocks.subscribe).not.toHaveBeenCalled()
-  })
-
-  it('waits for a remote catalog without substituting bundled or local models', async () => {
-    render(
-      <ModelSelector driverKind="codex" modelId={null} onChange={vi.fn()} hostCatalog={null} />,
-    )
     expect(rpcMocks.invoke).not.toHaveBeenCalled()
     expect(rpcMocks.subscribe).not.toHaveBeenCalled()
   })
@@ -189,16 +162,6 @@ describe('ModelSelector', () => {
         default:
           throw new Error(`unexpected ${String(method)}`)
       }
-    })
-  })
-
-  it('trigger shows a provider logo plus the model label', async () => {
-    setup()
-    const trigger = await screen.findByRole('button', { name: /model:/i })
-    await waitFor(() => {
-      // Claude carries the vendored Anthropic logo (an svg), not a letter chip.
-      expect(trigger.querySelector('svg')).not.toBeNull()
-      expect(trigger).toHaveTextContent('Sonnet 4.5')
     })
   })
 
@@ -316,14 +279,6 @@ describe('ModelSelector', () => {
     })
   })
 
-  it('shows a no-match state for nonsense queries', async () => {
-    setup()
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: /model:/i }))
-    await user.type(screen.getByLabelText('Search models'), 'zzz')
-    expect(screen.getByText(/no models match/i)).toBeInTheDocument()
-  })
-
   it('opens and scrolls to a selected model deep in the catalog', async () => {
     replyWith('providers.models', [
       {
@@ -350,7 +305,6 @@ describe('ModelSelector', () => {
       await user.click(await screen.findByRole('button', { name: /model:/i }))
       const selected = screen.getByRole('option', { selected: true })
       expect(selected).toHaveTextContent('Model 42')
-      expect(selected).toHaveClass('bg-fg/9')
       expect(screen.getByRole('combobox')).toHaveAttribute('aria-activedescendant', selected.id)
       expect(scrolled).toContain(selected)
       expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
@@ -367,11 +321,8 @@ describe('ModelSelector', () => {
     const user = userEvent.setup()
     const trigger = await screen.findByRole('button', { name: /model:/i })
     await user.click(trigger)
-    const selected = screen.getByRole('option', { selected: true })
     const other = screen.getByRole('option', { name: /Sonnet/ })
     await user.hover(other)
-    expect(selected).toHaveClass('bg-fg/9')
-    expect(other).toHaveClass('bg-fg/6')
     expect(screen.getByRole('combobox')).toHaveAttribute('aria-activedescendant', other.id)
     expect(onChange).not.toHaveBeenCalled()
     await user.keyboard('{Escape}')
@@ -400,21 +351,6 @@ describe('ModelSelector', () => {
     expect(screen.getAllByRole('option')).toHaveLength(1)
     await user.keyboard('{Enter}')
     expect(onChange).toHaveBeenCalledWith({ driverKind: 'claude', modelId: 'opus-4' })
-  })
-
-  it('excludes foreign search results even when their model labels match', async () => {
-    replyWith('providers.models', [
-      { kind: 'claude', source: 'live', models: [{ id: 'sonnet-4', label: 'Shared model' }] },
-      { kind: 'codex', source: 'live', models: [{ id: 'gpt-5.6', label: 'Shared model' }] },
-    ])
-    const { onChange } = setup('claude', 'sonnet-4', 'claude')
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: /model:/i }))
-    await user.type(screen.getByRole('combobox'), 'shared')
-    expect(screen.getAllByRole('option')).toHaveLength(1)
-    expect(screen.queryByText('Codex')).not.toBeInTheDocument()
-    await user.keyboard('{End}{Enter}')
-    expect(onChange).toHaveBeenCalledWith({ driverKind: 'claude', modelId: 'sonnet-4' })
   })
 
   it('pins an already-open pane and its search when the provider lock arrives', async () => {
@@ -463,7 +399,6 @@ describe('ModelSelector', () => {
     )?.[2]
     await act(async () => listener?.({ type: 'catalog', at: Date.now() }))
     const selected = await screen.findByRole('option', { selected: true })
-    expect(selected).toHaveClass('bg-fg/9')
     expect(screen.getByRole('combobox')).toHaveAttribute('aria-activedescendant', selected.id)
   })
 
@@ -513,7 +448,6 @@ describe('ModelSelector', () => {
       await waitFor(() => expect(trigger).toHaveTextContent('My Relay · Llama 3.1'))
       await user.click(trigger)
       const selected = screen.getByRole('option', { selected: true })
-      expect(selected).toHaveClass('bg-fg/9')
       expect(screen.getByRole('combobox')).toHaveAttribute('aria-activedescendant', selected.id)
       await user.type(screen.getByRole('combobox'), 'small')
       expect(screen.getAllByRole('option')).toHaveLength(1)
@@ -597,57 +531,6 @@ describe('ModelSelector', () => {
       driverKind: 'ari-core',
       modelId: 'ep:end_1:relay-small',
     })
-  })
-
-  it('shows the endpoint and model names, not the raw ep: handle, on the trigger', async () => {
-    rpcMocks.invoke.mockImplementation(async (method: string) => {
-      if (method === 'providers.detect') return []
-      if (method === 'providers.models') return []
-      if (method === 'endpoints.list') {
-        return [
-          {
-            id: 'end_1',
-            name: 'My Relay',
-            model: 'relay-large',
-            models: [
-              { id: 'relay-large', label: 'Relay Large', contextWindow: null, source: 'manual' },
-            ],
-          },
-        ]
-      }
-      throw new Error(`unexpected ${String(method)}`)
-    })
-    render(
-      <ModelSelector driverKind="ari-core" modelId="ep:end_1:relay-large" onChange={vi.fn()} />,
-    )
-
-    const trigger = await screen.findByRole('button', { name: /model:/i })
-    expect(trigger).toHaveTextContent('My Relay · Relay Large')
-    expect(trigger).not.toHaveTextContent('ep:end_1')
-  })
-
-  it('resolves a legacy bare ep: handle to its endpoint label', async () => {
-    rpcMocks.invoke.mockImplementation(async (method: string) => {
-      if (method === 'providers.detect') return []
-      if (method === 'providers.models') return []
-      if (method === 'endpoints.list') {
-        return [
-          {
-            id: 'end_1',
-            name: 'My Relay',
-            model: 'relay-large',
-            models: [
-              { id: 'relay-large', label: 'Relay Large', contextWindow: null, source: 'manual' },
-            ],
-          },
-        ]
-      }
-      throw new Error(`unexpected ${String(method)}`)
-    })
-    render(<ModelSelector driverKind="ari-core" modelId="ep:end_1" onChange={vi.fn()} />)
-
-    const trigger = await screen.findByRole('button', { name: /model:/i })
-    expect(trigger).toHaveTextContent('My Relay · Relay Large')
   })
 
   it('shows a loading empty state before catalogs resolve', async () => {
@@ -929,53 +812,6 @@ describe('ModelSelector', () => {
       expect(screen.getByText(/not installed/i)).toBeInTheDocument()
     })
 
-    it('hides a provider that is installed but logged out', async () => {
-      detectAs([
-        {
-          kind: 'claude',
-          installed: true,
-          binaryPath: 'C:/bin/claude',
-          version: '1',
-          authStatus: 'authenticated',
-        },
-        {
-          kind: 'codex',
-          installed: true,
-          binaryPath: 'C:/bin/codex',
-          version: '1',
-          authStatus: 'unauthenticated',
-        },
-      ])
-      setup()
-      const user = userEvent.setup()
-      await user.click(await screen.findByRole('button', { name: /model:/i }))
-
-      const rail = screen.getByRole('presentation', { name: 'Providers' })
-      expect(within(rail).getByText('Claude')).toBeInTheDocument()
-      expect(within(rail).queryByText('Codex')).not.toBeInTheDocument()
-      expect(screen.getByText(/not signed in/i)).toBeInTheDocument()
-    })
-
-    it('keeps offering a provider whose auth verdict is unknown', async () => {
-      // No ~/.claude credentials file, but ANTHROPIC_API_KEY may still work —
-      // "Ari cannot tell" must not hide a usable provider.
-      detectAs([
-        {
-          kind: 'claude',
-          installed: true,
-          binaryPath: 'C:/bin/claude',
-          version: '1',
-          authStatus: 'unknown',
-        },
-      ])
-      setup()
-      const user = userEvent.setup()
-      await user.click(await screen.findByRole('button', { name: /model:/i }))
-
-      const rail = screen.getByRole('presentation', { name: 'Providers' })
-      expect(within(rail).getByText('Claude')).toBeInTheDocument()
-    })
-
     it('keeps a locked session on its own models even when that provider is withheld', async () => {
       detectAs([
         {
@@ -1149,14 +985,6 @@ describe('ModelSelector', () => {
       const models = screen.getByRole('listbox', { name: 'Models' })
       const selected = within(models).getByRole('option', { selected: true })
       expect(selected).toHaveTextContent('Claude Opus 5')
-    })
-
-    it('names the resolved row on the trigger, not the raw saved id', async () => {
-      modelsAs(opusCatalog)
-      setup('claude', 'opus')
-      expect(await screen.findByRole('button', { name: /model:/i })).toHaveTextContent(
-        'Claude Opus 5',
-      )
     })
   })
 

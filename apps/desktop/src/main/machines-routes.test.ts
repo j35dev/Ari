@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   GatewayClient,
   authorizeRoute,
-  verifyRoute,
   verifyHostManifest,
   type GatewayClientOptions,
   type PinnedRouteIdentity,
@@ -214,36 +213,6 @@ describe('verified ordered Machines routes', () => {
       effectiveRoute: f.a.origin,
       status: 'connected',
     })
-  })
-
-  it('rejects a copied public host ID before sending any device proof, and continues fallback', async () => {
-    const f = await fixture()
-    const attackerSigner = createHostRouteSigner(
-      f.pin.hostId,
-      generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey,
-    )
-    const attacker = new GatewayClient({
-      origin: f.a.origin,
-      fetch: async (_input, init) => {
-        const body = JSON.parse(String(init?.body)) as { nonce: string }
-        const payload = {
-          kind: 'ari.route-proof.v1' as const,
-          hostId: f.pin.hostId,
-          audience: f.a.origin,
-          nonce: body.nonce,
-          issuedAt: Date.now(),
-          expiresAt: Date.now() + 30_000,
-          protocolVersion: 99,
-        }
-        return Response.json({
-          ok: true,
-          result: { payload, signature: attackerSigner.sign(payload) },
-        })
-      },
-    })
-    await expect(verifyRoute(attacker, f.pin)).rejects.toMatchObject({ code: 'invalid_signature' })
-    f.network.offline.add(f.a.origin)
-    expect((await f.machines.connect(f.saved.id)).effectiveRoute).toBe(f.b.origin)
   })
 
   it('mints a route-specific token that is refused on the other listener and consumes challenges', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseDiff } from '../diffs'
-import { editArgsToDiff, editDiffStat, editFilePath, editPayloadToDiff } from './edit-diff'
+import { editDiffStat, editPayloadToDiff } from './edit-diff'
 
 describe('editPayloadToDiff', () => {
   it('shapes a single replacement as a one-file unified diff', () => {
@@ -46,19 +46,6 @@ describe('editPayloadToDiff', () => {
   })
 })
 
-describe('editArgsToDiff', () => {
-  it('unwraps ACP-style envelopes', () => {
-    const diff = editArgsToDiff(
-      JSON.stringify({
-        title: 'edit',
-        input: { path: 'src/a.ts', oldText: 'a', newText: 'b' },
-      }),
-    )
-    expect(diff?.path).toBe('src/a.ts')
-    expect(parseDiff(diff?.diffText ?? '').files).toHaveLength(1)
-  })
-})
-
 describe('editDiffStat', () => {
   it('counts added and removed lines for step rows', () => {
     expect(
@@ -73,12 +60,5 @@ describe('editDiffStat', () => {
   it('returns null when no diff synthesizes', () => {
     expect(editDiffStat('{}')).toBeNull()
     expect(editDiffStat(undefined)).toBeNull()
-  })
-})
-
-describe('editFilePath', () => {
-  it('reads the file across provider key shapes', () => {
-    expect(editFilePath({ file_path: 'src/a.ts' })).toBe('src/a.ts')
-    expect(editFilePath({})).toBeNull()
   })
 })

@@ -8,6 +8,6 @@ export default defineConfig({
     // Component tests drive real timers; under a fully parallel `pnpm verify`
     // the default 5s is not enough on a loaded machine.
     testTimeout: 20_000,
-    setupFiles: ['./src/test-setup.ts'],
+    setupFiles: ['../../scripts/test-waits.ts', './src/test-setup.ts'],
   },
 })

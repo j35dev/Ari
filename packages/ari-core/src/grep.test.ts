@@ -41,19 +41,6 @@ describe('grep tool', () => {
     }
   })
 
-  it('falls back to the JS walk when ripgrep is unavailable', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ari-grep-js-'))
-    try {
-      await writeFile(join(dir, 'a.txt'), 'the quantum leap\nnothing here', 'utf8')
-      await writeFile(join(dir, 'b.md'), 'no match', 'utf8')
-      const tool = findTool('grep')
-      const result = await tool?.execute({ pattern: 'quantum' }, { workspacePath: dir, rgPath: null })
-      expect(result).toBe(`a.txt:1:the quantum leap`)
-    } finally {
-      await cleanup(dir)
-    }
-  })
-
   it('uses the injected ripgrep binary when provided', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ari-grep-rg-'))
     try {

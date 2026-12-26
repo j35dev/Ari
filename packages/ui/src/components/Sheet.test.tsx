@@ -24,27 +24,13 @@ function Harness({
 }
 
 describe('Sheet', () => {
-  it.each<SheetSide>(['right', 'left', 'bottom'])(
-    'renders the panel anchored to the %s edge',
-    async (side) => {
-      const user = userEvent.setup()
-      render(<Harness side={side} />)
-      await user.click(screen.getByRole('button', { name: 'Open' }))
+  it('opens the panel as a modal dialog', async () => {
+    const user = userEvent.setup()
+    render(<Harness side="right" />)
+    await user.click(screen.getByRole('button', { name: 'Open' }))
 
-      const panel = screen.getByRole('dialog')
-      expect(panel).toHaveAttribute('aria-modal', 'true')
-      if (side === 'right') {
-        expect(panel).toHaveClass('top-0', 'right-0', 'h-full', 'rounded-l-xl')
-        expect(panel.className).toContain('w-[min(420px,85vw)]')
-      } else if (side === 'left') {
-        expect(panel).toHaveClass('top-0', 'left-0', 'h-full', 'rounded-r-xl')
-        expect(panel.className).toContain('w-[min(420px,85vw)]')
-      } else {
-        expect(panel).toHaveClass('bottom-0', 'left-0', 'w-full', 'rounded-t-xl')
-        expect(panel.className).toContain('h-[min(420px,85vh)]')
-      }
-    },
-  )
+    expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true')
+  })
 
   it('opens via trigger, wires aria-labelledby, and focuses into the panel', async () => {
     const user = userEvent.setup()

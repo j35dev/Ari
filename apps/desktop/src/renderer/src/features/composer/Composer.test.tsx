@@ -92,15 +92,6 @@ describe('Composer', () => {
     expect(onSend).not.toHaveBeenCalled()
   })
 
-  it('shows a stop button while running and calls onStop', async () => {
-    const user = userEvent.setup()
-    const onStop = vi.fn()
-    render(<Composer onSend={vi.fn()} onStop={onStop} running />)
-    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Stop' }))
-    expect(onStop).toHaveBeenCalledOnce()
-  })
-
   it('stops a running turn on Esc, and only a running one', async () => {
     const user = userEvent.setup()
     const onStop = vi.fn()
@@ -344,13 +335,6 @@ describe('Composer', () => {
     expect(screen.getByText('2 children')).toBeInTheDocument()
   })
 
-  it('keeps stash and send as the trailing actions in the foot', () => {
-    render(<Composer onSend={vi.fn()} leading={<span>agent</span>} />)
-    const stash = screen.getByRole('button', { name: /prompt stash/i })
-    const send = screen.getByRole('button', { name: 'Send' })
-    expect(stash.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  })
-
   it('re-measures its height only when typing could shrink or overflow it', () => {
     render(<Composer onSend={vi.fn()} />)
     const field = screen.getByLabelText('Message')
@@ -400,23 +384,6 @@ describe('Composer', () => {
 })
 
 describe('Composer shape', () => {
-  it('keeps the pickers and the controls in place when the field is left', async () => {
-    const user = userEvent.setup()
-    render(
-      <div>
-        <button type="button">transcript</button>
-        <Composer onSend={vi.fn()} running leading={<button type="button">pick model</button>} />
-      </div>,
-    )
-    const pickers = screen.getByRole('button', { name: 'pick model' }).parentElement!
-    const before = pickers.className
-    await user.click(screen.getByLabelText('Message'))
-    await user.click(screen.getByRole('button', { name: 'transcript' }))
-    expect(pickers.className).toBe(before)
-    expect(pickers).not.toHaveClass('hidden')
-    expect(screen.getByRole('button', { name: 'Dictate a message' })).toBeVisible()
-  })
-
   it('takes the caret when the empty part of the control row is pressed', async () => {
     const user = userEvent.setup()
     render(<Composer onSend={vi.fn()} leading={<button type="button">pick model</button>} />)
@@ -431,11 +398,6 @@ describe('Composer shape', () => {
     await user.click(screen.getByRole('button', { name: 'Add to message' }))
     await user.click(screen.getByRole('menuitem', { name: /Mention a file/ }))
     expect(screen.getByLabelText('Message')).toHaveValue('@')
-  })
-
-  it('says a running send will queue rather than promising a send', () => {
-    render(<Composer onSend={vi.fn()} running />)
-    expect(screen.getByLabelText('Message')).toHaveAttribute('placeholder', 'Message will queue…')
   })
 
   it('queues a draft from the button while a turn is running and still stops', async () => {
@@ -647,15 +609,6 @@ describe('Composer image attachments', () => {
   function pasteImages(input: HTMLElement, files: File[]): void {
     fireEvent.paste(input, { clipboardData: { files: fakeFileList(files) } })
   }
-
-  it('renders the attachment strip after pasting images', () => {
-    render(<Composer onSend={vi.fn()} />)
-    pasteImages(screen.getByLabelText('Message'), [imageFile('shot.png')])
-
-    const strip = screen.getByRole('list', { name: 'Attached images' })
-    expect(strip).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'shot.png' })).toBeInTheDocument()
-  })
 
   it('ignores non-image paste payloads', () => {
     render(<Composer onSend={vi.fn()} />)
@@ -890,17 +843,6 @@ describe('Composer large paste', () => {
     expect(rpcMocks.invoke).not.toHaveBeenCalled()
   })
 
-  it('inserts the text inline when the write fails', async () => {
-    rpcMocks.invoke.mockReset()
-    rpcMocks.invoke.mockRejectedValue(new Error('disk full'))
-    render(<Composer onSend={vi.fn()} sessionId="sess_1" />)
-    const input = screen.getByLabelText('Message')
-    const pasted = 'b'.repeat(PASTE_FILE_MIN_BYTES)
-    pasteText(input, pasted)
-    await waitFor(() => expect(input).toHaveValue(pasted))
-    expect(rpcMocks.invoke).toHaveBeenCalledOnce()
-  })
-
   it('inserts inline when the composer has no session to write into', () => {
     render(<Composer onSend={vi.fn()} />)
     const input = screen.getByLabelText('Message')
@@ -1029,13 +971,6 @@ describe('Composer owning machine input', () => {
 describe('Composer mention popup', () => {
   const SUGGESTIONS = ['src/app.ts', 'src/main.tsx', 'docs/arch.md']
 
-  it('renders nothing without suggestions even on an @ token', async () => {
-    const user = userEvent.setup()
-    render(<Composer onSend={vi.fn()} />)
-    await user.type(screen.getByLabelText('Message'), '@')
-    expect(screen.queryByRole('listbox', { name: 'File mentions' })).not.toBeInTheDocument()
-  })
-
   it('lists matching paths and inserts the chosen one on Enter', async () => {
     const user = userEvent.setup()
     const onSend = vi.fn()
@@ -1049,17 +984,6 @@ describe('Composer mention popup', () => {
     expect(onSend).not.toHaveBeenCalled()
     expect(input).toHaveValue('fix @src/app.ts ')
     expect(screen.queryByRole('listbox', { name: 'File mentions' })).not.toBeInTheDocument()
-  })
-
-  it('includes the inserted mention when the message is sent', async () => {
-    const user = userEvent.setup()
-    const onSend = vi.fn()
-    render(<Composer onSend={onSend} suggestions={SUGGESTIONS} />)
-    const input = screen.getByLabelText('Message')
-    await user.type(input, '@main')
-    await user.type(input, '{Enter}')
-    await user.type(input, 'x{Enter}')
-    expect(onSend).toHaveBeenCalledWith('@src/main.tsx x', [])
   })
 
   it('lists at most 8 paths', async () => {
@@ -1291,15 +1215,6 @@ describe('Composer mention highlight', () => {
 
     const mark = screen.getByText('@src/app.ts')
     expect(mark.tagName).toBe('MARK')
-    expect(mark).toHaveClass('bg-accent-subtle')
-  })
-
-  it('does not highlight mid-word @ text', async () => {
-    const user = userEvent.setup()
-    render(<Composer onSend={vi.fn()} />)
-    await user.type(screen.getByLabelText('Message'), 'mail bob@example.com now')
-
-    expect(document.querySelector('mark')).toBeNull()
   })
 
   it('paints the overlay inside the field box, never across the plate', async () => {

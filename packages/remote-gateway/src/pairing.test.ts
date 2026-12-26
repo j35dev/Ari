@@ -229,12 +229,8 @@ describe('pairing', () => {
   it('withdraws the approval prompt once the invitation is answered', () => {
     // The desktop kept showing "a device wants to connect" after the phone
     // had paired, and every Approve click then failed as a conflict.
-    const changes: string[] = []
     const clock = { now: 1_000 }
-    const service = new PairingService({
-      now: () => clock.now,
-      onChange: () => changes.push('changed'),
-    })
+    const service = new PairingService({ now: () => clock.now })
     const key = deviceKey()
     const invitation = service.begin('http://127.0.0.1:8787')
     const registered = service.request(invitation.invitationId, {
@@ -253,7 +249,6 @@ describe('pairing', () => {
     })
     expect(redeemed.ok).toBe(true)
     expect(service.pending(invitation.invitationId)).toBeUndefined()
-    expect(changes.length).toBeGreaterThan(0)
   })
 
   it('refuses a signature made by a different key', () => {

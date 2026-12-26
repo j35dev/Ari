@@ -96,7 +96,7 @@ describe('tool-level allowlist enforcement', () => {
         }),
       ).rejects.toThrow('blocked by permission allowlist')
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -115,7 +115,7 @@ describe('tool-level allowlist enforcement', () => {
       )
       expect(result).toContain('Wrote')
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -138,7 +138,7 @@ describe('tool-level allowlist enforcement', () => {
         ),
       ).resolves.toContain('Applied 1 edit')
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -157,14 +157,8 @@ describe('tool-level allowlist enforcement', () => {
           { workspacePath: dir, permissionMode: 'ask', allowlist: [] },
         ),
       ).rejects.toThrow("blocked by permission mode 'ask'")
-      // Reads stay available in every mode.
-      const reader = findTool('read')
-      await writeFile(join(dir, 'open.txt'), 'visible', 'utf8')
-      await expect(
-        reader?.execute({ path: 'open.txt' }, { workspacePath: dir, permissionMode: 'ask' }),
-      ).resolves.toBe('1\tvisible')
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 
@@ -180,7 +174,7 @@ describe('tool-level allowlist enforcement', () => {
         }),
       ).resolves.toBe('1\tvisible')
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
 

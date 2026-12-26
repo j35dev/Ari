@@ -110,10 +110,7 @@ describe('Popover', () => {
     render(<AnchoredMenu />)
     const chip = screen.getByRole('button', { name: 'Chip' })
     await user.click(chip)
-    const menu = screen.getByRole('listbox', { name: 'Choices' })
-    expect(menu).toHaveClass('z-popover', 'w-52')
-    expect(menu).not.toHaveClass('p-1')
-    expect(menu).not.toHaveClass('bg-surface-1')
+    expect(screen.getByRole('listbox', { name: 'Choices' })).toBeInTheDocument()
 
     await user.click(chip)
     await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())

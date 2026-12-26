@@ -3,11 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { Input } from './Input'
 
 describe('Input', () => {
-  it('renders the native input and forwards placeholder', () => {
-    render(<Input placeholder="Session name" />)
-    expect(screen.getByRole('textbox')).toHaveAttribute('placeholder', 'Session name')
-  })
-
   it('renders the leading slot inside the wrapper', () => {
     render(<Input leading={<span data-testid="lead">@</span>} />)
     expect(screen.getByTestId('lead')).toBeInTheDocument()

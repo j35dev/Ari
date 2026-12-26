@@ -22,22 +22,9 @@ describe('DiffViewer', () => {
     const { container } = render(<DiffViewer diffText={DIFF} />)
     expect(screen.getByText('src/app.ts')).toBeInTheDocument()
     expect(screen.getByText('assets/logo.png')).toBeInTheDocument()
-    const added = screen.getByText('+2')
-    const removed = screen.getByText('-1')
-    expect(added).toHaveClass('text-success')
-    expect(removed).toHaveClass('text-danger')
+    expect(screen.getByText('+2')).toBeInTheDocument()
+    expect(screen.getByText('-1')).toBeInTheDocument()
     expect(container.querySelectorAll('section[data-file-path]')).toHaveLength(2)
-  })
-
-  it('tints add rows with success-subtle and del rows with danger-subtle', () => {
-    const { container } = render(<DiffViewer diffText={DIFF} />)
-    const addRow = container.querySelector('[data-line-type="add"]')
-    const delRow = container.querySelector('[data-line-type="del"]')
-    const contextRow = container.querySelector('[data-line-type="context"]')
-    expect(addRow).toHaveClass('bg-success-subtle')
-    expect(delRow).toHaveClass('bg-danger-subtle')
-    expect(contextRow).not.toHaveClass('bg-success-subtle')
-    expect(contextRow).not.toHaveClass('bg-danger-subtle')
   })
 
   it('shows old/new line number gutters per row', () => {

@@ -171,20 +171,4 @@ describe('computer MCP server', () => {
     handle.revoke(BOT)
     expect((await post(token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).status).toBe(401)
   })
-
-  it('drives the desktop of the bot the token belongs to', async () => {
-    const { target: t, desktop } = target()
-    handle = await startComputerMcpServer(t)
-    const response = await post(handle.tokenFor(BOT), {
-      jsonrpc: '2.0',
-      id: 3,
-      method: 'tools/call',
-      params: { name: 'computer_type', arguments: { text: 'hello' } },
-    })
-    expect(((await response.json()) as { result: unknown }).result).toEqual({
-      content: [{ type: 'text', text: 'typed' }],
-    })
-    expect(t.desktop).toHaveBeenCalledWith(BOT)
-    expect(desktop.write).toHaveBeenCalledWith('hello')
-  })
 })

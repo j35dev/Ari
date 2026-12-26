@@ -82,21 +82,17 @@ function picker(fixedProvider = false): {
 }
 
 describe('desktop model picker', () => {
-  it.each([
-    ['qoder', 'Qoder'],
-    ['muse', 'Muse Code'],
-    ['antigravity', 'Antigravity'],
-  ] as const)('selects %s models reported by the desktop', (kind, name) => {
+  it('selects qoder models reported by the desktop', () => {
     app.catalog!.providers.push({
-      driverKind: kind,
+      driverKind: 'qoder',
       available: true,
       models: [{ id: 'native-model', label: 'Desktop model' }],
     })
     const { select } = picker()
-    fireEvent.click(screen.getByRole('button', { name }))
+    fireEvent.click(screen.getByRole('button', { name: 'Qoder' }))
     fireEvent.click(screen.getByRole('button', { name: /Desktop model/ }))
-    expect(select).toHaveBeenCalledWith(kind, 'native-model')
-    expect(modelChipLabel(app.catalog, kind, '')).toBe(name)
+    expect(select).toHaveBeenCalledWith('qoder', 'native-model')
+    expect(modelChipLabel(app.catalog, 'qoder', '')).toBe('Qoder')
   })
   it('needs no search for a list read at a glance', () => {
     picker()

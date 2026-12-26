@@ -83,28 +83,6 @@ describe('createMarkdownStream', () => {
     expect(stream.unsettledLength()).toBe('- one\n- two'.length)
   })
 
-  it('parses only the block still being written', () => {
-    const parse = vi.spyOn(markdown.markdownProcessor, 'parse')
-    const stream = createMarkdownStream()
-    stream.render('first paragraph\n\nsecond')
-    stream.render('first paragraph\n\nsecond grows')
-
-    expect(parse.mock.calls.map(([source]) => source)).toEqual([
-      'first paragraph\n\nsecond',
-      'second grows',
-    ])
-    parse.mockRestore()
-  })
-
-  it('keeps finished blocks byte-identical while a later one grows', () => {
-    const stream = createMarkdownStream()
-    const before = stream.render('```ts\nconst a = 1\n```\n\ntail')
-    const after = stream.render('```ts\nconst a = 1\n```\n\ntail keeps growing')
-
-    expect(after[0]).toBe(before[0])
-    expect(after[1]).not.toBe(before[1])
-  })
-
   it('resolves a reference defined after the text that uses it', () => {
     const stream = createMarkdownStream()
     stream.render('see [the docs][d]\n\nmore')

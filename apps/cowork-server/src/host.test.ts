@@ -23,7 +23,7 @@ afterEach(async () => {
     await ('server' in item
       ? item.close()
       : new Promise<void>((resolve) => item.close(() => resolve())))
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 function listening(): Promise<{ http: Server; port: number }> {
