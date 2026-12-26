@@ -13,7 +13,7 @@ import { probeClaudeCatalog } from './catalog'
 it.skipIf(process.env['ARI_CLAUDE_SDK_SMOKE'] !== '1')(
   'streams two real turns through one installed Claude query',
   async () => {
-    const binary = findBinary('claude', realDetectEnvironment())
+    const binary = await findBinary('claude', realDetectEnvironment())
     if (!binary) throw new Error('Claude CLI is not installed')
     const cwd = await mkdtemp(join(tmpdir(), 'ari-claude-sdk-smoke-'))
     const pool = new ClaudeSessionPool()

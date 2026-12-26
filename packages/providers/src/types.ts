@@ -1,4 +1,5 @@
 import type { DriverKind } from '@ari/contracts/common'
+import type { FolderListings } from './folder-search'
 
 export type AuthStatus = 'authenticated' | 'unauthenticated' | 'unknown'
 
@@ -89,6 +90,8 @@ export interface DetectEnvironment {
    * which a home the user relocated themselves does not promise.
    */
   separateAccount?: boolean
+  /** Folders already read in this detection round; see `detectionRound`. */
+  folders?: FolderListings
 }
 
 export function realDetectEnvironment(): DetectEnvironment {

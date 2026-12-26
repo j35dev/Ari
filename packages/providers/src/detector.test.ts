@@ -63,7 +63,7 @@ describe('findBinary', () => {
     const binDir = join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin')
     await mkdir(binDir, { recursive: true })
     await writeFileSafe(join(binDir, 'codex.exe'), '')
-    expect(findBinary('codex', makeEnv({ platform: 'win32', localAppData }))).toBe(
+    expect(await findBinary('codex', makeEnv({ platform: 'win32', localAppData }))).toBe(
       join(binDir, 'codex.exe'),
     )
   })
@@ -77,7 +77,10 @@ describe('findBinary', () => {
     await writeFileSafe(join(binDir, 'agy.exe'), '')
     await writeFileSafe(join(ideDir, 'antigravity.exe'), '')
     expect(
-      findBinary('antigravity', makeEnv({ platform: 'win32', localAppData, pathEnv: ideDir })),
+      await findBinary(
+        'antigravity',
+        makeEnv({ platform: 'win32', localAppData, pathEnv: ideDir }),
+      ),
     ).toBe(join(binDir, 'agy.exe'))
   })
 
@@ -85,7 +88,7 @@ describe('findBinary', () => {
     const binDir = join(dir, 'bin')
     await mkdir(binDir, { recursive: true })
     await writeFileSafe(join(binDir, 'agy'), '')
-    expect(findBinary('antigravity', makeEnv({ platform: 'linux', pathEnv: binDir }))).toBe(
+    expect(await findBinary('antigravity', makeEnv({ platform: 'linux', pathEnv: binDir }))).toBe(
       join(binDir, 'agy'),
     )
   })
@@ -99,7 +102,7 @@ describe('findBinary', () => {
     await writeFileSafe(join(cliDir, 'qodercli.exe'), '')
     await writeFileSafe(join(entryDir, 'qoder.cmd'), '')
     const env = makeEnv({ platform: 'win32', homeDir, pathEnv: entryDir })
-    expect(findBinaries('qoder', env)).toEqual([
+    expect(await findBinaries('qoder', env)).toEqual([
       join(cliDir, 'qodercli.exe'),
       join(entryDir, 'qoder.cmd'),
     ])
@@ -109,14 +112,14 @@ describe('findBinary', () => {
     const binDir = join(dir, 'ide-bin')
     await mkdir(binDir, { recursive: true })
     await writeFileSafe(join(binDir, 'qoder.exe'), '')
-    expect(findBinary('qoder', makeEnv({ platform: 'win32', pathEnv: binDir }))).toBeNull()
+    expect(await findBinary('qoder', makeEnv({ platform: 'win32', pathEnv: binDir }))).toBeNull()
   })
 
   it('finds native Muse launchers on Windows', async () => {
     const binDir = join(dir, 'muse-bin')
     await mkdir(binDir, { recursive: true })
     await writeFileSafe(join(binDir, 'muse.cmd'), '')
-    expect(findBinary('muse', makeEnv({ platform: 'win32', pathEnv: binDir }))).toBe(
+    expect(await findBinary('muse', makeEnv({ platform: 'win32', pathEnv: binDir }))).toBe(
       join(binDir, 'muse.cmd'),
     )
   })
@@ -128,7 +131,7 @@ describe('findBinary', () => {
     // Pinned to posix: on win32 the bare name is not a runnable candidate at
     // all, which the cases below cover.
     const env: DetectEnvironment = { ...makeEnv(), platform: 'linux', pathEnv: binDir }
-    expect(findBinary('claude', env)).toBe(join(binDir, 'claude'))
+    expect(await findBinary('claude', env)).toBe(join(binDir, 'claude'))
   })
 
   it('searches well-known dirs when PATH misses', async () => {
@@ -144,7 +147,7 @@ describe('findBinary', () => {
     const empty = join(dir, 'empty')
     await mkdir(empty, { recursive: true })
     const withPath: DetectEnvironment = { ...env, pathEnv: empty }
-    expect(findBinary('codex', withPath)).toBe(join(install, 'codex.cmd'))
+    expect(await findBinary('codex', withPath)).toBe(join(install, 'codex.cmd'))
   })
 
   it('prefers runnable .exe/.cmd over the extensionless npm shim on win32', async () => {
@@ -153,10 +156,16 @@ describe('findBinary', () => {
     await writeFileSafe(join(npmDir, 'opencode'), '')
     await writeFileSafe(join(npmDir, 'opencode.cmd'), '')
     const env: DetectEnvironment = { ...makeEnv(), pathEnv: npmDir }
-    expect(findBinary('opencode', { ...env, platform: 'win32' })).toBe(join(npmDir, 'opencode.cmd'))
+    expect(await findBinary('opencode', { ...env, platform: 'win32' })).toBe(
+      join(npmDir, 'opencode.cmd'),
+    )
     await writeFileSafe(join(npmDir, 'opencode.exe'), '')
-    expect(findBinary('opencode', { ...env, platform: 'win32' })).toBe(join(npmDir, 'opencode.exe'))
-    expect(findBinary('opencode', { ...env, platform: 'linux' })).toBe(join(npmDir, 'opencode'))
+    expect(await findBinary('opencode', { ...env, platform: 'win32' })).toBe(
+      join(npmDir, 'opencode.exe'),
+    )
+    expect(await findBinary('opencode', { ...env, platform: 'linux' })).toBe(
+      join(npmDir, 'opencode'),
+    )
   })
 
   it('skips a bare shim in an earlier PATH entry for a runnable one later', async () => {
@@ -174,7 +183,7 @@ describe('findBinary', () => {
       platform: 'win32',
       pathEnv: [stale, npmDir].join(delimiter),
     }
-    expect(findBinary('opencode', env)).toBe(join(npmDir, 'opencode.cmd'))
+    expect(await findBinary('opencode', env)).toBe(join(npmDir, 'opencode.cmd'))
   })
 
   it('finds nothing on win32 when only the bare shim exists', async () => {
@@ -183,7 +192,9 @@ describe('findBinary', () => {
     const npmDir = join(dir, 'bare-only')
     await mkdir(npmDir, { recursive: true })
     await writeFileSafe(join(npmDir, 'opencode'), '')
-    expect(findBinary('opencode', { ...makeEnv(), platform: 'win32', pathEnv: npmDir })).toBeNull()
+    expect(
+      await findBinary('opencode', { ...makeEnv(), platform: 'win32', pathEnv: npmDir }),
+    ).toBeNull()
   })
 
   it('finds a .ps1 script on win32 when nothing runnable precedes it', async () => {
@@ -193,7 +204,7 @@ describe('findBinary', () => {
     const binDir = join(dir, 'ps1-only')
     await mkdir(binDir, { recursive: true })
     await writeFileSafe(join(binDir, 'pi.ps1'), '')
-    expect(findBinary('pi', { ...makeEnv(), platform: 'win32', pathEnv: binDir })).toBe(
+    expect(await findBinary('pi', { ...makeEnv(), platform: 'win32', pathEnv: binDir })).toBe(
       join(binDir, 'pi.ps1'),
     )
   })
@@ -204,14 +215,14 @@ describe('findBinary', () => {
     await writeFileSafe(join(binDir, 'pi.ps1'), '')
     await writeFileSafe(join(binDir, 'pi.cmd'), '')
     const env = { ...makeEnv(), platform: 'win32' as const, pathEnv: binDir }
-    expect(findBinary('pi', env)).toBe(join(binDir, 'pi.cmd'))
+    expect(await findBinary('pi', env)).toBe(join(binDir, 'pi.cmd'))
     await writeFileSafe(join(binDir, 'pi.exe'), '')
-    expect(findBinary('pi', env)).toBe(join(binDir, 'pi.exe'))
+    expect(await findBinary('pi', env)).toBe(join(binDir, 'pi.exe'))
   })
 
-  it('returns null for missing binaries and for ari-core', () => {
-    expect(findBinary('hermes', makeEnv())).toBeNull()
-    expect(findBinary('ari-core', makeEnv())).toBeNull()
+  it('returns null for missing binaries and for ari-core', async () => {
+    expect(await findBinary('hermes', makeEnv())).toBeNull()
+    expect(await findBinary('ari-core', makeEnv())).toBeNull()
   })
 
   it('ignores a directory named like the binary', async () => {
@@ -219,7 +230,7 @@ describe('findBinary', () => {
     // installed CLI, which put a fully-populated Codex rail in the picker.
     const binDir = join(dir, 'phantom')
     await mkdir(join(binDir, 'codex'), { recursive: true })
-    expect(findBinary('codex', { ...makeEnv(), pathEnv: binDir })).toBeNull()
+    expect(await findBinary('codex', { ...makeEnv(), pathEnv: binDir })).toBeNull()
   })
 
   it('prefers a real file over a same-named directory earlier on PATH', async () => {
@@ -234,7 +245,7 @@ describe('findBinary', () => {
       platform: 'linux',
       pathEnv: [early, later].join(delimiter),
     }
-    expect(findBinary('codex', env)).toBe(join(later, 'codex'))
+    expect(await findBinary('codex', env)).toBe(join(later, 'codex'))
   })
 
   it('skips a PATH entry that cannot be read rather than aborting the scan', async () => {
@@ -253,7 +264,7 @@ describe('findBinary', () => {
       platform: 'linux',
       pathEnv: [notADir, later].join(delimiter),
     }
-    expect(findBinary('codex', env)).toBe(join(later, 'codex'))
+    expect(await findBinary('codex', env)).toBe(join(later, 'codex'))
   })
 
   it('skips nonexistent well-known dirs without throwing', () => {
@@ -594,15 +605,15 @@ describe('findBinaries', () => {
       // to `npm` must not list the `.cmd` beside the `.exe` already found.
       pathEnv: [native, npm, native, npm, `${npm}${sep}`].join(delimiter),
     }
-    expect(findBinaries('claude', env)).toEqual([
+    expect(await findBinaries('claude', env)).toEqual([
       join(native, 'claude.exe'),
       join(npm, 'claude.exe'),
     ])
-    expect(findBinary('claude', env)).toBe(join(native, 'claude.exe'))
+    expect(await findBinary('claude', env)).toBe(join(native, 'claude.exe'))
   })
 
-  it('finds nothing for ari-core, which has no binary', () => {
-    expect(findBinaries('ari-core', makeEnv())).toEqual([])
+  it('finds nothing for ari-core, which has no binary', async () => {
+    expect(await findBinaries('ari-core', makeEnv())).toEqual([])
   })
 })
 

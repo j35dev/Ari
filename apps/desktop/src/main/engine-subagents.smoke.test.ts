@@ -20,7 +20,7 @@ import { Engine } from './engine'
 it.skipIf(process.env['ARI_CLAUDE_SUBAGENT_SMOKE'] !== '1')(
   'keeps a real Claude subagent’s work in its own transcript',
   async () => {
-    const binary = findBinary('claude', realDetectEnvironment())
+    const binary = await findBinary('claude', realDetectEnvironment())
     if (!binary) throw new Error('Claude CLI is not installed')
     const cwd = await mkdtemp(join(tmpdir(), 'ari-subagent-smoke-'))
     const root = await mkdtemp(join(tmpdir(), 'ari-subagent-journal-'))

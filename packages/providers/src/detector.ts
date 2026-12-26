@@ -8,6 +8,7 @@ import { err, ok } from '@ari/shared/result'
 import type { Result } from '@ari/shared/result'
 import { realDetectEnvironment } from './types'
 import type { AuthProbe, DetectEnvironment, Detection } from './types'
+import { emptyListings, findInFolder } from './folder-search'
 import { runCaptured } from './off-thread'
 import { findOpencode2Binaries } from './opencode/version'
 
@@ -35,11 +36,8 @@ const BINARY_NAMES: Record<DriverKind, string[]> = {
   'ari-core': [],
 }
 
-/**
- * Extra well-known install locations beyond PATH (PLAN §8). Only existing
- * directories are searched; missing ones are skipped silently.
- */
-export function wellKnownDirs(env: DetectEnvironment): string[] {
+/** Extra well-known install locations beyond PATH (PLAN §8), there or not. */
+function installDirs(env: DetectEnvironment): string[] {
   const dirs: string[] = [
     join(env.homeDir, '.local', 'bin'),
     join(env.homeDir, '.grok', 'bin'),
@@ -62,7 +60,12 @@ export function wellKnownDirs(env: DetectEnvironment): string[] {
   } else {
     dirs.push(join(env.homeDir, '.local', 'bin'), '/usr/local/bin', '/opt/homebrew/bin', '/usr/bin')
   }
-  return dirs.filter((d) => d.length > 0 && existsSync(d))
+  return dirs
+}
+
+/** The well-known install locations that exist; missing ones are skipped silently. */
+export function wellKnownDirs(env: DetectEnvironment): string[] {
+  return installDirs(env).filter((d) => d.length > 0 && existsSync(d))
 }
 
 /**
@@ -106,19 +109,6 @@ export function findDesktopApp(kind: DriverKind, env: DetectEnvironment): string
   return desktopAppPaths(kind, env).find(({ path }) => existsSync(path))?.app ?? null
 }
 
-/** True when `path` names a regular file — not a directory, socket, or link to one. */
-function isRegularFile(path: string): boolean {
-  try {
-    return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
-  } catch {
-    // `throwIfNoEntry: false` only covers a missing entry. An unusable one —
-    // a path through a file, a directory that denies traversal — still
-    // throws, and letting that escape aborted the whole scan instead of
-    // moving on to the directories after it.
-    return false
-  }
-}
-
 /** Sort key for runnable Windows candidates: native first, .ps1 last. */
 function windowsExtensionRank(name: string): number {
   if (/\.exe$/i.test(name)) return 0
@@ -127,16 +117,29 @@ function windowsExtensionRank(name: string): number {
 }
 
 /** Resolves a binary across PATH plus platform-specific install dirs. */
-export function findBinary(kind: DriverKind, env: DetectEnvironment): string | null {
-  return findBinaries(kind, env)[0] ?? null
+export async function findBinary(kind: DriverKind, env: DetectEnvironment): Promise<string | null> {
+  return (await findBinaries(kind, env))[0] ?? null
+}
+
+/**
+ * The environment for detecting several providers at once: they share one look
+ * into each folder. Made anew for every round, since a round that reused the
+ * last one's would miss what was installed in between.
+ */
+export function detectionRound(env: DetectEnvironment): DetectEnvironment {
+  return { ...env, folders: emptyListings() }
 }
 
 /**
  * Every install of a CLI the search finds, the one Ari would use first. A
  * machine often holds two (a native installer's and an npm shim), and which
  * one wins depends on PATH order the user never chose.
+ *
+ * Runs on Ari's main thread, so nothing here may wait on the disk: a PATH
+ * easily holds 60 folders, and one on a lost network drive takes 10 s to fail.
+ * One folder at a time, which leaves the file threads Ari shares free.
  */
-export function findBinaries(kind: DriverKind, env: DetectEnvironment): string[] {
+export async function findBinaries(kind: DriverKind, env: DetectEnvironment): Promise<string[]> {
   if (kind === 'ari-core') return []
   // npm drops an extensionless sh shim next to the .cmd one, and Windows cannot
   // spawn it (ENOENT). Dropping those candidates outright, rather than merely
@@ -167,8 +170,9 @@ export function findBinaries(kind: DriverKind, env: DetectEnvironment): string[]
     ...(kind === 'antigravity' && env.platform === 'win32' && env.localAppData
       ? [join(env.localAppData, 'agy', 'bin')]
       : []),
-    ...wellKnownDirs(env),
+    ...installDirs(env),
   ]
+  const listings = env.folders ?? emptyListings()
   const found: string[] = []
   const searched = new Set<string>()
   for (const dir of searchDirs) {
@@ -177,22 +181,15 @@ export function findBinaries(kind: DriverKind, env: DetectEnvironment): string[]
     const key = env.platform === 'win32' ? trimmed.toLowerCase() : trimmed
     if (searched.has(key)) continue
     searched.add(key)
-    for (const name of names) {
-      const candidate = join(dir, name)
-      // isFile, not existsSync: a *directory* named `codex` (a checked-out
-      // repo, a scratch folder) is not a CLI, and treating it as one put a
-      // fully-populated provider row in front of users who never installed it.
-      if (!isRegularFile(candidate)) continue
-      found.push(candidate)
-      // One per directory: a `.exe` beside its own `.cmd` is the same install.
-      break
-    }
+    // One per directory: a `.exe` beside its own `.cmd` is the same install.
+    const hit = await findInFolder(dir, names, listings)
+    if (hit !== null) found.push(hit)
   }
   // OpenCode 2 is preferred when both generations are installed. Its `opencode2`
   // launcher is the unambiguous one, so those installs go first.
   if (kind === 'opencode') {
     const key = (path: string) => (env.platform === 'win32' ? path.toLowerCase() : path)
-    const v2 = findOpencode2Binaries(env)
+    const v2 = await findOpencode2Binaries(env, listings)
     const preferred = new Set(v2.map(key))
     return [...v2, ...found.filter((path) => !preferred.has(key(path)))]
   }
@@ -468,7 +465,7 @@ export async function detectDriver(
       authStatus: 'authenticated',
     }
   }
-  const candidates = findBinaries(kind, env)
+  const candidates = await findBinaries(kind, env)
   // Reported as absent rather than merely flagged, so nothing that reads a
   // detection can launch, probe or offer a provider the user turned off.
   const desktopApp = findDesktopApp(kind, env)

@@ -12,7 +12,7 @@ import { ClaudeSessionPool } from './session-pool'
 it.skipIf(process.env['ARI_CLAUDE_SUBAGENT_RECORD'] === undefined)(
   'records a real background Claude subagent session',
   async () => {
-    const binary = findBinary('claude', realDetectEnvironment())
+    const binary = await findBinary('claude', realDetectEnvironment())
     if (!binary) throw new Error('Claude CLI is not installed')
     const cwd = await mkdtemp(join(tmpdir(), 'ari-claude-subagent-'))
     await writeFile(join(cwd, 'alpha.txt'), 'alpha\n')

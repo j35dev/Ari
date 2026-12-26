@@ -243,7 +243,7 @@ import { resolveAcpLaunch, probeLaunch, probeSessionMeta } from '@ari/providers/
 import { openProviderSetupTerminal } from './provider-setup'
 import { ProviderAccounts } from './provider-accounts'
 import { detectConnection, driverLabelOf, unavailableReason } from './provider-connections'
-import { detectDriver, forgetVersions } from '@ari/providers/detector'
+import { detectDriver, detectionRound, forgetVersions } from '@ari/providers/detector'
 import { providerEnvironment, setProviderEnvironment } from './provider-env'
 import type { AcpLaunch, AcpMcpServer } from '@ari/providers/acp/connection'
 import { currentModelId } from '@ari/providers/acp/protocol'
@@ -822,9 +822,10 @@ function rawDetections(force = false): Promise<RpcResults['providers.detect']> {
     // in login-shell + version-manager dirs so terminal-installed CLIs resolve.
     detectionCache = {
       at: Date.now(),
-      value: resolveDetectionEnvironment().then((env: DetectEnvironment) =>
-        Promise.all(ALL_PROVIDER_KINDS.map((kind) => detectSafely(kind, env))),
-      ),
+      value: resolveDetectionEnvironment().then((env: DetectEnvironment) => {
+        const round = detectionRound(env)
+        return Promise.all(ALL_PROVIDER_KINDS.map((kind) => detectSafely(kind, round)))
+      }),
     }
   }
   return detectionCache.value
@@ -909,7 +910,7 @@ function redetect(kinds?: readonly DriverKind[]): Promise<RpcResults['providers.
       detections = await rawDetections(true)
       if (driverRegistryRef !== null) hydrateDrivers(driverRegistryRef)
     } else {
-      const env = await resolveDetectionEnvironment()
+      const env = detectionRound(await resolveDetectionEnvironment())
       // A changed path or a finished update: these kinds read their version again.
       forgetVersions(kinds)
       const fresh = await Promise.all(kinds.map((kind) => detectSafely(kind, env)))
