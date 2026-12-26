@@ -1,11 +1,13 @@
-import { mkdtemp, readFile, readdir, rm, appendFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, appendFile, copyFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
+import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@ari/contracts/session'
 import type { JournalEvent } from '@ari/contracts/events'
+import type { MessagePart } from '@ari/contracts/message'
 import { SessionStore } from './session-store'
 import { Journal } from './journal'
 import { projectEvents } from './projection'
@@ -821,6 +823,278 @@ describe('SQLite conversations', () => {
     await legacy.closeJournal(session.id)
     const store = createStore()
     expect(controlsOf(await store.readConversationSnapshot(session.id))).toEqual(expectedControls)
+  })
+
+  describe('while a reply grows', () => {
+    const text = (value: string): MessagePart => ({ type: 'text', text: value })
+    const reply = (store: SessionStore, messageId: string, ...parts: MessagePart[]) =>
+      store.append(session.id, { type: 'assistant.parts.appended', messageId, parts })
+    const settle = (store: SessionStore) =>
+      store.append(session.id, {
+        type: 'turn.settled',
+        turnId: 'turn1',
+        stopReason: 'completed',
+        errorMessage: null,
+      })
+    /** One tool call; the usage after it is a control event, which is saved at once. */
+    async function toolCall(store: SessionStore, messageId: string, callId: string, size = 2000) {
+      await reply(store, messageId, { type: 'tool-call', callId, name: 'Read', argsJson: '{}' })
+      const resultJson = JSON.stringify(callId.padEnd(size, '.'))
+      await reply(store, messageId, { type: 'tool-result', callId, resultJson, isError: false })
+      await store.append(session.id, {
+        type: 'usage.recorded',
+        inputTokens: 1,
+        outputTokens: 1,
+        costUsd: null,
+      })
+    }
+    /** Two replies split by a steer, with a message queued behind the turn. */
+    async function longTurn(store: SessionStore) {
+      await createTurn(store)
+      for (let n = 0; n < 4; n++) await toolCall(store, 'assistant1', `first${n}`)
+      await store.append(session.id, {
+        type: 'user.message.added',
+        message: {
+          id: 'steer',
+          sessionId: session.id,
+          turnId: 'turn1',
+          role: 'user',
+          parts: [text('Also this')],
+          createdAt: 3,
+        },
+      })
+      await store.append(session.id, { type: 'message.enqueued', text: 'Later', attachments: [] })
+      for (let n = 0; n < 4; n++) await toolCall(store, 'assistant2', `second${n}`)
+      await reply(store, 'assistant1', text('A result that came late'))
+      await store.flush(session.id)
+    }
+    /** The files a killed app leaves behind, opened by a new store. */
+    async function crash(dir = rootDir): Promise<{ store: SessionStore; path: string }> {
+      const left = await mkdtemp(join(rootDir, 'crash-'))
+      for (const name of ['conversations.sqlite', 'conversations.sqlite-wal'])
+        await copyFile(join(dir, name), join(left, name))
+      const store = new SessionStore({ rootDir: left })
+      stores.push(store)
+      return { store, path: join(left, 'conversations.sqlite') }
+    }
+    function stored(path = join(rootDir, 'conversations.sqlite')) {
+      const db = new DatabaseSync(path, { readOnly: true })
+      try {
+        const behind = db.prepare('SELECT behind_json FROM conversations').get()?.behind_json
+        const rows = db.prepare('SELECT payload_json FROM conversation_messages ORDER BY ordinal')
+        return {
+          behind: behind ? Object.keys(JSON.parse(String(behind)) as object) : [],
+          messages: rows.all().map((row) => JSON.parse(String(row.payload_json)) as unknown),
+        }
+      } finally {
+        db.close()
+      }
+    }
+    const parsed = (snapshot: Awaited<ReturnType<SessionStore['readConversationSnapshot']>>) =>
+      snapshot!.messages.map((json) => JSON.parse(json) as unknown)
+
+    it('writes its text a bounded number of times, however many saves its turn takes', async () => {
+      const store = createStore()
+      await createTurn(store)
+      const saves = vi.spyOn(ConversationDatabase.prototype, 'save')
+      for (let n = 0; n < 100; n++) await toolCall(store, 'assistant1', `call${n}`)
+      await settle(store)
+      await store.close()
+      const size = JSON.stringify((await createStore().load(session.id)).messages[1]).length
+      const written = saves.mock.calls
+        .flatMap(([commit]) => commit.messages)
+        .reduce((total, message) => total + message.json.length, 0)
+      expect(saves.mock.calls.length).toBeGreaterThan(100)
+      expect(written).toBeGreaterThanOrEqual(size)
+      // Twice its events and once at the end; rewriting it on every save took 50 times.
+      expect(written).toBeLessThan(size * 5)
+    })
+
+    it('publishes the end of a turn before writing its reply whole', async () => {
+      const store = createStore()
+      await longTurn(store)
+      const saves = vi.spyOn(ConversationDatabase.prototype, 'save')
+      const rowsWhenPublished: number[] = []
+      store.subscribe(() =>
+        rowsWhenPublished.push(saves.mock.calls.flatMap(([commit]) => commit.messages).length),
+      )
+      await settle(store)
+      expect(rowsWhenPublished).toEqual([0])
+      expect(stored().behind).toEqual(['assistant1', 'assistant2'])
+      // A read in between must not cancel the write.
+      await store.flush(session.id)
+      await expect.poll(() => stored().behind, { timeout: 5000 }).toEqual([])
+      expect(stored().messages).toEqual((await store.load(session.id)).messages)
+    })
+
+    it.each(['mid-turn', 'between the end of the turn and its rows'])(
+      'reopens whole after a crash %s',
+      async (moment) => {
+        const store = createStore()
+        await longTurn(store)
+        if (moment !== 'mid-turn') await settle(store)
+        const expected = await store.load(session.id)
+        expect(parsed(await store.readConversationSnapshot(session.id))).toEqual(expected.messages)
+
+        const loaded = await crash()
+        const opened = await crash()
+        expect(stored(loaded.path).behind).toEqual(['assistant1', 'assistant2'])
+        expect(await loaded.store.load(session.id)).toEqual(expected)
+        // Opening the transcript must not depend on the session being loaded first.
+        const snapshot = await opened.store.readConversationSnapshot(session.id)
+        expect(parsed(snapshot)).toEqual(expected.messages)
+        await expect.poll(() => stored(loaded.path).behind, { timeout: 5000 }).toEqual([])
+        expect(stored(loaded.path).messages).toEqual(expected.messages)
+      },
+    )
+
+    it.each(['at once', 'after its rows caught up'])(
+      'survives a second crash in a reply it goes on with %s',
+      async (when) => {
+        const first = createStore()
+        await longTurn(first)
+        const second = await crash()
+        await second.store.load(session.id)
+        if (when !== 'at once')
+          await expect.poll(() => stored(second.path).behind, { timeout: 5000 }).toEqual([])
+        await toolCall(second.store, 'assistant1', 'again')
+        await toolCall(second.store, 'assistant2', 'and again')
+        const expected = await second.store.load(session.id)
+        const third = await crash(join(second.path, '..'))
+        expect(stored(third.path).behind).toEqual(['assistant1', 'assistant2'])
+        expect(await third.store.load(session.id)).toEqual(expected)
+      },
+    )
+
+    it('shows a running reply whole to the desktop snapshot and to remote replay', async () => {
+      const store = createStore()
+      await longTurn(store)
+      await reply(store, 'assistant2', text('Not saved yet'))
+      const { messages } = await store.load(session.id)
+      const events: JournalEvent[] = []
+      for await (const chunk of (await store.openJournal(session.id)).readByChunk())
+        for (const entry of chunk) if (entry.kind === 'value') events.push(entry.value)
+      expect(projectEvents(events).messages).toEqual(messages)
+      expect(parsed(await store.readConversationSnapshot(session.id))).toEqual(messages)
+      expect(stored().behind).toEqual(['assistant1', 'assistant2'])
+    })
+
+    it('does not rewrite a reply on every save when its turn is over and it still grows', async () => {
+      const store = createStore()
+      await longTurn(store)
+      await settle(store)
+      const saves = vi.spyOn(ConversationDatabase.prototype, 'save')
+      for (let n = 0; n < 12; n++) {
+        await reply(store, 'assistant2', text('late '))
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      const rowsOf = () =>
+        saves.mock.calls.filter(([commit]) => commit.messages.some(({ id }) => id === 'assistant2'))
+      expect(saves.mock.calls.length).toBeGreaterThan(2)
+      expect(rowsOf().length).toBeLessThan(saves.mock.calls.length / 2)
+      await expect.poll(() => stored().behind, { timeout: 5000 }).toEqual([])
+      expect(stored().messages).toEqual((await store.load(session.id)).messages)
+    })
+
+    it('does not repeat what an older build added to a stale row', async () => {
+      const store = createStore()
+      await longTurn(store)
+      const { path } = await crash()
+      // Release 0.4.14 appends to the row it finds and does not know the marker.
+      const raw = new DatabaseSync(path)
+      const row = raw
+        .prepare("SELECT payload_json FROM conversation_messages WHERE id='assistant1'")
+        .get()
+      const message = JSON.parse(String(row?.payload_json)) as { parts: MessagePart[] }
+      message.parts.push(text('Added by an older build'))
+      const seq = (await store.load(session.id)).lastSeq + 1
+      const event = {
+        type: 'assistant.parts.appended',
+        messageId: 'assistant1',
+        parts: [text('Added by an older build')],
+        seq,
+        at: 4,
+        sessionId: session.id,
+      }
+      raw
+        .prepare("UPDATE conversation_messages SET payload_json=? WHERE id='assistant1'")
+        .run(JSON.stringify(message))
+      raw
+        .prepare(
+          'INSERT INTO conversation_history(session_id,first_seq,last_seq,payload) VALUES (?,?,?,?)',
+        )
+        .run(session.id, seq, seq, gzipSync(JSON.stringify([event])))
+      raw
+        .prepare(
+          "UPDATE conversations SET last_seq=?,controls_seq=?,state_json=json_set(state_json,'$.lastSeq',?)",
+        )
+        .run(seq, seq, seq)
+      raw.close()
+
+      const reopened = new SessionStore({ rootDir: join(path, '..') })
+      stores.push(reopened)
+      const [, first, ...rest] = (await store.load(session.id)).messages
+      const messages = (await reopened.load(session.id)).messages
+      expect(messages[1]?.parts).toEqual([...first!.parts, text('Added by an older build')])
+      expect(messages.slice(2)).toEqual(rest)
+    })
+
+    it('still opens a conversation whose history cannot be read, as far as its rows go', async () => {
+      const store = createStore()
+      await longTurn(store)
+      const { path } = await crash()
+      const raw = new DatabaseSync(path)
+      raw.exec("UPDATE conversation_history SET payload=x'00' WHERE last_seq=5")
+      raw.close()
+      const saved = stored(path).messages
+      const reopened = new SessionStore({ rootDir: join(path, '..') })
+      stores.push(reopened)
+      expect((await reopened.load(session.id)).messages).toEqual(saved)
+    })
+
+    it('loses nothing when saves fail or the database worker dies while rows are behind', async () => {
+      const store = createStore()
+      await longTurn(store)
+      // Both tries of the control event fail, so its batch waits for the next save.
+      const saves = vi
+        .spyOn(ConversationDatabase.prototype, 'save')
+        .mockRejectedValueOnce(new Error('Disk full'))
+        .mockRejectedValueOnce(new Error('Disk full'))
+      await toolCall(store, 'assistant2', 'unsaved')
+      vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(function (this: Worker) {
+        void this.terminate()
+      })
+      await toolCall(store, 'assistant2', 'after the worker')
+      const expected = await store.load(session.id)
+      expect(await (await crash()).store.load(session.id)).toEqual(expected)
+      await settle(store)
+      // The write of the rows themselves fails, and is tried again.
+      saves.mockRejectedValueOnce(new Error('Disk full'))
+      await expect.poll(() => stored().behind, { timeout: 5000 }).toEqual([])
+      expect(stored().messages).toEqual(expected.messages)
+    })
+
+    it('writes whole rows when the app closes mid-turn', async () => {
+      const store = createStore()
+      await longTurn(store)
+      await reply(store, 'assistant2', text('Last words'))
+      const expected = await store.load(session.id)
+      await store.close()
+      expect(stored()).toEqual({ behind: [], messages: expected.messages })
+      expect(await createStore().load(session.id)).toEqual(expected)
+    })
+
+    it('deletes a session whose rows are behind without writing it back', async () => {
+      const store = createStore()
+      await longTurn(store)
+      await settle(store)
+      await store.destroy(session.id)
+      const saves = vi.spyOn(ConversationDatabase.prototype, 'save')
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(saves).not.toHaveBeenCalled()
+      expect(await store.exists(session.id)).toBe(false)
+      expect(stored().messages).toEqual([])
+    })
   })
 
   it('destroys SQLite state and legacy data without resurrecting a migrated session', async () => {

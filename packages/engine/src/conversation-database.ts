@@ -68,10 +68,13 @@ db.exec(
 );
 if (!db.prepare('PRAGMA table_info(conversations)').all().some(column => column.name === 'controls_seq'))
   db.exec('ALTER TABLE conversations ADD COLUMN controls_seq INTEGER NOT NULL DEFAULT -2');
+// Message rows older than the saved history, as {messageId: seq of the event that began it}.
+if (!db.prepare('PRAGMA table_info(conversations)').all().some(column => column.name === 'behind_json'))
+  db.exec('ALTER TABLE conversations ADD COLUMN behind_json TEXT');
 const read = db.prepare('SELECT * FROM conversations WHERE id=?');
 const list = db.prepare('SELECT id,index_json FROM conversations');
 const messages = db.prepare('SELECT payload_json FROM conversation_messages WHERE session_id=? ORDER BY ordinal');
-const save = db.prepare('INSERT INTO conversations(id,created_json,state_json,index_json,diagnostics_json,last_seq) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json,index_json=excluded.index_json,diagnostics_json=excluded.diagnostics_json,last_seq=excluded.last_seq');
+const save = db.prepare('INSERT INTO conversations(id,created_json,state_json,index_json,diagnostics_json,last_seq,behind_json) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json,index_json=excluded.index_json,diagnostics_json=excluded.diagnostics_json,last_seq=excluded.last_seq,behind_json=excluded.behind_json');
 const saveMessage = db.prepare('INSERT INTO conversation_messages(session_id,id,ordinal,payload_json) VALUES (?,?,?,?) ON CONFLICT(session_id,id) DO UPDATE SET ordinal=excluded.ordinal,payload_json=excluded.payload_json');
 const saveHistory = db.prepare('INSERT INTO conversation_history(session_id,first_seq,last_seq,payload) VALUES (?,?,?,?)');
 const history = db.prepare('SELECT id,payload FROM conversation_history WHERE session_id=? AND id>? ORDER BY id');
@@ -124,10 +127,11 @@ parentPort.on('message', ({ id, op, args }) => {
       if (args.import && existing) return false;
       const expected = existing ? existing.last_seq + 1 : 0;
       // Imports keep legacy gaps/corruption diagnostics. Ordinary writes must be contiguous.
-      if (!args.import && (args.events[0]?.seq !== expected || args.events.some((event,index) => event.seq !== expected+index))) throw new Error('Conversation sequence conflict');
+      // One without events only brings message rows up to date.
+      if (!args.import && (args.lastSeq !== expected+args.events.length-1 || args.events.some((event,index) => event.seq !== expected+index))) throw new Error('Conversation sequence conflict');
       // A gap left by an older build stays a gap until the next open rebuilds it.
       const synced = !existing || existing.controls_seq === existing.last_seq;
-      save.run(args.sessionId,args.created,args.state,args.index,args.diagnostics,args.lastSeq);
+      save.run(args.sessionId,args.created,args.state,args.index,args.diagnostics,args.lastSeq,args.behind ?? null);
       for (const message of args.messages) saveMessage.run(args.sessionId,message.id,message.ordinal,message.json);
       writeHistory(args.sessionId,args.events);
       writeControls(args.sessionId,args.events);
@@ -167,6 +171,8 @@ export interface ConversationRow {
   index_json: string
   diagnostics_json: string
   last_seq: number
+  /** JSON of {@link ConversationCommit.behind}. */
+  behind_json: string | null
   messages: string[]
 }
 
@@ -179,6 +185,8 @@ export interface ConversationCommit {
   lastSeq: number
   messages: { id: string; ordinal: number; json: string }[]
   events: SavedEvent[]
+  /** JSON {messageId: first seq} of the messages whose row is older than `events`. */
+  behind?: string | null
   import?: boolean
 }
 
