@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DriverKind } from '@ari/contracts/common'
@@ -19,6 +19,7 @@ import {
   PROBE_RETRY_DELAYS_MS,
   REFRESH_TTL_MS,
   REGISTRY_PROVIDER,
+  SILENT_RECHECK_MS,
 } from './catalog-service'
 import type { CatalogModel } from './catalogs'
 import { useTempDirs } from './testing/temp-dirs'
@@ -43,6 +44,10 @@ function registryResponse(providers: Record<string, { models: Record<string, unk
   json: () => Promise<unknown>
 } {
   return { ok: true, status: 200, json: async () => providers }
+}
+
+const REGISTRY = {
+  anthropic: { models: { 'claude-x': { id: 'claude-x', name: 'Claude X' } } },
 }
 
 describe('CatalogService', () => {
@@ -677,6 +682,169 @@ describe('CatalogService', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     await service.refresh()
     expect(probeModels).toHaveBeenCalledTimes(3)
+  })
+
+  it('leaves a silent CLI alone on reads once its retries ran out', async () => {
+    vi.useFakeTimers()
+    let version = '1.0.0'
+    const probeModels = vi.fn().mockRejectedValue(new Error('signed out'))
+    const service = new CatalogService({
+      fetchImpl: vi.fn().mockRejectedValue(new Error('offline')) as unknown as typeof fetch,
+      probeModels,
+      probeKinds: ['grok'],
+      cliVersion: async () => version,
+    })
+    await service.refresh()
+    // 20 session switches in 20 minutes. Every ask starts the CLI, so only the
+    // first round and the scheduled retries may, and reads must not delay those.
+    for (let read = 0; read < 20; read++) {
+      await vi.advanceTimersByTimeAsync(61_000)
+      await service.refreshIfStale()
+    }
+    expect(probeModels).toHaveBeenCalledTimes(1 + PROBE_RETRY_DELAYS_MS.length)
+
+    await vi.advanceTimersByTimeAsync(SILENT_RECHECK_MS)
+    await service.refreshIfStale()
+    expect(probeModels).toHaveBeenCalledTimes(2 + PROBE_RETRY_DELAYS_MS.length)
+
+    // A new version may answer: the next read asks, and it gets the retries too.
+    version = '1.1.0'
+    await vi.advanceTimersByTimeAsync(61_000)
+    await service.refreshIfStale()
+    expect(probeModels).toHaveBeenCalledTimes(3 + PROBE_RETRY_DELAYS_MS.length)
+    await vi.advanceTimersByTimeAsync(PROBE_RETRY_DELAYS_MS[0])
+    expect(probeModels).toHaveBeenCalledTimes(4 + PROBE_RETRY_DELAYS_MS.length)
+
+    // So does whoever asks for it: a sign-in, a changed setting, the Refresh button.
+    await service.refresh()
+    expect(probeModels).toHaveBeenCalledTimes(5 + PROBE_RETRY_DELAYS_MS.length)
+  })
+
+  it('asks a silent CLI even when the refresh lands during a read', async () => {
+    vi.useFakeTimers()
+    const gate: { release: (() => void) | null } = { release: null }
+    const fetchImpl = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementation(
+        () =>
+          new Promise<never>((_resolve, reject) => {
+            gate.release = () => reject(new Error('offline'))
+          }),
+      )
+    const probeModels = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('signed out'))
+      .mockResolvedValue([{ id: 'grok-own', label: 'Grok' }])
+    const service = new CatalogService({
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      probeModels,
+      probeKinds: ['grok'],
+    })
+    await service.refresh()
+    vi.setSystemTime(Date.now() + 61_000)
+    const read = service.refreshIfStale()
+    await vi.advanceTimersByTimeAsync(0)
+    const asked = service.refresh()
+    expect(probeModels).toHaveBeenCalledTimes(1)
+    gate.release?.()
+    await read
+    await vi.advanceTimersByTimeAsync(0)
+    gate.release?.()
+    await asked
+    expect(catalogSource('grok')).toBe('live')
+  })
+
+  it('downloads the registry once for every read within its lifetime', async () => {
+    vi.useFakeTimers()
+    const fetchImpl = vi.fn().mockResolvedValue(registryResponse(REGISTRY))
+    const service = new CatalogService({ fetchImpl: fetchImpl as unknown as typeof fetch })
+    await service.refresh()
+    for (let read = 0; read < 20; read++) {
+      await vi.advanceTimersByTimeAsync(61_000)
+      await service.refreshIfStale()
+    }
+    // A changed provider setting asks the agents again, not the registry.
+    await service.refresh()
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    await service.refresh(true)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(REFRESH_TTL_MS)
+    await service.refreshIfStale()
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([
+    ['fresh', { ageMs: 60_000 }, 0],
+    ['past its lifetime', { ageMs: REFRESH_TTL_MS + 1 }, 1],
+    ['dated in the future', { ageMs: -REFRESH_TTL_MS }, 1],
+    ['written by another Ari build', { ageMs: 60_000, appVersion: '0.4.13' }, 1],
+    ['written before builds were recorded', { ageMs: 60_000, appVersion: undefined }, 1],
+    ['corrupt', null, 1],
+  ])('starts from a saved registry that is %s', async (_name, saved, downloads) => {
+    const cachePath = join(await tempDir('ari-catalog-'), 'models.json')
+    const { ageMs = 0, ...rest } = saved ?? {}
+    const text = JSON.stringify({
+      at: Date.now() - ageMs,
+      url: DEFAULT_REGISTRY_URL,
+      providers: { anthropic: [{ id: 'claude-saved', label: 'Saved' }] },
+      appVersion: '0.4.14',
+      ...rest,
+    })
+    await writeFile(cachePath, saved === null ? text.slice(0, 40) : text)
+    const fetchImpl = vi.fn().mockResolvedValue(registryResponse(REGISTRY))
+    const service = new CatalogService({
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      registryUrl: DEFAULT_REGISTRY_URL,
+      cachePath,
+      appVersion: '0.4.14',
+    })
+    service.start()
+    // The first window can read before the file has loaded.
+    await Promise.all([service.refreshIfStale(), service.ready])
+    expect(fetchImpl).toHaveBeenCalledTimes(downloads)
+    expect(modelsFor('claude')[0]?.id).toBe(downloads === 0 ? 'claude-saved' : 'claude-x')
+  })
+
+  it.each([
+    ['an HTTP error', { ok: false, status: 500, json: async () => ({}) }],
+    ['a body that is not JSON', { ok: true, status: 200, json: () => Promise.reject(new Error()) }],
+    ['an answer without a known provider', registryResponse({})],
+  ])('fetches again on the next read after %s', async (_name, answer) => {
+    vi.useFakeTimers()
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(answer)
+      .mockResolvedValue(registryResponse(REGISTRY))
+    const service = new CatalogService({ fetchImpl: fetchImpl as unknown as typeof fetch })
+    await service.refresh()
+    expect(service.lastRefreshAt).toBe(0)
+    await vi.advanceTimersByTimeAsync(61_000)
+    await service.refreshIfStale()
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(modelsFor('claude')[0]?.id).toBe('claude-x')
+  })
+
+  it.each([
+    ['timed out', 45_000],
+    ['was cut off by hours of sleep', 8 * 60 * 60_000],
+  ])('waits minutes, not one, after a download that %s', async (_name, took) => {
+    vi.useFakeTimers()
+    const fetchImpl = vi.fn().mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + took)
+      throw new Error('aborted')
+    })
+    const service = new CatalogService({ fetchImpl: fetchImpl as unknown as typeof fetch })
+    await service.refresh()
+    for (let read = 0; read < 7; read++) {
+      await vi.advanceTimersByTimeAsync(61_000)
+      await service.refreshIfStale()
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(61_000)
+    await service.refreshIfStale()
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
   })
 
   it('shares one in-flight refresh across concurrent callers', async () => {

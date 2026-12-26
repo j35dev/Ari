@@ -30,11 +30,14 @@ export const DEFAULT_REGISTRY_URL = 'https://models.dev/api.json'
 /** How long a fetched registry payload stays fresh. */
 export const REFRESH_TTL_MS = 6 * 60 * 60 * 1000
 
+/** Close to 1 MB compressed: 15 s was too short below about 500 kbps. */
+const REGISTRY_TIMEOUT_MS = 45_000
+
 /**
  * Escalating gaps between self-scheduled probe retries. A round the agent
  * failed to answer (a cold npx cache, a busy CLI) must not leave its pickers
  * waiting for the user to do anything: the service re-asks itself a few times,
- * then stops and retries on the next natural round instead.
+ * then leaves the agent to later rounds.
  */
 export const PROBE_RETRY_DELAYS_MS = [30_000, 120_000, 600_000] as const
 
@@ -44,6 +47,19 @@ export const PROBE_RETRY_DELAYS_MS = [30_000, 120_000, 600_000] as const
  * the CLI to hear a vocabulary that only changes when the CLI is upgraded.
  */
 export const LIVE_RECHECK_MS = 6 * 60 * 60 * 1000
+
+/**
+ * How long reads leave an agent alone once it failed to answer and the retries
+ * above ran out. Each ask starts its CLI; anything that could change the
+ * verdict (a sign-in, a new version, the picker's Refresh) asks at once.
+ */
+export const SILENT_RECHECK_MS = 60 * 60 * 1000
+
+/** False for a time in the future: a corrected clock must not freeze anything. */
+function within(at: number, ms: number): boolean {
+  const age = Date.now() - at
+  return age >= 0 && age < ms
+}
 
 interface RegistryModel {
   id?: string
@@ -65,6 +81,8 @@ interface DiskCache {
   at: number
   url: string
   providers: Record<string, CatalogModel[]>
+  /** The Ari build that picked these rows out of the registry. */
+  appVersion?: string
 }
 
 interface LiveDiskCache {
@@ -106,9 +124,9 @@ export interface CatalogServiceOptions {
    */
   cliVersion?: (kind: DriverKind) => Promise<string | null>
   /**
-   * The running Ari build. A saved live catalog from another build is asked
-   * again even when the CLI is unchanged: it was read through that build's
-   * adapters and parsing.
+   * The running Ari build. Catalogs saved by another build are fetched and
+   * asked for again even when nothing else changed: they were read through
+   * that build's adapters and parsing.
    */
   appVersion?: string
   /** Called after registry refresh and live ACP probes have settled. */
@@ -202,8 +220,16 @@ export class CatalogService {
   readonly #onUpdated: ((at: number) => void) | null
   #lastRefreshAt = 0
   #lastAttemptAt: number | null = null
+  /** The last failed download and how long it dragged on. */
+  #registryFailure: { at: number; took: number } | null = null
   #refreshing: Promise<void> | null = null
+  /** The round under way came from a read, so it may leave silent agents out. */
+  #readRound = false
   #boot: Promise<void> | null = null
+  /** The saved catalogs' load; every round waits for it before judging what is stale. */
+  #restored: Promise<unknown> | null = null
+  /** Agents that did not answer when last asked, and the CLI version asked. */
+  readonly #silent = new Map<DriverKind, { at: number; version: string | null }>()
   /** Retries scheduled for kinds a round could not get an answer from. */
   #probeRetryTimer: ReturnType<typeof setTimeout> | null = null
   #probeRetryAttempts = 0
@@ -231,10 +257,7 @@ export class CatalogService {
 
   /** Resolves once the initial disk-cache load + refresh round completes. */
   get ready(): Promise<void> {
-    this.#boot ??= (async () => {
-      await Promise.all([this.#loadLiveCache(), this.#loadDiskCache()])
-      await this.refresh()
-    })()
+    this.#boot ??= this.refresh()
     return this.#boot
   }
 
@@ -244,34 +267,50 @@ export class CatalogService {
   }
 
   /**
-   * Fetches the registry and installs fresh catalogs (`cache` source), then
-   * runs any configured live probes (`live` source wins). Concurrent calls
-   * share one in-flight refresh.
+   * Asks every agent without a current catalog of its own (`live` source wins)
+   * and brings the registry's lists (`cache` source) up to date. The registry
+   * is only downloaded once its last answer has aged out, or when `registry`
+   * says the user asked for it. Concurrent calls share one in-flight refresh.
    */
-  refresh(): Promise<void> {
-    this.#refreshing ??= this.#refresh().finally(() => {
+  refresh(registry = false): Promise<void> {
+    // A read's round may already have passed a silent agent over; ask after it.
+    if (this.#refreshing !== null && this.#readRound) {
+      return this.#refreshing.then(() => this.refresh(registry))
+    }
+    return this.#round(false, registry)
+  }
+
+  /** Rechecks catalogs on demand, throttling failed probes as well as successful ones. */
+  refreshIfStale(): Promise<void> {
+    if (this.#refreshing !== null) return this.#refreshing
+    if (this.#lastAttemptAt !== null && within(this.#lastAttemptAt, 60_000)) {
+      return Promise.resolve()
+    }
+    return this.#round(true, false)
+  }
+
+  #round(read: boolean, registry: boolean): Promise<void> {
+    if (this.#refreshing !== null) return this.#refreshing
+    this.#readRound = read
+    this.#refreshing = this.#refresh(read, registry).finally(() => {
       this.#lastAttemptAt = Date.now()
       this.#refreshing = null
     })
     return this.#refreshing
   }
 
-  /** Rechecks catalogs on demand, throttling failed probes as well as successful ones. */
-  refreshIfStale(): Promise<void> {
-    if (this.#refreshing !== null) return this.#refreshing
-    if (this.#lastAttemptAt !== null && Date.now() - this.#lastAttemptAt < 60_000) {
-      return Promise.resolve()
-    }
-    return this.refresh()
-  }
-
-  async #refresh(): Promise<void> {
-    // A fresh round asks every not-yet-live kind again, so its completion both
-    // supersedes any pending retry and restarts the retry ladder.
-    this.#probeRetryAttempts = 0
+  async #refresh(read: boolean, registry: boolean): Promise<void> {
+    this.#restored ??= Promise.all([this.#loadLiveCache(), this.#loadDiskCache()])
+    await this.#restored
+    // Someone asked for this round, so it asks every not-yet-live kind again:
+    // its completion restarts the retry ladder. A read leaves the ladder be.
+    if (!read) this.#restartProbeRetries()
     // The agents are asked alongside the registry, not after it: a probe is
     // the slow half, and waiting on a network fetch first only delayed it.
-    await Promise.all([this.#refreshRegistry(), this.#runProbes()])
+    await Promise.all([
+      registry || this.#registryIsDue() ? this.#refreshRegistry() : undefined,
+      this.#runProbes(read),
+    ])
     this.#scheduleProbeRetry()
     // Even a round whose probes failed publishes: the composer's first empty
     // catalog read must be invalidated once the handshakes that would answer
@@ -279,10 +318,19 @@ export class CatalogService {
     this.#onUpdated?.(Date.now())
   }
 
+  #registryIsDue(): boolean {
+    if (within(this.#lastRefreshAt, this.#ttlMs)) return false
+    // Being offline fails at once and is retried on the next read. A download
+    // too slow to finish costs its bytes every time, so it waits in proportion.
+    const failure = this.#registryFailure
+    return failure === null || !within(failure.at, failure.took * 10)
+  }
+
   async #refreshRegistry(): Promise<void> {
+    const startedAt = Date.now()
     try {
       const response = await this.#fetchImpl(this.#registryUrl, {
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
       })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const body = (await response.json()) as RegistryPayload
@@ -298,7 +346,10 @@ export class CatalogService {
           setDynamicModels(kind as DriverKind, 'cache', models)
         }
       }
+      // A captive portal can answer with valid JSON too; it is not a registry.
+      if (derived.size === 0) throw new Error('no known provider in the answer')
       this.#lastRefreshAt = Date.now()
+      this.#registryFailure = null
       log.info('registry catalog refreshed', { providers: derived.size, url: this.#registryUrl })
       await this.#writeDiskCache({
         at: Date.now(),
@@ -306,16 +357,24 @@ export class CatalogService {
         providers: Object.fromEntries(
           [...derived].map(([kind, models]) => [REGISTRY_PROVIDER[kind] as string, models]),
         ),
+        ...(this.#appVersion === null ? {} : { appVersion: this.#appVersion }),
       })
     } catch (error) {
+      // Capped, because a PC that slept through the download did not try for hours.
+      const took = Math.min(Date.now() - startedAt, REGISTRY_TIMEOUT_MS)
+      this.#registryFailure = { at: Date.now(), took }
       // Offline is routine (first boot without network): the snapshot and any
       // stale disk cache keep pickers populated until a later round lands.
       log.debug('registry refresh failed (snapshot stays active)', { error: String(error) })
     }
   }
 
-  /** True when a kind adopted a live catalog it did not have before. */
-  async #runProbes(): Promise<boolean> {
+  /**
+   * Asks the agents whose catalog is not current; a `read` leaves out those
+   * that stayed silent lately. True when a kind adopted a live catalog it did
+   * not have before.
+   */
+  async #runProbes(read: boolean): Promise<boolean> {
     if (this.#probeModels === null || this.#probeKinds.length === 0) return false
     let adopted = false
     await Promise.all(
@@ -323,16 +382,29 @@ export class CatalogService {
         // A live catalog is the agent's own word, and the vocabulary belongs to
         // the installed CLI rather than to the moment. Re-probing spawns that
         // agent again to hear the same list, so a kind that has already
-        // answered waits out the window; one still on a fallback has
-        // everything to gain from a retry and is never held back.
+        // answered waits out the window. One still on a fallback has more to
+        // gain, but a CLI that cannot answer (signed out, say) would be
+        // started by every session switch: after the retries, reads wait too.
         const version = await this.#versionOf(kind)
-        if (this.#probeIsFresh(kind, version)) return
+        const silent = this.#silent.get(kind)
+        if (this.#probeIsFresh(kind, version)) {
+          this.#silent.delete(kind)
+          return
+        }
+        if (silent?.version === version) {
+          if (read && within(silent.at, SILENT_RECHECK_MS)) return
+        } else if (silent !== undefined) {
+          // Installed or updated since: it gets the retries a first ask does.
+          this.#restartProbeRetries()
+        }
+        this.#silent.set(kind, { at: Date.now(), version })
         try {
           const models = await this.#probeModels!(kind)
           if (models !== null && models.length > 0) {
             setDynamicModels(kind, 'live', models)
             this.#liveVersions.set(kind, version)
             this.#unconfirmed.delete(kind)
+            this.#silent.delete(kind)
             adopted = true
             log.info('live model probe applied', { kind, count: models.length })
             // Each agent lands on its own: Claude's list must not wait for the
@@ -357,22 +429,22 @@ export class CatalogService {
    * idles, which is how a chip can sit missing for a whole session.
    */
   #scheduleProbeRetry(): void {
-    if (this.#probeRetryTimer !== null) {
-      clearTimeout(this.#probeRetryTimer)
-      this.#probeRetryTimer = null
-    }
-    if (this.#probeModels === null) return
-    const pending = this.#probeKinds.filter((kind) => catalogSource(kind) !== 'live')
-    if (pending.length === 0) return
-    if (this.#probeRetryAttempts >= PROBE_RETRY_DELAYS_MS.length) return
-    const delay = PROBE_RETRY_DELAYS_MS[this.#probeRetryAttempts] ?? PROBE_RETRY_DELAYS_MS[0]
+    if (this.#probeRetryTimer !== null || this.#silent.size === 0) return
+    const delay = PROBE_RETRY_DELAYS_MS[this.#probeRetryAttempts]
+    if (delay === undefined) return
     this.#probeRetryTimer = setTimeout(() => void this.#runProbeRetry(), delay)
+  }
+
+  #restartProbeRetries(): void {
+    if (this.#probeRetryTimer !== null) clearTimeout(this.#probeRetryTimer)
+    this.#probeRetryTimer = null
+    this.#probeRetryAttempts = 0
   }
 
   async #runProbeRetry(): Promise<void> {
     this.#probeRetryTimer = null
-    // An in-flight round asks every kind itself; racing it would double the
-    // spawns, and its completion reschedules from the first delay.
+    // Racing an in-flight round would double the spawns, and its completion
+    // sets the timer again.
     if (this.#refreshing !== null) return
     this.#probeRetryAttempts += 1
     // Probes only: registry data cannot have moved within a retry window, and
@@ -381,7 +453,7 @@ export class CatalogService {
     // re-asks what is still silent.
     // A landing publishes from inside the round, so an idle composer re-reads
     // without a user gesture; a still-failing kind advances the ladder below.
-    await this.#runProbes()
+    await this.#runProbes(false)
     this.#scheduleProbeRetry()
   }
 
@@ -492,9 +564,8 @@ export class CatalogService {
           setDynamicModels(kind as DriverKind, 'cache', models)
         }
       }
-      this.#lastRefreshAt = raw.at
-      // Stale cache still beats nothing while the network round runs.
-      if (Date.now() - raw.at > this.#ttlMs) void this.refresh()
+      // Another build's rows still beat nothing, but do not count as current.
+      if ((raw.appVersion ?? null) === this.#appVersion) this.#lastRefreshAt = raw.at
     } catch {
       // No cache yet — the snapshot covers the picker until first success.
     }
