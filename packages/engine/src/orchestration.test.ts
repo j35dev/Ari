@@ -1225,6 +1225,45 @@ it('coalesces child journal bursts for ancestor families and cleans up its obser
   }
 })
 
+it('announces what a task shows, but not the text a session streams', async () => {
+  await host.create({ ...root, id: 'child', parentSessionId: 'root', rootSessionId: 'root' })
+  const frames: OrchestrationChangedFrame[] = []
+  vi.useFakeTimers()
+  const unsubscribe = orchestration.subscribeChanged((frame) => frames.push(frame))
+  const announced = async (event: Parameters<typeof store.append>[1]) => {
+    frames.length = 0
+    await store.append('child', event)
+    await vi.advanceTimersByTimeAsync(75)
+    return frames.map((frame) => frame.sessionId).sort()
+  }
+  try {
+    const family = ['child', 'root']
+    const usage = { inputTokens: 1, outputTokens: 1, costUsd: null }
+    const settled = { stopReason: 'completed', errorMessage: null } as const
+    const parts = [{ type: 'text' as const, text: 'Reply' }]
+    expect(await announced({ type: 'turn.started', turnId: 'turn' })).toEqual(family)
+    expect(
+      await announced({ type: 'assistant.parts.appended', messageId: 'reply', parts }),
+    ).toEqual([])
+    expect(
+      await announced({ type: 'background.task.parts.appended', taskId: 'shell', parts }),
+    ).toEqual([])
+    for (const event of [
+      { type: 'session.status.changed', from: 'idle', to: 'running', reason: null },
+      { type: 'session.updated', title: 'Renamed' },
+      { type: 'usage.recorded', ...usage },
+      { type: 'input.requested', inputId: 'ask', prompt: 'Which?', choicesJson: null },
+      { type: 'input.responded', inputId: 'ask', value: 'A' },
+      { type: 'child.session.settled', childSessionId: 'nested', turnId: 'nested', ...settled },
+      { type: 'turn.settled', turnId: 'turn', ...settled },
+    ] satisfies Parameters<typeof store.append>[1][])
+      expect(await announced(event), event.type).toEqual(family)
+  } finally {
+    unsubscribe()
+    vi.useRealTimers()
+  }
+})
+
 it('preserves delegation approvals for user launch and each comparison spawn, and auto-approves CLI integration', async () => {
   host.policy = () => delegationSettingsSchema.parse({ approvalMode: 'always' })
   const approve = vi.fn(async () => false)

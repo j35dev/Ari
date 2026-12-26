@@ -65,6 +65,12 @@ export class SessionStore extends LegacySessionStore {
   readonly #notes = new Map<string, Map<number, EventNote>>()
   /** Per session, the transcript part written last: where a delegation card goes. */
   readonly #lastPart = new Map<string, TranscriptAnchor>()
+  /** Every stored index row, read once: a row only changes through its loaded model. */
+  #rows: Promise<Map<string, SessionIndex>> | null = null
+  /** What became of rows whose model was dropped since the last listing; null once deleted. */
+  readonly #unloaded = new Map<string, SessionIndex | null>()
+  /** Models are replaced, never edited, so each one has a single index entry. */
+  readonly #entries = new WeakMap<SessionReadModel, SessionIndex>()
   #closing = false
 
   constructor(options: SessionStoreOptions) {
@@ -485,6 +491,8 @@ export class SessionStore extends LegacySessionStore {
   override async closeJournal(id: string): Promise<void> {
     if (!this.#database) return super.closeJournal(id)
     await this.flush(id)
+    const model = this.#models.get(id)
+    if (model?.session) this.#unloaded.set(id, this.#entry(model))
     this.#models.delete(id)
     this.#history.delete(id)
   }
@@ -516,8 +524,14 @@ export class SessionStore extends LegacySessionStore {
     })
   }
 
+  #entry(model: SessionReadModel): SessionIndex {
+    let entry = this.#entries.get(model)
+    if (!entry) this.#entries.set(model, (entry = entryFrom(model, 0)))
+    return entry
+  }
+
   /** Every stored index row that parses; one unreadable row must not hide the rest. */
-  async #indexes(): Promise<Map<string, SessionIndex>> {
+  async #readRows(): Promise<Map<string, SessionIndex>> {
     const entries = new Map<string, SessionIndex>()
     for (const row of await this.#database!.list()) {
       let index: SessionIndex | null
@@ -532,11 +546,33 @@ export class SessionStore extends LegacySessionStore {
     return entries
   }
 
+  /**
+   * The current index of every conversation. Reading and validating all rows
+   * takes hundreds of milliseconds on a large account, and a streaming turn
+   * lists several times a second, so only the first listing pays for it.
+   */
+  async #indexes(): Promise<ReadonlyMap<string, SessionIndex>> {
+    // A failed read is not kept: the next listing tries again.
+    this.#rows ??= this.#readRows().catch((error: unknown) => {
+      this.#rows = null
+      throw error
+    })
+    const rows = await this.#rows
+    // Applied after the read, so a row read before its session was closed or
+    // deleted cannot come back.
+    for (const [id, entry] of this.#unloaded) {
+      if (entry) rows.set(id, entry)
+      else rows.delete(id)
+    }
+    this.#unloaded.clear()
+    // Include an unsaved streaming tail without writing it merely to list the sidebar.
+    for (const [id, model] of this.#models) if (model.session) rows.set(id, this.#entry(model))
+    return rows
+  }
+
   override async listSessions(): Promise<SessionListEntry[]> {
     if (!this.#database) return super.listSessions()
     const entries = await this.#indexes()
-    // Include an unsaved streaming tail without writing it merely to list the sidebar.
-    for (const [id, model] of this.#models) if (model.session) entries.set(id, entryFrom(model, 0))
     const list = [...entries].map(([id, entry]) => ({
       id,
       ...entry.hierarchy,
@@ -561,7 +597,6 @@ export class SessionStore extends LegacySessionStore {
   override async usageSummary(): Promise<UsageSummary> {
     if (!this.#database) return super.usageSummary()
     const indexes = await this.#indexes()
-    for (const [id, model] of this.#models) if (model.session) indexes.set(id, entryFrom(model, 0))
     const legacy = await super.usageSummary(new Set(indexes.keys()))
     const rows = legacy.rows.filter((row) => !indexes.has(row.sessionId))
     for (const [sessionId, entry] of indexes)
@@ -632,6 +667,7 @@ export class SessionStore extends LegacySessionStore {
     )
       await super.destroy(id)
     await this.#database!.delete(id)
+    this.#unloaded.set(id, null)
     this.#models.delete(id)
     this.#history.delete(id)
     this.#diagnostics.delete(id)

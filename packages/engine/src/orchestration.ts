@@ -94,7 +94,14 @@ export class OrchestrationService {
         listener({ sessionId, changedSessionIds: [...members], at: Date.now() })
     }
     const unsubscribe = this.options.host.store.subscribe((event) => {
-      if (closed) return
+      // Streamed text changes nothing a task shows: a report is read once its
+      // turn settles. Announcing it refetched every task several times a second.
+      if (
+        closed ||
+        event.type === 'assistant.parts.appended' ||
+        event.type === 'background.task.parts.appended'
+      )
+        return
       changed.add(event.sessionId)
       if (timer === null)
         timer = setTimeout(() => {

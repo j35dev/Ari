@@ -356,6 +356,171 @@ describe('SQLite conversations', () => {
     expect((await reader.usageSummary()).rows).toEqual([])
   })
 
+  it('reads the stored index rows once, however often the sidebar and a turn list them', async () => {
+    const writer = createStore()
+    for (const id of ['first', 'second', 'third'])
+      await writer.append(id, { type: 'session.created', session: { ...session, id } })
+    await writer.close()
+    const list = vi.spyOn(ConversationDatabase.prototype, 'list')
+    const store = createStore()
+    await Promise.all([store.listSessions(), store.listSessions(), store.usageSummary()])
+    for (let n = 0; n < 5; n++) {
+      await store.append('second', {
+        type: 'assistant.parts.appended',
+        messageId: `assistant${n}`,
+        parts: [{ type: 'text', text: `Part ${n}` }],
+      })
+      const row = (await store.listSessions()).find((entry) => entry.id === 'second')
+      expect(row).toMatchObject({ messageCount: n + 1, lastMessagePreview: `Part ${n}` })
+    }
+    await store.append('fourth', {
+      type: 'session.created',
+      session: { ...session, id: 'fourth', parentSessionId: 'second', rootSessionId: 'second' },
+    })
+    expect((await store.listSessions()).map((row) => row.id)).toContain('fourth')
+    expect(list).toHaveBeenCalledTimes(1)
+  })
+
+  it('lists exactly what a new store reads after any order of changes and failed saves', async () => {
+    const legacy = createStore('jsonl')
+    const ids = ['legacy1', 'legacy2', 'legacy3']
+    let now = 1
+    for (const id of ids) {
+      await legacy.append(id, {
+        type: 'session.created',
+        session: { ...session, id, updatedAt: ++now },
+      })
+      await legacy.closeJournal(id)
+    }
+    // Repeatable: a failure names a step that fails again on the next run.
+    let seed = 7
+    const random = (below: number): number => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0
+      return (seed >>> 8) % below
+    }
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const save = ConversationDatabase.prototype.save
+    let failing = false
+    vi.spyOn(ConversationDatabase.prototype, 'save').mockImplementation(function (
+      this: ConversationDatabase,
+      commit,
+    ) {
+      return failing && !commit.import
+        ? Promise.reject(new Error('disk full'))
+        : save.call(this, commit)
+    })
+    const store = createStore()
+    for (let step = 0; step < 90; step++) {
+      failing = step % 5 !== 4 && random(4) === 0
+      const id = ids[random(ids.length)]
+      const action = random(9)
+      now++
+      if (!id || action === 0) {
+        const created = `new${step}`
+        await store.append(created, {
+          type: 'session.created',
+          session: { ...session, id: created, createdAt: now, updatedAt: now },
+        })
+        ids.push(created)
+      } else if (action === 1)
+        await store.append(id, {
+          type: 'user.message.added',
+          at: now,
+          message: {
+            id: `user${step}`,
+            sessionId: id,
+            turnId: null,
+            role: 'user',
+            parts: [{ type: 'text', text: `Prompt ${step}` }],
+            createdAt: now,
+          },
+        })
+      else if (action === 2 || action === 3)
+        await store.append(id, {
+          type: 'assistant.parts.appended',
+          at: now,
+          messageId: `assistant${random(3)}`,
+          parts: [{ type: 'text', text: `Reply ${step}` }],
+        })
+      else if (action === 4)
+        await store.append(id, { type: 'session.updated', at: now, title: `Title ${step}` })
+      else if (action === 5)
+        await store.append(id, { type: 'session.updated', at: now, archived: random(2) === 0 })
+      else if (action === 6)
+        // Fails, and keeps the session loaded, while its changes cannot be saved.
+        await store.closeJournal(id).catch(() => undefined)
+      else if (action === 7) {
+        const deleted = await store.destroyArchived(id).catch(() => false)
+        if (deleted) ids.splice(ids.indexOf(id), 1)
+      } else await store.load(id)
+
+      const listed = await store.listSessions()
+      if (step % 5 !== 4) continue
+      for (const entry of ids) await store.flush(entry)
+      const fresh = createStore()
+      expect(listed, `step ${step}`).toEqual(await fresh.listSessions())
+      expect(await store.usageSummary()).toEqual(await fresh.usageSummary())
+      await fresh.close()
+    }
+    expect(ids.length).toBeGreaterThan(5)
+  }, 30_000)
+
+  it('does not bring back a row that was deleted or closed while the first listing was reading', async () => {
+    const writer = createStore()
+    for (const id of ['deleted', 'closed'])
+      await writer.append(id, { type: 'session.created', session: { ...session, id } })
+    await writer.close()
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const list = ConversationDatabase.prototype.list
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let read!: () => void
+    const began = new Promise<void>((resolve) => {
+      read = resolve
+    })
+    vi.spyOn(ConversationDatabase.prototype, 'list').mockImplementationOnce(async function (
+      this: ConversationDatabase,
+    ) {
+      const rows = await list.call(this)
+      read()
+      await gate
+      return rows
+    })
+    const store = createStore()
+    const listing = store.listSessions()
+    await began
+    await store.destroy('deleted')
+    await store.append('closed', { type: 'session.updated', title: 'Renamed' })
+    await store.closeJournal('closed')
+    release()
+    const expected = [expect.objectContaining({ id: 'closed', title: 'Renamed' })]
+    expect(await listing).toEqual(expected)
+    expect(await store.listSessions()).toEqual(expected)
+  })
+
+  it('lists again after the first read of the index rows failed', async () => {
+    const writer = createStore()
+    await createTurn(writer)
+    await writer.close()
+    const store = createStore()
+    vi.spyOn(ConversationDatabase.prototype, 'list').mockRejectedValueOnce(new Error('disk error'))
+    await expect(store.listSessions()).rejects.toThrow('disk error')
+    expect((await store.listSessions()).map((row) => row.id)).toEqual([session.id])
+  })
+
+  it('hands out rows a caller may sort or change', async () => {
+    const store = createStore()
+    await createTurn(store)
+    await store.append('other', { type: 'session.created', session: { ...session, id: 'other' } })
+    const expected = structuredClone(await store.listSessions())
+    const rows = await store.listSessions()
+    rows[0]!.title = 'Changed by a caller'
+    rows.reverse().pop()
+    expect(await store.listSessions()).toEqual(expected)
+  })
+
   it('continues publishing live text while a background database save is stalled', async () => {
     const store = createStore()
     await createTurn(store)
