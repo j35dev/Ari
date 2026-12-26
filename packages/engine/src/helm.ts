@@ -13,6 +13,7 @@ import {
 } from '@ari/contracts/helm'
 import type { SessionListEntry, SessionStore } from './session-store'
 import type { SessionReadModel } from './projection'
+import { asksOf, type SessionState } from './session-outline'
 import { childWorkState, finalAssistantText } from './delegation-state'
 import type { ResolvedProjectAgent } from '@ari/contracts/project'
 
@@ -22,12 +23,13 @@ import type { ResolvedProjectAgent } from '@ari/contracts/project'
  * Ari-written turns are walked past to the instruction behind them.
  */
 /** The reads report routing needs. Every store in the engine fits. */
-type RecipientStore = Pick<SessionStore, 'loadExisting' | 'currentHelmSession'> & {
+type RecipientStore = Pick<SessionStore, 'currentHelmSession'> & {
+  loadExisting(id: string): Promise<SessionState | null>
   isRetiredCoordinator?: SessionStore['isRetiredCoordinator']
 }
 
-export function turnRequester(model: SessionReadModel, turnId: string): string | null {
-  const asks = model.messages.filter((message) => message.role === 'user')
+export function turnRequester(model: SessionState, turnId: string): string | null {
+  const asks = asksOf(model)
   const start = asks.findIndex((message) => message.turnId === turnId)
   for (let i = start; i >= 0; i--) {
     const origin = asks[i]?.origin
@@ -40,7 +42,7 @@ export function turnRequester(model: SessionReadModel, turnId: string): string |
 /** Follow the work's requesters through leads, never through a human-started turn. */
 export async function helmAttentionRecipient(
   store: RecipientStore,
-  source: SessionReadModel,
+  source: SessionState,
 ): Promise<string | null> {
   const seen = new Set<string>()
   let model = source
@@ -64,7 +66,7 @@ export async function helmAttentionRecipient(
 /** A new Aria topic inherits reports from project sessions whose requester was deleted. */
 export async function helmReportRecipient(
   store: RecipientStore,
-  model: SessionReadModel,
+  model: SessionState,
   turnId: string,
 ): Promise<string | null> {
   return helmRecipient(store, model, turnRequester(model, turnId))
@@ -73,7 +75,7 @@ export async function helmReportRecipient(
 /** The only agent allowed to answer the active question; null means a human decision. */
 export async function questionOwnerSessionId(
   store: RecipientStore,
-  model: SessionReadModel,
+  model: SessionState,
 ): Promise<string | null> {
   if (!model.activeTurnId) return null
   const requester = turnRequester(model, model.activeTurnId)
@@ -83,15 +85,13 @@ export async function questionOwnerSessionId(
 
 export async function helmTaskRecipient(
   store: RecipientStore,
-  model: SessionReadModel,
+  model: SessionState,
   rows: readonly SessionListEntry[],
 ): Promise<string | null> {
   const queued = [...model.queuedMessages]
     .reverse()
     .find((message) => message.origin?.kind === 'session')
-  const asked = [...model.messages]
-    .reverse()
-    .find((message) => message.role === 'user' && message.origin?.kind === 'session')
+  const asked = [...asksOf(model)].reverse().find((ask) => ask.origin?.kind === 'session')
   const requester =
     queued?.origin?.kind === 'session'
       ? queued.origin.sessionId
@@ -105,7 +105,7 @@ export async function helmTaskRecipient(
 
 async function helmRecipient(
   store: RecipientStore,
-  model: SessionReadModel,
+  model: SessionState,
   requester: string | null,
   rows?: readonly SessionListEntry[],
 ): Promise<string | null> {
@@ -130,7 +130,7 @@ async function helmRecipient(
 
 /** Where a session stands, from its journal. */
 export function sessionState(
-  model: SessionReadModel,
+  model: SessionState,
   questionOwner: string | null = model.activeTurnId
     ? turnRequester(model, model.activeTurnId)
     : null,
@@ -148,19 +148,33 @@ export function sessionState(
 
 export interface HelmView {
   rows: readonly SessionListEntry[]
+  /** Where a session stands; every row is asked for this. */
+  state(id: string): Promise<SessionState>
+  /** The whole transcript, only for a row whose last reply is shown. */
   load(id: string): Promise<SessionReadModel>
   projectName(id: string): string | null
 }
 
 /** A session as Aria is shown it. */
 export async function helmRow(view: HelmView, row: SessionListEntry): Promise<HelmSessionRow> {
-  const model = await view.load(row.id)
+  const entry = await standing(view, row)
+  const turnId = (await view.state(row.id)).activeTurnId ?? entry.latestTurn?.turnId
+  const preview = turnId ? finalAssistantText(await view.load(row.id), turnId, 240).text : ''
+  return { ...entry, preview: preview.length > 0 ? preview : null }
+}
+
+/** {@link helmRow} without the preview, which is the only part that needs the transcript. */
+async function standing(
+  view: HelmView,
+  row: SessionListEntry,
+): Promise<Omit<HelmSessionRow, 'preview'>> {
+  const model = await view.state(row.id)
   const session = model.session
   const questionOwner = await questionOwnerSessionId(
     {
       // A missing requester must not be opened as a new journal by view.load.
       loadExisting: (id) =>
-        view.rows.some((member) => member.id === id) ? view.load(id) : Promise.resolve(null),
+        view.rows.some((member) => member.id === id) ? view.state(id) : Promise.resolve(null),
       currentHelmSession: () =>
         Promise.resolve(
           [...view.rows]
@@ -187,7 +201,7 @@ export async function helmRow(view: HelmView, row: SessionListEntry): Promise<He
   let liveDescendants = 0
   for (const id of descendants)
     if (id !== row.id) {
-      const child = await view.load(id)
+      const child = await view.state(id)
       if (child.activeTurnId || child.queuedMessages.length) liveDescendants++
     }
   const workState = childWorkState(model, liveDescendants, questionOwner !== null)
@@ -208,8 +222,6 @@ export async function helmRow(view: HelmView, row: SessionListEntry): Promise<He
             : null,
       }
     : null
-  const previewTurnId = model.activeTurnId ?? latestTurn?.turnId
-  const preview = previewTurnId ? finalAssistantText(model, previewTurnId, 240).text : ''
   return {
     sessionId: row.id,
     title: row.title,
@@ -229,7 +241,6 @@ export async function helmRow(view: HelmView, row: SessionListEntry): Promise<He
       session && !session.parentSessionId && session.createdBy?.kind === 'session',
     ),
     updatedAt: Math.max(model.lastObservedAt ?? 0, row.updatedAt),
-    preview: preview.length > 0 ? preview : null,
   }
 }
 
@@ -247,7 +258,7 @@ export interface FindSessions {
 
 /**
  * Sessions across every project for Aria to find work again. Words match the
- * title or the last reply. Only the sessions that pass are loaded.
+ * title or the last reply. Only the sessions that pass are opened in full.
  */
 export async function findSessions(view: HelmView, find: FindSessions): Promise<HelmSessionRow[]> {
   const words = (find.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
@@ -257,7 +268,7 @@ export async function findSessions(view: HelmView, find: FindSessions): Promise<
     if (find.projectId !== undefined && row.projectId !== find.projectId) continue
     const haystack = `${row.title} ${row.lastMessagePreview ?? ''}`.toLowerCase()
     if (!words.every((word) => haystack.includes(word))) continue
-    const entry = await helmRow(view, row)
+    const entry = await standing(view, row)
     // The listing can trail the journal by a turn; the journal decides.
     if (
       find.scope === 'active' &&
@@ -265,7 +276,7 @@ export async function findSessions(view: HelmView, find: FindSessions): Promise<
       entry.workState !== 'waiting_for_children'
     )
       continue
-    out.push(entry)
+    out.push(await helmRow(view, row))
   }
   return out
 }
@@ -291,7 +302,7 @@ function ago(ms: number): string {
   return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`
 }
 
-function line(entry: HelmSessionRow, titles: ReadonlyMap<string, string>): string {
+function line(entry: Omit<HelmSessionRow, 'preview'>, titles: ReadonlyMap<string, string>): string {
   const where = entry.projectName ?? entry.projectId
   const parent = entry.parentSessionId ? titles.get(entry.parentSessionId) : undefined
   const under = parent ? `, child of "${parent}"` : ''
@@ -395,21 +406,21 @@ export async function helmSnapshot(
 ): Promise<string> {
   const rows = reachable(view)
   const titles = new Map(rows.map((row) => [row.id, row.title]))
-  const active: HelmSessionRow[] = []
+  const active: Omit<HelmSessionRow, 'preview'>[] = []
   for (const row of rows) {
     if (active.length >= MAX_ACTIVE) break
-    const entry = await helmRow(view, row)
+    const entry = await standing(view, row)
     if (entry.state !== 'idle' || entry.workState === 'waiting_for_children') active.push(entry)
   }
   const reported = Object.entries(helm.childCompletions ?? {})
     .filter(([, completion]) => now - (completion.settledAt ?? 0) < DAY_MS)
     .sort(([, a], [, b]) => (b.settledAt ?? 0) - (a.settledAt ?? 0))
-  const finished: HelmSessionRow[] = []
+  const finished: Omit<HelmSessionRow, 'preview'>[] = []
   for (const [id] of reported) {
     if (finished.length >= MAX_FINISHED) break
     const row = rows.find((candidate) => candidate.id === id)
     if (!row) continue
-    const entry = await helmRow(view, row)
+    const entry = await standing(view, row)
     if (entry.state === 'idle' && entry.workState !== 'waiting_for_children') finished.push(entry)
   }
   const others = projects

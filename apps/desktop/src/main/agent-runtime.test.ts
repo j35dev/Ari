@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { execFile, execFileSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -17,12 +18,15 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { delegationSettingsSchema } from '@ari/contracts/agent-control'
+import { HELM_PROJECT_ID } from '@ari/contracts/helm'
+import type { MessageOrigin } from '@ari/contracts/message'
 import type { Session } from '@ari/contracts/session'
 import type { OrchestrationView, ResultPackage } from '@ari/contracts/orchestration'
 import type { StreamFrame } from '@ari/contracts/rpc'
 import { SessionStore } from '@ari/engine/session-store'
 import { AgentControlServer } from '@ari/engine/control-server'
 import { ManagedWorkspaces } from '@ari/engine/git'
+import { OrchestrationService } from '@ari/engine/orchestration'
 import { DriverRegistry } from '@ari/providers/registry'
 import type { AdapterSession } from '@ari/providers/driver'
 import { Engine } from './engine'
@@ -865,6 +869,126 @@ it('closes without waiting for a stuck retry and starts no cleanup after cancell
   }
 })
 
+it('recovers an account without opening the conversations it leaves alone', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ari-boot-reads-'))
+  const rootDir = join(dir, 'sessions')
+  const ask = async (store: SessionStore, id: string, origin?: MessageOrigin) => {
+    await store.append(id, { type: 'turn.started', turnId: `${id}-turn` })
+    await store.append(id, {
+      type: 'user.message.added',
+      message: {
+        id: `${id}-ask`,
+        sessionId: id,
+        turnId: `${id}-turn`,
+        role: 'user',
+        ...(origin ? { origin } : {}),
+        parts: [{ type: 'text', text: 'Do it' }],
+        createdAt: 1,
+      },
+    })
+  }
+  const writer = new SessionStore({ rootDir })
+  const base = {
+    title: 'Session',
+    driverKind: 'claude' as const,
+    modelId: null,
+    permissionMode: 'ask' as const,
+    status: 'idle' as const,
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  for (const session of [
+    { ...base, id: 'aria', projectId: HELM_PROJECT_ID },
+    {
+      ...base,
+      id: 'lead',
+      projectId: 'project',
+      createdBy: { kind: 'session' as const, sessionId: 'aria' },
+    },
+    { ...base, id: 'broken', projectId: 'project' },
+    { ...base, id: 'cut', projectId: 'project' },
+    { ...base, id: 'done', projectId: 'project' },
+    // Its folder is its parent's, which is asked for without opening the parent.
+    {
+      ...base,
+      id: 'worker',
+      projectId: 'project',
+      parentSessionId: 'done',
+      rootSessionId: 'done',
+    },
+  ])
+    await writer.append(session.id, { type: 'session.created', session })
+  await writer.append('aria', {
+    type: 'orchestration.operation.updated',
+    operation: {
+      operationId: 'old-op',
+      method: 'task.view',
+      fingerprint: '{}',
+      status: 'completed',
+      startedAt: 1,
+      completedAt: 2,
+      detail: null,
+    },
+  })
+  await ask(writer, 'lead', { kind: 'session', sessionId: 'aria' })
+  await ask(writer, 'done')
+  await ask(writer, 'cut')
+  for (const id of ['lead', 'done'])
+    await writer.append(id, {
+      type: 'turn.settled',
+      turnId: `${id}-turn`,
+      stopReason: 'completed',
+      errorMessage: null,
+    })
+  await writer.close()
+  const database = new DatabaseSync(join(rootDir, 'conversations.sqlite'))
+  database.prepare("UPDATE conversations SET state_json='{' WHERE id='broken'").run()
+  database.close()
+
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  const start = async () => {
+    const store = new SessionStore({ rootDir })
+    const reads = [vi.spyOn(store, 'load'), vi.spyOn(store, 'loadExisting')]
+    const events: string[] = []
+    store.subscribe((event) => events.push(`${event.sessionId} ${event.type}`))
+    const engine = new Engine({ store, registry: new DriverRegistry(), publish: () => undefined })
+    const scheduled = vi.spyOn(OrchestrationService.prototype, 'schedule')
+    const runtime = await startAgentRuntime({
+      engine,
+      store,
+      userData: dir,
+      cliPath,
+      executable: process.execPath,
+      version: 'test',
+      recover: true,
+      policy: () => delegationSettingsSchema.parse({ approvalMode: 'never' }),
+      providers: async () => [],
+    })
+    try {
+      await engine.recoverInterruptedTurns()
+      await engine.drainHeld()
+      await vi.waitFor(() => expect(scheduled).toHaveBeenCalledWith('aria'))
+      await scheduled.mock.results[0]!.value
+    } finally {
+      await runtime.close()
+      await store.close()
+      scheduled.mockRestore()
+    }
+    return { events, opened: reads.flatMap((read) => read.mock.calls.map(([id]) => id)) }
+  }
+  try {
+    const first = await start()
+    // What the crash left behind is put right, past the session that cannot be read.
+    expect(first.events).toContain('cut turn.settled')
+    expect(first.events).toContain('aria child.session.settled')
+    expect(first.opened).not.toContain('done')
+    expect(await start()).toEqual({ events: [], opened: [] })
+  } finally {
+    warn.mockRestore()
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 })
+  }
+})
+
 it('does not schedule recovered orchestration after shutdown interrupts its session read', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ari-cancel-recovery-'))
   const store = new SessionStore({ storage: 'jsonl', rootDir: join(dir, 'sessions') })
@@ -899,8 +1023,8 @@ it('does not schedule recovered orchestration after shutdown interrupts its sess
   const gate = new Promise<void>((resolve) => {
     finish = resolve
   })
-  const load = store.loadExisting.bind(store)
-  const reading = vi.spyOn(store, 'loadExisting').mockImplementation(async (id) => {
+  const load = store.loadOutline.bind(store)
+  const reading = vi.spyOn(store, 'loadOutline').mockImplementation(async (id) => {
     const model = await load(id)
     await gate
     return model

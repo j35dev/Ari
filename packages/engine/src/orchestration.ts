@@ -254,7 +254,8 @@ export class OrchestrationService {
   }
 
   async #tasks(parentId: string) {
-    return Object.values((await this.options.host.store.load(parentId)).orchestration?.tasks ?? {})
+    const parent = await this.options.host.store.loadOutline(parentId)
+    return Object.values(parent?.orchestration?.tasks ?? {})
   }
   async #save(parentId: string, task: OrchestrationTaskRecord) {
     await this.options.host.record(parentId, { type: 'orchestration.task.updated', task })
@@ -278,8 +279,8 @@ export class OrchestrationService {
   }
 
   async #refresh(parent: Session): Promise<void> {
-    const model = await this.options.host.store.load(parent.id)
-    for (const operation of Object.values(model.orchestration?.operations ?? {})) {
+    const model = await this.options.host.store.loadOutline(parent.id)
+    for (const operation of Object.values(model?.orchestration?.operations ?? {})) {
       if (
         (operation.method.startsWith('orchestration.') || operation.method === 'task.submit') &&
         operation.status === 'started' &&
@@ -295,27 +296,24 @@ export class OrchestrationService {
           },
         })
     }
-    const children = await this.options.control.tasks(parent.id)
+    const children = await this.options.control.childSessions(parent.id)
     const tasks = await this.#tasks(parent.id)
-    for (const child of children) {
-      if (
-        tasks.some((task) => task.attempts.some((attempt) => attempt.sessionId === child.sessionId))
-      )
+    for (const session of children) {
+      if (tasks.some((task) => task.attempts.some((attempt) => attempt.sessionId === session.id)))
         continue
-      const session = (await this.options.host.store.load(child.sessionId)).session!
-      const attemptId = stableId('attempt', child.sessionId)
+      const attemptId = stableId('attempt', session.id)
       const task: OrchestrationTaskRecord = {
-        taskId: child.sessionId,
-        title: child.title,
+        taskId: session.id,
+        title: session.title,
         assignment: null,
         driverKind: session.driverKind,
         modelId: session.modelId,
         effort: session.effort ?? null,
-        workspaceMode: child.workspaceKind === 'managed-worktree' ? 'isolated' : 'shared',
+        workspaceMode: session.workspace?.kind === 'managed-worktree' ? 'isolated' : 'shared',
         attempts: [
           {
             attemptId,
-            sessionId: child.sessionId,
+            sessionId: session.id,
             createdAt: session.createdAt,
             contextId: null,
             consumedContextAt: null,
@@ -337,7 +335,7 @@ export class OrchestrationService {
         (result) =>
           result.reviewState !== 'integrated' &&
           result.snapshotCommit &&
-          model.childEvents?.some(
+          model?.childEvents?.some(
             (event) =>
               event.type === 'child.session.integrated' &&
               event.childSessionId ===
@@ -365,9 +363,8 @@ export class OrchestrationService {
         await this.#save(parent.id, task)
       }
       if (attempt.submission === 'pending') {
-        const submit = (await this.options.host.store.load(parent.id)).orchestration?.operations[
-          stableId('op', `submit:${attempt.attemptId}`)
-        ]
+        const submit = (await this.options.host.store.loadOutline(parent.id))?.orchestration
+          ?.operations[stableId('op', `submit:${attempt.attemptId}`)]
         if (submit?.status === 'uncertain') {
           task = {
             ...task,
@@ -379,9 +376,9 @@ export class OrchestrationService {
         }
       }
       if (!attempt.sessionId) continue
-      const state = await this.options.host.store.load(attempt.sessionId)
+      const state = await this.options.host.store.loadOutline(attempt.sessionId)
       if (
-        !state.session ||
+        !state?.session ||
         state.session.parentSessionId !== parent.id ||
         state.session.projectId !== parent.projectId
       )
@@ -403,7 +400,9 @@ export class OrchestrationService {
       )
         continue
       if (task.results.some((result) => result.turnId === state.lastTurn?.turnId)) continue
-      const report = finalAssistantText(state, state.lastTurn.turnId, 16_000)
+      // Only a result not yet recorded needs the worker's transcript.
+      const worker = await this.options.host.store.load(attempt.sessionId)
+      const report = finalAssistantText(worker, state.lastTurn.turnId, 16_000)
       let diff: OrchestrationDiff | null = null
       let snapshotError: string | null = null
       if (state.session.workspace?.kind === 'managed-worktree') {
@@ -568,7 +567,7 @@ export class OrchestrationService {
   }
 
   async schedule(parentId: string): Promise<void> {
-    const parent = (await this.options.host.store.load(parentId)).session
+    const parent = (await this.options.host.store.loadOutline(parentId))?.session
     if (!parent || this.#ariaDisabled(parent)) return
     await this.#serial(parentId, async () => {
       if (this.#ariaDisabled(parent)) return

@@ -461,6 +461,32 @@ it('settles a child turn that a restart left open, and leaves a root alone', asy
   expect((await store.load('b')).lastTurn).toBeUndefined()
 })
 
+it('leaves a turn that settles during recovery to its own report', async () => {
+  await start('root')
+  await settle('root')
+  const turnId = await start('a')
+  const read = store.loadOutline.bind(store)
+  // The turn ends just before recovery reads it; its mirror is still to come.
+  const reading = vi.spyOn(store, 'loadOutline').mockImplementation(async (id) => {
+    if (id === 'a' && (await store.load('a')).activeTurnId === turnId)
+      await store.append('a', {
+        type: 'turn.settled',
+        turnId,
+        stopReason: 'completed',
+        errorMessage: null,
+      })
+    return read(id)
+  })
+  const record = vi.spyOn(host, 'record')
+  supervisor.start()
+  await supervisor.evaluate('root')
+  reading.mockRestore()
+  expect((await store.load('a')).lastTurn?.turnId).toBe(turnId)
+  expect(record.mock.calls.filter(([, event]) => event.type === 'child.session.settled')).toEqual(
+    [],
+  )
+})
+
 it('repairs a child settlement whose parent mirror was lost before a restart', async () => {
   await start('root')
   await settle('root')
@@ -831,6 +857,7 @@ it('marks a quiet Aria report handled, keeps it readable and visible, and never 
   const snapshot = await helmSnapshot(
     {
       rows: await store.listSessions(),
+      state: (id) => store.load(id),
       load: (id) => store.load(id),
       projectName: () => 'Project',
     },

@@ -97,7 +97,8 @@ async function surfaces(callerId: string, targetId: string) {
   )!
   expect(task).toBeDefined()
   const rows = (await store.listSessions()).map((row) => ({ ...row, status: 'idle' as const }))
-  const view = { rows, load: (id: string) => store.load(id), projectName: () => 'Project' }
+  const load = (id: string) => store.load(id)
+  const view = { rows, state: load, load, projectName: () => 'Project' }
   const row = await helmRow(
     view,
     rows.find((row) => row.id === targetId)!,
@@ -426,9 +427,9 @@ it('rechecks the inbox after source eligibility reads yield to an acknowledgemen
       prepared = true
     return result
   }
-  const loadExisting = store.loadExisting.bind(store)
-  const read = vi.spyOn(store, 'loadExisting').mockImplementation(async (id) => {
-    const result = await loadExisting(id)
+  const loadOutline = store.loadOutline.bind(store)
+  const read = vi.spyOn(store, 'loadOutline').mockImplementation(async (id) => {
+    const result = await loadOutline(id)
     if (prepared && id === 'worker') {
       prepared = false
       await record('aria', {
@@ -523,7 +524,12 @@ it('exposes descendants, request ids and journal freshness through Aria status a
   const rows = await store.listSessions()
   const staleRows = rows.map((row) => ({ ...row, status: 'idle' as const }))
   const snapshot = await helmSnapshot(
-    { rows: staleRows, load: (id) => store.load(id), projectName: () => 'Project' },
+    {
+      rows: staleRows,
+      state: (id) => store.load(id),
+      load: (id) => store.load(id),
+      projectName: () => 'Project',
+    },
     await store.load('aria'),
     [],
   )

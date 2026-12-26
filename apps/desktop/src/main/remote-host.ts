@@ -736,9 +736,9 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const items: RemoteAttention['items'] = []
     for (const summary of sessions) {
       if (typeof params['cursor'] === 'string' && summary.id <= params['cursor']) continue
-      const model = await store.load(summary.id)
-      const session = model.session
-      if (session === null || !reaches(caller, session.projectId)) continue
+      const model = await store.loadOutline(summary.id)
+      const session = model?.session
+      if (!model || !session || !reaches(caller, session.projectId)) continue
       if (
         model.pendingApprovals.length === 0 &&
         model.pendingInputs.length === 0 &&

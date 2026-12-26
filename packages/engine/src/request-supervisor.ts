@@ -11,6 +11,7 @@ import {
   turnRequester,
 } from './helm'
 import { questionNotice } from './delegation-state'
+import { forEachOutline } from './session-outline'
 import { SupervisorStore } from './supervisor-store'
 
 const log = createLogger('engine:requests')
@@ -106,10 +107,8 @@ export class RequestSupervisor {
 
   async #recover(): Promise<void> {
     const rows = await this.#reads.store.listSessions()
-    for (const row of rows)
-      for (const message of Object.values(
-        (await this.#reads.store.loadExisting(row.id))?.inbox ?? {},
-      )) {
+    await forEachOutline(this.#reads.store, rows, async (outline, row) => {
+      for (const message of Object.values(outline.inbox ?? {})) {
         this.#remember(message)
         if (message.status === 'delivering' && this.host.isRunning?.(row.id) === false)
           await this.host.record(row.id, {
@@ -117,6 +116,7 @@ export class RequestSupervisor {
             message: { ...message, status: 'uncertain' },
           })
       }
+    })
     for (const row of rows) await this.#serial(`source:${row.id}`, () => this.#synchronize(row.id))
     for (const row of rows) this.#schedule(row.id)
   }
@@ -129,7 +129,7 @@ export class RequestSupervisor {
   }
 
   async #synchronize(id: string): Promise<void> {
-    const source = await this.#reads.store.loadExisting(id)
+    const source = await this.#reads.store.loadOutline(id)
     if (!source?.session) return
     if (
       !source.pendingInputs.length &&
@@ -137,8 +137,8 @@ export class RequestSupervisor {
       !this.#recipients.has(id)
     )
       return
-    const owner = await questionOwnerSessionId(this.#reads.store, source)
-    const aria = await helmAttentionRecipient(this.#reads.store, source)
+    const owner = await questionOwnerSessionId(this.#reads.routing, source)
+    const aria = await helmAttentionRecipient(this.#reads.routing, source)
     const recipients = new Set([...(owner ? [owner] : []), ...(aria ? [aria] : [])])
     if (source.activeTurnId && !source.session.archived && this.host.isRunning?.(id) !== false) {
       for (const input of source.pendingInputs) {
@@ -176,7 +176,7 @@ export class RequestSupervisor {
     }
     // Resolve stale notices from the authoritative source, without pretending anyone consumed them.
     for (const recipient of this.#recipients.get(id) ?? []) {
-      const model = await this.#reads.store.loadExisting(recipient)
+      const model = await this.#reads.store.loadOutline(recipient)
       for (const message of Object.values(model?.inbox ?? {})) {
         if (
           message.senderSessionId !== id ||
@@ -206,7 +206,7 @@ export class RequestSupervisor {
     text: string,
     request: Request,
   ): Promise<void> {
-    const recipient = await this.#reads.store.loadExisting(recipientId)
+    const recipient = await this.#reads.store.loadOutline(recipientId)
     if (!recipient?.session || recipient.session.archived) return
     const key = `request_${createHash('sha256')
       .update(
@@ -247,12 +247,12 @@ export class RequestSupervisor {
     return this.#serial(`recipient:${id}`, async () => {
       if (
         this.host.ariaEnabled?.() === false &&
-        isHelmSession((await this.#reads.store.loadExisting(id))?.session)
+        isHelmSession((await this.#reads.store.loadOutline(id))?.session)
       )
         return
       await this.#reconcile(id)
       if (!this.host.policy().enabled || !this.host.policy().autoDeliverResults) return
-      const parent = await this.#reads.store.loadExisting(id)
+      const parent = await this.#reads.store.loadOutline(id)
       if (
         !parent?.session ||
         parent.session.archived ||
@@ -263,10 +263,9 @@ export class RequestSupervisor {
         return
       if (isCoordinatorSession(parent.session)) {
         let automatic = 0
-        for (const message of [...parent.messages].reverse()) {
-          if (message.role !== 'user') continue
-          if (!message.origin || message.origin.kind === 'human') break
-          if (['completion', 'coordination'].includes(message.origin.kind)) automatic++
+        for (const { origin } of [...parent.asks].reverse()) {
+          if (!origin || origin.kind === 'human') break
+          if (['completion', 'coordination'].includes(origin.kind)) automatic++
         }
         if (automatic >= 8) return
       }
@@ -382,7 +381,7 @@ export class RequestSupervisor {
   }
 
   async #eligible(message: CoordinationMessage, recipientId: string): Promise<boolean> {
-    const source = await this.#reads.store.loadExisting(message.senderSessionId)
+    const source = await this.#reads.store.loadOutline(message.senderSessionId)
     if (!source?.session || source.session.archived) return false
     if (message.request) {
       if (source.activeTurnId !== message.request.sourceTurnId) return false
@@ -399,24 +398,23 @@ export class RequestSupervisor {
     return (
       (source.session.parentSessionId === recipientId &&
         turnRequester(source, turnId) === recipientId) ||
-      (await helmReportRecipient(this.#reads.store, source, turnId)) === recipientId
+      (await helmReportRecipient(this.#reads.routing, source, turnId)) === recipientId
     )
   }
 
   async #reconcile(id: string): Promise<void> {
-    const parent = await this.#reads.store.loadExisting(id)
+    const parent = await this.#reads.store.loadOutline(id)
     if (!parent) return
     for (const operation of Object.values(parent.orchestration?.operations ?? {})) {
       if (operation.method !== 'request.notice.delivery' || operation.status !== 'started') continue
-      const accepted = parent.messages.find(
-        (message) =>
-          message.origin?.kind === 'coordination' &&
-          message.origin.deliveryId === operation.operationId,
+      const accepted = parent.asks.find(
+        ({ origin }) =>
+          origin?.kind === 'coordination' && origin.deliveryId === operation.operationId,
       )
       const messageIds = (operation.result as { messageIds?: string[] })?.messageIds ?? []
       if (accepted)
         for (const messageId of messageIds) {
-          const message = (await this.#reads.store.load(id)).inbox?.[messageId]
+          const message = (await this.#reads.store.loadOutline(id))?.inbox?.[messageId]
           if (message?.status === 'pending')
             await this.host.record(id, {
               type: 'coordination.updated',
@@ -425,7 +423,7 @@ export class RequestSupervisor {
         }
       if (!accepted)
         for (const messageId of messageIds) {
-          const message = (await this.#reads.store.load(id)).inbox?.[messageId]
+          const message = (await this.#reads.store.loadOutline(id))?.inbox?.[messageId]
           if (message?.status === 'pending')
             await this.host.record(id, {
               type: 'coordination.updated',

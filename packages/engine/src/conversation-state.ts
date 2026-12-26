@@ -16,6 +16,7 @@ import {
 } from '@ari/contracts/background-task'
 import { journalEventSchema } from '@ari/contracts/events'
 import type { SessionReadModel } from './projection'
+import type { SessionOutline } from './session-outline'
 
 const time = z.number().finite()
 const id = z.string()
@@ -102,6 +103,15 @@ export const conversationStateSchema = z.object({
     )
     .optional(),
 })
+
+const outlineSchema = conversationStateSchema.omit({ messages: true }).extend({
+  asks: z.array(messageSchema.pick({ turnId: true, origin: true })),
+})
+
+/** The same checks for a session read without its transcript. */
+export function parseConversationOutline(value: unknown): SessionOutline {
+  return outlineSchema.parse(value) as SessionOutline
+}
 
 export function parseConversationState(value: unknown): SessionReadModel {
   return conversationStateSchema.parse(value) as SessionReadModel
