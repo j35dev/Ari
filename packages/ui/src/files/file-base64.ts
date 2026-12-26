@@ -9,7 +9,8 @@ export function fileToBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => {
-      const url = String(reader.result)
+      // Always text after `readAsDataURL`.
+      const url = reader.result as string
       // Past the type, which is the file's own and could hold the mark too.
       const at = url.indexOf(MARK, file.type.length)
       // An empty file may come back as a bare `data:`.
