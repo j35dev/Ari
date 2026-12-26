@@ -427,6 +427,34 @@ describe('desktop host wire', () => {
     expect(forbidden).not.toHaveBeenCalled()
   })
 
+  it('cuts saved history into frames released readers accept, however many events a row holds', async () => {
+    const saved = new SessionStore({ rootDir: join(root, 'saved') })
+    const engine = new Engine({
+      store: saved,
+      registry: new DriverRegistry(),
+      publish: () => undefined,
+      resolveWorkspace: async () => root,
+      git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
+    })
+    extraEngines.push(engine)
+    try {
+      await engine.createSession(fixture())
+      for (let seq = 1; seq <= 300; seq++)
+        await saved.append('s', { type: 'session.updated', title: `Title ${seq}` })
+      const gateway = await start(makeHost({ engine, store: saved }))
+      const { socket, frames } = await stream(gateway, await pair(gateway))
+      socket.close()
+      const chunks = frames.flatMap((frame) => (frame.kind === 'chunk' ? [frame.events] : []))
+      expect(chunks.flat().map((event) => event.seq)).toEqual(
+        Array.from({ length: 301 }, (_, seq) => seq),
+      )
+      expect(chunks).toHaveLength(3)
+      expect(frames.at(-1)).toMatchObject({ replayOutcome: 'complete', seq: 300 })
+    } finally {
+      await saved.close()
+    }
+  })
+
   it('terminates zero-new-event resumes and marks corrupt/gapped history incomplete', async () => {
     await journal([{ type: 'session.created', session: fixture(), sessionId: 's', seq: 0, at: 1 }])
     const gateway = await start()
