@@ -1,4 +1,9 @@
-import { pushMessageParts, type Message, type MessagePart } from '@ari/contracts/message'
+import {
+  pushMessageParts,
+  transcriptMark,
+  type Message,
+  type MessagePart,
+} from '@ari/contracts/message'
 import type { QueuedMessage } from '@ari/contracts/attachments'
 import type { ChildTask } from '@ari/contracts/agent-control'
 import type { ApprovalOption, PermissionMode } from '@ari/contracts/common'
@@ -19,13 +24,18 @@ import type { Session, SessionStatus } from '@ari/contracts/session'
  * of its time re-reading what it already had. Events are now applied here as
  * the desktop's projection applies them; a read is only needed for what the
  * phone cannot fold itself (delegated tasks, a gap in the stream) and as a
- * periodic reconcile.
+ * periodic reconcile. Such a read says how far this copy reaches and gets only
+ * what is newer, unless the copy is not {@link Transcript.whole}.
  */
 export interface Transcript {
   session: Session
   summary: RemoteSessionSummary
   /** Highest journal sequence folded into this state. */
   seq: number
+  /** False once an event was missed or could not be folded: only a page repairs that. */
+  whole: boolean
+  /** The turn in progress, which a reply that begins now belongs to. */
+  turnId: string | null
   messages: Message[]
   pendingApprovals: RemoteApproval[]
   pendingInputs: RemoteInput[]
@@ -49,11 +59,20 @@ export interface TranscriptSnapshot {
   pendingInputs: RemoteInput[]
   /** Absent from desktops that do not send the queue. */
   queuedMessages?: QueuedMessage[]
+  /** Absent from desktops that do not say; replies they stream stay without a turn until a read. */
+  activeTurnId?: string | null
   tasks?: ChildTask[]
   /** Absent from desktops that only report them as they change. */
   workers?: RemoteWorker[]
   parent?: { id: string; title: string } | null
   earlier?: number
+}
+
+/** What `session.get` answers a phone that said how far it got: the events since, not the messages. */
+export interface TranscriptUpdate extends Omit<TranscriptSnapshot, 'messages' | 'earlier'> {
+  events: StreamedEvent[]
+  /** {@link transcriptMark} of the desktop's own copy at `seq`. */
+  mark: string
 }
 
 /** One journal event as the event stream carries it. */
@@ -87,6 +106,27 @@ const READ_AFTER = new Set([
   'turn.settled',
 ])
 
+/**
+ * Reads the session as it is on the desktop. A whole copy asks only for what is
+ * newer. When folding that in does not arrive at the desktop's conversation
+ * (the desktop lost its last events in a crash, or folds them another way), or
+ * nothing whole is held, the newest page is read instead.
+ */
+export async function readSnapshot(
+  get: (params: { known?: number }) => Promise<TranscriptSnapshot | TranscriptUpdate | null>,
+  held: Transcript | null,
+): Promise<TranscriptSnapshot | null> {
+  if (held?.whole) {
+    const answer = await get({ known: held.seq })
+    if (answer === null || !('events' in answer)) return answer
+    const { events, mark, ...state } = answer
+    const { whole, seq, messages, earlier } = applyEvents(held, events).transcript
+    if (whole && seq === state.seq && transcriptMark(messages, earlier) === mark)
+      return { ...state, messages, earlier }
+  }
+  return (await get({})) as TranscriptSnapshot | null
+}
+
 /** Builds the state from a read, keeping older pages and unchanged message objects. */
 export function fromSnapshot(
   snapshot: TranscriptSnapshot,
@@ -118,6 +158,8 @@ export function fromSnapshot(
     session: snapshot.session,
     summary: snapshot.summary,
     seq: snapshot.seq,
+    whole: true,
+    turnId: snapshot.activeTurnId ?? null,
     messages,
     pendingApprovals: snapshot.pendingApprovals,
     pendingInputs: snapshot.pendingInputs,
@@ -155,9 +197,10 @@ export function applyEvents(
   for (const { seq, event } of events) {
     if (seq <= next.seq) continue
     // The stream resumes from the last sequence held; anything else is a gap.
-    if (seq !== next.seq + 1) reconcile = 'now'
+    const gap = seq !== next.seq + 1
+    if (gap) reconcile = 'now'
     const folded = applyOne(next, event)
-    next = { ...folded.transcript, seq }
+    next = { ...folded.transcript, seq, whole: folded.transcript.whole && !gap }
     reconcile = stronger(reconcile, folded.reconcile)
   }
   return { transcript: next, reconcile }
@@ -170,7 +213,7 @@ interface Fold {
 
 function applyOne(state: Transcript, raw: unknown): Fold {
   if (typeof raw !== 'object' || raw === null || !('type' in raw))
-    return { transcript: state, reconcile: 'now' }
+    return { transcript: { ...state, whole: false }, reconcile: 'now' }
   const event = raw as { type: string; at?: number } & Record<string, unknown>
   const reconcile: Reconcile = READ_AFTER.has(event.type) ? 'soon' : 'none'
   switch (event.type) {
@@ -182,7 +225,8 @@ function applyOne(state: Transcript, raw: unknown): Fold {
     }
     case 'assistant.parts.appended': {
       // A replayed range rewrites earlier prose; only a read can show the result.
-      if (event['replayFromSeq'] !== undefined) return { transcript: state, reconcile: 'now' }
+      if (event['replayFromSeq'] !== undefined)
+        return { transcript: { ...state, whole: false }, reconcile: 'now' }
       const messageId = String(event['messageId'])
       const parts = event['parts'] as MessagePart[]
       const index = state.messages.findIndex((entry) => entry.id === messageId)
@@ -193,7 +237,7 @@ function applyOne(state: Transcript, raw: unknown): Fold {
         messages.push({
           id: messageId,
           sessionId: state.session.id,
-          turnId: null,
+          turnId: state.turnId,
           role: 'assistant',
           parts: created,
           createdAt: typeof event.at === 'number' ? event.at : Date.now(),
@@ -220,11 +264,13 @@ function applyOne(state: Transcript, raw: unknown): Fold {
         reconcile,
       }
     }
+    case 'turn.started':
+      return { transcript: { ...state, turnId: String(event['turnId']) }, reconcile }
     case 'turn.settled':
       // The projection ends a turn's prompts with it; delegated approvals that
       // outlive it come back with the read this asks for.
       return {
-        transcript: { ...state, pendingApprovals: [], pendingInputs: [] },
+        transcript: { ...state, turnId: null, pendingApprovals: [], pendingInputs: [] },
         reconcile,
       }
     case 'approval.requested': {
@@ -356,5 +402,6 @@ function applyOne(state: Transcript, raw: unknown): Fold {
 }
 
 function sameMessage(a: Message, b: Message): boolean {
+  if (a === b) return true
   return a.parts.length === b.parts.length && JSON.stringify(a) === JSON.stringify(b)
 }

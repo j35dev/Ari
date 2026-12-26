@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { streamChatCompletion, type SseFetch } from './openai-chat'
 
 function sseFrom(lines: string[]): SseFetch {
@@ -372,5 +372,130 @@ describe('openai chat streaming client', () => {
     for await (const e of streamChatCompletion(base, breaking)) events.push(e)
     expect(events.some((e) => e.type === 'tool-started')).toBe(false)
     expect(events.map((e) => e.type)).toEqual(['error', 'done'])
+  })
+})
+
+describe('streamed tool arguments', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  /** One tool call whose name arrives with delta `namedAt`, or with every delta. */
+  async function started(deltas: string[], namedAt: number | 'always' = 0): Promise<string[]> {
+    const lines = deltas.map((args, i) => {
+      const name = namedAt === 'always' || i === namedAt ? { name: 'write' } : {}
+      const call = { index: 0, function: { ...name, arguments: args } }
+      return JSON.stringify({ choices: [{ delta: { tool_calls: [call] } }] })
+    })
+    const out: string[] = []
+    for await (const e of streamChatCompletion(base, sseFrom([...lines, '[DONE]']))) {
+      if (e.type === 'tool-started') out.push(`${e.name}:${e.argsJson}`)
+    }
+    return out
+  }
+
+  /** The rule the client has to keep: parse all that arrived after every delta. */
+  function parsedEveryTime(deltas: string[], namedAt: number | 'always'): string[] {
+    const out: string[] = []
+    let call: { name: string; args: string } | null = null
+    for (const [i, delta] of deltas.entries()) {
+      call ??= { name: '', args: '' }
+      if (namedAt === 'always' || i === namedAt) call.name = 'write'
+      call.args += delta
+      if (!call.name) continue
+      try {
+        JSON.parse(call.args)
+      } catch {
+        continue
+      }
+      out.push(`${call.name}:${call.args}`)
+      call = null
+    }
+    if (call) out.push(`${call.name}:${call.args}`)
+    return out
+  }
+
+  const pieces = (text: string, size: number): string[] =>
+    Array.from({ length: Math.ceil(text.length / size) }, (_, i) =>
+      text.slice(i * size, (i + 1) * size),
+    )
+
+  it.each([
+    ['empty', ''],
+    ['an empty object', '{}'],
+    ['nested', '{"a":{"b":[1,{"c":[]}]},"d":"}"}'],
+    ['escaped', '{"a":"\\"}\\\\","b":"\\u007b\\n"}'],
+    ['a string that holds JSON', '"{\\"path\\":\\"a\\"}"'],
+    ['bare values', 'null 1'],
+    ['cut off', '{"a":[1,2'],
+    ['one bracket too many', '{"a":1}}'],
+    ['an unescaped quote', '{"a":"say "hi" {}"}'],
+    ['two objects', '{"a":1} {"b":2}'],
+    ['spaces around', ' \n{"a":1}\n '],
+    ['not JSON', '}{ path = a'],
+  ])('starts the same call at the same delta: %s', async (_label, text) => {
+    for (const size of [1, 3, 1000]) {
+      const deltas = text === '' ? [''] : pieces(text, size)
+      expect(await started(deltas)).toEqual(parsedEveryTime(deltas, 0))
+    }
+  })
+
+  it('agrees with parsing after every delta on random and damaged arguments', async () => {
+    let seed = 7
+    const below = (n: number) => {
+      seed = (seed * 48271) % 2147483647
+      return seed % n
+    }
+    const alphabet = [
+      '{',
+      '}',
+      '[',
+      ']',
+      '"',
+      '\\',
+      '\n',
+      ' ',
+      ',',
+      ':',
+      'a',
+      '1',
+      'é',
+      '😀',
+      'null',
+    ]
+    const noise = () => Array.from({ length: below(8) }, () => alphabet[below(15)]).join('')
+    const value = (depth: number): unknown => {
+      const kind = below(depth > 3 ? 4 : 7)
+      if (kind === 0) return below(1000) - 500
+      if (kind === 1) return [null, true, false][below(3)]
+      if (kind < 4) return noise()
+      if (kind === 4) return Array.from({ length: below(4) }, () => value(depth + 1))
+      return Object.fromEntries(Array.from({ length: below(4) }, () => [noise(), value(depth + 1)]))
+    }
+
+    for (let run = 0; run < 3000; run++) {
+      let text = JSON.stringify(value(0), null, below(3))
+      const at = below(text.length + 1)
+      const damage = below(5)
+      if (damage === 0) text = text.slice(0, at)
+      if (damage === 1) text = text.slice(0, at) + noise() + text.slice(at)
+      if (damage === 2) text = text.slice(0, at) + text.slice(at + 1)
+      const deltas: string[] = []
+      for (let i = 0; i < text.length;) deltas.push(text.slice(i, (i += 1 + below(9))))
+      const namedAt = below(4) === 0 ? 'always' : below(4) === 0 ? below(deltas.length + 1) : 0
+      const label = JSON.stringify({ deltas, namedAt })
+      expect(await started(deltas, namedAt), label).toEqual(parsedEveryTime(deltas, namedAt))
+    }
+  })
+
+  it.each([
+    ['valid', ':'],
+    ['broken', ' '],
+  ])('parses large %s arguments once, not once per delta', async (_label, colon) => {
+    const content = 'if (a) { b["c"] = "\\d" }\n'.repeat(400)
+    const text = JSON.stringify({ path: 'a.ts', content }).replace(':', colon)
+    const deltas = pieces(text + ' '.repeat(40), 4)
+    const parse = vi.spyOn(JSON, 'parse')
+    expect((await started(deltas))[0]?.trimEnd()).toBe(`write:${text}`)
+    const attempts = parse.mock.calls.filter(([arg]) => arg.startsWith('{"path"'))
+    expect(attempts).toHaveLength(1)
   })
 })

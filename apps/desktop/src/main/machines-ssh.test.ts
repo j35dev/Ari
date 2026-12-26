@@ -1,0 +1,291 @@
+// @vitest-environment node
+import { spawn, type ChildProcess } from 'node:child_process'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { join } from 'node:path'
+import { PassThrough, Writable } from 'node:stream'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SessionStore } from '@ari/engine/session-store'
+import { SSH_ROUTE_AUDIENCE } from '@ari/contracts/route-auth'
+import type { Engine } from './engine'
+import { HostActivity } from './host/host-activity'
+import { runHostCommand, startHostControl } from './host/host-control'
+import { MachineNetwork } from './machines-network'
+import { MachinesRegistry } from './machines-registry'
+import { MachinesService } from './machines'
+import { RemoteService } from './remote'
+import { aesGcmSecretBox, hostSecretBox } from './secret-box'
+import { findSsh, sshFailure, SshTunnels, type SshTunnelDeps } from './ssh-tunnel'
+import { parseSshAddress } from './ssh-address'
+import { useTempDirs } from './testing/temp-dirs'
+
+const tempDir = useTempDirs()
+const cleanups: (() => unknown)[] = []
+afterEach(async () => {
+  for (const close of cleanups.splice(0).reverse()) await close()
+})
+
+/** A real gateway, signing identity and control channel, reached only as a host is. */
+async function host(dir = tempDir('ari-ssh-host-')) {
+  const remote = new RemoteService(
+    {
+      engine: {} as Engine,
+      store: {
+        load: async () => ({ session: null, messages: [], lastSeq: -1 }),
+        listSessions: async () => [],
+        subscribe: () => () => {},
+      } as unknown as SessionStore,
+      dir: join(dir, 'remote'),
+      driverKinds: () => [],
+      defaultPermissionMode: () => 'ask',
+      defaultDriverKind: () => null,
+      hasProject: async () => true,
+      listProjects: async () => [{ id: 'proj_1', name: 'Repo' }],
+      listModels: async () => [],
+      mintSessionId: () => 'sess_1',
+      clientOrigin: () => null,
+      allowedOrigins: () => [SSH_ROUTE_AUDIENCE],
+      routeSigning: {
+        secretBox: () => hostSecretBox(dir),
+        servedOrigins: () => [SSH_ROUTE_AUDIENCE],
+      },
+    },
+    { port: 0 },
+  )
+  await remote.start()
+  const run = (request: Parameters<typeof runHostCommand>[0]) =>
+    runHostCommand(request, {
+      remote,
+      version: '1.0.0',
+      port: 0,
+      activity: () => new HostActivity().summary(),
+      addProject: async () => Promise.reject(new Error('unused')),
+    })
+  const control = await startHostControl(
+    dir,
+    run,
+    process.platform === 'win32' ? { path: `\\\\.\\pipe\\ari-host-${randomUUID()}` } : {},
+  )
+  const stop = async () => {
+    await control.close()
+    await remote.stop()
+  }
+  cleanups.push(stop)
+  return { dir, remote, run, endpoint: control.path, stop }
+}
+
+function fakeSsh(target: () => { mode?: string; endpoint?: string }) {
+  const children: ChildProcess[] = []
+  const calls: string[][] = []
+  const deps: SshTunnelDeps = {
+    ssh: () => '/usr/bin/ssh',
+    spawn: (_file, args) => {
+      const { mode = 'run', endpoint = '' } = target()
+      calls.push(args)
+      const child = spawn(process.execPath, [
+        join(import.meta.dirname, 'testing', 'fake-ssh.cjs'),
+        mode,
+        endpoint,
+        ...args,
+      ])
+      children.push(child)
+      return child
+    },
+  }
+  return { deps, children, calls }
+}
+
+function client(tunnels: SshTunnelDeps, dir = tempDir('ari-ssh-client-')) {
+  const box = aesGcmSecretBox(randomBytes(32))
+  const machines = new MachinesService({
+    dir,
+    secretBox: () => box,
+    network: new MachineNetwork({ tunnels: new SshTunnels(tunnels) }),
+    decisionPollMs: 5,
+  })
+  cleanups.push(() => machines.dispose())
+  return { machines, dir }
+}
+const ended = (child: ChildProcess) =>
+  vi.waitFor(() => expect(child.exitCode ?? child.signalCode).not.toBeNull(), 5000)
+
+describe('computers over SSH', () => {
+  it('pairs from the address alone, pins the host, and opens the tunnel again after it drops', async () => {
+    const box = await host()
+    const ssh = fakeSsh(() => ({ endpoint: box.endpoint }))
+    const { machines, dir } = client(ssh.deps)
+
+    const added = await machines.add('ssh://my-box')
+    expect(added).toMatchObject({ status: 'pairing', effectiveRoute: null })
+    const code = await vi.waitFor(() => {
+      const value = machines.pairStatus(added.id).confirmationCode
+      expect(value).not.toBeNull()
+      return value!
+    })
+    const pending = box.remote.state().pending!
+    expect(pending.confirmationCode).toBe(code)
+    expect(box.remote.state().devices).toEqual([])
+
+    const { invitationId } = pending
+    expect(
+      await box.run({ v: 1, command: 'approve', invitationId, code: 'nope', allowTerminal: true }),
+    ).toMatchObject({ ok: false, error: { code: 'code_mismatch' } })
+    expect(box.remote.state().pending).not.toBeNull()
+    expect(
+      await box.run({ v: 1, command: 'approve', invitationId, code, allowTerminal: true }),
+    ).toMatchObject({ ok: true })
+    await vi.waitFor(() =>
+      expect(machines.list()[0]).toMatchObject({
+        status: 'connected',
+        allowTerminal: true,
+        effectiveRoute: 'ssh://my-box',
+      }),
+    )
+    // Trust in the host's key comes from its signed manifest, as on any route.
+    await vi.waitFor(() =>
+      expect(new MachinesRegistry(join(dir, 'machines.json')).list()[0]?.hostKey).not.toBeNull(),
+    )
+    expect(machines.list()[0]?.routes.map((route) => route.origin)).toEqual(['ssh://my-box'])
+    expect(await machines.query(added.id, { op: 'project.list' })).toMatchObject([{ id: 'proj_1' }])
+
+    const tunnel = ssh.children.findLast((child) => child.exitCode === null)!
+    const spawned = ssh.children.length
+    tunnel.kill()
+    await ended(tunnel)
+    await machines.query(added.id, { op: 'project.list' }).catch(() => undefined)
+    expect((await machines.connect(added.id)).status).toBe('connected')
+    expect(ssh.children.length).toBeGreaterThan(spawned)
+
+    machines.dispose()
+    await Promise.all(ssh.children.map(ended))
+  }, 30_000)
+
+  it('refuses another host that answers at a pinned address', async () => {
+    let target = await host()
+    const ssh = fakeSsh(() => ({ endpoint: target.endpoint }))
+    const { machines } = client(ssh.deps)
+    const { id } = await machines.add('ssh://my-box')
+    const pending = await vi.waitFor(() => {
+      expect(target.remote.state().pending).not.toBeNull()
+      return target.remote.state().pending!
+    })
+    target.remote.approve(pending.invitationId, pending.confirmationCode)
+    await vi.waitFor(() => expect(machines.list()[0]?.status).toBe('connected'))
+    await vi.waitFor(() => expect(machines.list()[0]?.versionReady).toBe(true))
+    await machines.query(id, { op: 'project.list' })
+    target = await host()
+    for (const child of ssh.children) child.kill()
+    await Promise.all(ssh.children.map(ended))
+    expect(await machines.connect(id)).toMatchObject({ status: 'revoked' })
+  }, 30_000)
+
+  it('says when the host denies the computer', async () => {
+    const box = await host()
+    const { machines } = client(fakeSsh(() => ({ endpoint: box.endpoint })).deps)
+    const { id } = await machines.add('ssh://my-box')
+    const invitationId = await vi.waitFor(() => {
+      expect(box.remote.state().pending).not.toBeNull()
+      return box.remote.state().pending!.invitationId
+    })
+    expect(await box.run({ v: 1, command: 'deny', invitationId })).toMatchObject({ ok: true })
+    await vi.waitFor(() =>
+      expect(machines.pairStatus(id)).toMatchObject({
+        status: 'denied',
+        error: 'The host denied this computer. Ask to pair again.',
+      }),
+    )
+  }, 30_000)
+
+  it.each([
+    ['refused', /SSH was refused by dev@box/],
+    ['missing', /Ari is not installed on dev@box/],
+    ['run', /its host is not running/],
+  ])('names a %s connection and saves nothing', async (mode, message) => {
+    const { machines } = client(fakeSsh(() => ({ mode, endpoint: join('no', 'host') })).deps)
+    const error = await machines.add('ssh://dev@box').catch((failure: Error) => failure)
+    expect(error).toMatchObject({ message: expect.stringMatching(message) as string })
+    expect((error as Error).message).not.toContain('secret')
+    expect(machines.list()).toEqual([])
+  })
+
+  it('ends an SSH process that never answers, and any left when Ari closes', async () => {
+    const slow = fakeSsh(() => ({ mode: 'silent' }))
+    const tunnels = new SshTunnels({ ...slow.deps, startTimeoutMs: 1000 })
+    await expect(tunnels.open('ssh://box')).rejects.toThrow(/did not answer in time/)
+    await ended(slow.children[0]!)
+    const opening = tunnels.open('ssh://box')
+    tunnels.dispose()
+    await expect(opening).rejects.toThrow()
+    await ended(slow.children[1]!)
+    await expect(tunnels.open('ssh://box')).rejects.toThrow('Ari is closing.')
+  })
+
+  it('closes cleanly when SSH dies before its input has finished ending', async () => {
+    const stdout = new PassThrough()
+    const child = Object.assign(new EventEmitter(), {
+      stdout,
+      stderr: new PassThrough(),
+      // A dead process never confirms the end of its input.
+      stdin: new Writable({ write: (_chunk, _encoding, done) => done(), final: () => undefined }),
+      exitCode: null,
+      signalCode: null,
+      kill: vi.fn(),
+    })
+    const tunnels = new SshTunnels({ ssh: () => 'ssh', spawn: () => child as never })
+    const opening = tunnels.open('ssh://box')
+    stdout.write('ari-bridge 1\n')
+    // An empty HTTP/2 SETTINGS frame.
+    stdout.write(Buffer.from('000000040000000000', 'hex'))
+    await opening
+    const stream = tunnels.connect('ssh://box')
+    const lost = expect(stream).rejects.toThrow(/stopped answering/)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    stdout.end()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    child.emit('close', 0)
+    await lost
+    await vi.waitFor(() => expect(child.kill).toHaveBeenCalled())
+  })
+
+  it('does not wake a disconnected SSH computer from the minute check', async () => {
+    const box = await host()
+    const ssh = fakeSsh(() => ({ endpoint: box.endpoint }))
+    const { machines } = client(ssh.deps)
+    await machines.add('ssh://my-box')
+    const pending = await vi.waitFor(() => {
+      expect(box.remote.state().pending).not.toBeNull()
+      return box.remote.state().pending!
+    })
+    box.remote.approve(pending.invitationId, pending.confirmationCode)
+    await vi.waitFor(() => expect(machines.list()[0]?.status).toBe('connected'))
+    await box.stop()
+    await machines.query(machines.list()[0]!.id, { op: 'project.list' }).catch(() => undefined)
+    expect(machines.list()[0]?.status).toBe('offline')
+    const spawned = ssh.children.length
+    await machines.precheck()
+    expect(ssh.children.length).toBe(spawned)
+  }, 30_000)
+})
+
+describe('the SSH client', () => {
+  it('is found by absolute path only', () => {
+    const env = { SystemRoot: 'C:\\Windows', PATH: '.' }
+    expect(findSsh(env, 'win32', () => false)).toBeNull()
+    expect(findSsh(env, 'win32', () => true)).toMatch(/System32[\\/]OpenSSH[\\/]ssh\.exe$/)
+  })
+  it('missing here is said plainly', async () => {
+    await expect(new SshTunnels({ ssh: () => null }).open('ssh://box')).rejects.toThrow(
+      /No SSH client was found/,
+    )
+  })
+  it.each([
+    [255, 'Host key verification failed.', /does not know the host key/],
+    [255, 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!', /has changed/],
+    [255, 'Could not resolve hostname', /could not connect/],
+    [1, 'Error: Cannot find module', /not installed/],
+  ])('exit %i with %j is named', (code, stderr, message) => {
+    expect(sshFailure(parseSshAddress('ssh://box'), { code, stdout: '', stderr }).message).toMatch(
+      message,
+    )
+  })
+})

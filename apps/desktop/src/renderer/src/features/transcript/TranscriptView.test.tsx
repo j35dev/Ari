@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Activity, createElement } from 'react'
 import type { Message } from '@ari/contracts/message'
 import { TranscriptView } from './TranscriptView'
@@ -350,6 +350,56 @@ describe('TranscriptView loading state', () => {
     rerender(view([message('m1'), message('m2')], false))
 
     expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 4000 }))
+  })
+
+  describe('when older messages arrive above', () => {
+    /** Rows of 100 px each, in a scroller 400 px high. */
+    function open(messages: Message[]) {
+      const view = (shown: Message[]) =>
+        createElement(TranscriptView, { sessionId: 'sess_1', messages: shown })
+      const { container, rerender } = render(view(messages))
+      const scroller = container.querySelector<HTMLElement>(
+        '[aria-label="Conversation transcript"]',
+      )!
+      const rows = () => [...scroller.querySelector('div.ari-chat-column')!.children]
+      const measure = vi
+        .spyOn(Element.prototype, 'getBoundingClientRect')
+        .mockImplementation(function (this: Element) {
+          return { height: 100, top: rows().indexOf(this) * 100 - scroller.scrollTop } as DOMRect
+        })
+      onTestFinished(() => measure.mockRestore())
+      let top = 0
+      Object.defineProperty(scroller, 'scrollHeight', { get: () => rows().length * 100 })
+      Object.defineProperty(scroller, 'clientHeight', { get: () => 400 })
+      Object.defineProperty(scroller, 'scrollTop', {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.max(0, Math.min(value, rows().length * 100 - 400))
+        },
+      })
+      scroller.scrollTo = (({ top: to }: ScrollToOptions) => {
+        scroller.scrollTop = to ?? 0
+      }) as typeof scroller.scrollTo
+      scroller.scrollTop = 1e6
+      fireEvent.scroll(scroller)
+      return { scroller, show: (shown: Message[]) => rerender(view(shown)) }
+    }
+    const all = Array.from({ length: 30 }, (_, i) => message(`m${i}`))
+
+    it('stays at the end', () => {
+      const { scroller, show } = open(all.slice(20))
+      show(all)
+      expect(scroller.scrollTop).toBe(2600)
+    })
+
+    it.each([0, 250])('keeps a reader %i px down where they are', (at) => {
+      const { scroller, show } = open(all.slice(20))
+      scroller.scrollTop = at
+      fireEvent.scroll(scroller)
+      show(all)
+      expect(scroller.scrollTop).toBe(2000 + at)
+      expect(screen.getByRole('button', { name: /Jump to latest/ })).toBeInTheDocument()
+    })
   })
 
   it('re-pins to the tail when switching sessions', () => {
@@ -855,6 +905,29 @@ describe('TranscriptView progressive mount', () => {
         }),
       )
       expect(screen.getByText('hello live')).toBeInTheDocument()
+    } finally {
+      io.restore()
+    }
+  })
+
+  it('leaves older messages arriving above as placeholders, unannounced', () => {
+    const io = stubObserver()
+    try {
+      const all = history(300)
+      const view = (messages: Message[], loadingEarlier: boolean) =>
+        createElement(TranscriptView, { sessionId: 'sess_1', messages, loadingEarlier })
+      const { container, rerender } = render(view(all.slice(260), true))
+      expect(container.querySelector('[data-lazy-row]')).toBeNull()
+      expect(screen.getByText('Loading earlier messages…')).toBeInTheDocument()
+      const shown = screen.getByText('hello h299')
+
+      rerender(view([...all, message('live')], false))
+      expect(screen.queryByText('Loading earlier messages…')).not.toBeInTheDocument()
+      expect(container.querySelectorAll('[data-lazy-row]')).toHaveLength(260)
+      expect(container.querySelectorAll('[data-index]')).toHaveLength(301)
+      expect(screen.getByText('hello h299')).toBe(shown)
+      const risen = [...container.querySelectorAll('.ari-enter-rise')]
+      expect(risen.map((row) => row.textContent)).toEqual([expect.stringContaining('hello live')])
     } finally {
       io.restore()
     }

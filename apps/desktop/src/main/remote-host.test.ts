@@ -25,6 +25,7 @@ import type { UnstampedEvent } from '@ari/engine/projection'
 import type { RemoteCaller } from '@ari/remote-gateway/host'
 import { PairingService } from '@ari/remote-gateway/pairing'
 import { createRemoteHost, type RemoteHostDeps } from './remote-host'
+import { RepositoryIdentities } from './remote-host-metadata'
 import { AttachmentStore } from './attachments'
 
 const roots: string[] = []
@@ -90,7 +91,7 @@ interface FakeEngine {
   created: Session[]
   dispatch: RemoteHostDeps['engine']['dispatch']
   createSession: RemoteHostDeps['engine']['createSession']
-  replaySession: RemoteHostDeps['engine']['replaySession']
+  replaySessionFrom: RemoteHostDeps['engine']['replaySessionFrom']
   workspace: RemoteHostDeps['engine']['workspace']
 }
 
@@ -107,7 +108,7 @@ function fakeEngine(overrides: Partial<FakeEngine> = {}): FakeEngine {
     createSession: async (session) => {
       created.push(session)
     },
-    replaySession: async () => [],
+    replaySessionFrom: async () => [],
     workspace: async () => null,
     ...overrides,
   }
@@ -424,6 +425,40 @@ describe('remote host capabilities', () => {
     expect(engine.created[0]).toMatchObject({ projectId: 'future' })
   })
 
+  it('looks up the repositories of all projects at once, and only of granted ones', async () => {
+    let answer: (identity: null) => void = () => {}
+    const read = vi.spyOn(RepositoryIdentities.prototype, 'read').mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    const asked = () => new Set(read.mock.calls.flat())
+    const projects = ['proj_1', 'proj_2', 'proj_3', 'gone'].map((id) => ({
+      id,
+      name: id,
+      path: join('/projects', id),
+      status: id === 'gone' ? 'missing' : 'ok',
+    }))
+    const host = hostFor(await tempStore(), fakeEngine(), {
+      desktop: { projects: async () => projects } as unknown as RemoteHostDeps['desktop'],
+    })
+    const catalog = (caller: Partial<RemoteCaller>) =>
+      host.query({ ...STRANGER, ...caller }, 'project.catalog', {}) as Promise<{
+        projects: { id: string }[]
+      }>
+    const everything = catalog({ allProjects: true })
+    // None has answered yet, and every folder that exists has been asked for.
+    await vi.waitFor(() =>
+      expect(asked()).toEqual(new Set(projects.slice(0, 3).map(({ path }) => path))),
+    )
+    answer(null)
+    expect((await everything).projects.map(({ id }) => id)).toEqual(projects.map(({ id }) => id))
+    read.mockClear()
+    const one = await catalog({ projectIds: ['proj_2'] })
+    expect(one.projects.map(({ id }) => id)).toEqual(['proj_2'])
+    expect(asked()).toEqual(new Set([projects[1]!.path]))
+  })
+
   it('reports only what it can actually serve', async () => {
     const host = hostFor(await tempStore(), fakeEngine())
     const caps = host.capabilities()
@@ -606,8 +641,8 @@ describe('reading sessions', () => {
     const store = await tempStore()
     await store.append('sess_a', sessionCreated('sess_a'))
     const engine = fakeEngine({
-      replaySession: async () => [
-        { ...sessionCreated('sess_a'), seq: 1, at: 1, sessionId: 'sess_a' },
+      replaySessionFrom: async (_id, seq) => [
+        { ...sessionCreated('sess_a'), seq, at: 1, sessionId: 'sess_a' },
       ],
     })
     const host = hostFor(store, engine)

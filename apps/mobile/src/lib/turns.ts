@@ -20,9 +20,38 @@ export function presentationOf(message: Message): Presented {
   if (found === undefined) {
     const presentation = conversationParts(message.parts)
     found = { ...presentation, blocks: conversationBlocks(presentation.parts) }
+    const [first] = message.parts
+    if (first !== undefined) {
+      const before = grown.get(first)
+      if (before !== undefined) keepSettled(before, message.parts, found.blocks)
+      grown.set(first, { source: message.parts, blocks: found.blocks })
+    }
     presented.set(message, found)
   }
   return found
+}
+
+interface Reading {
+  source: readonly MessagePart[]
+  blocks: readonly ConversationBlock[]
+}
+/** The last reading of a reply being written, by its first part, which it keeps as it grows. */
+const grown = new WeakMap<MessagePart, Reading>()
+
+/** Puts back the blocks nothing was added to, so that they are not drawn again. */
+function keepSettled(
+  before: Reading,
+  source: readonly MessagePart[],
+  blocks: ConversationBlock[],
+): void {
+  const changed = before.source.findIndex((part, index) => part !== source[index])
+  const same = changed < 0 ? before.source.length : changed
+  for (let at = 0; at < blocks.length; at++) {
+    // A block is settled once another one began after it, among the parts that are the same.
+    const next = before.blocks[at + 1]
+    if (next === undefined || next.sourceIndex >= same) return
+    blocks[at] = before.blocks[at]!
+  }
 }
 
 /** Joined replies by their first message, so an unchanged one keeps its identity. */
@@ -65,12 +94,13 @@ export function joinReplies(messages: readonly Message[], joined: Joined): Messa
   return replies
 }
 
+const PARAGRAPH: MessagePart = { type: 'text', text: '\n\n' }
+
 function joinParts(run: readonly Message[]): MessagePart[] {
   const parts: MessagePart[] = []
   for (const message of run) {
     // Two messages are two paragraphs, not one run of streamed words.
-    if (parts.at(-1)?.type === 'text' && message.parts[0]?.type === 'text')
-      parts.push({ type: 'text', text: '\n\n' })
+    if (parts.at(-1)?.type === 'text' && message.parts[0]?.type === 'text') parts.push(PARAGRAPH)
     for (const part of message.parts) parts.push(part)
   }
   return parts

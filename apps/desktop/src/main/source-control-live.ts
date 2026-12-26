@@ -1,10 +1,10 @@
-import { realpath } from 'node:fs/promises'
-import { resolve, sep } from 'node:path'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { dirname, join, resolve, sep } from 'node:path'
 import { GitMutationService, ship, watchGitChanges } from '@ari/engine/git'
 import { currentPullRequest, forget as forgetPullRequest, openPullRequest } from './pull-request'
 import { sourceControlEnvironment } from './source-control-environment'
 import type { GitReviewService } from '@ari/engine/git'
-import { gitScopeSchema } from '@ari/contracts/rpc'
+import { gitScopeSchema, type GitScope } from '@ari/contracts/rpc'
 import { err, ok } from '@ari/shared/result'
 import { createLogger } from '@ari/shared/logger'
 import type { RpcRegistry } from './rpc-registry'
@@ -13,13 +13,39 @@ import type { SourceControlHost } from './source-control-host'
 const log = createLogger('desktop:source-control-live')
 const mutationTails = new Map<string, Promise<unknown>>()
 const keyFor = (root: string): string => (process.platform === 'win32' ? root.toLowerCase() : root)
+/** A folder and the Git directory it shares with its repository's subfolders and linked worktrees. */
+interface Folder {
+  key: string
+  repository: string | null
+}
+
+/** What `git rev-parse --git-common-dir` answers, without starting Git; null outside a repository. */
+async function repositoryOf(cwd: string): Promise<string | null> {
+  const dotGit = join(cwd, '.git')
+  const info = await stat(dotGit).catch(() => null)
+  if (!info) return dirname(cwd) === cwd ? null : repositoryOf(dirname(cwd))
+  const read = (path: string): Promise<string> => readFile(path, 'utf8').catch(() => '')
+  const pointer = info.isFile() ? /^gitdir:\s*(.+)$/m.exec(await read(dotGit))?.[1]?.trim() : null
+  const gitDir = resolve(cwd, pointer ?? '.git')
+  const common = resolve(gitDir, (await read(join(gitDir, 'commondir'))).trim())
+  return keyFor(await realpath(common).catch(() => common))
+}
+
+const contains = (parent: string, path: string): boolean =>
+  path === parent || path.startsWith(parent.endsWith(sep) ? parent : parent + sep)
+/** Whether work in one folder can show up in the other. */
+const related = (a: Folder, b: Folder): boolean =>
+  (a.repository !== null && a.repository === b.repository) ||
+  contains(a.key, b.key) ||
+  contains(b.key, a.key)
+
 interface Watched {
   ids: Set<string>
   task: ReturnType<typeof watchGitChanges>
 }
 interface Subscription {
   watched?: Watched
-  key?: string
+  folder?: Folder
   sessionId?: string
   pending?: Promise<void>
 }
@@ -63,7 +89,7 @@ export class SourceControlLive {
           return await task
         } finally {
           if (mutationTails.get(key) === task) mutationTails.delete(key)
-          this.changed()
+          this.changed({ key: keyFor(review.cwd), repository: key })
         }
       }),
     )
@@ -108,7 +134,7 @@ export class SourceControlLive {
         } finally {
           if (mutationTails.get(key) === task) mutationTails.delete(key)
           forgetPullRequest(review.cwd)
-          this.changed()
+          this.changed({ key: keyFor(review.cwd), repository: key })
         }
       }),
     )
@@ -169,9 +195,22 @@ export class SourceControlLive {
     )
   }
 
-  /** Invalidates visible readers after journaled checkpoints or Git mutations. */
-  changed(): void {
-    this.registry.publish('scm.changed', { revision: ++this.#revision })
+  /** Invalidates the readers a change in `folder` can concern; without one, every reader. */
+  changed(folder?: Folder): void {
+    this.host.endSharing()
+    const payload = { revision: ++this.#revision }
+    if (!folder) return this.registry.publish('scm.changed', payload)
+    for (const [id, subscription] of this.#subscriptions)
+      if (!subscription.folder || related(subscription.folder, folder))
+        this.registry.sendTo(id, payload)
+  }
+
+  /** Invalidates readers after a turn, which may have written anywhere in its workspace. */
+  async turnEnded(scope: GitScope): Promise<void> {
+    this.host.endSharing()
+    const root = await this.host.folder(scope).catch(() => null)
+    // A workspace that is gone cannot say whom it concerns.
+    this.changed(root ? { key: keyFor(root), repository: await repositoryOf(root) } : undefined)
   }
 
   watch(id: string, raw: Record<string, unknown>): void {
@@ -183,7 +222,9 @@ export class SourceControlLive {
     }
     this.#subscriptions.set(id, subscription)
     subscription.pending = this.host
-      .withReview(scope.data, (review) => Promise.resolve(ok(review)))
+      .withReview(scope.data, async (review) =>
+        ok({ cwd: review.cwd, repository: await repositoryOf(review.cwd) }),
+      )
       .then((result) => {
         if (this.#subscriptions.get(id) !== subscription || this.#closed) return
         if (!result.ok) {
@@ -195,6 +236,7 @@ export class SourceControlLive {
         if (!watched) {
           const ids = new Set<string>()
           const notify = (error?: string): void => {
+            this.host.endSharing()
             const payload = { revision: ++this.#revision, ...(error ? { error } : {}) }
             for (const subscriber of ids) this.registry.sendTo(subscriber, payload)
           }
@@ -211,7 +253,7 @@ export class SourceControlLive {
             })
         }
         watched.ids.add(id)
-        subscription.key = key
+        subscription.folder = { key, repository: result.value.repository }
         subscription.watched = watched
       })
       .catch((error: unknown) =>
@@ -226,7 +268,7 @@ export class SourceControlLive {
     if (!watched) return
     watched.ids.delete(id)
     if (watched.ids.size) return
-    this.#watched.delete(subscription.key!)
+    this.#watched.delete(subscription.folder!.key)
     await watched.task
       .then(async (result) => {
         if (result.ok) await result.value()
@@ -243,7 +285,7 @@ export class SourceControlLive {
         continue
       }
       await subscription.pending
-      const key = subscription.key
+      const key = subscription.folder?.key
       if (key && targets.some((root) => key === root || key.startsWith(root + sep)))
         await this.unwatch(id)
     }

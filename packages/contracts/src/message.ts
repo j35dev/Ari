@@ -161,3 +161,27 @@ export function pushMessageParts(parts: MessagePart[], incoming: readonly Messag
     parts.push(part)
   }
 }
+
+/** How many of the newest messages a {@link transcriptMark} covers. */
+const MARKED_MESSAGES = 40
+
+/**
+ * A short fingerprint of a conversation: how many messages it has, and the
+ * shape of the newest. A phone that folded events itself compares it with the
+ * desktop's to know that both hold the same. Built from the length of every
+ * field, not from JSON, whose key order differs between a streamed message and
+ * a saved one. `earlier` counts the messages before the first one given.
+ */
+export function transcriptMark(messages: readonly Message[], earlier = 0): string {
+  let mark = 0
+  const add = (value: object): void => {
+    let size = 0
+    for (const field of Object.values(value)) if (typeof field === 'string') size += field.length
+    mark = (Math.imul(mark, 31) + size) | 0
+  }
+  for (const message of messages.slice(-MARKED_MESSAGES)) {
+    add(message)
+    message.parts.forEach(add)
+  }
+  return `${earlier + messages.length}:${messages.at(-1)?.id ?? ''}:${mark}`
+}

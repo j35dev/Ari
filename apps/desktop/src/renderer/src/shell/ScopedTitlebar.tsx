@@ -20,7 +20,7 @@ export function ScopedTitlebar(props: Props) {
   </SessionClientProvider>
 }
 function ScopedTitlebarContent({ scope, gitScope, onReview, onRequests, hideGit = false, ...props }: Props) {
-  const changes = useSourceControl(gitScope, 'summary')
+  const changes = useSourceControl(gitScope, 'summary', hideGit)
   const { machines } = useMachines()
   const machine = scope?.kind === 'remote' ? machines.find((item) => item.id === scope.machineId) : null
   const machineLabel = scope?.kind === 'remote' ? `${machine?.name ?? 'Remote machine'}${machine?.status === 'connected' ? '' : ` · ${machine?.status ?? 'unavailable'}`}` : undefined

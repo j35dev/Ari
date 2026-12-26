@@ -261,6 +261,8 @@ export const remoteDesktopClientMessageSchema = read({
   sessionId: id,
   fromSeq: z.number().int().nonnegative().optional(),
 })
+/** Released readers drop a replay chunk with more events than this, so it cannot be raised. */
+export const MAX_REMOTE_CHUNK_EVENTS = 128
 export const remoteDesktopFrameSchema = read({
   type: z.literal('events.desktop.frame'),
   sessionId: id,
@@ -271,7 +273,10 @@ export const remoteDesktopFrameSchema = read({
       fromSeq: seq.nullable(),
       throughSeq: seq,
     }),
-    read({ kind: z.literal('chunk'), events: z.array(journalEventSchema).min(1).max(128) }),
+    read({
+      kind: z.literal('chunk'),
+      events: z.array(journalEventSchema).min(1).max(MAX_REMOTE_CHUNK_EVENTS),
+    }),
     read({
       kind: z.literal('terminal'),
       replayOutcome: z.enum(['complete', 'incomplete']),

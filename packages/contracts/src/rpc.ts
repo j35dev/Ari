@@ -11,6 +11,7 @@ import { orchestrationParams, type OrchestrationResults } from './orchestration'
 import { commandSchema } from './commands'
 import { MAX_ATTACHMENT_BASE64_CHARS, MAX_ATTACHMENTS } from './attachments'
 import type { AttachmentRef } from './attachments'
+import type { Message } from './message'
 import type { BankedReset } from './usage-reset'
 import { driverKindSchema, permissionModeSchema } from './common'
 import type { DriverKind } from './common'
@@ -552,7 +553,15 @@ export interface SessionEventFrame {
     messages: string[]
     controls: { json: string; anchor: string | null }[]
   }
-  /** True on the frame carrying `events` or `snapshot`. */
+  /** With a paired computer's `snapshot`: it holds the newest messages, `earlier` follows. */
+  earlierFollows?: boolean
+  /**
+   * The messages before a paired computer's `snapshot`, oldest first. Each page
+   * was read at its own `seq`, so it already holds later text than the snapshot.
+   * Null when they could not be read.
+   */
+  earlier?: { seq: number; messages: Message[] }[] | null
+  /** True on the frame carrying `events`, `snapshot` or `earlier`. */
   replay?: boolean
   /** Sentinel: the replay attempt ended; this alone does not imply success. */
   replayDone?: boolean
@@ -1017,7 +1026,8 @@ export const rpcParams = {
   'providers.accounts.signIn': z.object({ kind: driverKindSchema, id: accountIdParam }),
   'providers.accounts.signOut': z.object({ kind: driverKindSchema, id: accountIdParam }),
   'providers.accounts.remove': z.object({ kind: driverKindSchema, id: accountIdParam }),
-  'providers.models': z.undefined(),
+  /** `fresh` asks the agents and the registry now, rather than when their answers age out. */
+  'providers.models': z.object({ fresh: z.boolean().optional() }).optional(),
   /**
    * Thought/reasoning levels for one kind, optionally resolved against a
    * specific model. Effort is per-model on some agents (OpenCode advertises

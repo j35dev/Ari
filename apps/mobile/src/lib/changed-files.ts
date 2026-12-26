@@ -1,5 +1,6 @@
 import type { Message } from '@ari/contracts/message'
-import { describeToolCall, pathTail } from '@ari/ui/tool-labels'
+import { pathTail } from '@ari/ui/tool-labels'
+import { describedCall } from './activity'
 
 /** Read once per message object; a streamed update brings a new one. */
 const read = new WeakMap<Message, readonly string[]>()
@@ -16,7 +17,7 @@ export function changedFiles(message: Message): readonly string[] {
   const files = new Set<string>()
   for (const part of message.parts) {
     if (part.type !== 'tool-call' || refused.has(part.callId)) continue
-    const { kind, target } = describeToolCall(part)
+    const { kind, target } = describedCall(part)
     if (kind === 'edit' && target !== '') files.add(target)
   }
   const list = [...files]

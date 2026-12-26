@@ -1,5 +1,5 @@
-import { statSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
+import { emptyListings, findInFolder } from '../folder-search'
 import type { DetectEnvironment } from '../types'
 
 /**
@@ -38,14 +38,6 @@ export function classifyOpencodeVersion(output: string | null | undefined): Open
 const V2_NAMES_WIN = ['opencode2.exe', 'opencode2.cmd', 'opencode2.ps1']
 const V2_NAMES_POSIX = ['opencode2']
 
-function isFile(path: string): boolean {
-  try {
-    return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
-  } catch {
-    return false
-  }
-}
-
 /** npm's global prefix without running npm (a 1–2 s spawn on Windows). */
 function npmPrefixes(env: DetectEnvironment): string[] {
   const configured = env.vars?.['npm_config_prefix'] ?? env.vars?.['NPM_CONFIG_PREFIX']
@@ -64,7 +56,10 @@ function npmPrefixes(env: DetectEnvironment): string[] {
  * global package itself. npm leaves the `opencode2` shim out when an install
  * is interrupted, and the binary in the package still runs.
  */
-export function findOpencode2Binaries(env: DetectEnvironment): string[] {
+export async function findOpencode2Binaries(
+  env: DetectEnvironment,
+  listings = emptyListings(),
+): Promise<string[]> {
   const names = env.platform === 'win32' ? V2_NAMES_WIN : V2_NAMES_POSIX
   const dirs = env.pathEnv.split(delimiter).filter((dir) => dir.length > 0)
   for (const prefix of npmPrefixes(env)) {
@@ -82,8 +77,8 @@ export function findOpencode2Binaries(env: DetectEnvironment): string[] {
     const key = env.platform === 'win32' ? dir.toLowerCase() : dir
     if (seen.has(key)) continue
     seen.add(key)
-    const hit = names.map((name) => join(dir, name)).find(isFile)
-    if (hit !== undefined) found.push(hit)
+    const hit = await findInFolder(dir, names, listings)
+    if (hit !== null) found.push(hit)
   }
   return found
 }

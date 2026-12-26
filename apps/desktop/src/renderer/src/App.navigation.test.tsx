@@ -29,6 +29,7 @@ import {
   catalogFixture,
 } from './features/machines/fixtures.test-support'
 import { dropDraftTextMemory } from './features/composer/use-drafts'
+import type * as UseClock from './shell/use-clock'
 import {
   dropDraftIntentMemory,
   readSessionDraftIntent,
@@ -36,6 +37,18 @@ import {
 
 const { invoke, subscribe } = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn() }))
 vi.mock('./lib/rpc', () => ({ rpc: { invoke, subscribe } }))
+// Every sidebar row reads the clock for its age when it renders, so this counts row renders.
+const clockReads = vi.hoisted(() => ({ count: 0 }))
+vi.mock('./shell/use-clock', async (original) => {
+  const actual = await original<typeof UseClock>()
+  return {
+    ...actual,
+    useClock: ((read) => {
+      clockReads.count++
+      return actual.useClock(read)
+    }) satisfies typeof actual.useClock,
+  }
+})
 vi.mock('./features/onboarding/OnboardingGate', () => ({
   OnboardingGate: ({ children }: { children: (props: OnboardingWorkspaceProps) => ReactNode }) =>
     children({
@@ -353,6 +366,58 @@ async function acknowledged(frame: AppOpenFrame): Promise<AppOpenReceipt> {
       name === 'app.navigation.ack' && params.receipt.requestId === frame.requestId,
   )![1].receipt as AppOpenReceipt
 }
+
+it('renders the sidebar only for something new in it', async () => {
+  const base = invoke.getMockImplementation()!
+  let snapshot = localSnapshotFixture()
+  invoke.mockImplementation(async (method: string, params?: unknown) =>
+    method === 'machines.localSnapshot' ? structuredClone(snapshot) : base(method, params),
+  )
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    render(<App />)
+    await screen.findByText('Chat sess_a')
+    const poll = async (): Promise<void> => {
+      invoke.mockClear()
+      await act(async () => vi.advanceTimersByTimeAsync(30_000))
+      for (const method of ['machines.list', 'machines.localSnapshot'])
+        expect(invoke.mock.calls.filter(([name]) => name === method).length).toBeGreaterThan(1)
+    }
+    await poll()
+    expect(clockReads.count).toBeGreaterThan(0)
+
+    clockReads.count = 0
+    await poll()
+    expect(clockReads.count).toBe(0)
+    // Nor when the shell around it renders for something that is not in it.
+    fireEvent.keyDown(window, { ctrlKey: true, key: 'k' })
+    expect(await screen.findByRole('dialog', { name: 'Command palette' })).toBeInTheDocument()
+    expect(clockReads.count).toBe(0)
+
+    // One that did find something still reaches it.
+    snapshot = {
+      ...snapshot,
+      catalog: {
+        projects: [
+          {
+            ...snapshot.catalog.projects[0]!,
+            id: project.id,
+            repositoryIdentity: {
+              canonicalKey: 'github.com/acme/shop',
+              displayName: 'acme/shop',
+              locator: { source: 'git-remote', remoteName: 'origin' },
+              origin: { canonicalKey: 'github.com/acme/shop', displayName: 'acme/shop' },
+            },
+          },
+        ],
+      },
+    }
+    await poll()
+    expect(clockReads.count).toBeGreaterThan(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it('accepts navigation after earlier composer input when fresh list state commits', async () => {
   await shell()

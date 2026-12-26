@@ -1,5 +1,6 @@
 import { SocketModeClient, LogLevel, type Logger } from '@slack/socket-mode'
 import { WebClient, WebAPIPlatformError, WebAPIRateLimitedError } from '@slack/web-api'
+import { SlackTransportError } from './transport-error'
 
 export interface SlackPlainText {
   type: 'plain_text'
@@ -58,16 +59,6 @@ export interface SlackTransport {
   update(channel: string, messageTs: string, reply: SlackReply): Promise<string>
   openModal(triggerId: string, modal: SlackModal): Promise<void>
   close(): Promise<void>
-}
-
-export class SlackTransportError extends Error {
-  constructor(
-    readonly kind: 'rejected' | 'uncertain' | 'rate_limit',
-    message: string,
-    readonly retryAfter = 0,
-  ) {
-    super(message)
-  }
 }
 
 // SDK debug and error logs can contain full payloads and authentication details.

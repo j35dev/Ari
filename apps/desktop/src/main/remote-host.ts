@@ -5,7 +5,7 @@ import { parseDiff, type DiffFile } from '@ari/shared/diff-parse'
 import { createLogger } from '@ari/shared/logger'
 import { driverKindSchema, type DriverKind, type PermissionMode } from '@ari/contracts/common'
 import type { Command } from '@ari/contracts/commands'
-import type { Message } from '@ari/contracts/message'
+import { transcriptMark, type Message } from '@ari/contracts/message'
 import type {
   RemoteAccounts,
   RemoteAllowance,
@@ -52,6 +52,7 @@ import type { SessionStore } from '@ari/engine/session-store'
 import { queryRemoteFiles } from './remote-files'
 import { RemoteAttachments } from './remote-attachments'
 import { readSharedFile } from './remote-shared-files'
+import { readTranscriptPage } from './remote-transcript'
 import type { AttachmentStore } from './attachments'
 import type { AttachmentRef, QueuedMessage } from '@ari/contracts/attachments'
 import type { RemoteTerminals } from './remote-terminals'
@@ -81,8 +82,8 @@ import {
 } from '@ari/contracts/remote'
 import {
   HostResourceSampler,
-  readRepositoryIdentity,
   RemoteWorkspaceSelections,
+  RepositoryIdentities,
 } from './remote-host-metadata'
 import {
   indexRemoteFiles,
@@ -126,6 +127,10 @@ export function pageMessages(
   const start = Math.max(0, end - limit)
   return { messages: messages.slice(start, end), earlier: start }
 }
+
+/** More events than this, or more text in them, and a fresh page is the lighter answer. */
+const MAX_NEWER_EVENTS = 2000
+const MAX_NEWER_CHARACTERS = 512 * 1024
 
 export interface RemoteDesktopDeps {
   projects: () => Promise<Project[]>
@@ -363,10 +368,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     deps.attachments === undefined ? null : new RemoteAttachments(deps.attachments)
   const workspaces = new RemoteWorkspaceSelections()
   const reviews = new Map<string, { workspace: string; manifest: GitReviewManifest }>()
-  const identities = new Map<
-    string,
-    { at: number; value: Awaited<ReturnType<typeof readRepositoryIdentity>> }
-  >()
+  const identities = new RepositoryIdentities()
   const currentCaller = (caller: RemoteCaller): RemoteCaller | undefined =>
     caller.revalidate ? caller.revalidate() : caller
 
@@ -380,21 +382,16 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           defaultAgent: null,
         }))
     const sessions = await store.listSessions()
+    const listed = projects.slice(0, 512)
+    const identityOf = (project: (typeof listed)[number]) =>
+      project.status === 'ok' && project.path ? identities.read(project.path) : null
+    // All at once: the window's first page waits for this list, however many projects there are.
+    for (const project of listed) if (granted(caller, project.id)) void identityOf(project)
     const rows = []
-    for (const project of projects.slice(0, 512)) {
+    for (const project of listed) {
       const live = currentCaller(caller)
       if (!live || !granted(live, project.id)) continue
-      let identity = null
-      if (project.status === 'ok' && project.path) {
-        const cached = identities.get(project.path)
-        // Remote URLs rarely change, and each read launches git.
-        if (cached && Date.now() - cached.at < 5 * 60_000) identity = cached.value
-        else {
-          identity = await readRepositoryIdentity(project.path)
-          if (identities.size >= 512) identities.delete(identities.keys().next().value!)
-          identities.set(project.path, { at: Date.now(), value: identity })
-        }
-      }
+      const identity = await identityOf(project)
       rows.push({
         id: project.id,
         name: project.name,
@@ -411,9 +408,15 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const result = await getSession(caller, sessionId)
     if (!result) return null
     const model = await store.load(sessionId)
-    // The queue and the workers are for phones; this strict reply, which older computers also read,
-    // has no place for them.
-    const { messages: _messages, queuedMessages: _queued, workers: _workers, ...metadata } = result
+    // The queue, the turn and the workers are for phones; this strict reply, which older computers
+    // also read, has no place for them.
+    const {
+      messages: _messages,
+      queuedMessages: _queued,
+      activeTurnId: _turn,
+      workers: _workers,
+      ...metadata
+    } = result
     const session = metadata.session
     return remoteDesktopSessionResultSchema.parse({
       ...metadata,
@@ -736,9 +739,9 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const items: RemoteAttention['items'] = []
     for (const summary of sessions) {
       if (typeof params['cursor'] === 'string' && summary.id <= params['cursor']) continue
-      const model = await store.load(summary.id)
-      const session = model.session
-      if (session === null || !reaches(caller, session.projectId)) continue
+      const model = await store.loadOutline(summary.id)
+      const session = model?.session
+      if (!model || !session || !reaches(caller, session.projectId)) continue
       if (
         model.pendingApprovals.length === 0 &&
         model.pendingInputs.length === 0 &&
@@ -801,6 +804,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         pendingApprovals: RemoteApproval[]
         pendingInputs: RemoteInput[]
         queuedMessages: QueuedMessage[]
+        activeTurnId: string | null
         tasks: ChildTask[]
         workers: RemoteWorker[]
         parent: { id: string; title: string } | null
@@ -814,6 +818,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       pendingApprovals,
       pendingInputs,
       queuedMessages,
+      activeTurnId,
       backgroundTasks,
     } = await store.load(sessionId)
     if (session === null || !reaches(caller, session.projectId)) return undefined
@@ -840,6 +845,8 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       pendingApprovals,
       pendingInputs,
       queuedMessages,
+      // A phone files the reply it folds from the stream under this turn.
+      activeTurnId,
       tasks,
       // They outlive the reply that started them, so a phone that opens the
       // chat later has to be told, not left waiting for their next event.
@@ -848,6 +855,27 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         .map(({ id, label }) => ({ id, label })),
       parent,
     }
+  }
+
+  /**
+   * The events a phone that reached `known` is missing to stand at `seq`, or
+   * undefined when they cannot take it there and it needs a page.
+   */
+  async function newerEvents(
+    caller: RemoteCaller,
+    sessionId: string,
+    known: unknown,
+    seq: number,
+  ): Promise<{ seq: number; event: JournalEvent }[] | undefined> {
+    if (typeof known !== 'number' || known > seq || seq - known > MAX_NEWER_EVENTS) return undefined
+    if (known === seq) return []
+    // The journal may have grown since the state at `seq` was read.
+    const events = (await host.replay(caller, sessionId, known))?.filter(
+      (event) => event.seq <= seq,
+    )
+    if (events?.length !== seq - known) return undefined
+    if (JSON.stringify(events).length > MAX_NEWER_CHARACTERS) return undefined
+    return events.map((event) => ({ seq: event.seq, event }))
   }
 
   interface SessionChanges {
@@ -931,7 +959,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     return { files, base, error: null }
   }
 
-  return {
+  const host: RemoteHost = {
     capabilities: () => [
       ...OPERATIONS,
       'session.restore',
@@ -943,6 +971,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       'host.permissions',
       'host.version',
       'session.desktop.get',
+      'session.desktop.snapshot',
       'session.dequeue',
       'session.steer.attachments',
       'session.provider.switch',
@@ -1016,8 +1045,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       }),
     replay: async (caller, sessionId, fromSeq) => {
       if ((await visible(caller, sessionId)) === undefined) return undefined
-      const events = await engine.replaySession(sessionId)
-      return events.filter((event) => event.seq > fromSeq)
+      return engine.replaySessionFrom(sessionId, fromSeq + 1)
     },
     query: async (caller, op, params) => {
       if (op === 'bots.list' || op === 'bots.get') {
@@ -1044,7 +1072,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
             result.summary.status === 'running'
               ? { ...result.summary, live: executing(result.summary) }
               : result.summary
-          return { ...result, summary, ...pageMessages(result.messages, params) }
+          const { messages, ...state } = { ...result, summary }
+          const events = await newerEvents(caller, result.session.id, params['known'], result.seq)
+          return events === undefined
+            ? { ...state, ...pageMessages(messages, params) }
+            : { ...state, events, mark: transcriptMark(messages) }
         }
         case 'attention.list':
           return attention(caller, params)
@@ -1062,6 +1094,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
                 ? 'This image is unavailable or exceeds the mobile size limit.'
                 : null,
           }
+        }
+        case 'session.desktop.snapshot': {
+          const sessionId = String(params['sessionId'])
+          if ((await visible(caller, sessionId)) === undefined) return null
+          return readTranscriptPage(store, sessionId, params, desktopEvent)
         }
         case 'sharedFile.read': {
           const { session, messages } = await store.load(String(params['sessionId']))
@@ -1198,6 +1235,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     },
     execute: execute,
   }
+  return host
 
   async function execute(
     caller: RemoteCaller,

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  buildCmdLauncherArgs,
   buildCmdSpawnArgs,
   buildPowershellSpawnArgs,
   buildShellSpawnArgs,
@@ -272,6 +273,39 @@ describe('needsWindowsShell', () => {
     expect(needsWindowsShell('C:\\bin\\claude.ps1')).toBe(true)
     expect(needsWindowsShell('C:\\bin\\claude')).toBe(true)
     expect(needsWindowsShell('C:\\bin\\claude.exe')).toBe(false)
+  })
+})
+
+describe('buildCmdLauncherArgs', () => {
+  it.runIf(process.platform !== 'win32')('leaves every other platform alone', () => {
+    expect(buildCmdLauncherArgs(process.execPath, ['agent'], '/w')).toBeNull()
+  })
+
+  describe.runIf(process.platform === 'win32')('on Windows', () => {
+    // Any native executable that exists will do.
+    const exe = process.env['ComSpec'] ?? 'C:\\Windows\\System32\\cmd.exe'
+    // The device form of a real folder: it exists, and cmd.exe treats it as a network path.
+    const share = `\\\\?\\${tmpdir()}`
+
+    it('hands the CLI to cmd.exe with its path quoted and its arguments escaped', () => {
+      expect(buildCmdLauncherArgs(exe, ['agent', 'a & b'], tmpdir())).toEqual({
+        file: exe,
+        args: ['/d', '/s', '/c', `""${exe}" ^"agent^" ^"a^ ^&^ b^""`],
+      })
+    })
+
+    it.each([
+      ['a script, which has a wrapper already', 'C:\\bin\\grok.cmd', ['agent'], tmpdir()],
+      ['node, which starts at once', process.execPath, ['agent'], tmpdir()],
+      ['a missing file, so ENOENT still arrives', 'C:\\no\\such\\grok.exe', ['agent'], tmpdir()],
+      ['a name only PATH can resolve', 'grok.exe', ['agent'], tmpdir()],
+      ['a missing folder, so ENOENT names the CLI', exe, ['agent'], 'C:\\no\\such\\folder'],
+      ['an argument with a line break', exe, ['one\ntwo'], tmpdir()],
+      ['a network folder, which cmd.exe refuses', exe, ['agent'], share],
+      ['a line cmd.exe would cut short', exe, ['x'.repeat(8_191)], tmpdir()],
+    ])('starts %s directly', (_case, binary, args, cwd) => {
+      expect(buildCmdLauncherArgs(binary, args, cwd)).toBeNull()
+    })
   })
 })
 

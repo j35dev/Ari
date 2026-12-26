@@ -212,7 +212,7 @@ async function main(): Promise<void> {
   }
 
   const env = realDetectEnvironment()
-  const binaryPath = findBinary(args.driver, env)
+  const binaryPath = await findBinary(args.driver, env)
   if (!binaryPath) {
     fail(
       `"${args.driver}" binary not found on PATH or in well-known install dirs; ` +

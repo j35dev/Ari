@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GitReviewService } from './git-review'
 
 const roots: string[] = []
@@ -228,6 +228,118 @@ describe('snapshot-backed Git review', { timeout: 60_000 }, () => {
       ok: false,
       error: { code: 'unavailable' },
     })
+  })
+
+  it('starts its reads side by side, one per turn of the event loop, and reads each fact once', async () => {
+    const root = await repository()
+    await writeFile(join(root, 'app.ts'), 'two\n')
+    const service = new GitReviewService(root)
+    let turn = 0
+    let ticking = true
+    const tick = () => {
+      turn++
+      if (ticking) setImmediate(tick)
+    }
+    tick()
+    const started: number[] = []
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    // Nothing answers before every read has started.
+    const hold =
+      <A extends unknown[], T>(read: (...args: A) => Promise<T>) =>
+      async (...args: A) => {
+        started.push(turn)
+        await gate
+        return read(...args)
+      }
+    const { git: runner, checkpoints } = service
+    const heldRun = hold(runner.run.bind(runner))
+    const heldIndex = hold(checkpoints.indexTree.bind(checkpoints))
+    const heldWorktree = hold(checkpoints.worktreeTree.bind(checkpoints))
+    const run = vi.spyOn(runner, 'run').mockImplementation(heldRun)
+    const index = vi.spyOn(checkpoints, 'indexTree').mockImplementation(heldIndex)
+    const worktree = vi.spyOn(checkpoints, 'worktreeTree').mockImplementation(heldWorktree)
+    const reviews = Promise.all([1, 2, 3].map(() => service.manifest({ kind: 'working-tree' })))
+    try {
+      // Status, places and remotes, the index, the working tree.
+      await vi.waitFor(() => expect(started).toHaveLength(15))
+      expect(new Set(started).size).toBe(15)
+    } finally {
+      ticking = false
+      release()
+    }
+    for (const review of await reviews) {
+      if (!review.ok) throw new Error(review.error.message)
+      expect(review.value.files).toMatchObject([{ path: 'app.ts', additions: 1, deletions: 1 }])
+    }
+    // Then the tree of HEAD and one diff.
+    expect(run).toHaveBeenCalledTimes(3 * 5)
+
+    // A commit never changes, so neither the index nor the folder is read for it.
+    index.mockClear()
+    worktree.mockClear()
+    const commit = await service.manifest({ kind: 'commit', ref: 'HEAD' })
+    expect(commit).toMatchObject({ ok: true, value: { baseLabel: 'Empty tree', live: false } })
+    expect(index).not.toHaveBeenCalled()
+    expect(worktree).not.toHaveBeenCalled()
+  })
+
+  it.each(['', 'nested'])('reports an unfinished merge and its conflict from "%s"', async (at) => {
+    const root = await repository()
+    await mkdir(join(root, 'nested'))
+    const path = join(root, 'nested', 'file.ts')
+    const commit = async (text: string) => {
+      await writeFile(path, text)
+      git(root, 'add', '.')
+      git(root, 'commit', '-m', 'edit')
+    }
+    await commit('base\n')
+    git(root, 'switch', '-c', 'theirs')
+    await commit('theirs\n')
+    git(root, 'switch', 'main')
+    await commit('ours\n')
+    const service = new GitReviewService(join(root, at))
+    expect(await service.status()).toMatchObject({ ok: true, value: { operation: null } })
+    expect(() => git(root, 'merge', 'theirs')).toThrow()
+    const file = { path: at ? 'file.ts' : 'nested/file.ts', kind: 'conflicted' }
+    expect(await service.status()).toMatchObject({
+      ok: true,
+      value: { operation: 'merge', files: [file] },
+    })
+    expect(await service.manifest({ kind: 'working-tree' })).toMatchObject({
+      ok: true,
+      value: { files: [file] },
+    })
+    // A conflicted index has no tree.
+    expect((await service.manifest({ kind: 'staged' })).ok).toBe(false)
+  })
+
+  it('keeps line counts apart from names that look like Git records', async () => {
+    const root = await repository()
+    git(root, 'config', 'core.protectNTFS', 'false')
+    const add = (from: string, path: string) =>
+      git(
+        root,
+        'update-index',
+        '--add',
+        '--cacheinfo',
+        '100644',
+        git(root, 'rev-parse', from),
+        path,
+      )
+    const odd = [':100644 100644 a b M', '3\t4\tname', 'line\nbreak']
+    // Only in the index: Windows cannot hold files with these names.
+    for (const path of odd) add('HEAD:.gitignore', path)
+    add('HEAD:app.ts', ':renamed.ts')
+    git(root, 'update-index', '--force-remove', 'app.ts')
+    const review = await new GitReviewService(root).manifest({ kind: 'staged' })
+    if (!review.ok) throw new Error(review.error.message)
+    const files = new Map(review.value.files.map((file) => [file.path, file]))
+    expect([...files.keys()].sort()).toEqual([...odd, ':renamed.ts'].sort())
+    for (const path of odd)
+      expect(files.get(path)).toMatchObject({ kind: 'added', additions: 1, deletions: 0 })
+    expect(files.get(':renamed.ts')).toMatchObject({ kind: 'renamed', oldPath: 'app.ts' })
+    expect(review.value.files.every((file) => file.contentId)).toBe(true)
   })
 
   it('retains rename and binary metadata and enforces the per-file size cap', async () => {

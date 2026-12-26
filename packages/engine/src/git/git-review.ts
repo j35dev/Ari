@@ -10,7 +10,7 @@ import type {
 } from '@ari/contracts/rpc'
 import { err, ok, type Result } from '@ari/shared/result'
 import { GitService } from './git-service'
-import { RepositoryGit } from './repository-git'
+import { RepositoryGit, inTurn } from './repository-git'
 import { parseRepositoryStatus } from './git-status'
 import { parseReviewFiles } from './git-review-files'
 
@@ -38,6 +38,15 @@ function sumNumstat(raw: string): LineCounts {
   }
   return totals
 }
+
+/** The file or folder Git keeps while an operation is unfinished, in the order they are checked. */
+const operations = [
+  ['merge', 'MERGE_HEAD'],
+  ['rebase', 'rebase-merge'],
+  ['rebase', 'rebase-apply'],
+  ['cherry-pick', 'CHERRY_PICK_HEAD'],
+  ['revert', 'REVERT_HEAD'],
+] as const
 
 /** Past these, a new file is left out of the count rather than read. */
 const UNTRACKED_COUNT_LIMIT = 200
@@ -116,8 +125,10 @@ export class GitReviewService {
   }
 
   async status(signal?: AbortSignal): Promise<Result<SourceControlStatus, SourceControlError>> {
-    const raw = await this.git.run(
-      [
+    const read = (args: string[], allowExitOne = false) =>
+      inTurn(() => this.git.run(args, { signal, allowExitOne }))
+    const [raw, places, remotes] = await Promise.all([
+      read([
         '-c',
         'status.relativePaths=false',
         'status',
@@ -125,13 +136,21 @@ export class GitReviewService {
         '--branch',
         '-z',
         '--untracked-files=all',
-      ],
-      { signal },
-    )
+      ]),
+      read([
+        'rev-parse',
+        '--show-prefix',
+        ...operations.flatMap(([, path]) => ['--git-path', path]),
+      ]),
+      read(['config', '--null', '--get-regexp', '^remote\\..*\\.url$'], true),
+    ])
     if (!raw.ok) return raw
-    const prefix = await this.git.run(['rev-parse', '--show-prefix'], { signal })
-    if (!prefix.ok) return prefix
-    const base = prefix.value.trim()
+    if (!places.ok) return places
+    if (!remotes.ok) return remotes
+    // The prefix is an empty line at the repository root.
+    const lines = places.value.trimEnd().split('\n')
+    const paths = lines.splice(-operations.length)
+    const base = lines.join('\n').trim()
     this.#prefix = base
     const result = parseRepositoryStatus(raw.value)
     result.files = result.files
@@ -143,11 +162,6 @@ export class GitReviewService {
           ? { oldPath: file.oldPath.slice(base.length) }
           : { oldPath: undefined }),
       }))
-    const remotes = await this.git.run(
-      ['config', '--null', '--get-regexp', '^remote\\..*\\.url$'],
-      { signal, allowExitOne: true },
-    )
-    if (!remotes.ok) return remotes
     result.remotes = remotes.value.split('\0').flatMap((record) => {
       const split = record.indexOf('\n')
       const name = /^remote\.(.+)\.url$/.exec(record.slice(0, split))?.[1]
@@ -164,27 +178,9 @@ export class GitReviewService {
       }
       return [{ name, url }]
     })
-    const paths = await this.git.run(
-      [
-        'rev-parse',
-        '--git-path',
-        'MERGE_HEAD',
-        '--git-path',
-        'rebase-merge',
-        '--git-path',
-        'rebase-apply',
-        '--git-path',
-        'CHERRY_PICK_HEAD',
-        '--git-path',
-        'REVERT_HEAD',
-      ],
-      { signal },
-    )
-    if (!paths.ok) return paths
-    const operations = ['merge', 'rebase', 'rebase', 'cherry-pick', 'revert'] as const
-    for (const [at, path] of paths.value.trim().split('\n').entries()) {
+    for (const [at, path] of paths.entries()) {
       if (await stat(resolve(this.cwd, path)).catch(() => null)) {
-        result.operation = operations[at] ?? null
+        result.operation = operations[at]?.[0] ?? null
         break
       }
     }
@@ -192,9 +188,11 @@ export class GitReviewService {
   }
 
   async refs(signal?: AbortSignal): Promise<Result<string[], SourceControlError>> {
-    const result = await this.git.run(
-      ['for-each-ref', '--count=200', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'],
-      { signal },
+    const result = await inTurn(() =>
+      this.git.run(
+        ['for-each-ref', '--count=200', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'],
+        { signal },
+      ),
     )
     return result.ok ? ok(result.value.trim().split('\n').filter(Boolean)) : result
   }
@@ -204,21 +202,23 @@ export class GitReviewService {
     endpoints: ReviewEndpoints = {},
     signal?: AbortSignal,
   ): Promise<Result<GitReviewManifest, SourceControlError>> {
-    const status = await this.status(signal)
+    const mutable = ['working-tree', 'staged', 'unstaged'].includes(comparison.kind)
+    const committed = comparison.kind === 'commit'
+    const [status, indexTree, tree] = await Promise.all([
+      this.status(signal),
+      committed ? ok('') : inTurn(() => this.checkpoints.indexTree(this.cwd, signal)),
+      committed || (endpoints.head && !mutable)
+        ? null
+        : inTurn(() => this.checkpoints.worktreeTree(this.cwd, signal)),
+    ])
     if (!status.ok) return status
-    const empty = await this.git.run(['hash-object', '-t', 'tree', '--stdin'], {
-      signal,
-      input: '',
-    })
-    if (!empty.ok) return empty
-    const indexTree = await this.checkpoints.indexTree(this.cwd, signal)
     const index = indexTree.ok
       ? indexTree
       : err<SourceControlError>({
           code: signal?.aborted ? 'unavailable' : 'failed',
           message: indexTree.error.message,
         })
-    let base = endpoints.base ?? status.value.headOid ?? empty.value.trim()
+    let base = endpoints.base ?? status.value.headOid
     let head = endpoints.head
     let baseLabel = 'HEAD'
     let headLabel = 'Working tree'
@@ -248,7 +248,7 @@ export class GitReviewService {
       if (!commit.ok) return commit
       const [oid, parent] = commit.value.trim().split(' ')
       if (!oid) return err({ code: 'unavailable', message: 'The selected commit is unavailable.' })
-      base = parent ?? empty.value.trim()
+      base = parent ?? null
       head = oid
       baseLabel = parent ? `Parent ${parent.slice(0, 7)}` : 'Empty tree'
       headLabel = comparison.ref
@@ -268,10 +268,8 @@ export class GitReviewService {
       baseLabel = `Merge base · ${target}`
       headLabel = status.value.branch ?? 'HEAD'
     }
-    const mutable = ['working-tree', 'staged', 'unstaged'].includes(comparison.kind)
     let worktree: string | undefined
-    if (!head || mutable) {
-      const tree = await this.checkpoints.worktreeTree(this.cwd, signal)
+    if (tree) {
       if (!tree.ok)
         return err({
           code: signal?.aborted
@@ -284,51 +282,57 @@ export class GitReviewService {
       worktree = tree.value
       head ??= worktree
     }
-    const oldTree = await this.git.run(
-      ['rev-parse', '--verify', '--end-of-options', `${base}^{tree}`],
-      { signal },
-    )
+    // The index and the working tree are trees already.
+    const treeOf = (rev: string | undefined) =>
+      rev !== undefined && (rev === worktree || (index.ok && rev === index.value))
+        ? ok(rev)
+        : this.git.run(['rev-parse', '--verify', '--end-of-options', `${rev}^{tree}`], { signal })
+    const [oldTree, newTree] = await Promise.all([
+      base === null
+        ? this.git.run(['hash-object', '-t', 'tree', '--stdin'], { signal, input: '' })
+        : treeOf(base),
+      treeOf(head),
+    ])
     if (!oldTree.ok) return oldTree
-    const newTree = await this.git.run(
-      ['rev-parse', '--verify', '--end-of-options', `${head}^{tree}`],
-      { signal },
-    )
     if (!newTree.ok) return newTree
-    const args = [
-      'diff',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--relative',
-      this.#prefix ? '--no-renames' : '--find-renames',
-    ]
-    const names = await this.git.run(
-      [...args, '--name-status', '-z', oldTree.value.trim(), newTree.value.trim(), '--'],
-      { signal },
+    const baseOid = oldTree.value.trim()
+    const headOid = newTree.value.trim()
+    const changes = await this.git.run(
+      [
+        'diff',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--relative',
+        this.#prefix ? '--no-renames' : '--find-renames',
+        '--raw',
+        '--numstat',
+        '--no-abbrev',
+        '-z',
+        baseOid,
+        headOid,
+        '--',
+      ],
+      // Two lists in one answer, so twice the usual limit.
+      { signal, maxBytes: 8 * 1024 * 1024 },
     )
-    if (!names.ok) return names
-    const counts = await this.git.run(
-      [...args, '--numstat', '-z', oldTree.value.trim(), newTree.value.trim(), '--'],
-      { signal },
-    )
-    if (!counts.ok) return counts
-    const raw = await this.git.run(
-      [...args, '--raw', '--no-abbrev', '-z', oldTree.value.trim(), newTree.value.trim(), '--'],
-      { signal },
-    )
-    if (!raw.ok) return raw
+    if (!changes.ok) return changes
     // Raw tree diffs carry object IDs and modes, including binary files and deletions.
     // NUL records preserve literal paths; no blob reads are needed to fingerprint content.
     const identities = new Map<string, string>()
-    const records = raw.value.split('\0')
-    for (let at = 0; at < records.length; at++) {
-      const header = records[at]
-      if (!header?.startsWith(':')) continue
-      const renamed = / [RC]\d+$/.test(header)
-      const oldPath = renamed ? records[++at] : undefined
-      const path = records[++at]
-      if (path) identities.set(path, JSON.stringify([header, oldPath, path]))
+    const names: string[] = []
+    const records = changes.value.split('\0')
+    let at = 0
+    // Every raw record comes before the first line count, and only raw records start with a colon.
+    while (records[at]?.startsWith(':')) {
+      const header = records[at++]!
+      const code = header.slice(header.lastIndexOf(' ') + 1)
+      const oldPath = /^[RC]/.test(code) ? records[at++] : undefined
+      const path = records[at++] ?? ''
+      names.push(code, ...(oldPath === undefined ? [] : [oldPath]), path)
+      identities.set(path, JSON.stringify([header, oldPath, path]))
     }
-    const allFiles = parseReviewFiles(names.value, counts.value, status.value.files).map((file) => {
+    const counts = records.slice(at).join('\0')
+    const allFiles = parseReviewFiles(names.join('\0'), counts, status.value.files).map((file) => {
       const identity = identities.get(file.path)
       return {
         ...file,
@@ -346,8 +350,8 @@ export class GitReviewService {
         JSON.stringify([
           this.cwd,
           comparison,
-          oldTree.value,
-          newTree.value,
+          baseOid,
+          headOid,
           live ? [status.value.headOid, index.ok ? index.value : null] : null,
           mutable
             ? [
@@ -368,16 +372,16 @@ export class GitReviewService {
           JSON.stringify([
             resolve(this.cwd),
             comparison,
-            oldTree.value.trim(),
+            baseOid,
             status.value.branch,
             baseLabel,
-            live ? null : newTree.value.trim(),
+            live ? null : headOid,
           ]),
         )
         .digest('hex'),
       comparison,
-      baseOid: oldTree.value.trim(),
-      headOid: newTree.value.trim(),
+      baseOid,
+      headOid,
       baseLabel,
       headLabel,
       branch: status.value.branch,

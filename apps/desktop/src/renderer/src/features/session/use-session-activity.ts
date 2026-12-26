@@ -226,7 +226,9 @@ export function useSessionActivity(
         const scope = parseSessionViewKey(key)
         if (scope?.kind !== 'remote') return () => undefined
         const client = createSessionClient(scope)
-        return client.subscribe('session.events', { sessionId: scope.sessionId }, (payload) => {
+        // Only what happens from now on counts here, so the computer need not send the past.
+        const params = { sessionId: scope.sessionId, replay: false }
+        return client.subscribe('session.events', params, (payload) => {
           const frame = payload as SessionEventFrame
           consumeRef.current({ ...frame, sessionId: key })
         })

@@ -3,6 +3,7 @@ import type { SessionSummary } from '@ari/contracts/rpc'
 import {
   inboxSplit,
   moveProjectInList,
+  pageMatches,
   projectDropTarget,
   projectMoveForDelta,
   sessionsViewOrder,
@@ -38,6 +39,47 @@ it('excludes Aria from groups and both keyboard navigation orders, including leg
   expect(sidebarOrder(sessions, allProjects).map((session) => session.id)).toEqual(['normal'])
   expect(sidebarOrder(sessions, []).map((session) => session.id)).toEqual(['normal'])
   expect(sessionsViewOrder(sessions).map((session) => session.id)).toEqual(['normal'])
+})
+
+describe('pageMatches', () => {
+  const ids = (sessions: SessionSummary[]) => sessions.map((session) => session.id)
+  const five = ['a', 'b', 'c', 'd', 'e'].map((id, i) => row(id, 5 - i))
+
+  it('draws the first results in order and counts the rest', () => {
+    const page = pageMatches(five, 2, null)
+    expect(ids(page.shown)).toEqual(['a', 'b'])
+    expect(page.hidden).toBe(3)
+  })
+
+  it('draws a single leftover instead of a row that offers it', () => {
+    expect(pageMatches(five, 4, null)).toEqual({ shown: five, hidden: 0 })
+    expect(pageMatches(five, 5, null)).toEqual({ shown: five, hidden: 0 })
+  })
+
+  it('keeps the open session drawn in its own place, within the same count', () => {
+    const page = pageMatches(five, 2, 'd')
+    expect(ids(page.shown)).toEqual(['a', 'd'])
+    expect(page.hidden).toBe(3)
+    expect(ids(pageMatches(five, 2, 'not-a-match').shown)).toEqual(['a', 'b'])
+  })
+
+  it('never draws a child without the parents it was matched with', () => {
+    const tree = [
+      row('grandchild', 9, { parentSessionId: 'child' }),
+      ...five,
+      row('child', 1, { parentSessionId: 'root' }),
+      row('root', 0),
+    ]
+    expect(ids(pageMatches(tree, 2, null).shown)).toEqual(['grandchild', 'child', 'root'])
+    // A parent that is not among the matches has nothing to bring.
+    const orphan = [row('orphan', 9, { parentSessionId: 'elsewhere' }), ...five]
+    expect(ids(pageMatches(orphan, 2, null).shown)).toEqual(['orphan', 'a'])
+  })
+
+  it('ends at a corrupt parent cycle', () => {
+    const cycle = [row('x', 9, { parentSessionId: 'y' }), row('y', 8, { parentSessionId: 'x' })]
+    expect(ids(pageMatches([...cycle, ...five], 2, null).shown)).toEqual(['x', 'y'])
+  })
 })
 
 describe('projectDropTarget', () => {

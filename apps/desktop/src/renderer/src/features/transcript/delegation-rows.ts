@@ -23,17 +23,19 @@ function rowPosition(row: TranscriptRow): { messageId: string; partIndex: number
  * when it was spawned — the activity burst holding the spawn command — so the
  * card reads as that burst's outcome. Children spawned from the same row share
  * one group. A child whose anchor is gone (history not loaded, message
- * rewritten) lands at the end rather than disappearing.
+ * rewritten) lands at the end rather than disappearing; while older messages
+ * are still on their way it waits for its place instead.
  */
 export function insertDelegationRows(
   rows: TranscriptRow[],
   children: readonly DelegatedChild[],
+  loadingEarlier = false,
 ): TranscriptRow[] {
   if (children.length === 0) return rows
   const positions = rows.map(rowPosition)
   const groups = new Map<number, DelegatedChild[]>()
   for (const child of children) {
-    let target = rows.length - 1
+    let target = loadingEarlier ? null : rows.length - 1
     for (let i = positions.length - 1; i >= 0; i--) {
       const position = positions[i]
       if (
@@ -45,6 +47,7 @@ export function insertDelegationRows(
         break
       }
     }
+    if (target === null) continue
     const group = groups.get(target) ?? []
     group.push(child)
     groups.set(target, group)

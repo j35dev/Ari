@@ -118,6 +118,75 @@ describe('review data', () => {
   })
 })
 
+describe('hidden readers', () => {
+  const summary = (branch: string) => ({ ok: true, value: { branch, changedFiles: 0 } })
+  const reads = (): number =>
+    mocks.invoke.mock.calls.filter(([method]) => method === 'scm.summary').length
+  /** Everything that makes a visible reader read again, and the time it takes to do so. */
+  const disturb = async (): Promise<void> => {
+    window.dispatchEvent(new Event('focus'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    invalidate({})
+    await act(() => new Promise((resolve) => setTimeout(resolve, 350)))
+  }
+  const mount = (hidden: boolean) =>
+    renderHook((props) => useSourceControl({ sessionId: 's' }, 'summary', props.hidden), {
+      initialProps: { hidden },
+    })
+
+  it('does not read until shown, then reads once', async () => {
+    mocks.invoke.mockImplementation(async () => summary('main'))
+    const { result, rerender } = mount(true)
+    await disturb()
+    expect(reads()).toBe(0)
+    rerender({ hidden: false })
+    await waitFor(() => expect(result.current.summary?.branch).toBe('main'))
+    expect(reads()).toBe(1)
+    await disturb()
+    expect(reads()).toBe(2)
+  })
+
+  it('keeps the last summary while hidden and while the read on return is running', async () => {
+    let release!: (value: unknown) => void
+    mocks.invoke.mockImplementation(async () => summary('main'))
+    const { result, rerender } = mount(false)
+    await waitFor(() => expect(result.current.summary?.branch).toBe('main'))
+    rerender({ hidden: true })
+    await disturb()
+    expect(reads()).toBe(1)
+    expect(result.current.summary?.branch).toBe('main')
+    mocks.invoke.mockImplementation(() => new Promise((resolve) => (release = resolve)))
+    rerender({ hidden: false })
+    expect(reads()).toBe(2)
+    expect(result.current.summary?.branch).toBe('main')
+    await act(async () => release(summary('changed-outside')))
+    expect(result.current.summary?.branch).toBe('changed-outside')
+  })
+
+  it('cancels a read it is hidden during, and reads again however soon it returns', async () => {
+    const pending: ((value: unknown) => void)[] = []
+    mocks.invoke.mockImplementation(async () => summary('main'))
+    const { result, rerender } = mount(false)
+    await waitFor(() => expect(result.current.summary?.branch).toBe('main'))
+    mocks.invoke.mockImplementation((method) =>
+      method === 'scm.summary'
+        ? new Promise((resolve) => pending.push(resolve))
+        : Promise.resolve({ cancelled: true }),
+    )
+    await disturb()
+    const { requestId } = mocks.invoke.mock.lastCall![1] as { requestId: string }
+    rerender({ hidden: true })
+    expect(mocks.invoke).toHaveBeenLastCalledWith('scm.cancel', { requestId })
+    rerender({ hidden: false })
+    await act(async () => pending[0]!({ ok: false, error: { message: 'Request cancelled.' } }))
+    expect(result.current.summary?.branch).toBe('main')
+    expect(result.current.error).toBeNull()
+    await waitFor(() => expect(pending).toHaveLength(2))
+    await act(async () => pending[1]!(summary('fresh')))
+    expect(result.current.summary?.branch).toBe('fresh')
+  })
+})
+
 describe('review preferences', () => {
   it('persists comparison, literal path and scroll per session without cross-scope leakage', () => {
     const { result, rerender, unmount } = renderHook(({ scope }) => useReviewPreferences(scope), {

@@ -42,6 +42,12 @@ import {
   type RemoteArchiveOperation,
 } from './remote-archive'
 export * from './remote-archive'
+import {
+  remoteTranscriptOperationSchema,
+  remoteTranscriptQuerySchema,
+  type RemoteTranscriptOperation,
+} from './remote-transcript'
+export * from './remote-transcript'
 
 /**
  * The remote surface is an allowlist, not a filter.
@@ -152,6 +158,7 @@ export type RemoteOperation =
   | RemoteBotOperation
   | RemoteSharedFileOperation
   | RemoteArchiveOperation
+  | RemoteTranscriptOperation
 
 export const REMOTE_OPERATIONS = remoteOperationSchema.options
 
@@ -467,6 +474,7 @@ export const remoteQuerySchema = z.discriminatedUnion('op', [
   ...remoteDesktopQuerySchema.options,
   ...remoteBotQuerySchema.options,
   remoteSharedFileQuerySchema,
+  remoteTranscriptQuerySchema,
   z.object({ op: z.literal('gateway.info') }),
   z.object({ op: z.literal('session.list') }),
   z.object({
@@ -480,6 +488,12 @@ export const remoteQuerySchema = z.discriminatedUnion('op', [
     limit: z.number().int().min(1).max(500).optional(),
     /** Page backwards: messages strictly before this message id. */
     before: z.string().min(1).max(256).optional(),
+    /**
+     * The sequence the phone's copy already reaches. The answer then holds the
+     * events since instead of the messages, unless only a page can bring that
+     * copy up to date. Desktops before this ignore it and send the page.
+     */
+    known: z.number().int().nonnegative().optional(),
   }),
   z
     .object({
@@ -751,6 +765,14 @@ export const gatewayInfoSchema = z.object({
   /** Restoring and deleting archived sessions, kept apart for the same reason. */
   archiveExtension: z
     .object({ version: z.literal(1), operations: z.array(remoteArchiveOperationSchema).max(50) })
+    .strict()
+    .optional(),
+  /** Opening a chat from its saved messages, kept apart for the same reason. */
+  transcriptExtension: z
+    .object({
+      version: z.literal(1),
+      operations: z.array(remoteTranscriptOperationSchema).max(50),
+    })
     .strict()
     .optional(),
   /**

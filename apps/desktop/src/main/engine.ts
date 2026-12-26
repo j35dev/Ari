@@ -29,6 +29,7 @@ import {
 import { isBotSession } from '@ari/contracts/bots'
 import { customizationPrompt } from '@ari/contracts/customize'
 import { helmReportRecipient } from '@ari/engine/helm'
+import { forEachOutline } from '@ari/engine/session-outline'
 import { isHelmSession } from '@ari/contracts/helm'
 import {
   coordinationContext,
@@ -1198,7 +1199,7 @@ export class Engine {
     return resolveSessionWorkspace(
       session,
       (id) => this.#workspaceFor(id),
-      async (id) => (await this.#deps.store.load(id)).session,
+      async (id) => (await this.#deps.store.loadOutline(id))?.session ?? null,
     )
   }
 
@@ -1945,27 +1946,33 @@ export class Engine {
    * every such turn as interrupted so the session can be used again.
    */
   async recoverInterruptedTurns(): Promise<void> {
-    for (const row of await this.#deps.store.listSessions()) {
-      if (this.#closing) return
-      // A turn this process is executing (a second runtime sharing the engine)
-      // is not a leftover; only journal history with no live task is.
-      if (this.hasLiveTurn(row.id)) continue
-      const model = await this.#deps.store.load(row.id)
-      if (model.activeTurnId === null) continue
-      await this.dispatch({ type: 'turn.interrupt', sessionId: row.id })
-    }
+    await forEachOutline(
+      this.#deps.store,
+      await this.#deps.store.listSessions(),
+      async (outline, row) => {
+        // A turn this process is executing (a second runtime sharing the engine)
+        // is not a leftover; only journal history with no live task is.
+        if (outline.activeTurnId === null || this.hasLiveTurn(row.id)) return
+        await this.dispatch({ type: 'turn.interrupt', sessionId: row.id })
+      },
+      () => this.#closing,
+    )
   }
 
   /** Starts delegated work left waiting by a restart, through the same gate. */
   async drainHeld(): Promise<void> {
-    for (const row of await this.#deps.store.listSessions()) {
-      const model = await this.#deps.store.load(row.id)
-      if (
-        model.activeTurnId === null &&
-        model.queuedMessages.some((message) => message.held === true)
-      )
-        this.#scheduleQueueDrain(row.id, row.rootSessionId ?? null)
-    }
+    await forEachOutline(
+      this.#deps.store,
+      await this.#deps.store.listSessions(),
+      (outline, row) => {
+        if (
+          outline.activeTurnId === null &&
+          outline.queuedMessages.some((message) => message.held === true)
+        )
+          this.#scheduleQueueDrain(row.id, row.rootSessionId ?? null)
+      },
+      () => this.#closing,
+    )
   }
 
   /** A released folder can unblock a different root's queue. */
@@ -2174,6 +2181,27 @@ export class Engine {
     return events
   }
 
+  /** The events from `fromSeq` on, without reading the history before them. */
+  async replaySessionFrom(sessionId: string, fromSeq: number): Promise<JournalEvent[]> {
+    const { lastSeq } = await this.#deps.store.load(sessionId)
+    if (fromSeq > lastSeq) return []
+    const events: JournalEvent[] = []
+    await this.replaySessionChunks(
+      sessionId,
+      (chunk) => {
+        events.push(...chunk)
+      },
+      { compact: false, fromSeq },
+    )
+    let next = Math.min(events[0]?.seq ?? fromSeq, fromSeq)
+    const whole = events.every((event) => event.seq === next++) && next > lastSeq
+    // An imported history can skip or repeat events. Its rows are then not in
+    // sequence, and only a full read is sure to find each of them.
+    return (whole ? events : await this.replaySession(sessionId)).filter(
+      (event) => event.seq >= fromSeq,
+    )
+  }
+
   /**
    * Replays the journal as bounded chunks of events instead of one array,
    * letting callers stream history out of the process (an IPC frame that big
@@ -2196,13 +2224,13 @@ export class Engine {
   async replaySessionChunks(
     sessionId: string,
     onChunk: (events: JournalEvent[]) => void,
-    options: { compact?: boolean } = {},
+    options: { compact?: boolean; fromSeq?: number } = {},
   ): Promise<void> {
     if (options.compact !== false) {
       for await (const events of this.#deps.store.readConversationChunks(sessionId)) onChunk(events)
       return
     }
-    const journal = await this.#deps.store.openJournal(sessionId)
+    const journal = await this.#deps.store.openJournal(sessionId, options.fromSeq)
     for await (const chunk of journal.readByChunk()) {
       const events = chunk.flatMap((e) => (e.kind === 'value' ? [e.value] : []))
       if (events.length > 0) onChunk(events)
@@ -2216,12 +2244,12 @@ export class Engine {
     onChunk: (events: JournalEvent[]) => Promise<void>,
   ): Promise<{ outcome: 'complete' | 'incomplete'; seq: number; reason: string | null }> {
     let last = options.afterSeq ?? -1
-    let expected = 0
+    let expected: number | null = null
     const fail = (reason: string) => ({ outcome: 'incomplete' as const, seq: last, reason })
     if (last > options.throughSeq) return fail('resume sequence exceeds host history')
     if (last === options.throughSeq) return { outcome: 'complete', seq: last, reason: null }
     try {
-      const journal = await this.#deps.store.openJournal(sessionId)
+      const journal = await this.#deps.store.openJournal(sessionId, last + 1)
       for await (const chunk of journal.readStrictByChunk(options.signal)) {
         options.signal?.throwIfAborted()
         const events: JournalEvent[] = []
@@ -2235,12 +2263,14 @@ export class Engine {
           if (
             !parsed.success ||
             parsed.data.sessionId !== sessionId ||
-            parsed.data.seq !== expected++
+            // A resume begins at the saved row that holds the next event, or before it.
+            parsed.data.seq !== (expected ?? Math.min(parsed.data.seq, last + 1))
           ) {
             if (events.length) await onChunk(events)
             return fail('journal sequence or event is invalid')
           }
           const event = parsed.data
+          expected = event.seq + 1
           if (event.seq > options.throughSeq) break
           if (event.seq > last) {
             events.push(event)

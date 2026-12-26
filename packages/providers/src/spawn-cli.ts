@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, isAbsolute } from 'node:path'
 import type { SpawnOptions, ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { Writable } from 'node:stream'
 import { createLogger } from '@ari/shared/logger'
@@ -170,6 +171,43 @@ export function buildCmdSpawnArgs(
   }
 }
 
+/** cmd.exe takes a shorter command line than Windows itself does. */
+const CMD_LINE_LIMIT = 8_191
+
+/**
+ * The cmd.exe command line that starts a native Windows CLI, or null when it
+ * has to be started directly.
+ *
+ * Windows blocks the thread that starts a process until it has checked the
+ * executable: seconds, on every start, for some single-file CLIs (grok.exe,
+ * qodercli.exe). On Ari's main thread that freezes the window and every
+ * running session. cmd.exe starts in milliseconds and does the waiting in its
+ * own process, and the CLI inherits the same pipes from it.
+ *
+ * Null wherever cmd.exe would start something else than was asked for.
+ */
+export function buildCmdLauncherArgs(
+  binaryPath: string,
+  args: string[],
+  cwd: string | undefined,
+): { file: string; args: string[] } | null {
+  if (process.platform !== 'win32' || needsWindowsShell(binaryPath)) return null
+  // Node starts at once, so there is no wait to move.
+  if (/^node\.exe$/i.test(basename(binaryPath))) return null
+  // cmd.exe runs in C:\Windows instead of a network folder.
+  if (cwd !== undefined && /^[\\/]{2}/.test(cwd)) return null
+  // It would hide the ENOENT of a missing file, and blame itself for a missing folder.
+  if (!isAbsolute(binaryPath) || !existsSync(binaryPath)) return null
+  if (cwd !== undefined && !existsSync(cwd)) return null
+  // It expands these even inside quotes, and ends the command at a newline.
+  if (/[%!"]/.test(binaryPath) || args.some((arg) => /[\r\n]/.test(arg))) return null
+  // Quoted rather than caret-escaped: the CLI reads its own path from this line.
+  const command = [`"${binaryPath}"`, ...args.map((arg) => escapeArgument(arg, false))].join(' ')
+  const file = process.env['ComSpec'] ?? 'cmd.exe'
+  if (file.length + command.length + 20 > CMD_LINE_LIMIT) return null
+  return { file, args: ['/d', '/s', '/c', `"${command}"`] }
+}
+
 /** Only argv-only CLIs need to budget history against cmd.exe's length limit. */
 export function argsWithWindowsHandoffBudget(
   binaryPath: string,
@@ -183,7 +221,7 @@ export function argsWithWindowsHandoffBudget(
   const shimMargin = isNpmCmdShim(binaryPath) ? Math.max(512, binaryPath.length * 2 + 128) : 0
   const fits = (args: string[]): boolean => {
     const wrapped = buildCmdSpawnArgs(binaryPath, args)
-    return wrapped.file.length + 1 + wrapped.args.join(' ').length <= 8_191 - shimMargin
+    return wrapped.file.length + 1 + wrapped.args.join(' ').length <= CMD_LINE_LIMIT - shimMargin
   }
   if (fits(original)) return original
   const header = handoff.split('\n\n', 1)[0] ?? ''
@@ -221,6 +259,8 @@ export function argsWithWindowsHandoffBudget(
  * `PWD` follows `cwd`: Node leaves it at whatever shell started Ari, and some
  * CLIs (OpenCode) believe it over their real working directory.
  *
+ * `launcher` is what {@link buildCmdLauncherArgs} answered for these arguments.
+ *
  * Returns the non-null-stream shape every driver uses (callers pass pipe
  * stdio); the wrapped paths are cast to match since they spawn the same way.
  */
@@ -228,6 +268,7 @@ export function spawnCli(
   binaryPath: string,
   args: string[],
   spawnOptions: SpawnOptions,
+  launcher: { file: string; args: string[] } | null = null,
 ): ChildProcessWithoutNullStreams {
   const options =
     spawnOptions.cwd === undefined
@@ -236,13 +277,15 @@ export function spawnCli(
           ...spawnOptions,
           env: { ...(spawnOptions.env ?? process.env), PWD: String(spawnOptions.cwd) },
         }
-  if (!needsWindowsShell(binaryPath)) {
+  if (launcher === null && !needsWindowsShell(binaryPath)) {
     // Callers always pass pipe stdio; the non-null-stream overload applies.
     return spawn(binaryPath, args, options) as ChildProcessWithoutNullStreams
   }
   const stdin = Array.isArray(options.stdio) ? options.stdio[0] : options.stdio
   const pipedStdin = stdin == null || stdin === 'pipe' || stdin === 'overlapped'
-  const wrapped = buildShellSpawnArgs(binaryPath, args, pipedStdin)
+  const wrapped = launcher
+    ? { ...launcher, windowsVerbatimArguments: true }
+    : buildShellSpawnArgs(binaryPath, args, pipedStdin)
   const child = spawn(wrapped.file, wrapped.args, {
     ...options,
     windowsVerbatimArguments: wrapped.windowsVerbatimArguments,

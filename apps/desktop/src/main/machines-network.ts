@@ -4,9 +4,14 @@ import { isIP } from 'node:net'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { LookupFunction } from 'node:net'
+import { gunzip } from 'node:zlib'
+import type { Duplex } from 'node:stream'
 import WebSocket from 'ws'
 import { RemoteError, type GatewayClientOptions } from '@ari/remote-client'
 import type { MachineRoute } from '@ari/contracts/machines'
+import { SSH_ROUTE_AUDIENCE } from '@ari/contracts/route-auth'
+import { isSshAddress, parseSshAddress } from './ssh-address'
+import { SshTunnels } from './ssh-tunnel'
 
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 const TIMEOUT_MS = 10_000
@@ -24,16 +29,18 @@ function isLoopback(address: string): boolean {
   return address === '127.0.0.1' || address === '::1'
 }
 
-/** A manual address is an origin or Ari's fragment pairing link, never a proxy URL. */
+/** A manual address is an origin, Ari's fragment pairing link or an SSH alias, never a proxy URL. */
 export function parseMachineAddress(
   address: string,
   allowLoopback = false,
 ): { route: MachineRoute; invitationId?: string } {
+  if (isSshAddress(address))
+    return { route: { kind: 'ssh', origin: parseSshAddress(address).origin } }
   let url: URL
   try {
     url = new URL(address.trim())
   } catch {
-    throw new Error('Enter this computer’s Tailscale HTTPS address or pairing link.')
+    throw new Error('Enter this computer’s Tailscale HTTPS address, pairing link or SSH address.')
   }
   if (url.username || url.password || url.search || (url.pathname !== '/' && url.pathname !== ''))
     throw new Error(
@@ -46,7 +53,7 @@ export function parseMachineAddress(
   else if (url.protocol === 'https:' && DNS_NAME.test(host)) kind = 'tailscale'
   else
     throw new Error(
-      'Production computers require a Tailscale HTTPS hostname. Loopback HTTP is only enabled for tests.',
+      'Production computers require a Tailscale HTTPS hostname or an ssh:// address. Loopback HTTP is only enabled for tests.',
     )
   const fragment = new URLSearchParams(url.hash.slice(1))
   const invitationId = fragment.get('pair') ?? undefined
@@ -67,17 +74,49 @@ export interface MachineNetworkOptions {
   allowLoopback?: boolean
   resolve?: (hostname: string) => Promise<{ address: string; family: number }[]>
   timeoutMs?: number
+  tunnels?: SshTunnels
 }
+
+type Connected = (error: Error | null, stream: Duplex) => void
+/** How a destination is reached: a pinned address, or a stream inside an SSH tunnel. */
+type Dial =
+  | { lookup: LookupFunction }
+  | { createConnection: (options: unknown, connected: Connected) => void }
 
 /** Pin a verified destination into each TCP connection; redirects never reach another host. */
 export class MachineNetwork {
   readonly #options: MachineNetworkOptions
+  readonly #tunnels: SshTunnels
   constructor(options: MachineNetworkOptions = {}) {
     this.#options = options
+    this.#tunnels = options.tunnels ?? new SshTunnels()
+  }
+  /** Asks an SSH host for the invitation that a Tailscale user would paste. */
+  invite(route: MachineRoute): Promise<string> {
+    return this.#tunnels.invite(route.origin)
+  }
+  release(route: MachineRoute): void {
+    if (route.kind === 'ssh') this.#tunnels.release(route.origin)
+  }
+  dispose(): void {
+    this.#tunnels.dispose()
   }
   async clientOptions(route: MachineRoute): Promise<GatewayClientOptions> {
     const parsed = parseMachineAddress(route.origin, this.#options.allowLoopback)
     if (parsed.route.kind !== route.kind) throw new Error('The saved computer route is invalid.')
+    const timeout = this.#options.timeoutMs ?? TIMEOUT_MS
+    if (route.kind === 'ssh') {
+      // Opened first, so that what SSH refused is named rather than timed out.
+      await this.#tunnels.open(route.origin)
+      return gatewayOptions(SSH_ROUTE_AUDIENCE, timeout, timeout, {
+        createConnection: (_options, connected) => {
+          this.#tunnels.connect(route.origin).then(
+            (stream) => connected(null, stream),
+            (error: Error) => connected(error, null as never),
+          )
+        },
+      })
+    }
     const url = new URL(route.origin)
     const host = url.hostname.replace(/^\[|\]$/g, '')
     const resolve =
@@ -105,93 +144,116 @@ export class MachineNetwork {
       if (options.all) callback(null, [{ address: pinned.address, family: pinned.family }])
       else callback(null, pinned.address, pinned.family)
     }
-    const timeout = this.#options.timeoutMs ?? TIMEOUT_MS
-    const fetchImpl: typeof fetch = async (input, init) => {
-      const target = new URL(
-        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
-      )
-      if (target.origin !== route.origin || target.username || target.password)
-        throw new Error('A computer request cannot change destinations.')
-      const headers = Object.fromEntries(new Headers(init?.headers).entries())
-      const deadlineMs = ['/info', '/api/identity', '/routes/proof'].includes(target.pathname)
-        ? Math.min(timeout, ROUTE_CHECK_TIMEOUT_MS)
-        : timeout
-      // A desktop main-process request acts as this host's same-origin client.
-      // This never relaxes the destination gateway's origin allowlist for browsers.
-      headers['origin'] = route.origin
-      return await new Promise<Response>((resolveResponse, reject) => {
-        const request = (target.protocol === 'https:' ? httpsRequest : httpRequest)(
-          target,
-          {
-            method: init?.method ?? 'GET',
-            headers,
-            lookup: pinnedLookup,
-            agent: false,
-            signal: init?.signal ?? undefined,
-          },
-          (response) => {
-            const chunks: Buffer[] = []
-            let size = 0
-            response.on('data', (chunk: Buffer) => {
-              size += chunk.length
-              if (size > MAX_RESPONSE_BYTES) {
-                response.destroy(new Error('The computer response is too large.'))
-                return
-              }
-              chunks.push(chunk)
-            })
-            response.on('error', reject)
-            response.on('end', () => {
-              const status = response.statusCode ?? 500
-              if (status >= 300 && status < 400) {
-                reject(new Error('Computer redirects are not allowed.'))
-                return
-              }
-              const responseHeaders = new Headers()
-              for (const [name, value] of Object.entries(response.headers))
-                if (value !== undefined)
-                  responseHeaders.set(name, Array.isArray(value) ? value.join(', ') : value)
+    return gatewayOptions(route.origin, timeout, Math.min(timeout, ROUTE_CHECK_TIMEOUT_MS), {
+      lookup: pinnedLookup,
+    })
+  }
+}
+
+/** One gateway's transport; every request and socket goes to `origin` through `dial`. */
+function gatewayOptions(
+  origin: string,
+  timeout: number,
+  routeCheckTimeout: number,
+  dial: Dial,
+): GatewayClientOptions {
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const target = new URL(
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+    )
+    if (target.origin !== origin || target.username || target.password)
+      throw new Error('A computer request cannot change destinations.')
+    const headers = Object.fromEntries(new Headers(init?.headers).entries())
+    const deadlineMs = ['/info', '/api/identity', '/routes/proof'].includes(target.pathname)
+      ? routeCheckTimeout
+      : timeout
+    // A desktop main-process request acts as this host's same-origin client.
+    // This never relaxes the destination gateway's origin allowlist for browsers.
+    headers['origin'] = origin
+    headers['accept-encoding'] = 'gzip'
+    return await new Promise<Response>((resolveResponse, reject) => {
+      const request = (target.protocol === 'https:' ? httpsRequest : httpRequest)(
+        target,
+        {
+          method: init?.method ?? 'GET',
+          headers,
+          ...('lookup' in dial ? { lookup: dial.lookup, agent: false } : (dial as object)),
+          signal: init?.signal ?? undefined,
+        },
+        (response) => {
+          const chunks: Buffer[] = []
+          let size = 0
+          response.on('data', (chunk: Buffer) => {
+            size += chunk.length
+            if (size > MAX_RESPONSE_BYTES) {
+              response.destroy(new Error('The computer response is too large.'))
+              return
+            }
+            chunks.push(chunk)
+            // A long read that is still arriving is not a computer that went away.
+            if (target.pathname === '/query') deadline.refresh()
+          })
+          response.on('error', reject)
+          response.on('end', () => {
+            const status = response.statusCode ?? 500
+            if (status >= 300 && status < 400) {
+              reject(new Error('Computer redirects are not allowed.'))
+              return
+            }
+            const responseHeaders = new Headers()
+            for (const [name, value] of Object.entries(response.headers))
+              if (value !== undefined && name !== 'content-encoding' && name !== 'content-length')
+                responseHeaders.set(name, Array.isArray(value) ? value.join(', ') : value)
+            const finish = (content: Buffer<ArrayBuffer>): void =>
               resolveResponse(
-                new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), {
+                new Response([204, 205, 304].includes(status) ? null : content, {
                   status,
                   headers: responseHeaders,
                 }),
               )
-            })
-          },
-        )
-        const deadline = setTimeout(
-          () => request.destroy(new Error('The computer request timed out.')),
-          deadlineMs,
-        )
-        request.once('close', () => clearTimeout(deadline))
-        request.on('error', reject)
-        if (typeof init?.body === 'string') request.write(init.body)
-        request.end()
+            const body = Buffer.concat(chunks)
+            if (response.headers['content-encoding'] !== 'gzip') return finish(body)
+            gunzip(body, { maxOutputLength: MAX_RESPONSE_BYTES }, (error, unpacked) =>
+              error
+                ? reject(
+                    new Error('The computer response could not be unpacked.', { cause: error }),
+                  )
+                : finish(unpacked),
+            )
+          })
+        },
+      )
+      const deadline = setTimeout(
+        () => request.destroy(new Error('The computer request timed out.')),
+        deadlineMs,
+      )
+      request.once('close', () => clearTimeout(deadline))
+      request.on('error', reject)
+      if (typeof init?.body === 'string') request.write(init.body)
+      request.end()
+    })
+  }
+  return {
+    origin,
+    fetch: fetchImpl,
+    webSocket: (address, protocols) => {
+      const target = new URL(address)
+      const expected = origin.replace(/^http/, 'ws')
+      if (target.origin !== expected || target.pathname !== '/events')
+        throw new Error('Invalid computer event destination.')
+      const socket = new WebSocket(address, protocols, {
+        origin,
+        ...(dial as object),
+        followRedirects: false,
+        handshakeTimeout: timeout,
+        maxPayload: 2 * 1024 * 1024,
+        perMessageDeflate: false,
+        rejectUnauthorized: true,
       })
-    }
-    return {
-      origin: route.origin,
-      fetch: fetchImpl,
-      webSocket: (address, protocols) => {
-        const target = new URL(address)
-        const expected = route.origin.replace(/^http/, 'ws')
-        if (target.origin !== expected || target.pathname !== '/events')
-          throw new Error('Invalid computer event destination.')
-        const socket = new WebSocket(address, protocols, {
-          origin: route.origin,
-          lookup: pinnedLookup,
-          followRedirects: false,
-          handshakeTimeout: timeout,
-          maxPayload: 2 * 1024 * 1024,
-          perMessageDeflate: false,
-          rejectUnauthorized: true,
-        })
-        // ws's error event must be handled even when the caller only listens for close.
-        socket.on('error', () => undefined)
-        return socket as unknown as globalThis.WebSocket
-      },
-    }
+      // ws's error event must be handled even when the caller only listens for close.
+      socket.on('error', () => undefined)
+      return socket as unknown as globalThis.WebSocket
+    },
   }
 }
 

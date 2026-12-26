@@ -15,8 +15,12 @@ import type { Message, MessagePart } from '@ari/contracts/message'
 /** Smaller images are not worth a Blob; they stay inline. */
 const MIN_INLINE_CHARS = 16 * 1024
 
+/** The browser's own decoder; TypeScript's library and the tests' Node do not have it yet. */
+const native = Uint8Array as { fromBase64?: (data: string) => Uint8Array<ArrayBuffer> }
+
 function decode(data: string): Uint8Array<ArrayBuffer> | null {
   try {
+    if (native.fromBase64) return native.fromBase64(data)
     const binary = atob(data)
     const bytes = new Uint8Array(binary.length)
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)

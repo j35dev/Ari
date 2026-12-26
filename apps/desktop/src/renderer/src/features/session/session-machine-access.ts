@@ -77,6 +77,7 @@ export function machineCapabilityReason(machine: SessionMachine | MachineView | 
       identity.machinesExtensions.operations.includes(extension.data) ? null :
       'This host does not support this desktop operation. Update the host to enable it.'
   }
+  if (machine.identity?.transcriptExtension?.operations.includes(operation)) return null
   return machine.identity?.capabilities.includes(operation) ? null : 'This action is unavailable on this machine.'
 }
 

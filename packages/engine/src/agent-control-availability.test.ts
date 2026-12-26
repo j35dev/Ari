@@ -139,6 +139,7 @@ async function snapshot(rows: HelmProject[]): Promise<string> {
   return helmSnapshot(
     {
       rows: await store.listSessions(),
+      state: (id) => store.load(id),
       load: (id) => store.load(id),
       projectName: () => 'Chosen project',
     },

@@ -2,12 +2,8 @@
 import { WebSocketServer, type WebSocket } from 'ws'
 import { WebClient } from '@slack/web-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  createSlackTransport,
-  SlackTransportError,
-  type SlackEnvelope,
-  type SlackTransport,
-} from './transport'
+import { createSlackTransport, type SlackEnvelope, type SlackTransport } from './transport'
+import { SlackTransportError } from './transport-error'
 
 let server: WebSocketServer
 let peer: WebSocket | null

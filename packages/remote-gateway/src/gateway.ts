@@ -10,6 +10,7 @@ import {
   REMOTE_PROTOCOL_VERSION,
   REMOTE_ANONYMOUS_OPERATIONS,
   REMOTE_PONG,
+  MAX_REMOTE_CHUNK_EVENTS,
   MAX_REMOTE_IMAGE_BYTES,
   pairingResolveSchema,
   remoteClientMessageSchema,
@@ -21,6 +22,7 @@ import {
   remoteBotOperationSchema,
   remoteSharedFileOperationSchema,
   remoteArchiveOperationSchema,
+  remoteTranscriptOperationSchema,
   type RemoteBotCommand,
   type RemoteCommand,
   type RemoteErrorCode,
@@ -413,13 +415,13 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
           { ...(fromSeq === undefined ? {} : { afterSeq: fromSeq }), throughSeq: state.seq, signal: controller.signal },
           async (events) => {
             if (!current()) throw new Error('private stream authorization ended')
-            // The reader caps event counts; serialization also caps encoded bytes.
+            // Stored history comes in chunks of any count, and the reader drops an oversized one.
             let chunk: JournalEvent[] = []
             let chunkBytes = 0
             for (const event of events) {
               const size = Buffer.byteLength(JSON.stringify(event))
               if (size > 256 * 1024) throw new Error('journal event exceeds replay bound')
-              if (chunk.length && chunkBytes + size > 250 * 1024) {
+              if (chunk.length >= MAX_REMOTE_CHUNK_EVENTS || (chunk.length && chunkBytes + size > 250 * 1024)) {
                 await frame({ kind: 'chunk', events: chunk }, controller.signal)
                 lastSeq = chunk.at(-1)!.seq
                 chunk = []; chunkBytes = 0
@@ -710,6 +712,10 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       const parsed = remoteArchiveOperationSchema.safeParse(operation)
       return parsed.success ? [parsed.data] : []
     })
+    const transcriptOperations = host.capabilities().flatMap((operation) => {
+      const parsed = remoteTranscriptOperationSchema.safeParse(operation)
+      return parsed.success ? [parsed.data] : []
+    })
     return {
       ...(identity === undefined
         ? {}
@@ -725,6 +731,9 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
         : {}),
       ...(archiveOperations.length
         ? { archiveExtension: { version: 1 as const, operations: archiveOperations } }
+        : {}),
+      ...(transcriptOperations.length
+        ? { transcriptExtension: { version: 1 as const, operations: transcriptOperations } }
         : {}),
       ...(host.looseChats ? { looseChats: true } : {}),
     }

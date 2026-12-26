@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { streamChatAnthropic } from './anthropic-messages'
+import { streamChatAnthropic, type AnthropicMessage } from './anthropic-messages'
 import type { SseFetch } from './openai-chat'
 
 function sseFrom(lines: string[]): SseFetch {
@@ -280,5 +280,128 @@ describe('anthropic messages streaming client', () => {
         ],
       },
     ])
+  })
+})
+
+describe('conversation cache breakpoints', () => {
+  const MARK = { type: 'ephemeral' }
+  const tools = [{ name: 'read', description: 'Read', input_schema: { type: 'object' } }]
+  const result = (id: string, content = 'ok') =>
+    ({ type: 'tool_result', tool_use_id: id, content }) as const
+  const call = (id: string) => ({ type: 'tool_use', id, name: 'read', input: {} }) as const
+  const image = {
+    type: 'image',
+    source: { type: 'base64', media_type: 'image/png', data: 'aGk=' },
+  } as const
+
+  type WireBlock = { type: string; cache_control?: unknown }
+
+  async function sent(
+    messages: AnthropicMessage[],
+    extra: { cache?: boolean; system?: string; tools?: typeof tools } = {},
+  ): Promise<{ raw: string; messages: { role: string; content: WireBlock[] }[] }> {
+    let raw = ''
+    const fetcher: SseFetch = async (_url, init) => {
+      raw = String(init.body as string)
+      return {
+        body: (async function* () {
+          yield 'data: {"type":"message_stop"}'
+        })(),
+        status: 200,
+        statusText: 'OK',
+      }
+    }
+    const request = { baseUrl: 'https://an.test', apiKey: null, model: 'm', messages }
+    for await (const _ of streamChatAnthropic({ ...request, cache: true, ...extra }, fetcher))
+      void _
+    return { raw, ...(JSON.parse(raw) as { messages: { role: string; content: WireBlock[] }[] }) }
+  }
+
+  /** `turn:block` of every marked block in the conversation. */
+  const marks = (messages: { content: WireBlock[] }[]) =>
+    messages.flatMap((m, turn) =>
+      m.content.flatMap((b, at) => (b.cache_control === undefined ? [] : [`${turn}:${at}`])),
+    )
+
+  it('marks the last block of the two newest user turns', async () => {
+    const { messages } = await sent([
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: [call('a')] },
+      { role: 'user', content: [result('a')] },
+      { role: 'assistant', content: [call('b'), call('c')] },
+      { role: 'user', content: [result('b'), result('c')] },
+    ])
+    expect(marks(messages)).toEqual(['2:0', '4:1'])
+    expect(messages[4]?.content[1]).toEqual({ ...result('c'), cache_control: MARK })
+  })
+
+  it('marks plain text and images, and sends plain text as the block it stands for', async () => {
+    const { messages } = await sent([
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: 'hello' },
+      { role: 'user', content: [{ type: 'text', text: 'look' }, image] },
+    ])
+    expect(messages).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'first', cache_control: MARK }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'hello' }] },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'look' },
+          { ...image, cache_control: MARK },
+        ],
+      },
+    ])
+  })
+
+  it('never marks an empty text block or a thinking block', async () => {
+    const thinking = { type: 'thinking', thinking: 'hm', signature: 's' }
+    const { messages } = await sent([
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: 'hello' },
+      { role: 'user', content: [result('a'), { type: 'text', text: '' }] },
+      { role: 'assistant', content: 'more' },
+      // No client type for it yet, but a stored conversation could carry one.
+      { role: 'user', content: [thinking as never] },
+      { role: 'assistant', content: 'and' },
+      { role: 'user', content: '' },
+    ])
+    expect(marks(messages)).toEqual(['0:0', '2:0'])
+  })
+
+  it('stays within four breakpoints whatever the request carries', async () => {
+    const conversation = Array.from({ length: 30 }, (_, i): AnthropicMessage[] => [
+      { role: 'user', content: i === 0 ? 'go' : [result(`c${i}`)] },
+      { role: 'assistant', content: [call(`c${i + 1}`)] },
+    ]).flat()
+    const count = async (extra: Parameters<typeof sent>[1]) =>
+      (await sent(conversation, extra)).raw.split('"cache_control"').length - 1
+    expect(await count({ system: 's', tools })).toBe(4)
+    expect(await count({ system: 's' })).toBe(3)
+    expect(await count({ tools })).toBe(3)
+    expect(await count({})).toBe(2)
+    expect(await count({ system: 's', tools, cache: false })).toBe(0)
+  })
+
+  it('marks where the previous request ended after a round of 30 parallel results', async () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `p${i}`)
+    const { messages } = await sent([
+      { role: 'user', content: 'read them all' },
+      { role: 'assistant', content: ids.map(call) },
+      { role: 'user', content: ids.map((id) => result(id)) },
+    ])
+    // The API looks back 20 blocks from a breakpoint; the older one needs no search.
+    expect(marks(messages)).toEqual(['0:0', '2:29'])
+  })
+
+  it("leaves the caller's messages untouched", async () => {
+    const conversation: AnthropicMessage[] = [
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: [call('a')] },
+      { role: 'user', content: [result('a')] },
+    ]
+    const before = structuredClone(conversation)
+    await sent(conversation)
+    expect(conversation).toEqual(before)
   })
 })

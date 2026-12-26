@@ -817,7 +817,12 @@ export function ModelSelector({
                 </span>
                 <button
                   type="button"
-                  onClick={loadCatalogs}
+                  onClick={() => {
+                    // Plain reads leave a silent agent alone for a while; this asks
+                    // it now, and the frame that follows brings its rows in.
+                    if (hostCatalog === undefined)
+                      rpc.invoke('providers.models', { fresh: true }).catch(() => undefined)
+                  }}
                   aria-label="Refresh models from the agent"
                   className="shrink-0 font-medium text-fg-muted transition-colors duration-[var(--ari-dur-fast)] hover:text-fg focus-visible:text-fg focus-visible:outline-none motion-reduce:transition-none"
                 >

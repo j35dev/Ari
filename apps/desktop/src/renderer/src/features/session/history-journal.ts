@@ -46,6 +46,9 @@ export class HistoryJournal {
   /** Saved messages as of seq: the transcript before any event above it. */
   #seed: { seq: number; messages: Message[] } | null = null
   #seedObserved = false
+  /** Messages before the seed's first, and the seq up to which each already holds its text. */
+  #earlier: Message[] = []
+  readonly #savedThrough = new Map<string, number>()
   get viewKey(): string {
     return this.#store.sessionId
   }
@@ -75,24 +78,52 @@ export class HistoryJournal {
   /**
    * Starts from saved messages as of `seq`. Events at or below it that carry
    * message text are already in them; every other event still arrives on its own.
+   * When older messages follow, the ones this transcript showed before stand in
+   * for them. Returns whether it had any.
    */
-  seed(seq: number, messages: readonly Message[]): void {
-    if (this.#disposed) return
+  seed(seq: number, messages: readonly Message[], earlierFollows = false): boolean {
+    if (this.#disposed) return false
+    const shown = earlierFollows ? this.#store.getSnapshot() : []
+    const joins = shown.findIndex((message) => message.id === messages[0]?.id)
+    const held = { seq: this.#tail, messages: shown.slice(0, Math.max(0, joins)) }
+    this.#unseed()
     this.#seed = { seq, messages: messages.map((m) => compactMessageImages(m, this.#images)) }
     this.#seedObserved = true
     for (const [at, event] of this.#events)
       if (at <= seq && carriesText(event)) this.#events.delete(at)
     this.#tail = Math.max(this.#tail, seq)
     this.#rebuild = true
+    this.prepend([held])
+    return held.messages.length > 0
+  }
+
+  /**
+   * Puts older saved messages before the seed's, oldest page first. A page is
+   * read after the seed, so its messages may hold text whose events also arrive.
+   */
+  prepend(pages: readonly { seq: number; messages: readonly Message[] }[]): void {
+    if (this.#disposed || !this.#seed) return
+    this.#earlier = []
+    this.#savedThrough.clear()
+    for (const { seq, messages } of pages)
+      for (const message of messages) {
+        this.#earlier.push(compactMessageImages(message, this.#images))
+        this.#savedThrough.set(message.id, seq)
+      }
+    this.#rebuild = true
+  }
+
+  #unseed(): void {
+    this.#seed = null
+    this.#earlier = []
+    this.#savedThrough.clear()
+    this.#rebuild = true
   }
 
   finish(complete: boolean, mode: 'full' | 'resume' = 'full'): void {
     if (this.#disposed || mode === 'resume') return
     if (!complete) return
-    if (this.#seed && !this.#seedObserved) {
-      this.#seed = null
-      this.#rebuild = true
-    }
+    if (this.#seed && !this.#seedObserved) this.#unseed()
     for (const seq of this.#events.keys()) {
       if (!this.#observed.has(seq)) {
         this.#events.delete(seq)
@@ -111,8 +142,7 @@ export class HistoryJournal {
     this.#observed.add(event.seq)
     if (this.#seed && event.seq <= this.#seed.seq && carriesText(event)) {
       // A full replay of a seeded transcript: the events say it all again.
-      this.#seed = null
-      this.#rebuild = true
+      this.#unseed()
     }
     const stored = this.#events.get(event.seq)
     if (stored && JSON.stringify(stored) === JSON.stringify(event)) return stored
@@ -219,6 +249,7 @@ export class HistoryJournal {
         this.lastPart = { messageId: event.message.id, parts: event.message.parts.length }
         break
       case 'assistant.parts.appended': {
+        if (event.seq <= (this.#savedThrough.get(event.messageId) ?? -1)) break
         const count = this.#fold.appendParts(event.messageId, event.parts, () => ({
           id: event.messageId,
           sessionId: event.sessionId,
@@ -245,7 +276,7 @@ export class HistoryJournal {
       this.#turnId = null
       this.lastPart = null
       this.#partCounts.clear()
-      for (const message of this.#seed?.messages ?? []) {
+      for (const message of [...this.#earlier, ...(this.#seed?.messages ?? [])]) {
         // Saved messages are already folded; they land whole.
         this.#fold.addUser(message)
         this.#partCounts.set(message.id, message.parts.length)

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { pathKey, sameRoot, isWithinRoot } from '@ari/shared/paths'
 import { WorkspaceWatcher } from '@ari/engine/watcher'
 import { createLogger } from '@ari/shared/logger'
@@ -20,13 +21,21 @@ export const watchers = new Map<string, WorkspaceWatcher>()
 
 /** Per-project file index fed by the watchers; keyed by project id. */
 const indexes = new Map<string, ProjectFileIndex>()
-/** Each index's initial walk, settled once it is done (or failed). */
-const builds = new Map<string, Promise<void>>()
 
 export { sameRoot }
 
 function handleChange(paths: string[]): void {
   for (const index of indexes.values()) void index.applyBatch(paths)
+}
+
+/** Only marks: the next request walks again. Walking now would repeat through a long burst. */
+function handleLost(root: string): void {
+  for (const index of indexes.values()) if (sameRoot(index.rootDir, root)) index.markStale()
+}
+
+/** Brings an index up to date; a failed walk leaves the last list and is tried again next time. */
+async function refresh(index: ProjectFileIndex): Promise<void> {
+  await index.refresh().catch((error: unknown) => log.error('file index build failed', error))
 }
 
 export interface WatcherOptions {
@@ -39,7 +48,7 @@ export function getWatcher(projectPath: string, options: WatcherOptions = {}): W
   const existing = watchers.get(key)
   if (existing) return existing
   const watcher = new WorkspaceWatcher({
-    events: { onChange: handleChange },
+    events: { onChange: handleChange, onLost: handleLost },
     debounceMs: options.debounceMs,
   })
   watcher.watch(projectPath)
@@ -52,7 +61,7 @@ export function getWatcher(projectPath: string, options: WatcherOptions = {}): W
  * Lazily starts the watcher + file index for a project. Idempotent per
  * project id and per path; never throws. The index is built from a full walk
  * before this resolves; change batches that land during the walk are applied
- * once it finishes.
+ * once it finishes. A list that missed changes is walked again here.
  */
 export async function ensureProjectWatched(
   project: WatchedProject,
@@ -60,16 +69,15 @@ export async function ensureProjectWatched(
 ): Promise<void> {
   // Watch first so no change slips past the initial walk: batches landing
   // before the index finishes building are buffered inside the index.
-  getWatcher(project.path, options)
-  if (!indexes.has(project.id)) {
-    const index = new ProjectFileIndex(project.path)
+  const watcher = getWatcher(project.path, options)
+  let index = indexes.get(project.id)
+  if (!index) {
+    index = new ProjectFileIndex(project.path)
     indexes.set(project.id, index)
-    builds.set(
-      project.id,
-      index.init().catch((error: unknown) => log.error('file index build failed', error)),
-    )
   }
-  await builds.get(project.id)
+  // Where the OS cannot watch, every request reads the folder afresh.
+  if (!(await watcher.renew(project.path))) index.markStale()
+  await refresh(index)
 }
 
 /** Indexed workspace-relative paths for a project, or null if none built. */
@@ -78,13 +86,18 @@ export function getIndexedFiles(projectId: string): string[] | null {
 }
 
 /**
- * Indexed paths of a project that is already being watched, once its initial
- * walk is done; null when nothing watches it. Never starts a watcher.
+ * Indexed paths of a project that is already being watched, once its walk is
+ * done; none for a folder that is gone, null when nothing watches it. Never
+ * starts a watcher for a project that had none.
  */
 export async function watchedFiles(projectId: string): Promise<string[] | null> {
-  const build = builds.get(projectId)
-  if (build === undefined) return null
-  await build
+  const index = indexes.get(projectId)
+  if (index === undefined) return null
+  if (!(await watchers.get(pathKey(index.rootDir))?.renew(index.rootDir))) {
+    index.markStale()
+    return existsSync(index.rootDir) ? null : []
+  }
+  await refresh(index)
   return getIndexedFiles(projectId)
 }
 
@@ -94,10 +107,7 @@ export async function watchedFiles(projectId: string): Promise<string[] | null> 
  * Idempotent; safe when nothing was ever watching.
  */
 export async function stopWatchingProject(projectPath: string, projectId?: string): Promise<void> {
-  if (projectId) {
-    indexes.delete(projectId)
-    builds.delete(projectId)
-  }
+  if (projectId) indexes.delete(projectId)
   const watcher = watchers.get(pathKey(projectPath))
   if (!watcher) return
   watchers.delete(pathKey(projectPath))
@@ -119,6 +129,5 @@ export async function closeAllWatchers(): Promise<void> {
   const all = [...watchers.values()]
   watchers.clear()
   indexes.clear()
-  builds.clear()
   await Promise.all(all.map((watcher) => watcher.close()))
 }

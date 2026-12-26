@@ -17,7 +17,7 @@ import type { OcEvent } from './wire'
 it.skipIf(process.env['ARI_OPENCODE_SMOKE'] !== '1')(
   'talks to every installed OpenCode server generation without prompting',
   async () => {
-    const binaries = findBinaries('opencode', realDetectEnvironment())
+    const binaries = await findBinaries('opencode', realDetectEnvironment())
     const seen = new Set<string>()
     const report: Record<string, unknown>[] = []
     for (const binary of binaries) {

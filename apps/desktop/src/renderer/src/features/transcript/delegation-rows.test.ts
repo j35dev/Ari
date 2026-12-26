@@ -52,6 +52,19 @@ describe('insertDelegationRows', () => {
     expect(insertDelegationRows(rows, [])).toBe(rows)
   })
 
+  it('holds back a child whose place is among older messages still being read', () => {
+    const children = [
+      child('here', { messageId: 'a1', partIndex: 1 }),
+      child('older', { messageId: 'a0', partIndex: 1 }),
+    ]
+    const shown = (loadingEarlier: boolean) =>
+      insertDelegationRows(rows, children, loadingEarlier).flatMap((row) =>
+        row.kind === 'delegation' ? row.children.map(({ sessionId }) => sessionId) : [],
+      )
+    expect(shown(true)).toEqual(['here'])
+    expect(shown(false)).toEqual(['here', 'older'])
+  })
+
   it('groups children spawned from one burst right after that burst', () => {
     const placed = insertDelegationRows(rows, [
       child('one', { messageId: 'a1', partIndex: 1 }),

@@ -27,13 +27,8 @@ import {
   type SlackState,
   type SlackOutbound,
 } from './store'
-import {
-  createSlackTransport,
-  SlackTransportError,
-  type SlackEnvelope,
-  type SlackTransport,
-  type SlackReply,
-} from './transport'
+import type { SlackEnvelope, SlackTransport, SlackReply } from './transport'
+import { SlackTransportError } from './transport-error'
 import {
   questionAnswer,
   questionModal,
@@ -242,7 +237,7 @@ export class SlackService {
         this.#status = 'connecting'
         this.#message = null
         await this.#publish()
-        const transport = (this.deps.transport ?? createSlackTransport)(botToken, appToken)
+        const transport = await this.#open(botToken, appToken)
         this.#transport = transport
         const identity = await transport.identity()
         if (this.#closed || generation !== this.#generation)
@@ -350,6 +345,12 @@ export class SlackService {
     })
   }
 
+  /** The Slack SDK loads with the first connection; most people never open one. */
+  async #open(bot: string, app: string): Promise<SlackTransport> {
+    const create = this.deps.transport ?? (await import('./transport')).createSlackTransport
+    return create(bot, app)
+  }
+
   async #connect(bot: string, app: string): Promise<void> {
     const generation = ++this.#generation
     await this.#stopTransport()
@@ -357,7 +358,7 @@ export class SlackService {
     this.#message = null
     await this.#publish()
     try {
-      const transport = (this.deps.transport ?? createSlackTransport)(bot, app)
+      const transport = await this.#open(bot, app)
       this.#transport = transport
       const identity = await transport.identity()
       if (this.#closed || generation !== this.#generation)

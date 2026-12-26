@@ -18,7 +18,7 @@ import type { Session } from '@ari/contracts/session'
 import { createLogger } from '@ari/shared/logger'
 import { pathKey } from '@ari/shared/paths'
 import type { ResultDiffContents, ResultDiffSelection } from '@ari/contracts/orchestration'
-import { GitService, snapshotPathspecs } from './git-service'
+import { GitService, copyIndex, snapshotPathspecs } from './git-service'
 import { RepositoryGit } from './repository-git'
 import { parseReviewFiles } from './git-review-files'
 import { branchBelongsToSession, orchestrationBranch } from './orchestration-branch'
@@ -67,7 +67,7 @@ export class ManagedWorkspaces {
       throw new ControlFailure('invalid_request', 'Invalid snapshot ref.')
     if (parent && !oid.test(parent))
       throw new ControlFailure('invalid_request', 'Invalid base commit.')
-    const { head, tree } = await this.#captureTree(cwd)
+    const { head, tree } = await this.#captureTree(cwd, true)
     const env = {
       ...process.env,
       ...ariIdentity,
@@ -81,28 +81,56 @@ export class ManagedWorkspaces {
     return commit
   }
 
-  /** HEAD and the tree of HEAD plus every non-ignored working file, built in a scratch index. */
-  async #captureTree(cwd: string): Promise<{ head: string; tree: string }> {
+  /**
+   * HEAD and the tree of HEAD plus every non-ignored working file, built in a scratch index.
+   * With `trustIndex`, files whose size and times still match the real index are not read again.
+   */
+  async #captureTree(cwd: string, trustIndex = false): Promise<{ head: string; tree: string }> {
     const inside = await this.git.isRepo(cwd)
     if (!inside.ok || !inside.value)
       throw new ControlFailure('workspace_not_git', 'Isolated workers require a Git repository.')
-    const verifiedHead = await this.git.runPlumbing(cwd, ['rev-parse', '--verify', 'HEAD'])
-    if (!verifiedHead.ok)
+    const verified = await this.git.runPlumbing(cwd, ['rev-parse', '--git-path', 'index', 'HEAD'])
+    if (!verified.ok)
       throw new ControlFailure(
         'workspace_not_git',
         'Isolated sessions require a Git repository with a commit.',
       )
+    const [realIndex = '', head = ''] = verified.value.stdout.trim().split('\n')
     const scratch = await mkdtemp(join(tmpdir(), 'ari-snapshot-'))
     try {
-      const env = { ...process.env, GIT_INDEX_FILE: join(scratch, 'index') }
-      const head = verifiedHead.value.stdout.trim()
-      await this.#run(cwd, ['read-tree', 'HEAD'], env)
+      const index = join(scratch, 'index')
+      const env = { ...process.env, GIT_INDEX_FILE: index }
+      if (!trustIndex || !(await this.#readHeadOver(cwd, resolve(cwd, realIndex), index)))
+        await this.#run(cwd, ['read-tree', 'HEAD'], env)
       await this.#run(cwd, ['add', '--all', ...snapshotPathspecs(['.'])], env)
       const tree = (await this.#run(cwd, ['write-tree'], env)).trim()
       return { head, tree }
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
+  }
+
+  /**
+   * Writes HEAD to `index` with the stat data the real index caches, which spares Git reading
+   * every unchanged file. False when the real one cannot be read, or hides edits behind
+   * assume-unchanged or skip-worktree flags: a snapshot must hold those edits too.
+   */
+  async #readHeadOver(cwd: string, realIndex: string, index: string): Promise<boolean> {
+    const copy = `${index}.real`
+    const env = { ...process.env, GIT_INDEX_FILE: copy }
+    try {
+      await copyIndex(realIndex, copy)
+    } catch {
+      return false
+    }
+    // Monitoring would leave a daemon behind for a scratch file.
+    const read = ['-c', 'core.fsmonitor=false', 'read-tree', '--reset', `--index-output=${index}`]
+    const [flags, written] = await Promise.all([
+      new RepositoryGit(cwd).run(['ls-files', '-v'], { env, maxBytes: 64 * 1024 * 1024 }),
+      this.git.runPlumbing(cwd, [...read, 'HEAD'], env),
+    ])
+    // H is a plain entry and M a conflicted one; any other letter carries a flag.
+    return written.ok && flags.ok && !/^[^HM]/m.test(flags.value)
   }
 
   /** Whether `commit` is one of Ari's workspace snapshots rather than a user commit. */

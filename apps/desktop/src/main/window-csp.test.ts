@@ -11,6 +11,11 @@ describe('packaged content security policy', () => {
     expect(PACKAGED_CONTENT_SECURITY_POLICY).toContain('ari-shared-file: https://i.ytimg.com;')
   })
 
+  // The viewer reads a picture back to draw its thumbnail. Only packaged builds would refuse it.
+  it('lets the window read the pictures it already holds', () => {
+    expect(PACKAGED_CONTENT_SECURITY_POLICY).toContain("connect-src 'self' blob: ")
+  })
+
   it('lets the syntax highlighter compile its engine, and nothing more', () => {
     expect(PACKAGED_CONTENT_SECURITY_POLICY).toContain("script-src 'self' 'wasm-unsafe-eval';")
     expect(PACKAGED_CONTENT_SECURITY_POLICY).not.toContain("'unsafe-eval'")

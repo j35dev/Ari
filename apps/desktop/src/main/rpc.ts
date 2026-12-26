@@ -42,6 +42,7 @@ import { Engine } from './engine'
 import { RemoteService } from './remote'
 import { filePushStorage, RemotePush } from './remote-push'
 import { MachinesService } from './machines'
+import { SSH_ROUTE_AUDIENCE } from '@ari/contracts/route-auth'
 import { registerMachinesRpc, subscribeMachineStream } from './machines-rpc'
 import {
   BotService,
@@ -71,7 +72,7 @@ import { RemoteConnectService } from './remote-connect'
 import { forkRemoteSession } from './remote-fork'
 import { catalogEfforts, catalogModes, remoteCatalogProviders } from './remote-catalog'
 import { cachedEffortLookup } from './remote-efforts'
-import { resolveSecretBox, safeStorageBox } from './secret-box'
+import { hostSecretBox, resolveSecretBox, safeStorageBox } from './secret-box'
 import { RemoteOrigins } from './remote-origins'
 import { TailscaleServe, type TailscaleState } from './tailscale'
 import { TailscaleFunnel } from './tailscale-funnel'
@@ -114,6 +115,7 @@ import { SessionNotifier } from './session-notifier'
 import { ResumeSchedule, routineHost } from './resume-schedule'
 import { controlCliApproval } from '@ari/engine/control-cli'
 import { helmBotsBlock, helmSnapshot } from '@ari/engine/helm'
+import { initialReadModel } from '@ari/engine/projection'
 import { modelTitleStrategy } from '@ari/engine/title'
 import type { SessionListEntry } from '@ari/engine/session-store'
 import { ManagedWorkspaces } from '@ari/engine/git'
@@ -243,7 +245,7 @@ import { resolveAcpLaunch, probeLaunch, probeSessionMeta } from '@ari/providers/
 import { openProviderSetupTerminal } from './provider-setup'
 import { ProviderAccounts } from './provider-accounts'
 import { detectConnection, driverLabelOf, unavailableReason } from './provider-connections'
-import { detectDriver, forgetVersions } from '@ari/providers/detector'
+import { detectDriver, detectionRound, forgetVersions } from '@ari/providers/detector'
 import { providerEnvironment, setProviderEnvironment } from './provider-env'
 import type { AcpLaunch, AcpMcpServer } from '@ari/providers/acp/connection'
 import { currentModelId } from '@ari/providers/acp/protocol'
@@ -822,9 +824,10 @@ function rawDetections(force = false): Promise<RpcResults['providers.detect']> {
     // in login-shell + version-manager dirs so terminal-installed CLIs resolve.
     detectionCache = {
       at: Date.now(),
-      value: resolveDetectionEnvironment().then((env: DetectEnvironment) =>
-        Promise.all(ALL_PROVIDER_KINDS.map((kind) => detectSafely(kind, env))),
-      ),
+      value: resolveDetectionEnvironment().then((env: DetectEnvironment) => {
+        const round = detectionRound(env)
+        return Promise.all(ALL_PROVIDER_KINDS.map((kind) => detectSafely(kind, round)))
+      }),
     }
   }
   return detectionCache.value
@@ -909,7 +912,7 @@ function redetect(kinds?: readonly DriverKind[]): Promise<RpcResults['providers.
       detections = await rawDetections(true)
       if (driverRegistryRef !== null) hydrateDrivers(driverRegistryRef)
     } else {
-      const env = await resolveDetectionEnvironment()
+      const env = detectionRound(await resolveDetectionEnvironment())
       // A changed path or a finished update: these kinds read their version again.
       forgetVersions(kinds)
       const fresh = await Promise.all(kinds.map((kind) => detectSafely(kind, env)))
@@ -1484,6 +1487,7 @@ type NodePtyModule = Pick<typeof NodePty, 'spawn'>
 export interface EngineHandle {
   engine: Engine
   registry: DriverRegistry
+  remote: RemoteService
   shutdown(): Promise<void>
   invoke: (method: string, params?: unknown) => Promise<unknown>
   publishFrontends: (event: FrontendLibraryEvent) => void
@@ -1536,6 +1540,9 @@ export interface RegisterRpcOptions {
    * Absent means start at once.
    */
   backgroundReady?: Promise<void>
+  /** `ari host serve`: no screen to notify on, and reached over SSH alone. */
+  host?: boolean
+  onSessionEvent?: (sessionId: string, event: JournalEvent) => void
   /** Agent-built replacements for the window. */
   frontends?: FrontendLibrary
 }
@@ -1786,7 +1793,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   const liveNotifications = new Map<string, Notification>()
   const notifier = new SessionNotifier({
     store: getSessionStore(),
-    enabled: () => getSettingsStore().current.notifications.desktop && Notification.isSupported(),
+    enabled: () =>
+      options.host !== true &&
+      getSettingsStore().current.notifications.desktop &&
+      Notification.isSupported(),
     // On macOS the app outlives its window; a destroyed webContents throws on
     // use, and with nothing on screen nobody is looking.
     focused: () =>
@@ -1825,6 +1835,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   })
   const publishSessionEvent = (sessionId: string, event: JournalEvent): void => {
     voiceTurn.observe(event)
+    options.onSessionEvent?.(sessionId, event)
     const payload: SessionEventFrame = { sessionId, event }
     // A pane subscribes to one session; the shell's feeds name none and get
     // them all. Without the filter every pane received every running
@@ -1998,6 +2009,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const snapshot = await helmSnapshot(
         {
           rows,
+          state: async (id) => (await getSessionStore().loadOutline(id)) ?? initialReadModel(),
           load: (id) => getSessionStore().load(id),
           projectName: (id) => names.get(id) ?? null,
         },
@@ -2078,7 +2090,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     detect: async (kind) =>
       (await refreshDetections()).find((row) => row.kind === kind) as Detection | undefined,
     publish: (frame) => rpcRegistryRef?.publish('providers.updates', frame),
-    updated: () => hydrateDrivers(driverRegistry),
+    updated: () => {
+      hydrateDrivers(driverRegistry)
+      void catalogService.refresh()
+    },
   })
   shutdownTasks.push(() => providerUpdatesRef?.shutdown())
   // Agent connections outlive their turn so background shells and sub-agents
@@ -2488,7 +2503,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const roots: string[] = []
       for (const summary of await getSessionStore().listSessions()) {
         if (summary.workspaceKind !== 'managed-worktree') continue
-        const { session } = await getSessionStore().load(summary.id)
+        const session = (await getSessionStore().loadOutline(summary.id))?.session
         if (session?.workspace?.kind === 'managed-worktree') roots.push(session.workspace.path)
       }
       return roots
@@ -2827,7 +2842,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           version: () => ({
             ariVersion: app.getVersion(),
             protocolVersion: 1,
-            hostingMode: 'desktop',
+            hostingMode: options.host === true ? 'headless' : 'desktop',
             update: {
               supported: false,
               reason: 'Remote update execution is unavailable.',
@@ -2884,9 +2899,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         // front of the loopback listener; until then the panel says so rather
         // than showing a QR code that would resolve to the phone itself.
         clientOrigin: () => origins.clientOrigin(),
-        allowedOrigins: () => origins.allowedOrigins(),
+        allowedOrigins: () =>
+          options.host === true ? [SSH_ROUTE_AUDIENCE] : origins.allowedOrigins(),
         routeSigning: {
           secretBox: () => {
+            if (options.host === true) return hostSecretBox(app.getPath('userData'))
             if (!safeStorage.isEncryptionAvailable()) return null
             if (
               process.platform === 'linux' &&
@@ -2896,6 +2913,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
             return safeStorageBox(safeStorage)
           },
           servedOrigins: () => {
+            if (options.host === true) return [SSH_ROUTE_AUDIENCE]
             const state = origins.state()
             return state.serving && state.owned === true && state.origin ? [state.origin] : []
           },
@@ -3083,7 +3101,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   const remoteReady = getSettingsStore()
     .load()
     .then(async (settings) => {
-      if (stopping || !settings.remote.enabled) return
+      // A host starts its own listener, and never opens Tailscale or a link.
+      if (stopping || options.host === true || !settings.remote.enabled) return
       remoteStarting = true
       await remote.start(settings.remote.port)
       if (stopping) {
@@ -3696,7 +3715,12 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       ? Promise.all(ALL_PROVIDER_KINDS.map(detectBriefly))
       : detectionsForClient(),
   )
-  r.register('providers.rescan', () => redetect())
+  r.register('providers.rescan', async () => {
+    const detections = await redetect()
+    // An agent that was just installed or signed in can name its models now.
+    void catalogService.refresh()
+    return detections
+  })
 
   r.register('providers.accounts', ({ kind, fresh, brief }) =>
     accounts.list(kind, fresh === true, brief === true),
@@ -3736,12 +3760,16 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
 
   // Preflight: reuse whatever harness the user already has before offering to
   // change anything. Only a live refusal from the agent yields 'auth-required'.
-  r.register('providers.authProbe', (params) => {
+  r.register('providers.authProbe', async (params) => {
     const updating = providerUpdatesRef?.unavailable(params.kind)
     if (updating) throw new Error(updating)
-    return providerProbes.run(params.kind, () =>
+    const result = await providerProbes.run(params.kind, () =>
       probeProviderAuth(params.kind, authProbeDeps, providerAuth),
     )
+    // Signed in, but it never got to name its models: ask without the wait reads get.
+    if (result.status === 'ready' && catalogSource(params.kind) !== 'live')
+      void catalogService.refresh()
+    return result
   })
 
   // The agent's own login commands, so the UI can render real buttons. Clearing
@@ -3857,8 +3885,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   })
 
   // Merged model catalogs per kind: dynamic overlay → snapshot → static.
-  r.register('providers.models', () => {
-    void catalogService.refreshIfStale()
+  r.register('providers.models', (params) => {
+    void (params?.fresh === true ? catalogService.refresh(true) : catalogService.refreshIfStale())
     return ALL_PROVIDER_KINDS.map((kind) => ({
       kind,
       source: catalogSource(kind),
@@ -4380,7 +4408,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   sourceControlLive.register()
   const offSourceControl = getSessionStore().subscribe((event) => {
     if (event.type.startsWith('checkpoint.') || event.type === 'turn.settled')
-      sourceControlLive.changed()
+      void sourceControlLive.turnEnded({ sessionId: event.sessionId })
   })
   const closeSourceControl = (): void => {
     offSourceControl()
@@ -4426,19 +4454,21 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   // directory and maps every failure into a `{ ok: false, error }` result so
   // nothing throws across IPC. The scope check first pins that directory to
   // one trusted root.
+  const gitAction: typeof performGitAction = (cwd, act) =>
+    performGitAction(cwd, act).finally(() => sourceControl.endSharing())
   r.register('git.add', async (params) => {
     const cwd = await resolveScopeRoot(params)
-    return performGitAction(cwd, () => gitStage(cwd, params.paths))
+    return gitAction(cwd, () => gitStage(cwd, params.paths))
   })
 
   r.register('git.commit', async (params) => {
     const cwd = await resolveScopeRoot(params)
-    return performGitAction(cwd, () => gitCommit(cwd, params.message))
+    return gitAction(cwd, () => gitCommit(cwd, params.message))
   })
 
   r.register('git.push', async (params) => {
     const cwd = await resolveScopeRoot(params)
-    return performGitAction(cwd, () => gitPush(cwd, params.remote))
+    return gitAction(cwd, () => gitPush(cwd, params.remote))
   })
 
   // Ship flow (M21.4): open a PR through the GitHub CLI.
@@ -4720,6 +4750,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   return {
     engine,
     registry: driverRegistry,
+    remote,
     shutdown,
     publishFrontends: (event) => rpcRegistry.publish('frontends.changed', event),
     invoke: async (method, params) => {

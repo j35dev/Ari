@@ -1035,12 +1035,11 @@ describe('ModelSelector', () => {
       setup()
       const user = userEvent.setup()
       await user.click(await screen.findByRole('button', { name: /model:/i }))
-      const before = rpcMocks.invoke.mock.calls.filter(([m]) => m === 'providers.models').length
+      // Opening the picker is a plain read; only the control asks the agents again.
+      expect(rpcMocks.invoke).not.toHaveBeenCalledWith('providers.models', { fresh: true })
 
       await user.click(screen.getByRole('button', { name: /refresh/i }))
-      expect(
-        rpcMocks.invoke.mock.calls.filter(([m]) => m === 'providers.models').length,
-      ).toBeGreaterThan(before)
+      expect(rpcMocks.invoke).toHaveBeenCalledWith('providers.models', { fresh: true })
     })
   })
 })

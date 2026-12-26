@@ -16,6 +16,17 @@ export interface GitRunOptions {
   detail?: boolean
 }
 
+let turns: Promise<void> = Promise.resolve()
+
+/**
+ * Starting a process holds up the main thread for some milliseconds, so reads that run side by side
+ * start one per turn of the event loop instead of all in one go.
+ */
+export function inTurn<T>(start: () => Promise<T>): Promise<T> {
+  turns = turns.then(() => new Promise((resolve) => setImmediate(resolve)))
+  return turns.then(start)
+}
+
 /** Bounded, cancellable Git subprocesses. Arguments are internal argv, never renderer-supplied commands. */
 export class RepositoryGit {
   constructor(
