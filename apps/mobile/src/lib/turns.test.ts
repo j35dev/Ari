@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { Message, MessagePart } from '@ari/contracts/message'
 import { activitySteps } from './activity'
-import { applyEvents, fromSnapshot, prependPage, type Transcript } from './transcript'
+import { applyEvents, fromSnapshot, prependPage } from './transcript'
 import { answerAt, joinReplies, presentationOf, type Joined } from './turns'
 
 const text = (value: string): MessagePart => ({ type: 'text', text: value })
@@ -127,7 +127,7 @@ it('shows a reply as a fresh reading does, whatever is written, replaced or read
     // Whoever changes the transcript works on a frozen one: a part is replaced, never written to.
     held = freeze(applyEvents(held, [freeze({ seq, event })]).transcript)
     if (step % 50 === 25) {
-      const { queued: _queued, ...page } = structuredClone(held) as Transcript
+      const { queued: _queued, ...page } = structuredClone(held)
       if (step % 100 === 25) page.messages.at(-1)!.parts.push(text('Only the desktop had this. '))
       held = freeze(fromSnapshot({ ...page, earlier: 1 }, held))
       held = freeze(
