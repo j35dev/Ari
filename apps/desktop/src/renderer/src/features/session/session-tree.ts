@@ -75,28 +75,52 @@ export function archiveTargetIds(
   return [id, ...descendantIds(sessions, id)]
 }
 
-/** Descendants of `rootId`, deepest first — same order a cascaded delete must use. */
-export function descendantIds(
-  sessions: readonly { id: string; parentSessionId?: string | null }[],
-  rootId: string,
-): string[] {
-  const children = new Map<string, string[]>()
+interface TreeNode {
+  id: string
+  parentSessionId?: string | null
+  archived?: boolean
+}
+
+/** Who delegated to whom, read from a list once and then asked about each of its rows. */
+export interface ChildIndex {
+  /** Descendants, deepest first — same order a cascaded delete must use. */
+  descendants: (id: string) => string[]
+  /** Direct children that are not archived. */
+  childCount: (id: string) => number
+}
+
+export function childIndex(sessions: readonly TreeNode[]): ChildIndex {
+  const children = new Map<string, TreeNode[]>()
   for (const session of sessions) {
     const parent = session.parentSessionId
     if (!parent) continue
-    const nested = children.get(parent) ?? []
-    nested.push(session.id)
-    children.set(parent, nested)
+    const nested = children.get(parent)
+    if (nested) nested.push(session)
+    else children.set(parent, [session])
   }
-  const ids: string[] = []
-  const visit = (id: string): void => {
-    for (const child of children.get(id) ?? []) {
-      visit(child)
-      ids.push(child)
-    }
+  return {
+    descendants: (rootId) => {
+      const ids: string[] = []
+      // Malformed legacy cycles end where they began instead of recursing.
+      const seen = new Set([rootId])
+      const visit = (id: string): void => {
+        for (const child of children.get(id) ?? []) {
+          if (seen.has(child.id)) continue
+          seen.add(child.id)
+          visit(child.id)
+          ids.push(child.id)
+        }
+      }
+      visit(rootId)
+      return ids
+    },
+    childCount: (id) => (children.get(id) ?? []).filter((child) => !child.archived).length,
   }
-  visit(rootId)
-  return ids
+}
+
+/** One session's descendants. Asking about many rows of a list is what `childIndex` is for. */
+export function descendantIds(sessions: readonly TreeNode[], rootId: string): string[] {
+  return childIndex(sessions).descendants(rootId)
 }
 
 /** The session that delegated to `id`, while that parent is still listed. */

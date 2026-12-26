@@ -93,6 +93,79 @@ describe('CommandPalette', () => {
     expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true')
   })
 
+  describe('with more matches than it draws', () => {
+    const many = Array.from({ length: 500 }, (_, i): PaletteCommand => ({
+      id: `session.${String(i)}`,
+      label: `Session ${String(i)}`,
+      session: true,
+      run: vi.fn(),
+    }))
+    const highlighted = () => screen.getByRole('option', { selected: true })
+
+    it('draws a window of rows but tells the whole count', async () => {
+      const user = userEvent.setup()
+      render(<CommandPalette open onClose={vi.fn()} commands={many} />)
+      await user.type(screen.getByLabelText('Search commands'), 's')
+      const options = screen.getAllByRole('option')
+      expect(options).toHaveLength(60)
+      expect(options[0]).toHaveAttribute('aria-setsize', '500')
+      expect(options[0]).toHaveAttribute('aria-posinset', '1')
+    })
+
+    it('reaches every match with the arrow keys and runs the right one', async () => {
+      const user = userEvent.setup()
+      render(<CommandPalette open onClose={vi.fn()} commands={many} />)
+      await user.type(screen.getByLabelText('Search commands'), 's')
+      for (let i = 0; i < 130; i++) fireEvent.keyDown(window, { key: 'ArrowDown' })
+      expect(highlighted()).toHaveTextContent('Session 130')
+      expect(highlighted()).toHaveAttribute('aria-posinset', '131')
+
+      for (let i = 0; i < 131; i++) fireEvent.keyDown(window, { key: 'ArrowUp' })
+      expect(highlighted()).toHaveTextContent('Session 499')
+      expect(screen.getAllByRole('option')).toHaveLength(60)
+
+      fireEvent.keyDown(window, { key: 'Enter' })
+      expect(many[499]!.run).toHaveBeenCalledOnce()
+    })
+
+    it('goes back to the first match when the highlighted one is filtered out', async () => {
+      const user = userEvent.setup()
+      render(<CommandPalette open onClose={vi.fn()} commands={many} />)
+      const input = screen.getByLabelText('Search commands')
+      await user.type(input, 's')
+      fireEvent.keyDown(window, { key: 'ArrowUp' })
+      expect(highlighted()).toHaveTextContent('Session 499')
+      await user.type(input, 'ession 1')
+      expect(highlighted()).toHaveAttribute('aria-posinset', '1')
+    })
+
+    it('draws the rows the list is scrolled to', async () => {
+      const user = userEvent.setup()
+      // jsdom lays nothing out, so the rows and the list get their real sizes here.
+      const rowHeight = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(36)
+      try {
+        render(<CommandPalette open onClose={vi.fn()} commands={many} />)
+        const input = screen.getByLabelText('Search commands')
+        await user.type(input, 's')
+        const list = screen.getByRole('listbox')
+        Object.defineProperty(list, 'clientHeight', { value: 360 })
+        list.scrollTop = 300 * 36
+        fireEvent.scroll(list)
+        expect(screen.getByText('Session 300')).toBeInTheDocument()
+        expect(screen.getByText('Session 309')).toBeInTheDocument()
+        expect(screen.getAllByRole('option')).toHaveLength(60)
+
+        // The browser puts a list that got short back at its top.
+        await user.clear(input)
+        list.scrollTop = 0
+        await user.type(input, 's')
+        expect(screen.getByText('Session 0')).toBeInTheDocument()
+      } finally {
+        rowHeight.mockRestore()
+      }
+    })
+  })
+
   it('closes on Escape', () => {
     const onClose = vi.fn()
     render(<CommandPalette open onClose={onClose} commands={makeCommands()} />)

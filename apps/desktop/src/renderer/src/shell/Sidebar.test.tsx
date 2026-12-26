@@ -1048,6 +1048,85 @@ describe('SessionsUnderProjects', () => {
     expect(screen.queryByText('Session delta')).not.toBeInTheDocument()
   })
 
+  describe('a search with more matches than it draws', () => {
+    // Newest first is the order they are given in, and s0 is the newest.
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, i) => session(`s${String(i)}`, i + 1, 'proj-1'))
+    const search = async (query: string) => {
+      const user = userEvent.setup()
+      await user.type(screen.getByPlaceholderText('Search…'), query)
+      return user
+    }
+    const rows = () => [...document.querySelectorAll('li')]
+
+    it('draws one page, tells the true count and adds a page at a time', async () => {
+      renderSidebar(many(200))
+      const user = await search('s')
+      expect(rows()).toHaveLength(60)
+      const more = screen.getByRole('button', { name: /Show 60 more/ })
+      expect(more).toHaveTextContent('60 of 200')
+      const items = screen.getByText('Session s0').closest('li')!
+      expect(items).toHaveAttribute('aria-setsize', '200')
+      expect(items).toHaveAttribute('aria-posinset', '1')
+
+      await user.click(more)
+      expect(rows()).toHaveLength(120)
+      // The keyboard goes on from the first row that was added.
+      expect(document.activeElement?.closest('li')).toHaveTextContent('Session s60')
+
+      await user.click(screen.getByRole('button', { name: /Show 60 more/ }))
+      await user.click(screen.getByRole('button', { name: /Show 20 more/ }))
+      expect(rows()).toHaveLength(200)
+      expect(screen.queryByRole('button', { name: /Show \d+ more/ })).toBeNull()
+      expect(screen.getByText('Session s0').closest('li')).not.toHaveAttribute('aria-setsize')
+    })
+
+    it('starts every query at one page', async () => {
+      renderSidebar(many(200))
+      const user = await search('s')
+      await user.click(screen.getByRole('button', { name: /Show 60 more/ }))
+      await user.type(screen.getByPlaceholderText('Search…'), 'e')
+      expect(rows()).toHaveLength(60)
+      // Going back to a query keeps what was drawn for it; clearing the box forgets it.
+      await user.keyboard('{Backspace}')
+      expect(rows()).toHaveLength(120)
+      await user.keyboard('{Backspace}s')
+      expect(rows()).toHaveLength(60)
+    })
+
+    it('finds a match far down the list as soon as the query names it', async () => {
+      renderSidebar(many(200))
+      await search('s199')
+      expect(screen.getByText('Session s199')).toBeInTheDocument()
+      expect(rows()).toHaveLength(1)
+    })
+
+    it('always draws the open session', async () => {
+      renderSidebar(many(200), 's150')
+      await search('s')
+      expect(rows()).toHaveLength(60)
+      expect(screen.getByText('Session s150').closest('li')).toHaveAttribute('aria-posinset', '151')
+    })
+
+    it('archives the children a drawn parent has beyond the page', async () => {
+      const onToggleArchive = vi.fn()
+      renderSidebar(
+        [
+          session('parent', 0, 'proj-1'),
+          ...many(200),
+          { ...session('last', 500, 'proj-1'), parentSessionId: 'parent' },
+        ],
+        null,
+        { onToggleArchive },
+      )
+      const user = await search('s')
+      expect(screen.queryByText('Session last')).toBeNull()
+      await user.click(screen.getByRole('button', { name: 'Archive Session parent' }))
+      expect(onToggleArchive).toHaveBeenCalledWith('parent', true)
+      expect(onToggleArchive).toHaveBeenCalledWith('last', true)
+    })
+  })
+
   it('shows an empty state when no sessions exist', () => {
     renderSidebar([], null, {}, [])
     expect(screen.getByText(/No sessions yet/)).toBeInTheDocument()

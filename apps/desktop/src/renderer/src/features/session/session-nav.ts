@@ -128,6 +128,38 @@ export function foldSessions(
   return { shown: sessions.filter((session) => shown.has(rootOf(session))), hidden }
 }
 
+/** Search results drawn at first, and added by each "Show more". */
+export const SEARCH_PAGE = 60
+
+/**
+ * The first `limit` search results, in list order. A child brings the parents
+ * it was matched with, so none is listed without what it belongs to, and the
+ * open session is always among them. A single leftover is drawn, as above.
+ */
+export function pageMatches(
+  matches: SessionSummary[],
+  limit: number,
+  activeSessionId: string | null,
+): FoldedSessions {
+  if (matches.length <= limit + 1) return { shown: matches, hidden: 0 }
+  const byId = new Map(matches.map((session) => [session.id, session]))
+  const drawn = new Set<string>()
+  const draw = (id: string | null | undefined): void => {
+    for (let at = id ? byId.get(id) : undefined; at && !drawn.has(at.id);) {
+      drawn.add(at.id)
+      at = at.parentSessionId ? byId.get(at.parentSessionId) : undefined
+    }
+  }
+  draw(activeSessionId)
+  for (const match of matches) {
+    if (drawn.size >= limit) break
+    draw(match.id)
+  }
+  const hidden = matches.length - drawn.size
+  if (hidden <= 1) return { shown: matches, hidden: 0 }
+  return { shown: matches.filter((session) => drawn.has(session.id)), hidden }
+}
+
 /** The Sessions view's flat inbox: pinned roots, then every other root. */
 export interface SessionInboxSplit {
   /** Pinned root threads, newest first. */
