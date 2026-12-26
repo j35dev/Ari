@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FILE_INDEX_MAX_DEPTH, ProjectFileIndex, WalkCache, walkWorkspaceFiles } from './file-index'
 
 let dir: string
@@ -63,9 +63,7 @@ describe('walkWorkspaceFiles', () => {
 
   it('stops collecting once the cap is reached', async () => {
     await Promise.all(
-      ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'].map((name) =>
-        writeFile(join(root, name), ''),
-      ),
+      ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'].map((name) => writeFile(join(root, name), '')),
     )
     expect(await walkWorkspaceFiles(root, 3)).toEqual(['a.txt', 'b.txt', 'c.txt'])
   })
@@ -103,6 +101,66 @@ describe('ProjectFileIndex', () => {
     await rm(added)
     await index.applyBatch([added])
     expect(index.paths()).toEqual([])
+  })
+
+  it('replaces what is under a folder the batch names', async () => {
+    await seedSampleTree()
+    const index = new ProjectFileIndex(root)
+    await index.init()
+    await rm(join(root, 'src', 'deep'), { recursive: true })
+    await writeFile(join(root, 'src', 'c.ts'), '')
+    await index.applyBatch([join(root, 'src', 'deep')])
+    expect(index.paths()).toEqual(['readme.md', 'src/a.ts'])
+    await index.applyBatch([join(root, 'src'), join(root, 'src', 'c.ts')])
+    expect(index.paths()).toEqual(['readme.md', 'src/c.ts'])
+  })
+
+  it('walks again only when asked, once for everyone who asks', async () => {
+    const init = vi.spyOn(ProjectFileIndex.prototype, 'init')
+    try {
+      const index = new ProjectFileIndex(root)
+      await index.refresh()
+      await index.refresh()
+      expect(init).toHaveBeenCalledTimes(1)
+
+      const missed = join(root, 'missed.ts')
+      await writeFile(missed, '')
+      index.markStale()
+      index.markStale()
+      await index.applyBatch([missed])
+      expect(index.paths()).toEqual([])
+      expect(init).toHaveBeenCalledTimes(1)
+
+      await Promise.all([index.refresh(), index.refresh(), index.refresh()])
+      expect(index.paths()).toEqual(['missed.ts'])
+      expect(init).toHaveBeenCalledTimes(2)
+    } finally {
+      init.mockRestore()
+    }
+  })
+
+  it('does not answer a new request from a walk that began before the changes', async () => {
+    const index = new ProjectFileIndex(root)
+    const first = index.refresh()
+    await writeFile(join(root, 'late.ts'), '')
+    index.markStale()
+    await index.refresh()
+    expect(index.paths()).toEqual(['late.ts'])
+    await first
+  })
+
+  it('tries a failed walk again, and lists nothing for a folder that is gone', async () => {
+    await writeFile(join(root, 'a.ts'), '')
+    const index = new ProjectFileIndex(root)
+    await index.refresh()
+    await rm(root, { recursive: true })
+    index.markStale()
+    await expect(index.refresh()).rejects.toThrow()
+    expect(index.paths()).toEqual([])
+    await mkdir(root)
+    await writeFile(join(root, 'b.ts'), '')
+    await index.refresh()
+    expect(index.paths()).toEqual(['b.ts'])
   })
 
   it('ignores absolute paths outside the workspace root', async () => {
