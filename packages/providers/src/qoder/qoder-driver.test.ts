@@ -4,7 +4,18 @@ import type { AdapterSession, Driver } from '../driver'
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import { AsyncQueue } from '../claude/async-queue'
 import { ClaudeSessionPool } from '../claude/session-pool'
-import { QoderDriver, buildQoderOptions, type QoderQuery } from './qoder-driver'
+import {
+  QoderDriver,
+  buildQoderOptions,
+  type QoderDriverOptions,
+  type QoderQuery,
+} from './qoder-driver'
+
+const sdk = vi.hoisted(() => ({ loads: 0, startDaemon: vi.fn(), query: vi.fn() }))
+vi.mock('@qoder-ai/qoder-agent-sdk', () => {
+  sdk.loads++
+  return { startDaemon: sdk.startDaemon, query: sdk.query }
+})
 
 const session: AdapterSession = {
   sessionId: 'ari-session',
@@ -78,6 +89,30 @@ function fake(
   return { runtime, received, close }
 }
 describe('Qoder SDK driver', () => {
+  it('loads the SDK with the first turn, once, and signs in through the CLI', async () => {
+    const stop = vi.fn(async () => undefined)
+    sdk.startDaemon.mockImplementation(async () => ({ stop }))
+    sdk.query.mockImplementation(
+      ({ options, prompt }: Parameters<NonNullable<QoderDriverOptions['query']>>[0]) =>
+        fake(options, prompt).runtime,
+    )
+    const driver = new QoderDriver('/qodercli', { pool: null })
+    expect(sdk.loads).toBe(0)
+    for (const sessionId of ['one', 'two']) {
+      const adapter = await driver.create({ ...session, sessionId })
+      const events = await collect(adapter.start())
+      await adapter.dispose()
+      expect(events.some((event) => event.type === 'error')).toBe(false)
+    }
+    expect(sdk.loads).toBe(1)
+    expect(sdk.query).toHaveBeenCalledTimes(2)
+    expect(sdk.startDaemon).toHaveBeenCalledWith(
+      expect.objectContaining({
+        auth: { type: 'qodercli' },
+        pathToQoderCLIExecutable: '/qodercli',
+      }),
+    )
+  })
   it('keeps child activity and approval live after the parent settles, and stops the exact native task', async () => {
     const pool = new ClaudeSessionPool()
     pools.push(pool)

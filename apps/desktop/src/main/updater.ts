@@ -12,31 +12,45 @@ import {
 // electron-updater is CommonJS; the main bundle is ESM, so resolve it through
 // require instead of a named import (which throws at runtime in Electron).
 const nodeRequire = createRequire(import.meta.url)
-const { autoUpdater } = nodeRequire('electron-updater') as { autoUpdater: AppUpdater }
 
 /**
  * Wires the controller's handlers onto electron-updater. Each handler binds to
  * its own event, so electron-updater's payload types (`UpdateInfo`,
  * `ProgressInfo`) are unwrapped here and nothing downstream sees them.
+ *
+ * Loading it takes a third of a second, so it waits for the first check, the
+ * schedule's or the user's, instead of holding up every launch. Nothing happens
+ * in it before that: it acts on quit only after a download.
  */
 function createElectronPort(handlers: UpdateHandlers): UpdatePort {
-  autoUpdater.on('checking-for-update', () => handlers.checkingForUpdate())
-  autoUpdater.on('update-available', (info) => handlers.available(info.version))
-  autoUpdater.on('update-not-available', () => handlers.notAvailable())
-  autoUpdater.on('download-progress', (progress) => handlers.progress(progress.percent))
-  autoUpdater.on('update-downloaded', (info) => handlers.downloaded(info.version))
-  autoUpdater.on('error', (error) => handlers.error(error.message))
+  const settings: Partial<Pick<AppUpdater, 'autoDownload' | 'autoInstallOnAppQuit'>> = {}
+  let loaded: AppUpdater | null = null
+  const updater = (): AppUpdater => {
+    if (loaded) return loaded
+    const { autoUpdater } = nodeRequire('electron-updater') as { autoUpdater: AppUpdater }
+    autoUpdater.on('checking-for-update', () => handlers.checkingForUpdate())
+    autoUpdater.on('update-available', (info) => handlers.available(info.version))
+    autoUpdater.on('update-not-available', () => handlers.notAvailable())
+    autoUpdater.on('download-progress', (progress) => handlers.progress(progress.percent))
+    autoUpdater.on('update-downloaded', (info) => handlers.downloaded(info.version))
+    autoUpdater.on('error', (error) => handlers.error(error.message))
+    loaded = Object.assign(autoUpdater, settings)
+    return loaded
+  }
 
   return {
     currentVersion: () => app.getVersion(),
-    checkForUpdates: () => autoUpdater.checkForUpdates(),
-    downloadUpdate: () => autoUpdater.downloadUpdate(),
-    quitAndInstall: () => autoUpdater.quitAndInstall(),
+    // Async, so a failure to load reaches the user the way a failed check does.
+    checkForUpdates: async () => updater().checkForUpdates(),
+    downloadUpdate: async () => updater().downloadUpdate(),
+    quitAndInstall: () => updater().quitAndInstall(),
     setAutoDownload: (enabled) => {
-      autoUpdater.autoDownload = enabled
+      settings.autoDownload = enabled
+      if (loaded) loaded.autoDownload = enabled
     },
     setInstallOnQuit: (enabled) => {
-      autoUpdater.autoInstallOnAppQuit = enabled
+      settings.autoInstallOnAppQuit = enabled
+      if (loaded) loaded.autoInstallOnAppQuit = enabled
     },
   }
 }

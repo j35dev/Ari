@@ -1,14 +1,12 @@
-import {
-  query,
-  qodercliAuth,
-  type Options,
-  type Query,
-  type SDKMessage,
-  type SDKUserMessage,
-  type CanUseTool,
-  type PermissionResult,
+import type {
+  Options,
+  Query,
+  SDKMessage,
+  SDKUserMessage,
+  CanUseTool,
+  PermissionResult,
   startDaemon,
-  type Daemon,
+  Daemon,
 } from '@qoder-ai/qoder-agent-sdk'
 import { randomUUID } from 'node:crypto'
 import type { AgentEvent } from '@ari/contracts/agent-event'
@@ -59,11 +57,14 @@ export interface QoderDriverOptions {
   startDaemon?: typeof startDaemon
 }
 
+/** Loaded with the first Qoder turn: it takes about half a second, which every launch would wait for. */
+const qoderSdk = () => import('@qoder-ai/qoder-agent-sdk')
+
 export function buildQoderOptions(session: AdapterSession, binary: string): Options {
   const env = session.runtimeEnv ?? { ...process.env }
   const proxy = env.HTTPS_PROXY ?? env.https_proxy ?? env.HTTP_PROXY ?? env.http_proxy
   return {
-    auth: qodercliAuth(),
+    auth: { type: 'qodercli' },
     cwd: session.workspacePath,
     pathToQoderCLIExecutable: binary,
     env,
@@ -550,7 +551,7 @@ export class QoderDriver implements Driver {
         // SDK's implicit daemon is process-wide. Own it per parked session so
         // account credentials and environment never bleed between sessions.
         if (!this.options.query || this.options.startDaemon)
-          daemon = await (this.options.startDaemon ?? startDaemon)({
+          daemon = await (this.options.startDaemon ?? (await qoderSdk()).startDaemon)({
             auth: { type: 'qodercli' },
             pathToQoderCLIExecutable: this.binary,
             env: opts.env,
@@ -571,7 +572,7 @@ export class QoderDriver implements Driver {
         process = openSession(
           session,
           queryOptions,
-          this.options.query ?? query,
+          this.options.query ?? (await qoderSdk()).query,
           owned ? () => owned.stop() : undefined,
         )
       }
