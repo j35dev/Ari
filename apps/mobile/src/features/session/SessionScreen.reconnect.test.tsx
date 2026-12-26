@@ -2,6 +2,7 @@
 // @vitest-environment-options {"url":"https://first.example/"}
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { transcriptMark } from '@ari/contracts/message'
 import { AppProvider, useApp } from '../../lib/app-state'
 import { MemoryDeviceStore } from '../../lib/device-key'
 import { readDraft, readPending, writePending } from '../../lib/draft'
@@ -22,7 +23,7 @@ interface ControlledSession {
   connect: ReturnType<
     typeof vi.fn<(signal?: AbortSignal, options?: { resume?: boolean }) => Promise<ConnectionState>>
   >
-  query: ReturnType<typeof vi.fn<(op: string) => Promise<unknown>>>
+  query: ReturnType<typeof vi.fn<(op: string, params?: { known?: number }) => Promise<unknown>>>
   send: ReturnType<typeof vi.fn<(command: unknown, key?: string) => Promise<unknown>>>
   subscribe: ReturnType<typeof vi.fn>
   streams: Stream[]
@@ -79,7 +80,9 @@ vi.mock('../../lib/session', () => ({
       return this.capabilities.includes(op)
     }
     disconnect(): void {}
-    query = vi.fn(async (op: string): Promise<unknown> => (op === 'session.get' ? snapshot : []))
+    query = vi.fn(async (op: string, _params?: { known?: number }): Promise<unknown> =>
+      op === 'session.get' ? snapshot : [],
+    )
     send = vi.fn<(command: unknown, key?: string) => Promise<unknown>>()
     subscribe = vi.fn(
       (
@@ -217,6 +220,44 @@ describe('active-session reconnect ownership', () => {
     expect(session.query).not.toHaveBeenCalledWith('session.get', expect.anything())
     await advance(25000)
     expect(session.subscribe).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks after a drop, and every half minute, only for what it does not hold', async () => {
+    const { session } = await mount()
+    const { messages: _messages, ...state } = snapshot
+    const missed = {
+      id: 'm_missed',
+      sessionId: 'sess_1',
+      turnId: null,
+      role: 'user' as const,
+      parts: [{ type: 'text' as const, text: 'Written while away' }],
+      createdAt: 2,
+    }
+    const events = [{ seq: 5, event: { type: 'user.message.added', at: 2, message: missed } }]
+    session.query.mockClear()
+    session.query.mockImplementation(async (op, params) =>
+      op !== 'session.get'
+        ? []
+        : params?.known === undefined
+          ? snapshot
+          : {
+              ...state,
+              seq: 5,
+              events: events.filter((event) => event.seq > params.known!),
+              mark: transcriptMark([missed]),
+            },
+    )
+    vi.useFakeTimers()
+    act(() => session.streams[0]!.close(1006))
+    await advance(2100)
+    expect(screen.getByText('Written while away')).toBeTruthy()
+    await advance(36_000)
+    const reads = session.query.mock.calls.flatMap(([op, params]) =>
+      op === 'session.get' ? [params?.known] : [],
+    )
+    expect(reads[0]).toBe(4)
+    expect(reads.length).toBeGreaterThan(1)
+    expect(new Set(reads.slice(1))).toEqual(new Set([5]))
   })
 
   it('keeps retrying an unreachable computer, more slowly each time, while on screen', async () => {

@@ -1,11 +1,13 @@
-import { describe, expect, it } from 'vitest'
-import type { Message } from '@ari/contracts/message'
+import { describe, expect, it, vi } from 'vitest'
+import { transcriptMark, type Message } from '@ari/contracts/message'
 import {
   applyEvents,
   fromSnapshot,
   prependPage,
+  readSnapshot,
   type StreamedEvent,
   type TranscriptSnapshot,
+  type TranscriptUpdate,
 } from './transcript'
 
 function message(id: string, role: Message['role'], text: string): Message {
@@ -78,6 +80,82 @@ describe('sub-agents the agent runs in the background', () => {
   it('keeps what it saw live when an older desktop does not list them', () => {
     const live = applyEvents(fromSnapshot(snapshot(), null), [worker(11, 'w1')]).transcript
     expect(fromSnapshot({ ...snapshot(), seq: 11 }, live).workers).toEqual(live.workers)
+  })
+})
+
+describe('reading again what is already held', () => {
+  const { messages, ...state } = snapshot({ seq: 11 })
+  const reply = message('a2', 'assistant', 'More')
+  const update = (fields: Partial<TranscriptUpdate> = {}): TranscriptUpdate => ({
+    ...state,
+    events: [
+      event(11, { type: 'assistant.parts.appended', messageId: 'a2', parts: reply.parts, at: 1 }),
+    ],
+    mark: transcriptMark([...messages, reply]),
+    ...fields,
+  })
+  const page = snapshot({ seq: 11, messages: [message('new', 'user', 'From the page')] })
+
+  it('says how far it got, folds what is newer and keeps the messages it has', async () => {
+    const held = fromSnapshot(snapshot(), null)
+    const get = vi.fn(async () => update())
+    const read = await readSnapshot(get, held)
+    expect(get.mock.calls).toEqual([[{ known: 10 }]])
+    expect(read?.messages).toEqual([...messages, reply])
+    const next = fromSnapshot(read!, held)
+    expect(next.seq).toBe(11)
+    expect(next.messages[0]).toBe(held.messages[0])
+  })
+
+  it.each([
+    ['folds to something else than the computer has', { mark: 'other' }],
+    ['leaves an event out', { events: [], seq: 11 }],
+    ['cannot be folded', { events: [{ seq: 11, event: 'unknown' }] }],
+  ])('reads the page when the answer %s', async (_what, fields) => {
+    const get = vi.fn(async ({ known }: { known?: number }) =>
+      known === undefined ? page : update(fields),
+    )
+    expect(await readSnapshot(get, fromSnapshot(snapshot(), null))).toBe(page)
+    expect(get.mock.calls).toEqual([[{ known: 10 }], [{}]])
+  })
+
+  it('takes the page an older computer answers with, and hears that the session is gone', async () => {
+    const held = fromSnapshot(snapshot(), null)
+    const older = vi.fn(async () => page)
+    expect(await readSnapshot(older, held)).toBe(page)
+    expect(older).toHaveBeenCalledOnce()
+    expect(await readSnapshot(async () => null, held)).toBeNull()
+  })
+
+  it('asks for the page while nothing is held or something was missed, until a page came', async () => {
+    const start = fromSnapshot(snapshot(), null)
+    const get = vi.fn(async () => page)
+    const gap = applyEvents(start, [event(12, { type: 'turn.started', turnId: 't' })])
+    const rewritten = applyEvents(start, [
+      event(11, { type: 'assistant.parts.appended', messageId: 'a1', parts: [], replayFromSeq: 9 }),
+    ])
+    for (const { transcript, reconcile } of [gap, rewritten]) {
+      expect(reconcile).toBe('now')
+      // What streams in afterwards does not make up for it.
+      const later = applyEvents(transcript, [event(13, { type: 'usage.recorded' })]).transcript
+      expect(later.whole).toBe(false)
+      await readSnapshot(get, later)
+      expect(fromSnapshot(page, later).whole).toBe(true)
+    }
+    await readSnapshot(get, null)
+    expect(get.mock.calls).toEqual([[{}], [{}], [{}]])
+  })
+
+  it('files a reply under the turn that is running when it begins', () => {
+    const begins = (seq: number, messageId: string): StreamedEvent =>
+      event(seq, { type: 'assistant.parts.appended', messageId, parts: reply.parts })
+    const { transcript } = applyEvents(fromSnapshot(snapshot({ activeTurnId: 't1' }), null), [
+      begins(11, 'a2'),
+      event(12, { type: 'turn.settled', turnId: 't1' }),
+      event(13, { type: 'turn.started', turnId: 't2' }),
+      begins(14, 'a3'),
+    ])
+    expect(transcript.messages.slice(2).map((entry) => entry.turnId)).toEqual(['t1', 't2'])
   })
 })
 
