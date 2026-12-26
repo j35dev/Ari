@@ -91,7 +91,7 @@ function fake(
 describe('Qoder SDK driver', () => {
   it('loads the SDK with the first turn, once, and signs in through the CLI', async () => {
     const stop = vi.fn(async () => undefined)
-    sdk.startDaemon.mockImplementation(async () => ({ stop }) as unknown as Daemon)
+    sdk.startDaemon.mockImplementation(async () => ({ stop }))
     sdk.query.mockImplementation(
       ({ options, prompt }: Parameters<NonNullable<QoderDriverOptions['query']>>[0]) =>
         fake(options, prompt).runtime,

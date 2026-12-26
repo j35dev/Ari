@@ -1,4 +1,5 @@
 // @vitest-environment node
+import type * as NodeModule from 'node:module'
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppUpdateFrame } from '@ari/contracts/rpc'
@@ -8,7 +9,7 @@ const load = vi.hoisted(() => vi.fn<(name: string) => unknown>())
 vi.mock('electron', () => ({ app, shell: { openExternal: vi.fn() } }))
 // electron-updater is loaded through createRequire, which vi.mock does not reach.
 vi.mock('node:module', async (original) => ({
-  ...(await original<typeof import('node:module')>()),
+  ...(await original<typeof NodeModule>()),
   createRequire: () => load,
 }))
 
