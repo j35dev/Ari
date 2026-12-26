@@ -32,7 +32,11 @@ describe('compactEventImages', () => {
       revokeObjectURL: vi.fn((url: string) => revoked.push(url)),
     })
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    Reflect.deleteProperty(Uint8Array, 'fromBase64')
+  })
 
   it('moves a large Anthropic image block into a Blob URL and keeps everything else', () => {
     const blobs = new ImageBlobs()
@@ -72,6 +76,23 @@ describe('compactEventImages', () => {
     const broken = toolResult(`[{"type":"image" ${'x'.repeat(30_000)}`)
     for (const event of [small, text, broken]) expect(compactEventImages(event, blobs)).toBe(event)
     expect(created).toBe(0)
+  })
+
+  it('lets the browser decode the bytes, and keeps text it refuses', () => {
+    const fromBase64 = vi.fn((data: string) => {
+      if (!/^[A-Za-z0-9+/=]*$/.test(data)) throw new SyntaxError('not base64')
+      return new Uint8Array(Buffer.from(data, 'base64'))
+    })
+    Object.defineProperty(Uint8Array, 'fromBase64', { configurable: true, value: fromBase64 })
+    const loop = vi.spyOn(globalThis, 'atob')
+    const image = (data: string) =>
+      toolResult(JSON.stringify([{ type: 'image', mimeType: 'image/png', data }]))
+    const blobs = new ImageBlobs()
+    expect(resultOf(compactEventImages(image(DATA), blobs))).toContain('blob:ari/1')
+    const refused = image('#'.repeat(20_000))
+    expect(compactEventImages(refused, blobs)).toBe(refused)
+    expect(fromBase64).toHaveBeenCalledTimes(2)
+    expect(loop).not.toHaveBeenCalled()
   })
 
   it('revokes its URLs when the transcript goes away', () => {

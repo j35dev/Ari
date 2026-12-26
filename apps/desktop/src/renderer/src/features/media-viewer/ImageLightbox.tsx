@@ -29,6 +29,7 @@ import {
 } from './media-viewer-store'
 import { CLOSE_MS, flyImage, pictureInChat } from './image-flight'
 import { forgetGalleryImages, loadGalleryImage, useGalleryImage } from './use-gallery-image'
+import { useThumbnails, type Thumbnail } from './use-thumbnails'
 import './media-viewer.css'
 
 const MAX_SCALE = 8
@@ -452,6 +453,9 @@ function NavButton({
   )
 }
 
+/** A thumbnail's side in CSS pixels: `size-12` below. */
+const THUMB_SIZE = 48
+
 function Filmstrip({
   items,
   index,
@@ -462,6 +466,7 @@ function Filmstrip({
   onPick: (index: number) => void
 }) {
   const strip = useRef<HTMLDivElement | null>(null)
+  const thumbnails = useThumbnails(items, index, THUMB_SIZE)
   useEffect(() => {
     const active = strip.current?.querySelector<HTMLElement>('[aria-current="true"]')
     active?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'smooth' })
@@ -481,6 +486,7 @@ function Filmstrip({
           <Thumb
             key={entry.key}
             item={entry}
+            thumbnail={thumbnails.get(entry.key)}
             active={entryIndex === index}
             onClick={() => onPick(entryIndex)}
           />
@@ -492,14 +498,16 @@ function Filmstrip({
 
 function Thumb({
   item,
+  thumbnail,
   active,
   onClick,
 }: {
   item: GalleryItem
+  /** Undefined until it is drawn. */
+  thumbnail: Thumbnail | undefined
   active: boolean
   onClick: () => void
 }) {
-  const image = useGalleryImage(item.source)
   return (
     <button
       type="button"
@@ -514,17 +522,31 @@ function Thumb({
           : 'opacity-45 hover:opacity-85',
       )}
     >
-      {typeof image === 'object' ? (
+      {thumbnail === 'missing' ? (
+        <ImageOff size={14} className="m-auto text-fg-subtle" aria-hidden />
+      ) : thumbnail && 'url' in thumbnail ? (
         <ScaledImage
-          src={image.url}
+          src={thumbnail.url}
           name={item.name}
           alt=""
           draggable={false}
           className="size-full object-cover"
         />
-      ) : image === 'missing' ? (
-        <ImageOff size={14} className="m-auto text-fg-subtle" aria-hidden />
+      ) : thumbnail ? (
+        <Still bitmap={thumbnail} />
       ) : null}
     </button>
   )
+}
+
+function Still({ bitmap }: { bitmap: ImageBitmap }) {
+  const ref = useRef<HTMLCanvasElement | null>(null)
+  useLayoutEffect(() => {
+    const canvas = ref.current!
+    // Setting the size also clears it, so a transparent picture is never drawn twice.
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    canvas.getContext('2d')?.drawImage(bitmap, 0, 0)
+  }, [bitmap])
+  return <canvas ref={ref} className="block size-full object-cover" />
 }
