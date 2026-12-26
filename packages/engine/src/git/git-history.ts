@@ -19,11 +19,13 @@ export async function readGitHistory(
     return result
   }
   const format = '--format=%H%x00%s%x00%an%x00%aI%x00'
-  const commits = status.headOid
-    ? await git.run(['log', '-60', format, '--'], { signal, maxBytes: 512 * 1024 })
-    : ok('')
+  const [commits, stashes] = await Promise.all([
+    status.headOid
+      ? git.run(['log', '-60', format, '--'], { signal, maxBytes: 512 * 1024 })
+      : ok(''),
+    git.run(['stash', 'list', '-30', format], { signal, maxBytes: 256 * 1024 }),
+  ])
   if (!commits.ok) return commits
-  const stashes = await git.run(['stash', 'list', '-30', format], { signal, maxBytes: 256 * 1024 })
   if (!stashes.ok) return stashes
   return ok({ commits: parse(commits.value), stashes: parse(stashes.value) })
 }
