@@ -223,8 +223,10 @@ export class SshTunnels {
     session.on('error', () => undefined)
     session.once('connect', () => session.setLocalWindowSize(WINDOW_BYTES))
     session.once('close', () => child.kill())
-    child.once('close', () => session.destroy())
-    if (child.exitCode !== null || child.signalCode !== null) session.destroy()
+    // Ending the wire closes the session. Destroying the session here instead makes
+    // Node write to a stream that is already ending, which it treats as fatal.
+    child.once('close', () => wire.destroy())
+    if (child.exitCode !== null || child.signalCode !== null) wire.destroy()
     return { child, session }
   }
 

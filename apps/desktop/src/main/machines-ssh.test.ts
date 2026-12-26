@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
+import { PassThrough, Writable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '@ari/engine/session-store'
 import { SSH_ROUTE_AUDIENCE } from '@ari/contracts/route-auth'
@@ -216,6 +218,33 @@ describe('computers over SSH', () => {
     await expect(opening).rejects.toThrow()
     await ended(slow.children[1]!)
     await expect(tunnels.open('ssh://box')).rejects.toThrow('Ari is closing.')
+  })
+
+  it('closes cleanly when SSH dies before its input has finished ending', async () => {
+    const stdout = new PassThrough()
+    const child = Object.assign(new EventEmitter(), {
+      stdout,
+      stderr: new PassThrough(),
+      // A dead process never confirms the end of its input.
+      stdin: new Writable({ write: (_chunk, _encoding, done) => done(), final: () => undefined }),
+      exitCode: null,
+      signalCode: null,
+      kill: vi.fn(),
+    })
+    const tunnels = new SshTunnels({ ssh: () => 'ssh', spawn: () => child as never })
+    const opening = tunnels.open('ssh://box')
+    stdout.write('ari-bridge 1\n')
+    // An empty HTTP/2 SETTINGS frame.
+    stdout.write(Buffer.from('000000040000000000', 'hex'))
+    await opening
+    const stream = tunnels.connect('ssh://box')
+    const lost = expect(stream).rejects.toThrow(/stopped answering/)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    stdout.end()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    child.emit('close', 0)
+    await lost
+    await vi.waitFor(() => expect(child.kill).toHaveBeenCalled())
   })
 
   it('does not wake a disconnected SSH computer from the minute check', async () => {

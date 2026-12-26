@@ -215,7 +215,9 @@ function gatewayOptions(
             if (response.headers['content-encoding'] !== 'gzip') return finish(body)
             gunzip(body, { maxOutputLength: MAX_RESPONSE_BYTES }, (error, unpacked) =>
               error
-                ? reject(new Error('The computer response could not be unpacked.', { cause: error }))
+                ? reject(
+                    new Error('The computer response could not be unpacked.', { cause: error }),
+                  )
                 : finish(unpacked),
             )
           })
