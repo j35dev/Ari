@@ -5,6 +5,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { RepositoryGit } from '@ari/engine/git'
 import { initialReadModel } from '@ari/engine/projection'
 import type { StreamFrame } from '@ari/contracts/rpc'
 import { SourceControlHost } from './source-control-host'
@@ -278,6 +279,97 @@ describe('scoped source-control RPC', { timeout: 30_000 }, () => {
     expect(await result).toMatchObject({ ok: false, error: { code: 'unavailable' } })
     expect(await registry.invoke('scm.cancel', { requestId: 'request' })).toEqual({
       cancelled: false,
+    })
+  })
+
+  describe('summaries asked for together', () => {
+    const ask = (registry: RpcRegistry, params: object = {}) =>
+      registry.invoke('scm.summary', { projectId: 'p', ...params })
+    const until = (condition: () => boolean) =>
+      vi.waitFor(() => expect(condition()).toBe(true), { interval: 5 })
+    /** Counts Git processes; with `held`, they wait for `release` or for their own cancellation. */
+    function git(held = false) {
+      const original = RepositoryGit.prototype.run
+      const signals: AbortSignal[] = []
+      let release = (): void => undefined
+      const gate = held ? new Promise<void>((resolve) => (release = resolve)) : null
+      vi.spyOn(RepositoryGit.prototype, 'run').mockImplementation(async function (
+        this: RepositoryGit,
+        args,
+        options = {},
+      ) {
+        const signal = options.signal!
+        signals.push(signal)
+        if (gate)
+          await Promise.race([gate, new Promise((r) => signal.addEventListener('abort', r))])
+        return original.call(this, args, options)
+      })
+      return { signals, release: () => release() }
+    }
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('starts one set of Git processes for every caller on a folder', async () => {
+      const { registry } = fixture()
+      const { signals } = git()
+      await ask(registry)
+      const one = signals.length
+      signals.length = 0
+      const replies = await Promise.all(Array.from({ length: 13 }, () => ask(registry)))
+      expect(signals).toHaveLength(one)
+      for (const reply of replies) expect(reply).toMatchObject({ ok: true, value: { ahead: 0 } })
+      await ask(registry)
+      expect(signals).toHaveLength(one * 2)
+    })
+
+    it('never answers with a read that began before a known change', async () => {
+      const { registry, host } = fixture()
+      const { signals, release } = git(true)
+      const before = ask(registry)
+      await until(() => signals.length > 0)
+      const one = signals.length
+      host.endSharing()
+      const after = ask(registry)
+      await until(() => signals.length === one * 2)
+      await writeFile(join(root, 'new.txt'), 'new\n')
+      release()
+      expect(await before).toMatchObject({ ok: true })
+      expect(await after).toMatchObject({ ok: true, value: { changedFiles: 1 } })
+    })
+
+    it('does not hand a slow read to someone who asks a second later', async () => {
+      const { registry } = fixture()
+      const { signals, release } = git(true)
+      const early = ask(registry)
+      await until(() => signals.length > 0)
+      const one = signals.length
+      const now = performance.now()
+      vi.spyOn(performance, 'now').mockReturnValue(now + 1_000)
+      const late = ask(registry)
+      await until(() => signals.length === one * 2)
+      release()
+      for (const reply of await Promise.all([early, late]))
+        expect(reply).toMatchObject({ ok: true })
+    })
+
+    it('cancels one caller without the others, and stops Git with the last one', async () => {
+      const { registry } = fixture()
+      const { signals, release } = git(true)
+      const cancelled = { ok: false, error: { code: 'unavailable', message: 'Request cancelled.' } }
+      const [a, b] = [ask(registry, { requestId: 'a' }), ask(registry, { requestId: 'b' })]
+      await until(() => signals.length > 0)
+      const one = signals.length
+      await registry.invoke('scm.cancel', { requestId: 'a' })
+      expect(await a).toEqual(cancelled)
+      expect(signals.some((signal) => signal.aborted)).toBe(false)
+      await registry.invoke('scm.cancel', { requestId: 'b' })
+      expect(await b).toEqual(cancelled)
+      expect(signals.every((signal) => signal.aborted)).toBe(true)
+      const next = ask(registry)
+      await until(() => signals.length === one * 2)
+      release()
+      expect(await next).toMatchObject({ ok: true })
     })
   })
 

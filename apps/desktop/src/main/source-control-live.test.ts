@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,11 +21,14 @@ afterEach(async () => {
   for (const close of closers.splice(0)) close()
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
-function fixture(deps: ConstructorParameters<typeof SourceControlLive>[2]) {
+function fixture(
+  deps: ConstructorParameters<typeof SourceControlLive>[2],
+  rootOf: ConstructorParameters<typeof SourceControlHost>[1]['root'] = async () => root,
+) {
   const frames: StreamFrame[] = []
   const registry = new RpcRegistry({ send: (frame) => frames.push(frame) })
   const host = new SourceControlHost(registry, {
-    root: async () => root,
+    root: rootOf,
     session: async () => initialReadModel(),
   })
   const live = new SourceControlLive(registry, host, deps)
@@ -35,7 +38,7 @@ function fixture(deps: ConstructorParameters<typeof SourceControlLive>[2]) {
     live.close()
     host.close()
   })
-  return { registry, live, frames }
+  return { registry, live, host, frames }
 }
 
 describe('live source-control leases', { timeout: 30_000 }, () => {
@@ -122,6 +125,103 @@ describe('live source-control leases', { timeout: 30_000 }, () => {
     expect(watch).not.toHaveBeenCalled()
     live.watch('a', { projectId: 'p' })
     await vi.waitFor(() => expect(frames[0]?.payload).toMatchObject({ error: 'cannot watch' }))
+  })
+
+  it('tells only readers of the changed repository, by any path to it', async () => {
+    const other = await mkdtemp(join(tmpdir(), 'ari-scm-other-'))
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', args, { cwd, stdio: 'pipe' })
+    try {
+      git(other, 'init', '-q')
+      const nested = join(root, 'nested')
+      const worktree = join(other, 'linked')
+      await mkdir(join(root, 'sub'))
+      await mkdir(nested)
+      git(nested, 'init', '-q')
+      git(root, 'add', 'a.txt')
+      const identity = [
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@ari.dev',
+        '-c',
+        'commit.gpgsign=false',
+      ]
+      git(root, ...identity, 'commit', '-qm', 'first')
+      git(root, 'worktree', 'add', '-q', worktree)
+      const roots: Record<string, string> = {
+        main: root,
+        // The same folder as Windows may spell it.
+        ...(process.platform === 'win32'
+          ? { spelled: root.toUpperCase().replaceAll('\\', '/') + '/' }
+          : {}),
+        sub: join(root, 'sub'),
+        nested,
+        worktree,
+        other,
+        gone: join(root, 'gone'),
+      }
+      const watch = vi.fn(async () => ({ ok: true as const, value: async () => undefined }))
+      const { registry, live, host, frames } = fixture(
+        { watch, busy: async () => false },
+        async ({ sessionId }) => roots[sessionId!]!,
+      )
+      const here = Object.keys(roots).filter((id) => !['other', 'gone', 'worktree'].includes(id))
+      for (const id of [...here, 'worktree', 'other']) {
+        registry.subscribe({ id, name: 'scm.changed', params: { sessionId: id } })
+        live.watch(id, { sessionId: id })
+      }
+      // The two spellings are one folder, so they share its watcher.
+      await vi.waitFor(() => expect(watch).toHaveBeenCalledTimes(5))
+      const told = async (sessionId: string): Promise<string[]> => {
+        frames.length = 0
+        await live.turnEnded({ sessionId })
+        return frames.map((frame) => frame.id).sort()
+      }
+      const repository = [...here, 'worktree'].sort()
+      // The linked worktree happens to lie inside `other`, whose status lists it.
+      expect(await told('main')).toEqual(repository)
+      expect(await told('worktree')).toEqual(
+        [...here, 'other', 'worktree'].filter((id) => id !== 'nested').sort(),
+      )
+      expect(await told('sub')).toEqual(repository.filter((id) => id !== 'nested'))
+      expect(await told('nested')).toEqual(here.filter((id) => id !== 'sub').sort())
+      expect(await told('other')).toEqual(['other', 'worktree'])
+      if (roots['spelled']) expect(await told('spelled')).toEqual(repository)
+      // A deleted folder cannot say whom it concerns.
+      expect(await told('gone')).toEqual([...repository, 'other'].sort())
+      const ended = vi.spyOn(host, 'endSharing')
+      void live.turnEnded({ sessionId: 'main' })
+      expect(ended).toHaveBeenCalledOnce()
+    } finally {
+      await rm(other, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    }
+  })
+
+  it('stops sharing reads once a mutation or the watcher reports a change', async () => {
+    let notify!: () => void
+    const watch = vi.fn(async (_root: string, onChange: () => void) => {
+      notify = onChange
+      return { ok: true as const, value: async () => undefined }
+    })
+    const { registry, live, host, frames } = fixture({ watch, busy: async () => false })
+    registry.subscribe({ id: 'a', name: 'scm.changed', params: { projectId: 'p' } })
+    live.watch('a', { projectId: 'p' })
+    await vi.waitFor(() => expect(watch).toHaveBeenCalled())
+    const order: string[] = []
+    vi.spyOn(host, 'endSharing').mockImplementation(() => void order.push(`end ${frames.length}`))
+    notify()
+    const snapshot = (await registry.invoke('scm.review', {
+      projectId: 'p',
+      comparison: { kind: 'working-tree' },
+    })) as { value: { id: string } }
+    await registry.invoke('scm.mutate', {
+      projectId: 'p',
+      action: { kind: 'stage', paths: ['a.txt'], snapshotId: snapshot.value.id },
+    })
+    // Each time before the reader hears of it, so its next read is a new one.
+    expect(order).toEqual(['end 0', 'end 1'])
+    expect(frames).toHaveLength(2)
   })
 
   it('awaits pending Git watcher cleanup when a session workspace is released', async () => {

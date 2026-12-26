@@ -32,10 +32,14 @@ const empty = (key: string): State => ({
   loading: false,
 })
 
-/** Single-flight, visibility-scoped reads; coalesce changes and ignore obsolete scope/selection replies. */
+/**
+ * Single-flight, visibility-scoped reads; coalesce changes and ignore obsolete scope/selection replies.
+ * While `hidden` nothing is read: the last reply stays, and being shown again refreshes it.
+ */
 export function useSourceControl(
   scope: GitScope | null,
   comparison: GitComparison | 'summary' | null,
+  hidden = false,
 ) {
   const rpc = useToolSessionClient(scope?.sessionId)
   const wireScope = scope ? toolWireScope(rpc, scope) : null
@@ -45,6 +49,13 @@ export function useSourceControl(
   const [state, setState] = useState<State>(() => empty(key))
   const reload = useRef<() => void>(() => undefined)
   const refresh = useCallback(() => reload.current(), [])
+  const hiddenRef = useRef(hidden)
+  const visibility = useRef<() => void>(() => undefined)
+  // Ahead of the reading effect, so a first mount or a new scope reads once, not twice.
+  useEffect(() => {
+    hiddenRef.current = hidden
+    visibility.current()
+  }, [hidden])
   useEffect(() => {
     if (!wireScope) return
     let closed = false
@@ -56,22 +67,33 @@ export function useSourceControl(
       if (!closed)
         setState((current) => ({ ...(current.key === key ? current : empty(key)), ...patch, key }))
     }
+    const cancel = (): void => {
+      for (const requestId of ids)
+        void rpc
+          .invoke('scm.cancel', { requestId })
+          .catch((error: unknown) => log.warn('Read cancellation failed', { error: String(error) }))
+      ids = []
+    }
     const load = async (): Promise<void> => {
-      if (closed) return
+      if (closed || hiddenRef.current) return
       if (pending) {
         dirty = true
         return
       }
       pending = true
       update({ loading: true, error: null, errorCode: null })
-      ids =
+      const own = (ids =
         comparison === 'summary'
           ? [crypto.randomUUID()]
-          : [crypto.randomUUID(), crypto.randomUUID()]
+          : [crypto.randomUUID(), crypto.randomUUID()])
+      // A cancelled read answers with an error; what was last known outlives it.
+      const settle = (patch: Partial<State>): void => {
+        if (ids === own) update(patch)
+      }
       try {
         if (comparison === 'summary') {
-          const result = await rpc.invoke('scm.summary', { ...wireScope, requestId: ids[0] })
-          update({
+          const result = await rpc.invoke('scm.summary', { ...wireScope, requestId: own[0] })
+          settle({
             summary: result.ok ? result.value : null,
             error: result.ok ? null : result.error.message,
             errorCode: result.ok ? null : result.error.code,
@@ -79,9 +101,9 @@ export function useSourceControl(
           })
         } else {
           const [context, manifest] = await Promise.all([
-            rpc.invoke('scm.status', { ...wireScope, requestId: ids[0] }),
+            rpc.invoke('scm.status', { ...wireScope, requestId: own[0] }),
             comparison
-              ? rpc.invoke('scm.review', { ...wireScope, comparison, requestId: ids[1] })
+              ? rpc.invoke('scm.review', { ...wireScope, comparison, requestId: own[1] })
               : Promise.resolve(null),
           ])
           const failure = !context.ok
@@ -89,7 +111,7 @@ export function useSourceControl(
             : manifest && !manifest.ok
               ? manifest.error
               : null
-          update({
+          settle({
             context: context.ok ? context.value : null,
             manifest: manifest?.ok ? manifest.value : null,
             error: failure?.message ?? null,
@@ -99,7 +121,7 @@ export function useSourceControl(
         }
       } catch (error) {
         log.warn('Source-control read failed', { error: String(error) })
-        update({
+        settle({
           context: null,
           summary: null,
           manifest: null,
@@ -119,7 +141,7 @@ export function useSourceControl(
       }
     }
     const invalidate = (): void => {
-      if (document.hidden || timer) return
+      if (document.hidden || hiddenRef.current || timer) return
       timer = setTimeout(() => {
         timer = undefined
         void load()
@@ -142,6 +164,12 @@ export function useSourceControl(
       void load()
     }
     reload.current = manual
+    // The subscription outlives hiding: ending it would restart the folder's watcher on every switch.
+    const shown = (): void => {
+      if (hiddenRef.current) cancel()
+      else void load()
+    }
+    visibility.current = shown
     window.addEventListener('focus', invalidate)
     document.addEventListener('visibilitychange', invalidate)
     void load()
@@ -152,10 +180,8 @@ export function useSourceControl(
       window.removeEventListener('focus', invalidate)
       document.removeEventListener('visibilitychange', invalidate)
       if (reload.current === manual) reload.current = () => undefined
-      for (const requestId of ids)
-        void rpc
-          .invoke('scm.cancel', { requestId })
-          .catch((error: unknown) => log.warn('Read cancellation failed', { error: String(error) }))
+      if (visibility.current === shown) visibility.current = () => undefined
+      cancel()
     }
   }, [scopeKey, comparisonKey, key, rpc])
   return { ...(scope && state.key === key ? state : { ...empty(key), loading: !!scope }), refresh }

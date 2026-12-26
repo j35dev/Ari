@@ -1158,6 +1158,36 @@ describe('SessionView context meter', () => {
     expect(screen.queryByText(/\d+ turns?$/)).not.toBeInTheDocument()
   })
 
+  it('leaves Git alone while hidden and refreshes the branch when shown again', async () => {
+    const reads = (): number =>
+      invokeMock.mock.calls.filter(([method]) => method === 'scm.summary').length
+    const focus = async (): Promise<void> => {
+      window.dispatchEvent(new Event('focus'))
+      await act(() => new Promise((resolve) => setTimeout(resolve, 350)))
+    }
+    const view = (hidden: boolean) => (
+      <ToastProvider>
+        <SessionView
+          sessionId="sess_1"
+          hidden={hidden}
+          defaults={DEFAULTS}
+          onDefaultsChange={() => undefined}
+        />
+      </ToastProvider>
+    )
+    const { rerender } = render(view(false))
+    await screen.findByLabelText('Message')
+    emitUsage()
+    await screen.findByTitle('ari/tabs')
+    const before = reads()
+    rerender(view(true))
+    await focus()
+    expect(reads()).toBe(before)
+    rerender(view(false))
+    expect(screen.getByTitle('ari/tabs')).toBeInTheDocument()
+    expect(reads()).toBe(before + 1)
+  })
+
   function emitUsage(): void {
     emitSessionEvent({ seq: 1, at: 1, sessionId: 'sess_1', type: 'turn.started', turnId: 'turn_1' })
     emitSessionEvent({
