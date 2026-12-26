@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { classifyRemote } from './host-remote'
+import { chooseHost, classifyRemote } from './host-remote'
 
 describe('classifyRemote', () => {
   it.each([
@@ -73,5 +73,15 @@ describe('classifyRemote', () => {
     expect(
       JSON.stringify(classifyRemote('origin', 'https://user:secret@github.com/acme/demo.git')),
     ).not.toContain('secret')
+  })
+
+  it('prefers origin over another recognized remote', () => {
+    expect(
+      chooseHost([
+        { name: 'upstream', url: 'https://gitlab.com/other/demo.git' },
+        { name: 'origin', url: 'https://github.com/acme/demo.git' },
+      ])?.provider,
+    ).toBe('github')
+    expect(chooseHost([{ name: 'backup', url: '/tmp/repo' }])).toBeNull()
   })
 })

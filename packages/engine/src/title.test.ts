@@ -214,4 +214,8 @@ describe('firstReply', () => {
     ]
     expect(firstReply(messages, 't2')).toBeUndefined()
   })
+
+  it('yields nothing when the turn produced no assistant message', () => {
+    expect(firstReply([message('user', 't1', text('fix it'))], 't1')).toBeUndefined()
+  })
 })

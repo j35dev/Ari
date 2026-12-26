@@ -66,6 +66,13 @@ it('captures the foreground before asynchronous native work and preserves the ta
     expect.objectContaining({ kind: 'insert', target: 'session-target', text: 'dictated' }),
   )
 })
+it('cancels instead of sending text after the owning capture was invalidated', async () => {
+  const target = await service.capture('old')
+  await expect(target.insert('must not insert', () => false)).rejects.toThrow('target changed')
+  expect(
+    mock.children[0]!.postMessage.mock.calls.some(([request]) => request.kind === 'insert'),
+  ).toBe(false)
+})
 it('does not post insertion if the capture was cancelled during the worker handoff', async () => {
   const target = await service.capture('old')
   let current = true

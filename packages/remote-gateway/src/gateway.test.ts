@@ -561,10 +561,14 @@ describe('remote gateway idempotency', () => {
     expect(host.executed).toHaveLength(0)
   })
 
-  it('refuses to open a listener over corrupt receipt history', async () => {
-    const restore = JSON.stringify([
+  it.each([
+    'broken',
+    '{}',
+    '[["key", {}]]',
+    JSON.stringify([
       ['key', { fingerprint: 'a'.repeat(64), at: 1, result: { reply: { ok: false } } }],
-    ])
+    ]),
+  ])('refuses to open a listener over corrupt receipt history: %s', async (restore) => {
     await expect(
       createRemoteGateway({
         host: fakeHost(),
@@ -785,6 +789,20 @@ describe('remote gateway idempotency', () => {
     expect(status).toBe(409)
     expect(errorCode(body)).toBe('idempotency_conflict')
     expect(host.executed).toHaveLength(1)
+  })
+
+  it('answers a status lookup for a key it has seen', async () => {
+    const gateway = await start(fakeHost())
+    const token = await paired(gateway, deviceKey())
+    await call(gateway, '/command', COMMAND, { token })
+    const { status, body } = await call(
+      gateway,
+      '/query',
+      { op: 'command.status', idempotencyKey: COMMAND.idempotencyKey },
+      { token },
+    )
+    expect(status).toBe(200)
+    expect(body['result']).toEqual({ ok: true, result: { accepted: true } })
   })
 
   it('replays a failed command as a failure rather than an empty success', async () => {

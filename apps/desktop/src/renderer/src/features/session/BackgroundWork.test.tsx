@@ -25,6 +25,17 @@ it('summarises what runs, and nothing when nothing does', () => {
   expect(backgroundSummary([], true)).toBe('Working in background')
 })
 
+it('stays hidden until something runs in the background', () => {
+  const { rerender } = render(
+    <BackgroundWork tasks={[task({ id: 'a', status: 'completed', endedAt: 2_000 })]} />,
+  )
+  expect(screen.queryByRole('button', { name: 'Background work' })).not.toBeInTheDocument()
+  rerender(<BackgroundWork tasks={[task({ id: 'a' })]} />)
+  expect(screen.getByRole('button', { name: 'Background work' })).toHaveTextContent(
+    '1 agent working',
+  )
+})
+
 it('lists running and recently finished work with status, activity and timing', async () => {
   render(
     <BackgroundWork

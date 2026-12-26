@@ -120,6 +120,16 @@ describe('useAppUpdateToast', () => {
     expect(screen.getAllByText('Ari 0.4.0 is ready')).toHaveLength(1)
   })
 
+  it('stays quiet about a background check that failed', async () => {
+    const stream = captureStream()
+    renderWatcher()
+
+    stream.push({ type: 'checking', manual: false })
+    stream.push({ type: 'error', message: 'offline' })
+
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+  })
+
   it('explains a download that failed after the user clicked Update', async () => {
     const stream = captureStream()
     invokeFn.mockResolvedValue({ started: true })

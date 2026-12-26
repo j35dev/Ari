@@ -132,6 +132,11 @@ describe('BrowserService', () => {
     )
   })
 
+  it('rejects keys for an unknown tab', async () => {
+    const service = new BrowserService(() => fakeGuest().guest, vi.fn())
+    await expect(service.key('missing', 'a', 0)).rejects.toThrow('unknown browser tab missing')
+  })
+
   it('releases a drag at the destination when a move throws', async () => {
     const { guest } = fakeGuest()
     guest.executeJavaScript = vi.fn(async () => [800, 600])

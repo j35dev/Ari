@@ -121,9 +121,13 @@ describe('contracts', () => {
         window: { x: 0, y: 0, width: 100, height: 100, maximized: true },
       }).window?.maximized,
     ).toBe(true)
+    expect(
+      settingsUpdateSchema.safeParse({ permissions: { allowlist: 'git status' } }).success,
+    ).toBe(false)
+    expect(settingsUpdateSchema.safeParse({ window: { x: 'a' } }).success).toBe(false)
   })
 
-  it.each([undefined, {}])(
+  it.each([undefined, {}, { defaultDriverKind: 'codex' }])(
     'defaults missing session permissions to full access for %j',
     (sessions) => {
       expect(settingsSchema.parse({ version: 1, sessions }).sessions.defaultPermissionMode).toBe(
@@ -153,6 +157,14 @@ describe('contracts', () => {
     )
   })
 
+  it('drops the retired glass preference from stored settings and patches', () => {
+    const parsed = settingsSchema.parse({ version: 1, appearance: { glass: true } })
+    expect(parsed.appearance).not.toHaveProperty('glass')
+    expect(settingsUpdateSchema.parse({ appearance: { glass: false } })).toEqual({
+      appearance: {},
+    })
+  })
+
   it('requires a pairing approval to name the confirmation code that was shown', () => {
     const params = {
       invitationId: 'inv_1',
@@ -172,6 +184,12 @@ describe('contracts', () => {
     expect(rpcParams['remote.updateDeviceGrants'].parse(params)).toEqual(params)
     expect(() =>
       rpcParams['remote.updateDeviceGrants'].parse({ ...params, deviceId: '' }),
+    ).toThrow()
+    expect(() =>
+      rpcParams['remote.updateDeviceGrants'].parse({
+        deviceId: 'dev_1',
+        projectIds: ['proj_1'],
+      }),
     ).toThrow()
   })
 

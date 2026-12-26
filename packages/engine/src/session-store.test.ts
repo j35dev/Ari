@@ -165,8 +165,6 @@ describe('SessionStore', () => {
     expect(again.map((s) => s.title)).toEqual(['Renamed', 'Test session'])
   })
 
-  describe('streamed parts', () => {
-  })
 
   describe('index preview', () => {
     it('skips leading whitespace before the preview window, across parts', async () => {

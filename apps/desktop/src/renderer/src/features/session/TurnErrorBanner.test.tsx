@@ -8,8 +8,6 @@ afterEach(cleanup)
 const AUTH_ERROR =
   'AuthError: claude is not authenticated yet — run its login flow once in a terminal, then retry'
 
-describe('TurnErrorBanner resume', () => {
-})
 
 describe('TurnErrorBanner', () => {
   it('shows a short timeout and keeps legacy adapter timings behind Details', async () => {

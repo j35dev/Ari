@@ -69,6 +69,15 @@ describe('EndpointStore multi-model support', () => {
     }
   })
 
+  it('returns null when setting models on an unknown endpoint', async () => {
+    const { store: s, cleanup } = await store()
+    try {
+      expect(await s.setModels('nope', [model('a')])).toBeNull()
+    } finally {
+      await cleanup()
+    }
+  })
+
   it('backfills models for configs written before multi-model support', async () => {
     const { dir, store: s, cleanup } = await store()
     try {

@@ -122,6 +122,13 @@ describe('buildClaudeArgs', () => {
 })
 
 describe('buildUserFrame', () => {
+  it('sends text-only prompts as a single text block', () => {
+    expect(buildUserFrame('do the thing')).toEqual({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'text', text: 'do the thing' }] },
+    })
+  })
+
   it('sends staged images as base64 image blocks after the text', () => {
     expect(buildUserFrame('look', [{ dataBase64: 'aGk=', mimeType: 'image/png' }])).toEqual({
       type: 'user',

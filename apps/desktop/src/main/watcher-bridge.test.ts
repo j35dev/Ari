@@ -71,6 +71,10 @@ describe('watcher bridge', () => {
     expect(getIndexedFiles('p2')).toBeNull()
   })
 
+  it('is a no-op for a path that was never watched', async () => {
+    await expect(stopWatchingProject(join(dir, 'never-watched'), 'nope')).resolves.toBeUndefined()
+  })
+
   it('builds the file index for a project and is idempotent per id', async () => {
     await mkdir(join(dir, 'src'), { recursive: true })
     await writeFile(join(dir, 'src', 'a.ts'), '')

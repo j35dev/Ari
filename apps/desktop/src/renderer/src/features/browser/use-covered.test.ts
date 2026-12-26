@@ -77,6 +77,15 @@ describe('isCovered', () => {
       expect(y).toBeLessThan(window.innerHeight)
     }
   })
+
+  it('does not probe a host entirely outside the viewport', () => {
+    host.getBoundingClientRect = () =>
+      ({ left: -100, top: -100, right: -10, bottom: -10 }) as DOMRect
+    paint(() => document.body)
+
+    expect(isCovered(host)).toBe(false)
+    expect(document.elementFromPoint).not.toHaveBeenCalled()
+  })
 })
 
 describe('useCovered', () => {

@@ -50,4 +50,9 @@ describe('listScripts', () => {
     await writeFile(join(dir, 'package.json'), '{not json', 'utf8')
     expect(await listScripts(dir)).toEqual({ scripts: [] })
   })
+
+  it('handles a package.json without scripts at all', async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'bare' }), 'utf8')
+    expect(await listScripts(dir)).toEqual({ scripts: [] })
+  })
 })
