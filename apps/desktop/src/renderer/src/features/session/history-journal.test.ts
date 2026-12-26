@@ -11,6 +11,7 @@ function historyFixture() {
   let fold = createMessageFold()
   const store = {
     sessionId: 'local:test',
+    getSnapshot: () => messages,
     begin: () => {
       fold = createMessageFold()
       return fold
@@ -163,9 +164,23 @@ describe('opening from saved messages', () => {
 
     // A new read starts over; pages of the last one do not linger.
     history.begin()
-    history.seed(4, saved(4))
+    expect(history.seed(4, saved(4))).toBe(false)
     history.publish()
     expect(messages()).toEqual(projectEvents(all).messages)
+
+    // Reopened from its newest messages, it keeps showing the older ones until they are read.
+    history.begin()
+    expect(history.seed(4, saved(4).slice(1), true)).toBe(true)
+    history.publish()
+    expect(messages()).toEqual(projectEvents(all).messages)
+  })
+
+  it('says when it has nothing older to show than the newest messages', () => {
+    const { history, messages } = historyFixture()
+    const saved = projectEvents([text(1, 'Now')]).messages
+    expect(history.seed(1, saved, true)).toBe(false)
+    history.publish()
+    expect(messages()).toEqual(saved)
   })
 
   it('lets a full replay replace a seeded transcript without doubling it', () => {

@@ -74,6 +74,8 @@ export function createSessionClient(requested: SessionScope): SessionClient {
   const { machineId, sessionId } = scope
   if (!machineId || !sessionId) throw new Error('A remote session requires an exact machine and session id.')
   const turnSnapshots = new Map<string, string>()
+  /** Older saved messages that made no sense: from then on this chat is replayed. */
+  let savedDamaged = false
   const query = async (value: unknown): Promise<unknown> => {
     const parsed = remoteQuerySchema.parse(value)
     const epoch = await assertMachineOperation(machineId, parsed.op)
@@ -242,31 +244,46 @@ export function createSessionClient(requested: SessionScope): SessionClient {
       let cursor = fromSeq ?? -1
       /** The stream only adds to saved messages already shown: together they are a full read. */
       let openedFromSaved = false
+      /** Set while the messages before the ones on screen still have to be read. */
+      let loadEarlier: (() => void) | null = null
       const readPage: ReadPage = async (page) => {
-        const ask = () => query({ op: 'session.desktop.snapshot', sessionId, ...page })
+        const ask = async () => {
+          if (closed) throw new Error('This chat was closed.')
+          return query({ op: 'session.desktop.snapshot', sessionId, ...page })
+        }
         // A reply cut off part way is asked for once more; nothing of it was shown.
-        return ask().catch((error: unknown) => { if (closed) throw error; return ask() })
+        return ask().catch(ask)
       }
-      const openFromSaved = async (): Promise<void> => {
+      const openFromSaved = async (epoch: number): Promise<void> => {
         if (params.replay === false) { fromSeq = (await readLastSeq(readPage)) ?? undefined; return }
         const newest = await readNewest(readPage, sessionId)
-        const earlier = newest && await readEarlier(readPage, sessionId, newest)
-        if (closed || !newest || !earlier) return
+        if (closed || !newest) return
         fromSeq = newest.snapshot.seq
         openedFromSaved = true
-        onEvent({ sessionId, snapshot: newest.snapshot, replay: true } satisfies SessionEventFrame)
-        if (earlier.length > 0) onEvent({ sessionId, earlier, replay: true } satisfies SessionEventFrame)
+        const earlierFollows = newest.from > 0
+        onEvent({ sessionId, snapshot: newest.snapshot, earlierFollows, replay: true } satisfies SessionEventFrame)
+        if (!earlierFollows) return
+        loadEarlier = () => {
+          loadEarlier = null
+          void readEarlier(readPage, sessionId, newest).catch(() => null).then((pages) => {
+            if (closed) return
+            const earlier = epoch === machineEpoch(machineId) ? pages : null
+            if (earlier === null && client.availability === 'available') savedDamaged = true
+            onEvent({ sessionId, earlier, replay: true } satisfies SessionEventFrame)
+          })
+        }
       }
       const finishUnavailable = () => {
         if (closed || failed) return
         failed = true
         onEvent({ sessionId, replayDone: true, replayOutcome: 'incomplete', liveTurnId: null } satisfies SessionEventFrame)
+        loadEarlier?.()
       }
       void assertMachineOperation(machineId, 'events.desktop.subscribe').then(async (epoch) => {
         if (closed) return
         // Whatever goes wrong with the saved messages, replaying every event still works.
-        if (fromSeq === undefined && client.capabilityReason('session.desktop.snapshot') === null)
-          await openFromSaved().catch(() => undefined)
+        if (fromSeq === undefined && !savedDamaged && client.capabilityReason('session.desktop.snapshot') === null)
+          await openFromSaved(epoch).catch(() => undefined)
         if (closed) return
         if (epoch !== machineEpoch(machineId)) { finishUnavailable(); return }
         cursor = fromSeq ?? -1
@@ -305,6 +322,8 @@ export function createSessionClient(requested: SessionScope): SessionClient {
               onEvent({ sessionId, replayDone: true, replayOutcome: frame.replayOutcome, liveTurnId: frame.liveTurnId, replayMode: openedFromSaved ? 'full' : mode, seq: frame.seq })
               started = false; completed = true; openedFromSaved = false
               cursor = Math.max(cursor, frame.seq)
+              // The chat is live by now; what is older can take its time.
+              loadEarlier?.()
               break
             case 'live':
               if (frame.event.sessionId === sessionId) {

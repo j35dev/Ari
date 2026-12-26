@@ -553,11 +553,14 @@ export interface SessionEventFrame {
     messages: string[]
     controls: { json: string; anchor: string | null }[]
   }
+  /** With a paired computer's `snapshot`: it holds the newest messages, `earlier` follows. */
+  earlierFollows?: boolean
   /**
    * The messages before a paired computer's `snapshot`, oldest first. Each page
    * was read at its own `seq`, so it already holds later text than the snapshot.
+   * Null when they could not be read.
    */
-  earlier?: { seq: number; messages: Message[] }[]
+  earlier?: { seq: number; messages: Message[] }[] | null
   /** True on the frame carrying `events`, `snapshot` or `earlier`. */
   replay?: boolean
   /** Sentinel: the replay attempt ended; this alone does not imply success. */

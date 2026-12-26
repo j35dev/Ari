@@ -65,6 +65,16 @@ describe('provider switch rows', () => {
     expect(insertProviderSwitchRows(rows, [])).toBe(rows)
   })
 
+  it('holds back a switch whose turn is among older messages still being read', () => {
+    const kinds = (rows: TranscriptBlock[], of: ProviderSwitch) =>
+      insertProviderSwitchRows(rows, [of], true).map((row) => row.kind)
+    expect(kinds([next], change)).toEqual(['markdown'])
+    expect(kinds([next], { ...change, afterTurnId: null, afterMessageId: null })).toEqual([
+      'markdown',
+    ])
+    expect(kinds([old, next], change)).toEqual(['markdown', 'provider-switch', 'markdown'])
+  })
+
   it('falls back to the last visible message when an automatic turn has no visible output', () => {
     const hiddenTurn = { ...change, afterTurnId: 'hidden-wake' }
     expect(insertProviderSwitchRows([old, next], [hiddenTurn]).map((row) => row.key)).toEqual([

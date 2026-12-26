@@ -12,7 +12,7 @@ import {
 } from 'react'
 import { ArrowDown, ArrowUp, Check, Copy, Maximize2, Pencil } from 'lucide-react'
 import { Skeleton } from '@ari/ui/skeleton'
-import { iconButton, pictureEdge } from '../../lib/recipes'
+import { cx, iconButton, pictureEdge } from '../../lib/recipes'
 import { onTurnStepRequested, useEveryStep } from './transcript-requests'
 import { ScaledImage } from '../../lib/ScaledImage'
 import { fileKindOf } from '@ari/ui/file-kinds'
@@ -154,6 +154,7 @@ export function TranscriptView({
   sessionId,
   messages,
   loading = false,
+  loadingEarlier = false,
   turnDiffs,
   onEditUserMessage,
   onRegenerate,
@@ -199,6 +200,8 @@ export function TranscriptView({
   sessionTitle?: (id: string) => string | undefined
   onOpenSession?: (id: string) => void
   loading?: boolean
+  /** Older messages than these are being read; they arrive above, all at once. */
+  loadingEarlier?: boolean
   /** Settled turns' diffs or an explicit unavailable reason. Empty diffs stay hidden. */
   turnDiffs?: Readonly<Record<string, TurnDiffValue>>
   /** Called with a user bubble's text when its edit action fires (M19.4). */
@@ -268,11 +271,21 @@ export function TranscriptView({
       subagentCalls,
     )
     const placed = insertProviderSwitchRows(
-      insertDelegationRows(groupedRef.current, delegations ?? []),
+      insertDelegationRows(groupedRef.current, delegations ?? [], loadingEarlier),
       providerSwitches ?? [],
+      loadingEarlier,
     )
     return clean ? splitQuestions(placed) : placed
-  }, [messages, turnDiffs, delegations, providerSwitches, subagentCalls, chatStyle, clean])
+  }, [
+    messages,
+    turnDiffs,
+    delegations,
+    providerSwitches,
+    loadingEarlier,
+    subagentCalls,
+    chatStyle,
+    clean,
+  ])
   // A task card sits below the burst that spawned it, so while a turn waits on
   // its children the burst is no longer the last row. It is still the row the
   // turn is on, and the one that reads as live.
@@ -422,6 +435,22 @@ export function TranscriptView({
   if (running) ranHereRef.current = true
 
   const settlingUntilRef = useRef(0)
+  /** The first row when it was last looked at. */
+  const topRowRef = useRef<Element | null>(null)
+  /** Height of the older rows that arrived above the first one since the last look. */
+  const addedAbove = useCallback((): number => {
+    const first = innerRef.current?.firstElementChild ?? null
+    const previous = topRowRef.current
+    if (!first || first === previous) return 0
+    if (!previous?.isConnected) {
+      topRowRef.current = first
+      return 0
+    }
+    // Hidden, there is no layout to measure: look again once it shows.
+    if (!scrollRef.current?.clientHeight) return 0
+    topRowRef.current = first
+    return previous.getBoundingClientRect().top - first.getBoundingClientRect().top
+  }, [])
   /** The shortest tail offset since the last scroll sample; see `readerScrolledUp`. */
   const lowestTailRef = useRef(Infinity)
   /**
@@ -434,7 +463,9 @@ export function TranscriptView({
     (scroller: HTMLElement): void => {
       lastScrollTopRef.current = null
       const readingAt = readingAtRef.current
+      const added = addedAbove()
       if (readingAt?.sessionId === sessionId) {
+        readingAt.top += added
         scroller.scrollTop = readingAt.top
         atBottomRef.current = false
         setAtBottom(false)
@@ -445,7 +476,7 @@ export function TranscriptView({
       settlingUntilRef.current = performance.now() + SETTLE_MS
       scrollToBottom(scroller, 'auto')
     },
-    [sessionId],
+    [sessionId, addedAbove],
   )
 
   // First mount, a session switch, history arriving, and every time a kept-alive
@@ -488,6 +519,24 @@ export function TranscriptView({
     if (Math.abs(scroller.scrollTop - max) <= 1) return
     scrollToBottom(scroller, 'auto')
   }, [])
+
+  // Older messages landing above leave the reader where they are. The browser's
+  // own scroll anchoring does not hold a page that is at its very top.
+  useLayoutEffect(() => {
+    const added = addedAbove()
+    const scroller = scrollRef.current
+    if (!scroller || added === 0) return
+    if (atBottomRef.current) {
+      // As when a chat opens: rows above take their real height as they mount.
+      settlingUntilRef.current = performance.now() + SETTLE_MS
+      snapTail()
+      return
+    }
+    const top = (readingAtRef.current?.top ?? scroller.scrollTop) + added
+    scroller.scrollTop = top
+    lastScrollTopRef.current = scroller.scrollTop
+    readingAtRef.current = { sessionId, top }
+  }, [rows, sessionId, addedAbove, snapTail])
 
   // Follows streamed growth with one easing loop of our own rather than a
   // browser smooth scroll: those restarted on every flush, kept the
@@ -665,9 +714,11 @@ export function TranscriptView({
   const freshRows = freshRowsRef.current
   const bornLive = bornLiveRef.current
   const shownKeys = clean ? new Set(rows.map((row) => row.key)) : null
-  for (const row of detailedRows) {
-    // A row folded away when it arrived has nothing to announce when opened.
-    const shown = shownKeys === null || shownKeys.has(row.key)
+  const firstSeen = detailedRows.findIndex((row) => seenRows.has(row.key))
+  for (const [index, row] of detailedRows.entries()) {
+    // A row folded away when it arrived has nothing to announce when opened,
+    // and one above the first is history that took longer to read.
+    const shown = index > firstSeen && (shownKeys === null || shownKeys.has(row.key))
     if (shown && historyLoadedRef.current && !hidden && !seenRows.has(row.key)) {
       freshRows.add(row.key)
       bornLive.add(row.key)
@@ -711,10 +762,24 @@ export function TranscriptView({
           // Not a live region: a screen reader would re-announce every streamed
           // flush. The working status below announces instead.
           aria-live="off"
-          className="ari-scroll ari-transcript-scroll min-h-0 flex-1 overflow-y-auto pb-8 pt-6 [scrollbar-gutter:stable_both-edges]"
+          className={cx(
+            'ari-scroll ari-transcript-scroll min-h-0 flex-1 overflow-y-auto pb-8 pt-6 [scrollbar-gutter:stable_both-edges]',
+            // Too few rows to fill the view sit at its end, where they will be
+            // once the older ones are above them.
+            loadingEarlier && 'flex flex-col *:shrink-0',
+          )}
           data-session={sessionId}
         >
-          <div ref={innerRef} className="ari-chat-column">
+          {/* In the padding above the first row, so it moves nothing when it goes. */}
+          {loadingEarlier ? (
+            <p
+              role="status"
+              className="ari-chat-column -mt-5 h-5 text-center text-[13px] leading-5 text-fg-subtle"
+            >
+              Loading earlier messages…
+            </p>
+          ) : null}
+          <div ref={innerRef} className={cx('ari-chat-column', loadingEarlier && 'mt-auto')}>
             {rows.map((row, index) => {
               const mounted = lazyRows.isMounted(row.key)
               const active =

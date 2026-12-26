@@ -23,7 +23,7 @@ export interface LazyRows {
  * of its estimated height until it comes within {@link MOUNT_MARGIN} of the
  * viewport, and once mounted it stays mounted, so scrolling back never
  * remounts anything. Rows that arrive after the history (a live turn) mount
- * at once.
+ * at once; older history arriving above it waits like the rest.
  *
  * Without IntersectionObserver every row mounts, as before.
  */
@@ -47,9 +47,9 @@ export function useLazyRows(
   }
   const mounted = mountedRef.current
   const known = knownRef.current
+  const lazy = rows.length >= LAZY_MIN_ROWS && typeof IntersectionObserver !== 'undefined'
   if (known.size === 0 && rows.length > 0) {
     // The history a session opens with: mount the tail the reader lands on.
-    const lazy = rows.length >= LAZY_MIN_ROWS && typeof IntersectionObserver !== 'undefined'
     let budget = lazy ? TAIL_BUDGET_PX : Number.POSITIVE_INFINITY
     for (let i = rows.length - 1; i >= 0; i--) {
       const key = rows[i]?.key
@@ -59,10 +59,11 @@ export function useLazyRows(
       if (lazy) budget -= estimate(i)
     }
   } else {
-    for (const row of rows) {
+    const firstKnown = rows.findIndex((row) => known.has(row.key))
+    for (const [index, row] of rows.entries()) {
       if (known.has(row.key)) continue
       known.add(row.key)
-      mounted.add(row.key)
+      if (!lazy || index > firstKnown) mounted.add(row.key)
     }
   }
 

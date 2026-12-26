@@ -202,9 +202,14 @@ describe('normal session host boundary', () => {
     const emit = (frame: unknown) => frames({ machineId: 'host-a', message: { type: 'events.desktop.frame', sessionId: scope.sessionId, frame } })
     const open = (params: Record<string, unknown> = {}) => {
       const received: SessionEventFrame[] = []
-      const dispose = createSessionClient(scope).subscribe('session.events', { sessionId: scope.sessionId, ...params },
+      const client = createSessionClient(scope)
+      const reopen = () => client.subscribe('session.events', { sessionId: scope.sessionId, ...params },
         (frame) => received.push(frame as SessionEventFrame))
-      return { received, dispose }
+      return { received, dispose: reopen(), reopen }
+    }
+    const goLive = () => {
+      emit({ kind: 'start', replayMode: 'resume', fromSeq: 5, throughSeq: 5 })
+      emit({ kind: 'terminal', replayOutcome: 'complete', seq: 5, liveTurnId: null, reason: null })
     }
 
     beforeEach(async () => {
@@ -214,37 +219,42 @@ describe('normal session host boundary', () => {
       const others = bridge.invoke.getMockImplementation()!
       bridge.invoke.mockImplementation(async (method, params) => {
         if (method !== 'machines.query') return others(method, params)
-        const answer = answers.shift()
+        const answer = await answers.shift()
         if (answer instanceof Error) throw answer
         return success(answer)
       })
     })
 
-    it('shows the saved messages, then streams only what came after them', async () => {
+    it('shows the newest messages, goes live, then reads the older ones', async () => {
       const { received, dispose } = open()
       await waitFor(() => expect(streams()).toHaveLength(1))
-      expect(asked()).toEqual([
-        { op: 'session.desktop.snapshot', sessionId: scope.sessionId },
-        { op: 'session.desktop.snapshot', sessionId: scope.sessionId, before: 3 },
-        { op: 'session.desktop.snapshot', sessionId: scope.sessionId, before: 1 },
-      ])
+      const newest = { op: 'session.desktop.snapshot', sessionId: scope.sessionId, limit: 40 }
+      expect(asked()).toEqual([newest])
       expect(streams()[0]).toMatchObject({ fromSeq: 5 })
       emit({ kind: 'start', replayMode: 'resume', fromSeq: 5, throughSeq: 6 })
       emit({ kind: 'chunk', events: [event(6)] })
+      expect(asked()).toHaveLength(1)
       emit({ kind: 'terminal', replayOutcome: 'complete', seq: 6, liveTurnId: null, reason: null })
+      await waitFor(() => expect(received).toHaveLength(4))
+      expect(asked()).toEqual([
+        newest,
+        { op: 'session.desktop.snapshot', sessionId: scope.sessionId, before: 3 },
+        { op: 'session.desktop.snapshot', sessionId: scope.sessionId, before: 1 },
+      ])
       expect(received).toEqual([
-        { sessionId: scope.sessionId, replay: true, snapshot: {
+        { sessionId: scope.sessionId, replay: true, earlierFollows: true, snapshot: {
           seq: 5, messages: page(3, 5, 5).messages, controls: page(3, 5, 5).controls } },
-        { sessionId: scope.sessionId, replay: true, earlier: [
-          { seq: 7, messages: messages.slice(0, 1) }, { seq: 6, messages: messages.slice(1, 3) }] },
         expect.objectContaining({ events: [event(6)] }),
         // What the saved messages and the stream add up to is a full read.
         expect.objectContaining({ replayDone: true, replayOutcome: 'complete', replayMode: 'full', seq: 6 }),
+        { sessionId: scope.sessionId, replay: true, earlier: [
+          { seq: 7, messages: messages.slice(0, 1) }, { seq: 6, messages: messages.slice(1, 3) }] },
       ])
       // The next resume is only that.
       emit({ kind: 'start', replayMode: 'resume', fromSeq: 6, throughSeq: 6 })
       emit({ kind: 'terminal', replayOutcome: 'complete', seq: 6, liveTurnId: null, reason: null })
       expect(received.at(-1)).toMatchObject({ replayDone: true, replayMode: 'resume' })
+      expect(asked()).toHaveLength(3)
       dispose()
     })
 
@@ -252,17 +262,49 @@ describe('normal session host boundary', () => {
       answers.splice(1, 0, new Error('the gateway sent nothing readable'))
       const { received, dispose } = open()
       await waitFor(() => expect(streams()).toHaveLength(1))
+      goLive()
+      await waitFor(() => expect(received).toHaveLength(3))
       expect(asked().map(({ before }) => before)).toEqual([undefined, 3, 3, 1])
-      expect(received[1]?.earlier?.flatMap((entry) => entry.messages)).toEqual(messages.slice(0, 3))
+      expect(received[2]?.earlier?.flatMap((entry) => entry.messages)).toEqual(messages.slice(0, 3))
       dispose()
+    })
+
+    it.each([
+      ['keep failing', () => [new Error('no'), new Error('no')]],
+      ['do not join up', () => [page(0, 2, 5)]],
+      ['hold a message twice', () => [{ ...page(2, 5, 5), from: 0, controls: [] }]],
+    ])('says so when the older pages %s, and replays every event the next time', async (_name, older) => {
+      answers = [page(3, 5, 5), ...older(), page(3, 5, 5)]
+      const { received, dispose, reopen } = open()
+      await waitFor(() => expect(streams()).toHaveLength(1))
+      goLive()
+      await waitFor(() => expect(received).toHaveLength(3))
+      expect(received[2]).toEqual({ sessionId: scope.sessionId, replay: true, earlier: null })
+      dispose()
+      const again = reopen()
+      await waitFor(() => expect(streams()).toHaveLength(2))
+      expect(streams()[1]).not.toHaveProperty('fromSeq')
+      again()
+    })
+
+    it('reads nothing more once the chat is closed', async () => {
+      const { received, dispose } = open()
+      await waitFor(() => expect(streams()).toHaveLength(1))
+      let answer: (value: unknown) => void = () => undefined
+      answers[0] = new Promise((resolve) => { answer = resolve })
+      goLive()
+      await waitFor(() => expect(asked()).toHaveLength(2))
+      dispose()
+      answer(page(1, 3, 6))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(asked()).toHaveLength(2)
+      expect(received).toHaveLength(2)
     })
 
     it.each([
       ['has none saved', () => [null]],
       ['keeps failing', () => [new Error('no'), new Error('no')]],
       ['holds damaged messages', () => [{ ...page(3, 5, 5), messages: ['{"id":', '{}'] }]],
-      ['sends pages that do not join up', () => [page(3, 5, 5), page(0, 2, 5)]],
-      ['sends a message twice', () => [page(3, 5, 5), { ...page(2, 5, 5), from: 0, controls: [] }]],
       ['sends another chat', () => [{ ...page(3, 5, 5), messages: page(3, 5, 5).messages.map((json) => json.replaceAll(scope.sessionId, 'sess_other')) }]],
     ])('replays every event when the computer %s', async (_name, replies) => {
       answers = replies()
@@ -287,10 +329,9 @@ describe('normal session host boundary', () => {
     })
 
     it('shows nothing it read once access is revoked', async () => {
-      answers[1] = new Error('access ended')
       const others = bridge.invoke.getMockImplementation()!
       bridge.invoke.mockImplementation(async (method, params) => {
-        if (method === 'machines.query' && params.query.before === 3) {
+        if (method === 'machines.query') {
           machines = [{ ...machines[0]!, status: 'revoked' }, machines[1]!]
           await refreshMachineInventory()
         }

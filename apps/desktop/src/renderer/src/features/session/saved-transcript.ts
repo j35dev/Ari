@@ -6,6 +6,11 @@ import type { SessionEventFrame } from '@ari/contracts/rpc'
 /** Asks a paired computer for one page of a chat's saved messages. */
 export type ReadPage = (page: { before?: number; limit?: number }) => Promise<unknown>
 
+type EarlierPages = NonNullable<SessionEventFrame['earlier']>
+
+/** Enough to fill the screen a chat opens on. */
+const NEWEST_MESSAGES = 40
+
 export interface NewestMessages {
   snapshot: NonNullable<SessionEventFrame['snapshot']>
   ids: string[]
@@ -32,7 +37,7 @@ export async function readNewest(
   read: ReadPage,
   sessionId: string,
 ): Promise<NewestMessages | null> {
-  const page = remoteTranscriptPageSchema.parse(await read({}))
+  const page = remoteTranscriptPageSchema.parse(await read({ limit: NEWEST_MESSAGES }))
   if (page === null || page.seq < 0) return null
   const ids = parseMessages(sessionId, page.messages).map((message) => message.id)
   for (const { json } of page.controls) {
@@ -49,8 +54,8 @@ export async function readEarlier(
   read: ReadPage,
   sessionId: string,
   newest: NewestMessages,
-): Promise<NonNullable<SessionEventFrame['earlier']>> {
-  const pages: { seq: number; messages: Message[] }[] = []
+): Promise<EarlierPages> {
+  const pages: EarlierPages = []
   const seen = new Set(newest.ids)
   for (let before = newest.from; before > 0;) {
     const page = remoteTranscriptPageSchema.parse(await read({ before }))
