@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { memo, useMemo, useState, type ReactNode } from 'react'
 import {
   ChevronRight,
   CircleAlert,
@@ -32,7 +32,7 @@ const READABLE_MS = 700
  * line says what it is doing now and changes in place; afterwards it says what
  * the run came to. Every step is behind it, one tap away.
  */
-export function ActivityRun({
+export const ActivityRun = memo(function ActivityRun({
   parts,
   live,
   since,
@@ -69,7 +69,7 @@ export function ActivityRun({
       )}
     </div>
   )
-}
+})
 
 /** What finished work came to, and the way into it. */
 export function FoldLine({

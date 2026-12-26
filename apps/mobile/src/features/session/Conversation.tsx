@@ -364,7 +364,7 @@ const MessageItem = memo(function MessageItem({
   )
 })
 
-function Part({
+const Part = memo(function Part({
   part,
   user = false,
   streaming,
@@ -385,7 +385,7 @@ function Part({
   return files === null ? null : (
     <AttachedPicture files={files} id={part.attachmentId} name={part.name} />
   )
-}
+})
 /** An agent's words; in a bot's chat, the work it hands over is drawn as cards. */
 function AgentText({ text, streaming }: { text: string; streaming: boolean }): ReactNode {
   const cards = useBotCards()
