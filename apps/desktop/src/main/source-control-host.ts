@@ -195,9 +195,8 @@ export class SourceControlHost {
 
   status(scope: ParsedParams<'scm.status'>): Promise<RpcResults['scm.status']> {
     return this.#read(scope, scope.requestId, async (review, signal) => {
-      const status = await review.status(signal)
+      const [status, refs] = await Promise.all([review.status(signal), review.refs(signal)])
       if (!status.ok) return status
-      const refs = await review.refs(signal)
       if (!refs.ok) return refs
       const history = await readGitHistory(review.git, status.value, signal)
       if (!history.ok) return history
