@@ -1,13 +1,20 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
-import type { Message, MessagePart } from '@ari/contracts/message'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { pushMessageParts, type Message, type MessagePart } from '@ari/contracts/message'
 import { requestFind } from '../find/find-requests'
 import { cleanRows, splitQuestions, type CleanInput, type CleanView } from './clean-rows'
 import { groupBlocks } from './groupBlocks'
 import { splitBlocks } from './splitBlocks'
 import { TranscriptView } from './TranscriptView'
-import type { TranscriptRow } from './types'
+import type { TranscriptBlock, TranscriptRow } from './types'
+import { stretchSummary } from './work-phrases'
+import type * as WorkPhrases from './work-phrases'
+
+vi.mock('./work-phrases', async (importOriginal) => {
+  const actual = await importOriginal<typeof WorkPhrases>()
+  return { ...actual, stretchSummary: vi.fn(actual.stretchSummary) }
+})
 
 Element.prototype.scrollTo ??= () => {}
 Element.prototype.scrollIntoView ??= () => {}
@@ -20,6 +27,17 @@ function tool(callId: string, name: string, args: unknown, result?: { error?: bo
     parts.push({ type: 'tool-result', callId, resultJson: '"ok"', isError: result.error === true })
   return parts
 }
+/** An edit of e.ts. Its last result takes the place of the partial one, wherever the turn is by then. */
+const edit = (state: 'partial' | 'done' | 'failed'): MessagePart[] => [
+  ...tool('e', 'Edit', { file_path: 'e.ts' }),
+  {
+    type: 'tool-result',
+    callId: 'e',
+    resultJson: '"ok"',
+    isError: state === 'failed',
+    isPartial: state === 'partial',
+  },
+]
 function message(id: string, role: 'user' | 'assistant', turnId: string, parts: MessagePart[]) {
   return { id, sessionId: 's', turnId, role, parts, createdAt: 1 } satisfies Message
 }
@@ -151,6 +169,157 @@ describe('cleanRows', () => {
   })
 })
 
+/**
+ * A session as the transcript receives it: each update builds on the view
+ * before, and must read the same as one built from nothing.
+ */
+function session() {
+  let blocks: TranscriptBlock[] | undefined
+  let grouped: ReturnType<typeof groupBlocks> | undefined
+  let last: CleanView | undefined
+  return (messages: Message[], input: Partial<CleanInput> = {}) => {
+    blocks = splitBlocks(messages, blocks)
+    grouped = groupBlocks(blocks, undefined, grouped)
+    const rows = splitQuestions(grouped)
+    const before = new Set(last?.rows)
+    vi.mocked(stretchSummary).mockClear()
+    const next = view(rows, { running: true, ...input }, last)
+    const summaries = vi.mocked(stretchSummary).mock.calls.length
+    const fresh = view(rows, { running: true, ...input })
+    expect({ ...next, segments: null }).toEqual({ ...fresh, segments: null })
+    last = next
+    const lines = next.rows.filter((row) => row.kind === 'work')
+    return {
+      ...next,
+      lines,
+      /** How many finished stretches were put into words for this update. */
+      summaries,
+      /** The lines React has to render again. */
+      changed: lines.filter((row) => !before.has(row)).map((row) => row.label),
+    }
+  }
+}
+
+describe('cleanRows while a turn streams', () => {
+  const read = (id: string) => tool(id, 'Read', { file_path: `${id}.ts` }, {})
+
+  it('puts only the stretch an update landed in into words again', () => {
+    const update = session()
+    const done = Array.from({ length: 100 }, (_, i) => [text(`Step ${i}.`), ...read(`${i}`)]).flat()
+    update(turn('t1', ...done))
+    const left = update(turn('t1', ...done, text('Wri')))
+    expect(left).toMatchObject({ summaries: 1, changed: ['Read 99.ts'] })
+    const word = update(turn('t1', ...done, text('Writing')))
+    expect(word).toMatchObject({ summaries: 0, changed: [] })
+    const call = update(turn('t1', ...done, text('Writing'), ...edit('partial')))
+    expect(call).toMatchObject({ summaries: 0, changed: [] })
+    expect(call.lines).toHaveLength(100)
+  })
+
+  it('updates an old line when its call finishes late', () => {
+    const update = session()
+    const at = (state: 'partial' | 'done') =>
+      turn('t1', ...read('a'), text('Go.'), ...edit(state), text('Hm.'), ...read('b'), text('So.'))
+    const labels = update(at('partial')).lines.map((row) => row.label)
+    expect(labels).toEqual(['Read a.ts', 'Editing e.ts', 'Read b.ts'])
+    expect(update(at('done')).changed).toEqual(['Edited e.ts'])
+  })
+
+  it('updates the line of a call that fails after the turn moved on', () => {
+    const update = session()
+    const start = [...read('a'), text('Go.')]
+    expect(update(turn('t1', ...start, ...edit('partial'))).live?.label).toBe('Editing e.ts')
+    const left = update(turn('t1', ...start, ...edit('partial'), text('Hm.')))
+    expect(left.changed).toEqual(['Editing e.ts'])
+    const failed = update(turn('t1', ...start, ...edit('failed'), text('Hm.')))
+    expect(failed.changed).toEqual(['Tried to edit e.ts'])
+  })
+
+  it('leaves the lines around a sub-agent card alone when it reports', () => {
+    const update = session()
+    const [call, report] = tool('s', 'Agent', { description: 'Look' }, {})
+    const parts = [...read('a'), call!, ...read('b'), text('On it.')]
+    update(turn('t1', ...parts))
+    const reported = update(turn('t1', ...parts, report!))
+    expect(reported.rows).toContainEqual(
+      expect.objectContaining({ kind: 'subagent', result: expect.anything() }),
+    )
+    expect(reported).toMatchObject({ summaries: 0, changed: [] })
+  })
+
+  it('opens and closes one line without touching the others', () => {
+    const update = session()
+    const messages = turn('t1', ...read('a'), text('Go.'), ...read('b'), text('Next.'))
+    const { key } = update(messages).lines[0]!
+    const opened = update(messages, { isOpen: (line) => line === key })
+    expect(opened.changed).toEqual(['Read a.ts'])
+    expect(opened.rows.map((row) => row.kind).slice(1, 3)).toEqual(['work', 'tool-group'])
+    const closed = update(messages)
+    expect(closed.changed).toEqual(['Read a.ts'])
+    expect(closed.rows.map((row) => row.kind)).not.toContain('tool-group')
+  })
+
+  it('folds when the turn ends and starts over when an earlier message is sent again', () => {
+    const update = session()
+    const first = turn('t1', ...read('a'), text('Go.'), ...read('b'), text('Done.'))
+    update(first)
+    expect(seen(update(first, { running: false }))).toEqual(['Ask t1', '[2 steps]', 'Done.'])
+    update([...first, ...turn('t2', ...read('c'), text('Hm.'))])
+    // The same places in the turn, holding other work.
+    const again = update(turn('t1', ...read('d'), text('Go.'), ...read('b'), text('Well.')))
+    expect(seen(again)).toEqual(['Ask t1', '[Read d.ts]', 'Go.', '[Read b.ts]', 'Well.'])
+    // Cut back to a stretch it had left, the turn is on it again.
+    const cut = update(turn('t1', ...read('d'), text('Go.'), ...read('b')))
+    expect(cut.live?.label).toBe('Reading b.ts')
+  })
+
+  // Every `update` compares itself with a view built from nothing.
+  it('never shows a stale line, whatever arrives', () => {
+    let seed = 7
+    const pick = (n: number): number => (seed = (seed * 48271) % 2147483647) % n
+    const update = session()
+    const open = new Set<string>()
+    let past: Message[] = []
+    let parts: MessagePart[] = []
+    let waiting: string[] = []
+    for (let i = 0; i < 500; i++) {
+      const id = `c${i}`
+      const kind = pick(20)
+      if (kind < 6) parts.push(text(`Note ${i}. `))
+      else if (kind < 8) parts.push({ type: 'thinking', text: `Thought ${i}. ` })
+      else if (kind < 14) {
+        const name = ['Read', 'Edit', 'Bash', 'Agent', 'AskUserQuestion'][pick(5)]!
+        parts.push(...tool(id, name, { file_path: `${i}.ts`, command: `run ${i}` }))
+        if (pick(2) === 0)
+          parts.push({
+            type: 'tool-result',
+            callId: id,
+            resultJson: '"so far"',
+            isError: false,
+            isPartial: true,
+          })
+        waiting.push(id)
+      } else if (kind < 18 && waiting.length > 0) {
+        const [callId] = waiting.splice(pick(waiting.length), 1)
+        pushMessageParts(parts, tool(callId!, '', {}, { error: pick(3) === 0 }).slice(1))
+      } else if (kind === 18) parts = parts.slice(0, pick(parts.length + 1))
+      const messages = [...past, ...turn(`t${past.length}`, ...parts)]
+      const running = pick(30) > 0
+      const now = update(messages, {
+        running,
+        liveInRows: past.length % 4 === 0,
+        isOpen: (key) => open.has(key),
+      })
+      const line = now.lines[pick(8)]
+      if (line && !open.delete(line.key)) open.add(line.key)
+      if (running) continue
+      past = messages
+      parts = []
+      waiting = []
+    }
+  })
+})
+
 describe('TranscriptView with clean steps', () => {
   const messages = turn('t1', ...steps, text('All fixed.'))
 
@@ -209,6 +378,29 @@ describe('TranscriptView with clean steps', () => {
     rerender(<TranscriptView sessionId="s" messages={messages} chatSteps="detailed" />)
     expect(screen.getByText('Fixing.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /3 steps/ })).toBeNull()
+  })
+
+  it('catches up on a running turn that went on in the other view', () => {
+    const at = (chatSteps: 'clean' | 'detailed', ...parts: MessagePart[]) => (
+      <TranscriptView
+        sessionId="s"
+        messages={turn('t1', ...parts)}
+        chatSteps={chatSteps}
+        running
+        working="Busy"
+      />
+    )
+    const start = [...steps, text('Go.')]
+    const lines = () => screen.getAllByRole('button').map((button) => button.textContent)
+    const { rerender } = render(at('clean', ...start, ...edit('partial'), text('Next.')))
+    expect(lines()).toContain('Editing e.ts')
+    rerender(at('detailed', ...start, ...edit('done'), text('Next.')))
+    rerender(at('clean', ...start, ...edit('done'), text('Next. Then.')))
+    const caughtUp = lines()
+    expect(caughtUp).toContain('Edited e.ts')
+    cleanup()
+    render(at('clean', ...start, ...edit('done'), text('Next. Then.')))
+    expect(lines()).toEqual(caughtUp)
   })
 
   it('opens the running step beside the working indicator', async () => {

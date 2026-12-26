@@ -190,8 +190,37 @@ function hasPending(rows: readonly TranscriptRow[]): boolean {
   )
 }
 
-/** A running turn: its words in place, one line per stretch of work between them. */
-function runningSegment(source: TranscriptRow[], turnKey: string, input: CleanInput) {
+const holds = (rows: readonly TranscriptRow[], row: TranscriptRow | undefined): boolean =>
+  row !== undefined && rows.includes(row)
+
+/** What a stretch's line says. It depends on nothing but the rows and whether the turn is on them. */
+function describeStretch(
+  run: readonly TranscriptRow[],
+  current: boolean,
+): Pick<WorkRow, 'live' | 'label'> {
+  if (!current && !hasPending(run))
+    return { live: false, label: stretchSummary(callsOf(run), failedIn(run)) }
+  const results = new Map(
+    run.flatMap((row) => (row.kind === 'tool-group' ? [...row.resultsByCallId] : [])),
+  )
+  const answered = (id: string): boolean => results.has(id) && results.get(id)?.isPartial !== true
+  return { live: true, label: liveWorkLabel(blocksOf(run), answered) }
+}
+
+/**
+ * A running turn: its words in place, one line per stretch of work between them.
+ *
+ * One turn can hold hundreds of stretches, so a stretch the turn has left keeps
+ * its line from the `previous` segment until its own rows change. Only the one
+ * the turn is on is read again for every token.
+ */
+function runningSegment(
+  source: TranscriptRow[],
+  turnKey: string,
+  input: CleanInput,
+  previous?: Segment,
+) {
+  const known = new Map(previous?.work.map((row) => [row.key, row]))
   const rows: ViewRow[] = []
   const work: WorkRow[] = []
   let live: WorkRow | null = null
@@ -199,27 +228,27 @@ function runningSegment(source: TranscriptRow[], turnKey: string, input: CleanIn
   const flush = (): void => {
     const first = run[0]
     if (first === undefined) return
-    const current = input.activeRow !== undefined && run.includes(input.activeRow)
-    const busy = current || hasPending(run)
-    const results = new Map(
-      run.flatMap((row) => (row.kind === 'tool-group' ? [...row.resultsByCallId] : [])),
-    )
+    const current = holds(run, input.activeRow)
     const key = `work:${anchorOf(first)}`
-    const row: WorkRow = {
-      kind: 'work',
-      key,
-      turnKey,
-      turnId: turnIdOf(first),
-      rows: run,
-      live: busy,
-      open: input.isOpen(key),
-      label: busy
-        ? liveWorkLabel(
-            blocksOf(run),
-            (id) => results.has(id) && results.get(id)?.isPartial !== true,
-          )
-        : stretchSummary(callsOf(run), failedIn(run)),
-    }
+    const open = input.isOpen(key)
+    const before = known.get(key)
+    const unchanged =
+      before !== undefined &&
+      before.open === open &&
+      !current &&
+      !holds(run, previous?.activeRow) &&
+      sameList(before.rows, run)
+    const row: WorkRow = unchanged
+      ? before
+      : {
+          kind: 'work',
+          key,
+          turnKey,
+          turnId: turnIdOf(first),
+          rows: run,
+          open,
+          ...describeStretch(run, current),
+        }
     work.push(row)
     if (current && !input.liveInRows) live = row
     else rows.push(row)
@@ -282,8 +311,8 @@ const sameList = (a: readonly unknown[], b: readonly unknown[]): boolean =>
 
 /**
  * Pass the `previous` view: a turn whose rows did not change keeps its rows
- * and lines as the same objects, so a streamed token costs only the turn it
- * landed in.
+ * and lines as the same objects, and so does every finished stretch of the turn
+ * still running. A streamed token costs only the stretch it landed in.
  */
 export function cleanRows(
   source: readonly TranscriptRow[],
@@ -326,7 +355,9 @@ export function cleanRows(
             activeRow,
             liveInRows: input.liveInRows,
             time,
-            ...(settled ? settledSegment : runningSegment)(run, turnKey, input),
+            ...(settled
+              ? settledSegment(run, turnKey, input)
+              : runningSegment(run, turnKey, input, known)),
           }
     segments.set(turnKey, segment)
     for (const row of segment.rows) rows.push(row)
