@@ -30,10 +30,15 @@ function historyFixture() {
         .join(''),
   }
 }
-const text = (seq: number, value: string, replayFromSeq?: number): JournalEvent => ({
+const text = (
+  seq: number,
+  value: string,
+  replayFromSeq?: number,
+  messageId = 'reply',
+): JournalEvent => ({
   type: 'assistant.parts.appended',
   sessionId: 'test',
-  messageId: 'reply',
+  messageId,
   seq,
   at: seq,
   parts: [{ type: 'text', text: value }],
@@ -132,6 +137,35 @@ describe('opening from saved messages', () => {
     history.add(text(7, ' More.'))
     history.publish()
     expect(contents()).toBe('Do itWorking done. More.')
+  })
+
+  it('joins older pages on, counting text a later page already holds once', () => {
+    const older = (seq: number, value: string) => text(seq, value, undefined, 'old')
+    const all = [
+      older(0, 'Long ago. '),
+      text(1, 'Now '),
+      older(2, 'A late line. '),
+      text(3, 'writing '),
+      older(4, 'And another.'),
+    ]
+    const saved = (through: number) =>
+      projectEvents(all.filter((event) => event.seq <= through)).messages
+    const { history, messages } = historyFixture()
+    // The newest message as of 1; the one before it was read later, as of 2.
+    history.seed(1, saved(1).slice(1))
+    history.add(all[2]!)
+    history.add(all[3]!)
+    history.publish()
+    history.prepend([{ seq: 2, messages: saved(2).slice(0, 1) }])
+    history.add(all[4]!)
+    history.publish()
+    expect(messages()).toEqual(projectEvents(all).messages)
+
+    // A new read starts over; pages of the last one do not linger.
+    history.begin()
+    history.seed(4, saved(4))
+    history.publish()
+    expect(messages()).toEqual(projectEvents(all).messages)
   })
 
   it('lets a full replay replace a seeded transcript without doubling it', () => {

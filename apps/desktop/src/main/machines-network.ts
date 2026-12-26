@@ -4,6 +4,7 @@ import { isIP } from 'node:net'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { LookupFunction } from 'node:net'
+import { gunzip } from 'node:zlib'
 import WebSocket from 'ws'
 import { RemoteError, type GatewayClientOptions } from '@ari/remote-client'
 import type { MachineRoute } from '@ari/contracts/machines'
@@ -119,6 +120,7 @@ export class MachineNetwork {
       // A desktop main-process request acts as this host's same-origin client.
       // This never relaxes the destination gateway's origin allowlist for browsers.
       headers['origin'] = route.origin
+      headers['accept-encoding'] = 'gzip'
       return await new Promise<Response>((resolveResponse, reject) => {
         const request = (target.protocol === 'https:' ? httpsRequest : httpRequest)(
           target,
@@ -139,6 +141,8 @@ export class MachineNetwork {
                 return
               }
               chunks.push(chunk)
+              // A long read that is still arriving is not a computer that went away.
+              if (target.pathname === '/query') deadline.refresh()
             })
             response.on('error', reject)
             response.on('end', () => {
@@ -149,13 +153,21 @@ export class MachineNetwork {
               }
               const responseHeaders = new Headers()
               for (const [name, value] of Object.entries(response.headers))
-                if (value !== undefined)
+                if (value !== undefined && name !== 'content-encoding' && name !== 'content-length')
                   responseHeaders.set(name, Array.isArray(value) ? value.join(', ') : value)
-              resolveResponse(
-                new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), {
-                  status,
-                  headers: responseHeaders,
-                }),
+              const finish = (content: Buffer<ArrayBuffer>): void =>
+                resolveResponse(
+                  new Response([204, 205, 304].includes(status) ? null : content, {
+                    status,
+                    headers: responseHeaders,
+                  }),
+                )
+              const body = Buffer.concat(chunks)
+              if (response.headers['content-encoding'] !== 'gzip') return finish(body)
+              gunzip(body, { maxOutputLength: MAX_RESPONSE_BYTES }, (error, unpacked) =>
+                error
+                  ? reject(new Error('The computer response could not be unpacked.', { cause: error }))
+                  : finish(unpacked),
               )
             })
           },

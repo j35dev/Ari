@@ -156,6 +156,46 @@ describe('normal remote SessionView', () => {
     expect(commands()[0]?.[1]).toMatchObject({ command: { op: 'session.queue', text: 'Queue after reconnect' } })
   })
 
+  describe('opening from the messages the host has saved', () => {
+    const reply = (id: string, text: string) => ({ id, sessionId: scope.sessionId, turnId: null, role: 'assistant', createdAt: 1, parts: [{ type: 'text', text }] })
+    const saved = [reply('one', 'First answer'), reply('two', 'Second answer'), reply('three', 'Third answer')]
+    const newest = { seq: 5, from: 2, messages: [JSON.stringify(saved[2])], controls: [
+      { json: JSON.stringify(journal(4, { type: 'input.requested', inputId: 'question', prompt: 'Which one?', choicesJson: null })), anchor: null },
+    ] }
+    const older = { seq: 5, from: 0, messages: saved.slice(0, 2).map((message) => JSON.stringify(message)), controls: [] }
+    const appended = (seq: number, messageId: string, text: string) => journal(seq, { type: 'assistant.parts.appended', messageId, parts: [{ type: 'text', text }] })
+    const shown = () => screen.getAllByText(/ answer/).map((node) => node.textContent)
+    const subscribed = () => waitFor(() => expect(bridge.subscribe.mock.calls.some(([name]) => name === 'machines.events')).toBe(true))
+    const terminal = (seq: number) => {
+      emit({ kind: 'start', replayMode: 'resume', fromSeq: 5, throughSeq: seq })
+      emit({ kind: 'terminal', replayOutcome: 'complete', seq, liveTurnId: 'turn', reason: null })
+    }
+    let pages: Record<string, () => Promise<unknown>>
+
+    beforeEach(async () => {
+      machines[0]!.identity!.transcriptExtension = { version: 1, operations: ['session.desktop.snapshot'] }
+      await refreshMachineInventory()
+      pages = { newest: async () => newest, 2: async () => older }
+      const others = bridge.invoke.getMockImplementation()!
+      bridge.invoke.mockImplementation(async (method, params) =>
+        method === 'machines.query' && params.query.op === 'session.desktop.snapshot'
+          ? { ok: true, result: await pages[params.query.before ?? 'newest']!() }
+          : others(method, params))
+    })
+
+    it('shows the whole chat, what it waits for, and what is written after', async () => {
+      render(view())
+      await subscribed()
+      terminal(5)
+      expect(await screen.findByText('Which one?')).toBeVisible()
+      await waitFor(() => expect(shown()).toEqual(['First answer', 'Second answer', 'Third answer']))
+      emit({ kind: 'live', event: appended(6, 'three', ', continued') })
+      emit({ kind: 'live', event: appended(7, 'four', 'Fourth answer') })
+      await waitFor(() => expect(shown()).toEqual(['First answer', 'Second answer', 'Third answer, continued', 'Fourth answer']))
+      expect(screen.queryByText(/History is incomplete/)).toBeNull()
+    })
+  })
+
   it('uses the host-issued path when the normal remote composer stages a large paste', async () => {
     await mountHistory()
     const text = 'x'.repeat(33 * 1024)

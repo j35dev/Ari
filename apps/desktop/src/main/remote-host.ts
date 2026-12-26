@@ -52,6 +52,7 @@ import type { SessionStore } from '@ari/engine/session-store'
 import { queryRemoteFiles } from './remote-files'
 import { RemoteAttachments } from './remote-attachments'
 import { readSharedFile } from './remote-shared-files'
+import { readTranscriptPage } from './remote-transcript'
 import type { AttachmentStore } from './attachments'
 import type { AttachmentRef, QueuedMessage } from '@ari/contracts/attachments'
 import type { RemoteTerminals } from './remote-terminals'
@@ -943,6 +944,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       'host.permissions',
       'host.version',
       'session.desktop.get',
+      'session.desktop.snapshot',
       'session.dequeue',
       'session.steer.attachments',
       'session.provider.switch',
@@ -1062,6 +1064,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
                 ? 'This image is unavailable or exceeds the mobile size limit.'
                 : null,
           }
+        }
+        case 'session.desktop.snapshot': {
+          const sessionId = String(params['sessionId'])
+          if ((await visible(caller, sessionId)) === undefined) return null
+          return readTranscriptPage(store, sessionId, params, desktopEvent)
         }
         case 'sharedFile.read': {
           const { session, messages } = await store.load(String(params['sessionId']))

@@ -13,6 +13,7 @@ import {
 import { rpc as localRpc } from '../../lib/rpc'
 import { remoteQuery, sendRemote, readReceipt, resolveReceipt, type RemoteAction, type RemoteReceipt } from '../machines/remote-client'
 import { sessionViewKey, type SessionScope } from './session-scope'
+import { readEarlier, readLastSeq, readNewest, type ReadPage } from './saved-transcript'
 import {
   assertMachineOperation, machineEpoch, sessionMachine, machineCapabilityReason,
   observeMachineInventory, machineInventoryRevision, refreshMachineInventory,
@@ -237,15 +238,39 @@ export function createSessionClient(requested: SessionScope): SessionClient {
       let nextSeq = 0
       let throughSeq = -1
       let completed = false
-      let cursor = typeof params.fromSeq === 'number' ? params.fromSeq : -1
+      let fromSeq = typeof params.fromSeq === 'number' ? params.fromSeq : undefined
+      let cursor = fromSeq ?? -1
+      /** The stream only adds to saved messages already shown: together they are a full read. */
+      let openedFromSaved = false
+      const readPage: ReadPage = async (page) => {
+        const ask = () => query({ op: 'session.desktop.snapshot', sessionId, ...page })
+        // A reply cut off part way is asked for once more; nothing of it was shown.
+        return ask().catch((error: unknown) => { if (closed) throw error; return ask() })
+      }
+      const openFromSaved = async (): Promise<void> => {
+        if (params.replay === false) { fromSeq = (await readLastSeq(readPage)) ?? undefined; return }
+        const newest = await readNewest(readPage, sessionId)
+        const earlier = newest && await readEarlier(readPage, sessionId, newest)
+        if (closed || !newest || !earlier) return
+        fromSeq = newest.snapshot.seq
+        openedFromSaved = true
+        onEvent({ sessionId, snapshot: newest.snapshot, replay: true } satisfies SessionEventFrame)
+        if (earlier.length > 0) onEvent({ sessionId, earlier, replay: true } satisfies SessionEventFrame)
+      }
       const finishUnavailable = () => {
         if (closed || failed) return
         failed = true
         onEvent({ sessionId, replayDone: true, replayOutcome: 'incomplete', liveTurnId: null } satisfies SessionEventFrame)
       }
-      void assertMachineOperation(machineId, 'events.desktop.subscribe').then((epoch) => {
+      void assertMachineOperation(machineId, 'events.desktop.subscribe').then(async (epoch) => {
         if (closed) return
-        stopStream = localRpc.subscribe('machines.events', { machineId, sessionId, desktop: true, ...('fromSeq' in params ? { fromSeq: params.fromSeq } : {}) }, (raw) => {
+        // Whatever goes wrong with the saved messages, replaying every event still works.
+        if (fromSeq === undefined && client.capabilityReason('session.desktop.snapshot') === null)
+          await openFromSaved().catch(() => undefined)
+        if (closed) return
+        if (epoch !== machineEpoch(machineId)) { finishUnavailable(); return }
+        cursor = fromSeq ?? -1
+        stopStream = localRpc.subscribe('machines.events', { machineId, sessionId, desktop: true, ...(fromSeq === undefined ? {} : { fromSeq }) }, (raw) => {
           if (closed || failed || epoch !== machineEpoch(machineId)) return
           const envelope = machineEventsFrameSchema.safeParse(raw)
           if (!envelope.success) { finishUnavailable(); return }
@@ -277,8 +302,8 @@ export function createSessionClient(requested: SessionScope): SessionClient {
               if (!started || (frame.replayOutcome === 'complete' && (frame.seq !== throughSeq || nextSeq !== throughSeq + 1))) {
                 finishUnavailable(); return
               }
-              onEvent({ sessionId, replayDone: true, replayOutcome: frame.replayOutcome, liveTurnId: frame.liveTurnId, replayMode: mode, seq: frame.seq })
-              started = false; completed = true
+              onEvent({ sessionId, replayDone: true, replayOutcome: frame.replayOutcome, liveTurnId: frame.liveTurnId, replayMode: openedFromSaved ? 'full' : mode, seq: frame.seq })
+              started = false; completed = true; openedFromSaved = false
               cursor = Math.max(cursor, frame.seq)
               break
             case 'live':

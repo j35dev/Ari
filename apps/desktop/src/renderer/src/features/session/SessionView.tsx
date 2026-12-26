@@ -853,6 +853,11 @@ function SessionViewContent({
           if (attempt === 1 && !continuedReplay) publishMessages()
           return
         }
+        if (frame.earlier) {
+          history.prepend(frame.earlier)
+          if (attempt === 1 && !continuedReplay) publishMessages()
+          return
+        }
         if (frame.replay === true) {
           // The burst is seq-ordered but split across bounded frames: each
           // chunk folds and lands before the next one, so a long session

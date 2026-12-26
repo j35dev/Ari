@@ -21,6 +21,7 @@ import {
   remoteBotOperationSchema,
   remoteSharedFileOperationSchema,
   remoteArchiveOperationSchema,
+  remoteTranscriptOperationSchema,
   type RemoteBotCommand,
   type RemoteCommand,
   type RemoteErrorCode,
@@ -710,6 +711,10 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       const parsed = remoteArchiveOperationSchema.safeParse(operation)
       return parsed.success ? [parsed.data] : []
     })
+    const transcriptOperations = host.capabilities().flatMap((operation) => {
+      const parsed = remoteTranscriptOperationSchema.safeParse(operation)
+      return parsed.success ? [parsed.data] : []
+    })
     return {
       ...(identity === undefined
         ? {}
@@ -725,6 +730,9 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
         : {}),
       ...(archiveOperations.length
         ? { archiveExtension: { version: 1 as const, operations: archiveOperations } }
+        : {}),
+      ...(transcriptOperations.length
+        ? { transcriptExtension: { version: 1 as const, operations: transcriptOperations } }
         : {}),
       ...(host.looseChats ? { looseChats: true } : {}),
     }

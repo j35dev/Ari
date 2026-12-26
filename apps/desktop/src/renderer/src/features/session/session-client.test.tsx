@@ -184,6 +184,136 @@ describe('normal session host boundary', () => {
     resume()
   })
 
+  describe('opening from the messages a computer has saved', () => {
+    const messages = Array.from({ length: 5 }, (_, seq) => {
+      const added = event(seq)
+      return added.type === 'user.message.added' ? added.message : null
+    })
+    const title: JournalEvent = { type: 'session.updated', title: 'Named', sessionId: scope.sessionId, at: 5, seq: 5 }
+    const page = (from: number, to: number, seq: number) => ({
+      seq, from, messages: messages.slice(from, to).map((message) => JSON.stringify(message)),
+      controls: to === 5 ? [{ json: JSON.stringify(title), anchor: null }] : [],
+    })
+    let answers: unknown[]
+    const asked = () => bridge.invoke.mock.calls
+      .filter(([method]) => method === 'machines.query').map(([, params]) => params.query)
+    const streams = () => bridge.subscribe.mock.calls
+      .filter(([name]) => name === 'machines.events').map(([, params]) => params)
+    const emit = (frame: unknown) => frames({ machineId: 'host-a', message: { type: 'events.desktop.frame', sessionId: scope.sessionId, frame } })
+    const open = (params: Record<string, unknown> = {}) => {
+      const received: SessionEventFrame[] = []
+      const dispose = createSessionClient(scope).subscribe('session.events', { sessionId: scope.sessionId, ...params },
+        (frame) => received.push(frame as SessionEventFrame))
+      return { received, dispose }
+    }
+
+    beforeEach(async () => {
+      machines[0]!.identity!.transcriptExtension = { version: 1, operations: ['session.desktop.snapshot'] }
+      await refreshMachineInventory()
+      answers = [page(3, 5, 5), page(1, 3, 6), page(0, 1, 7)]
+      const others = bridge.invoke.getMockImplementation()!
+      bridge.invoke.mockImplementation(async (method, params) => {
+        if (method !== 'machines.query') return others(method, params)
+        const answer = answers.shift()
+        if (answer instanceof Error) throw answer
+        return success(answer)
+      })
+    })
+
+    it('shows the saved messages, then streams only what came after them', async () => {
+      const { received, dispose } = open()
+      await waitFor(() => expect(streams()).toHaveLength(1))
+      expect(asked()).toEqual([
+        { op: 'session.desktop.snapshot', sessionId: scope.sessionId },
+        { op: 'session.desktop.snapshot', sessionId: scope.sessionId, before: 3 },
+        { op: 'session.desktop.snapshot', sessionId: scope.sessionId, before: 1 },
+      ])
+      expect(streams()[0]).toMatchObject({ fromSeq: 5 })
+      emit({ kind: 'start', replayMode: 'resume', fromSeq: 5, throughSeq: 6 })
+      emit({ kind: 'chunk', events: [event(6)] })
+      emit({ kind: 'terminal', replayOutcome: 'complete', seq: 6, liveTurnId: null, reason: null })
+      expect(received).toEqual([
+        { sessionId: scope.sessionId, replay: true, snapshot: {
+          seq: 5, messages: page(3, 5, 5).messages, controls: page(3, 5, 5).controls } },
+        { sessionId: scope.sessionId, replay: true, earlier: [
+          { seq: 7, messages: messages.slice(0, 1) }, { seq: 6, messages: messages.slice(1, 3) }] },
+        expect.objectContaining({ events: [event(6)] }),
+        // What the saved messages and the stream add up to is a full read.
+        expect.objectContaining({ replayDone: true, replayOutcome: 'complete', replayMode: 'full', seq: 6 }),
+      ])
+      // The next resume is only that.
+      emit({ kind: 'start', replayMode: 'resume', fromSeq: 6, throughSeq: 6 })
+      emit({ kind: 'terminal', replayOutcome: 'complete', seq: 6, liveTurnId: null, reason: null })
+      expect(received.at(-1)).toMatchObject({ replayDone: true, replayMode: 'resume' })
+      dispose()
+    })
+
+    it('asks once more for a page that was cut off', async () => {
+      answers.splice(1, 0, new Error('the gateway sent nothing readable'))
+      const { received, dispose } = open()
+      await waitFor(() => expect(streams()).toHaveLength(1))
+      expect(asked().map(({ before }) => before)).toEqual([undefined, 3, 3, 1])
+      expect(received[1]?.earlier?.flatMap((entry) => entry.messages)).toEqual(messages.slice(0, 3))
+      dispose()
+    })
+
+    it.each([
+      ['has none saved', () => [null]],
+      ['keeps failing', () => [new Error('no'), new Error('no')]],
+      ['holds damaged messages', () => [{ ...page(3, 5, 5), messages: ['{"id":', '{}'] }]],
+      ['sends pages that do not join up', () => [page(3, 5, 5), page(0, 2, 5)]],
+      ['sends a message twice', () => [page(3, 5, 5), { ...page(2, 5, 5), from: 0, controls: [] }]],
+      ['sends another chat', () => [{ ...page(3, 5, 5), messages: page(3, 5, 5).messages.map((json) => json.replaceAll(scope.sessionId, 'sess_other')) }]],
+    ])('replays every event when the computer %s', async (_name, replies) => {
+      answers = replies()
+      const { received, dispose } = open()
+      await waitFor(() => expect(streams()).toHaveLength(1))
+      expect(streams()[0]).not.toHaveProperty('fromSeq')
+      expect(received).toEqual([])
+      emit({ kind: 'start', replayMode: 'full', fromSeq: null, throughSeq: 0 })
+      emit({ kind: 'chunk', events: [event(0)] })
+      emit({ kind: 'terminal', replayOutcome: 'complete', seq: 0, liveTurnId: null, reason: null })
+      expect(received.at(-1)).toMatchObject({ replayDone: true, replayOutcome: 'complete', replayMode: 'full' })
+      dispose()
+    })
+
+    it('never asks a computer that does not offer it', async () => {
+      delete machines[0]!.identity!.transcriptExtension
+      const { dispose } = open()
+      await waitFor(() => expect(streams()).toHaveLength(1))
+      expect(asked()).toEqual([])
+      expect(streams()[0]).not.toHaveProperty('fromSeq')
+      dispose()
+    })
+
+    it('shows nothing it read once access is revoked', async () => {
+      answers[1] = new Error('access ended')
+      const others = bridge.invoke.getMockImplementation()!
+      bridge.invoke.mockImplementation(async (method, params) => {
+        if (method === 'machines.query' && params.query.before === 3) {
+          machines = [{ ...machines[0]!, status: 'revoked' }, machines[1]!]
+          await refreshMachineInventory()
+        }
+        return others(method, params)
+      })
+      const { received, dispose } = open()
+      await waitFor(() => expect(received).toHaveLength(1))
+      expect(received[0]).toMatchObject({ replayDone: true, replayOutcome: 'incomplete' })
+      expect(streams()).toEqual([])
+      dispose()
+    })
+
+    it('starts a watcher at the end of the chat without reading it', async () => {
+      answers = [{ seq: 5, from: 5, messages: [], controls: [] }]
+      const { received, dispose } = open({ replay: false })
+      await waitFor(() => expect(streams()).toHaveLength(1))
+      expect(asked()).toEqual([{ op: 'session.desktop.snapshot', sessionId: scope.sessionId, limit: 0 }])
+      expect(streams()[0]).toMatchObject({ fromSeq: 5 })
+      expect(received).toEqual([])
+      dispose()
+    })
+  })
+
   it('clears watched host caches and rejects late stream delivery after removal', async () => {
     const client = createSessionClient(scope)
     const store = transcriptStore(client.viewKey)
