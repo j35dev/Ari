@@ -29,6 +29,7 @@ import {
   catalogFixture,
 } from './features/machines/fixtures.test-support'
 import { dropDraftTextMemory } from './features/composer/use-drafts'
+import type * as UseClock from './shell/use-clock'
 import {
   dropDraftIntentMemory,
   readSessionDraftIntent,
@@ -39,7 +40,7 @@ vi.mock('./lib/rpc', () => ({ rpc: { invoke, subscribe } }))
 // Every sidebar row reads the clock for its age when it renders, so this counts row renders.
 const clockReads = vi.hoisted(() => ({ count: 0 }))
 vi.mock('./shell/use-clock', async (original) => {
-  const actual = await original<typeof import('./shell/use-clock')>()
+  const actual = await original<typeof UseClock>()
   return {
     ...actual,
     useClock: ((read) => {
