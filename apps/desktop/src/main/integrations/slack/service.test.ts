@@ -13,14 +13,20 @@ import type {
 } from '../../external/task-host'
 import { ExternalTaskError } from '../../external/task-host'
 import { SlackService } from './service'
-import {
-  SlackTransportError,
-  type SlackEnvelope,
-  type SlackIdentity,
-  type SlackModal,
-  type SlackReply,
-  type SlackTransport,
+import type {
+  SlackEnvelope,
+  SlackIdentity,
+  SlackModal,
+  SlackReply,
+  SlackTransport,
 } from './transport'
+import { SlackTransportError } from './transport-error'
+
+const slackSdk = vi.hoisted(() => ({ loads: 0, open: vi.fn() }))
+vi.mock('./transport', () => {
+  slackSdk.loads++
+  return { createSlackTransport: slackSdk.open }
+})
 
 function deferred() {
   let resolve!: () => void
@@ -306,6 +312,29 @@ afterEach(async () => {
   if (isAbsolute(pathFromTemp) || pathFromTemp.startsWith('..'))
     throw new Error('Unsafe fixture cleanup path')
   await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+})
+
+describe('Slack SDK loading', () => {
+  it('waits for a connection, then connects with the saved tokens', async () => {
+    const path = join(directory, 'state.json')
+    const unused = new SlackService({
+      path: join(directory, 'unused.json'),
+      secrets: () => box,
+      host,
+    })
+    expect((await unused.snapshot()).status).toBe('disconnected')
+    await unused.close()
+    expect(slackSdk.loads).toBe(0)
+
+    await service.close()
+    const transport = new MemoryTransport()
+    slackSdk.open.mockReturnValue(transport)
+    service = new SlackService({ path, secrets: () => box, host })
+    await service.startSaved()
+    expect((await service.snapshot()).status).toBe('connected')
+    expect(slackSdk.open.mock.calls).toEqual([[config.botToken, config.appToken]])
+    expect(slackSdk.loads).toBe(1)
+  })
 })
 
 describe('authorized Slack task loop', () => {

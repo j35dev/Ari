@@ -18,6 +18,9 @@ import process from 'node:process'
 /** electron-builder's Arch enum, which reaches hooks as a bare ordinal. */
 const ARCH_NAMES = ['ia32', 'x64', 'armv7l', 'arm64', 'universal']
 
+/** Runtime packages the app starts without. */
+export const LOADED_ON_FIRST_USE = ['@qoder-ai/qoder-agent-sdk', 'electron-updater', 'undici']
+
 /** Prebuilt pty packages a given target must contain, unpacked. */
 export function expectedPtyPackages(platform, arch) {
   const archName = ARCH_NAMES[arch]
@@ -91,9 +94,11 @@ export default async function afterPack(context) {
       throw new Error('Packaged Ari CLI did not return its versioned skill.')
     // ws stays external so its optional native peers use guarded Node loading.
     // Resolve it from the actual packaged app, rather than this build checkout.
+    // The others load on first use: left out, they would fail only once someone needs them.
     const probe = `const requireApp = require('node:module').createRequire(${JSON.stringify(join(resourcesDir(context), 'app.asar', 'package.json'))});
       const { WebSocket, WebSocketServer } = requireApp('./node_modules/ws');
-      if (typeof WebSocket !== 'function' || typeof WebSocketServer !== 'function') throw new Error('Packaged WebSocket runtime is unavailable.');`
+      if (typeof WebSocket !== 'function' || typeof WebSocketServer !== 'function') throw new Error('Packaged WebSocket runtime is unavailable.');
+      for (const name of ${JSON.stringify(LOADED_ON_FIRST_USE)}) requireApp('./node_modules/' + name);`
     await promisify(execFile)(executable, ['-e', probe], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       windowsHide: true,
