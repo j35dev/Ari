@@ -13,7 +13,7 @@ const http2 = require('node:http2')
 const net = require('node:net')
 const os = require('node:os')
 const path = require('node:path')
-const { Duplex, pipeline } = require('node:stream')
+const { Duplex } = require('node:stream')
 
 const USAGE = [
   'On a server, “ari” stands for: ELECTRON_RUN_AS_NODE=1 /opt/Ari/ari /opt/Ari/resources/agent-cli/ari.cjs',
@@ -293,8 +293,15 @@ function serveBridge(wire, port) {
       socket.once('connect', () => {
         if (stream.destroyed) return socket.destroy()
         stream.respond({ ':status': 200 })
-        pipeline(stream, socket, () => undefined)
-        pipeline(socket, stream, () => undefined)
+        stream.pipe(socket)
+        socket.pipe(stream)
+        // The gateway can reset a connection right after a complete reply. Ending the
+        // stream still delivers that reply; an error would make HTTP/2 discard it.
+        // A reply that was cut short is caught by its own length at the other end.
+        socket.once('close', () => {
+          stream.end()
+          stream.resume()
+        })
       })
       stream.once('close', () => socket.destroy())
     })
