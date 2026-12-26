@@ -1016,8 +1016,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       }),
     replay: async (caller, sessionId, fromSeq) => {
       if ((await visible(caller, sessionId)) === undefined) return undefined
-      const events = await engine.replaySession(sessionId)
-      return events.filter((event) => event.seq > fromSeq)
+      return engine.replaySessionFrom(sessionId, fromSeq + 1)
     },
     query: async (caller, op, params) => {
       if (op === 'bots.list' || op === 'bots.get') {

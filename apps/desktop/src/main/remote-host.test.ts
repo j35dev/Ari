@@ -93,7 +93,7 @@ interface FakeEngine {
   created: Session[]
   dispatch: RemoteHostDeps['engine']['dispatch']
   createSession: RemoteHostDeps['engine']['createSession']
-  replaySession: RemoteHostDeps['engine']['replaySession']
+  replaySessionFrom: RemoteHostDeps['engine']['replaySessionFrom']
   workspace: RemoteHostDeps['engine']['workspace']
 }
 
@@ -110,7 +110,7 @@ function fakeEngine(overrides: Partial<FakeEngine> = {}): FakeEngine {
     createSession: async (session) => {
       created.push(session)
     },
-    replaySession: async () => [],
+    replaySessionFrom: async () => [],
     workspace: async () => null,
     ...overrides,
   }
@@ -630,8 +630,8 @@ describe('reading sessions', () => {
     const store = await tempStore()
     await store.append('sess_a', sessionCreated('sess_a'))
     const engine = fakeEngine({
-      replaySession: async () => [
-        { ...sessionCreated('sess_a'), seq: 1, at: 1, sessionId: 'sess_a' },
+      replaySessionFrom: async (_id, seq) => [
+        { ...sessionCreated('sess_a'), seq, at: 1, sessionId: 'sess_a' },
       ],
     })
     const host = hostFor(store, engine)

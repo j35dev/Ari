@@ -418,9 +418,12 @@ export class SessionStore extends LegacySessionStore {
     else await (await super.openJournal(id)).flush()
   }
 
-  override async openJournal(id: string): Promise<Journal<JournalEvent>> {
+  /** With `fromSeq`, reads start at the saved row that holds that event instead of the first. */
+  override async openJournal(id: string, fromSeq?: number): Promise<Journal<JournalEvent>> {
     if (!this.#database) return super.openJournal(id)
     this.#validate(id)
+    if (fromSeq)
+      return new ConversationHistory(this, id, this.#database, join(this.#root, id), fromSeq)
     let history = this.#history.get(id)
     if (!history) {
       history = new ConversationHistory(this, id, this.#database, join(this.#root, id))
@@ -667,6 +670,7 @@ class ConversationHistory extends Journal<JournalEvent> {
     private readonly id: string,
     private readonly database: ConversationDatabase,
     dir: string,
+    private readonly fromSeq?: number,
   ) {
     super({ dir, name: 'journal', fsync: 'batch' })
   }
@@ -701,7 +705,7 @@ class ConversationHistory extends Journal<JournalEvent> {
     let chunk: ParsedLine<JournalEvent>[] = []
     let bytes = 0
     for (;;) {
-      const batches = await this.database.history(this.id, afterId, transcript)
+      const batches = await this.database.history(this.id, afterId, transcript, this.fromSeq)
       if (!batches.length) break
       for (const batch of batches) {
         for (const value of JSON.parse(batch.json) as unknown[]) {
