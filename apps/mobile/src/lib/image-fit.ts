@@ -81,12 +81,3 @@ export async function fitImage(file: File, maxBytes = MAX_UPLOAD_BYTES): Promise
   }
   throw new Error('That image could not be made small enough to send.')
 }
-
-/** Base64 without building one enormous argument list. */
-export function toBase64(bytes: Uint8Array): string {
-  let binary = ''
-  const chunk = 0x8000
-  for (let at = 0; at < bytes.length; at += chunk)
-    binary += String.fromCharCode(...bytes.subarray(at, at + chunk))
-  return btoa(binary)
-}
