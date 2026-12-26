@@ -18,7 +18,6 @@ import {
   DEFAULT_REGISTRY_URL,
   PROBE_RETRY_DELAYS_MS,
   REFRESH_TTL_MS,
-  REGISTRY_PROVIDER,
   SILENT_RECHECK_MS,
 } from './catalog-service'
 import type { CatalogModel } from './catalogs'
