@@ -49,6 +49,8 @@ const log = createLogger('desktop:cowork')
 
 /** How long a request waits for the server's answer. */
 const REQUEST_MS = 15_000
+/** How long a connection may take from dial to the server's first snapshot. */
+const CONNECT_MS = 10_000
 /** Files can be 20 MB over a slow line. */
 const FILE_MS = 5 * 60_000
 /** A quiet socket is checked this often, and dropped if the check goes unanswered. */
@@ -124,6 +126,8 @@ class TeamLink {
   #retry: ReturnType<typeof setTimeout> | null = null
   #ping: ReturnType<typeof setInterval> | null = null
   #pong: ReturnType<typeof setTimeout> | null = null
+  #opening: ReturnType<typeof setTimeout> | null = null
+  #checking = false
   #stopped = false
   /** A nearer way to the same server, used instead of its address: the host's own loopback. */
   via: string | null = null
@@ -168,17 +172,30 @@ class TeamLink {
 
   connect(): void {
     if (this.#stopped) return
-    this.status = 'connecting'
-    this.changed(this)
+    // Only the first attempt shows "Connecting…". Retries stay offline until they
+    // succeed, so an unreachable server does not make the UI flicker on every try.
+    if (this.status !== 'offline') {
+      this.status = 'connecting'
+      this.changed(this)
+    }
     // An address can outlive its server (a quick tunnel's name is handed out again),
     // so the pass goes only where the server's id still matches. Loopback is our own.
     const serverId = this.stored.serverId
     if (this.via || !serverId) return this.#dial()
-    void this.verify(this.stored.server, serverId).then((problem) => {
-      if (this.#stopped || this.#socket || this.status !== 'connecting') return
-      if (problem) this.#lost(problem)
-      else this.#dial()
-    })
+    if (this.#checking) return
+    this.#checking = true
+    void this.verify(this.stored.server, serverId).then(
+      (problem) => {
+        this.#checking = false
+        if (this.#stopped || this.#socket) return
+        if (problem) this.#lost(problem)
+        else this.#dial()
+      },
+      (error: unknown) => {
+        this.#checking = false
+        this.#lost(errorText(error, 'The team server could not be reached.'))
+      },
+    )
   }
 
   #dial(): void {
@@ -192,6 +209,12 @@ class TeamLink {
       return
     }
     this.#socket = socket
+    this.#opening = setTimeout(() => {
+      this.#opening = null
+      if (this.#socket !== socket) return
+      log.warn('team server did not answer in time', { teamId: this.stored.teamId })
+      socket.terminate()
+    }, CONNECT_MS)
     socket.on('open', () => {
       socket.send(
         JSON.stringify({
@@ -217,7 +240,7 @@ class TeamLink {
       this.#lost(this.status === 'online' ? null : 'The team server could not be reached.')
     })
     socket.on('error', (error) => {
-      log.warn('team socket error', { teamId: this.stored.teamId, error: error.message })
+      log.debug('team socket error', { teamId: this.stored.teamId, error: error.message })
     })
   }
 
@@ -286,8 +309,10 @@ class TeamLink {
   #clearTimers(): void {
     if (this.#ping) clearInterval(this.#ping)
     if (this.#pong) clearTimeout(this.#pong)
+    if (this.#opening) clearTimeout(this.#opening)
     this.#ping = null
     this.#pong = null
+    this.#opening = null
   }
 
   #failPending(reason: string): void {
@@ -307,25 +332,19 @@ class TeamLink {
   }
 
   #lost(error: string | null): void {
+    const changed = this.status !== 'offline' || this.error !== error
     this.status = 'offline'
     this.error = error
     this.#failPending('The team server connection dropped. Try again in a moment.')
-    this.changed(this)
+    if (changed) this.changed(this)
     if (this.#stopped) return
+    if (this.#retry) clearTimeout(this.#retry)
     const delay = BACKOFF_MS[Math.min(this.#attempt, BACKOFF_MS.length - 1)] ?? 30_000
     this.#attempt++
     this.#retry = setTimeout(() => {
       this.#retry = null
       this.connect()
     }, delay)
-  }
-
-  /** Connects now instead of waiting out the backoff; used when the user opens the team. */
-  nudge(): void {
-    if (this.#stopped || this.status !== 'offline' || !this.#retry) return
-    clearTimeout(this.#retry)
-    this.#retry = null
-    this.connect()
   }
 
   request(body: CoworkOp): Promise<unknown> {
@@ -538,9 +557,7 @@ export class CoworkService {
 
   async snapshot(teamId: string): Promise<CoworkSnapshot | null> {
     await this.start()
-    const link = this.#links.get(teamId)
-    link?.nudge()
-    return link?.snapshot ?? null
+    return this.#links.get(teamId)?.snapshot ?? null
   }
 
   /** The last snapshot this Ari holds, without asking the server for anything. */
