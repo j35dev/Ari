@@ -569,6 +569,12 @@ export interface SessionEventFrame {
   replayOutcome?: 'complete' | 'incomplete'
   /** Runtime-owned turn at the terminal boundary; journal execution is not live. */
   liveTurnId?: string | null
+  /**
+   * The agent started (true) or finished (false) working with no turn, woken by
+   * a sub-agent or shell of its own. Alone on a live frame, and restated beside
+   * `replayDone`. Never journaled: no such work survives a restart.
+   */
+  betweenTurns?: boolean
 }
 
 /** Payload delivered on the terminal.data stream. */

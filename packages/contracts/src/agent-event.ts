@@ -157,6 +157,11 @@ export const agentEventSchema = z.discriminatedUnion('type', [
     detail: z.string().nullable().optional(),
     ...subagentFields,
   }),
+  /**
+   * The agent started or finished a run nobody prompted: a finished sub-agent
+   * or shell woke it between turns. Live state only, never journaled.
+   */
+  z.object({ type: z.literal('between-turns'), working: z.boolean() }),
   z.object({ type: z.literal('status'), status: sessionStatusSchema }),
   /**
    * The slash commands the provider offers this session now, replacing any

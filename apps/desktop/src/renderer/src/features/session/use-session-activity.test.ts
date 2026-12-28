@@ -59,7 +59,7 @@ describe('useSessionActivity', () => {
     expect(api().attentionCountOf('s1')).toBe(0)
   })
 
-  it('settles the sidebar with the reply while native agents run on, and marks their finish', () => {
+  it('keeps a session working while its native agents run on after the reply, then marks their finish', () => {
     vi.useFakeTimers()
     const { api, fire } = renderActivity(['s1'])
     const native = (taskId: string, status: string, at: number) =>
@@ -77,15 +77,33 @@ describe('useSessionActivity', () => {
     native('a', 'running', 11)
     native('b', 'running', 12)
     fire({ sessionId: 's1', event: { type: 'turn.settled', stopReason: 'completed', at: 20 } })
-    // The parent is not busy once its own turn ends.
-    expect(api().activityOf('s1')).toEqual({ phase: 'done', startedAt: null, settledAt: 20 })
+    expect(api().activityOf('s1')).toEqual({ phase: 'working', startedAt: 11 })
     act(() => vi.advanceTimersByTime(ACTIVE_SETTLE_LINGER_MS * 2))
-    expect(api().activityOf('s1')).toBeUndefined()
     native('a', 'completed', 21)
-    expect(api().activityOf('s1')).toBeUndefined()
+    expect(api().activityOf('s1')).toEqual({ phase: 'working', startedAt: 12 })
     native('b', 'completed', 22)
     expect(api().activityOf('s1')).toEqual({ phase: 'done', startedAt: null, settledAt: 22 })
     act(() => vi.advanceTimersByTime(ACTIVE_SETTLE_LINGER_MS))
+    expect(api().activityOf('s1')).toBeUndefined()
+  })
+
+  it('reads as working while the agent itself works between turns, through an approval', () => {
+    const { api, fire } = renderActivity()
+    fire({ sessionId: 's1', event: { type: 'turn.settled', stopReason: 'completed', at: 20 } })
+    fire({ sessionId: 's1', betweenTurns: true })
+    expect(api().activityOf('s1')?.phase).toBe('working')
+    fire({ sessionId: 's1', event: { type: 'approval.requested', approvalId: 'a' } })
+    expect(api().activityOf('s1')?.phase).toBe('paused')
+    fire({ sessionId: 's1', event: { type: 'approval.responded', approvalId: 'a' } })
+    expect(api().activityOf('s1')?.phase).toBe('working')
+    fire({ sessionId: 's1', betweenTurns: false })
+    expect(api().activityOf('s1')?.phase).toBe('done')
+  })
+
+  it('does not read a shell left running as work', () => {
+    const { api, fire } = renderActivity()
+    const event = { type: 'background.task.updated', kind: 'shell', taskId: 'dev' }
+    fire({ sessionId: 's1', event: { ...event, status: 'running' } })
     expect(api().activityOf('s1')).toBeUndefined()
   })
 
@@ -134,7 +152,7 @@ describe('useSessionActivity', () => {
     native('a', 'running')
     native('b', 'running')
     native('a', 'failed')
-    expect(api().activityOf('s1')).toBeUndefined()
+    expect(api().activityOf('s1')?.phase).toBe('working')
     native('b', 'completed')
     expect(api().activityOf('s1')?.phase).toBe('error')
     act(() => api().acknowledge('s1'))

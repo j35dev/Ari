@@ -251,7 +251,12 @@ function StoreTranscript({
   )
 }
 
-const EMPTY_BACKGROUND = { tasks: [] as BackgroundTask[], reporting: false, since: null }
+const EMPTY_BACKGROUND = {
+  tasks: [] as BackgroundTask[],
+  reporting: false,
+  workingSince: null,
+  since: null,
+}
 
 /** Who an approval is from when a Claude sub-agent asked, for its card. */
 function subagentRequester(task: BackgroundTask | undefined, providerLabel: string): string {
@@ -525,6 +530,8 @@ function SessionViewContent({
   const [background, setBackground] = useState<{
     tasks: BackgroundTask[]
     reporting: boolean
+    /** When the agent began the run it is on with no turn, if it is on one. */
+    workingSince: number | null
     since: number | null
   }>(EMPTY_BACKGROUND)
   const reportingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -767,6 +774,15 @@ function SessionViewContent({
           (retiring?.attempt !== attempt || frame.replay === true || frame.replayDone === true)
         )
           return
+        if (typeof frame.betweenTurns === 'boolean') {
+          const working = frame.betweenTurns
+          setBackground((prev) =>
+            (prev.workingSince !== null) === working
+              ? prev
+              : { ...prev, workingSince: working ? Date.now() : null },
+          )
+          if (frame.replayDone !== true) return
+        }
         if (frame.replayStart === true) {
           if (!replayDoneRef.current) return
           continuedReplay = true
@@ -2121,7 +2137,11 @@ function SessionViewContent({
     pendingPlan === null &&
     turnError === null
 
-  const backgroundShown = backgroundSummary(shellTasks, background.reporting) !== null
+  // At work with no turn, as when a sub-agent's result woke it: the chat shows
+  // that like any reply. Only the turn's own controls stay tied to `running`.
+  const workingAlone = !running && background.workingSince !== null
+  const reporting = background.reporting && !workingAlone
+  const backgroundShown = backgroundSummary(shellTasks, reporting) !== null
   const childrenShown = childSessions.length > 0 || subagents.length > 0
   const [triageCase, setTriageCase] = useTriageCase(
     projectId === TRIAGE_GROUP_ID ? sessionId : null,
@@ -2311,7 +2331,7 @@ function SessionViewContent({
                   <BackgroundWork
                     providerLabel={nativeProviderLabel}
                     tasks={shellTasks}
-                    reporting={background.reporting}
+                    reporting={reporting}
                     since={background.since}
                   />
                 </>
@@ -2585,16 +2605,16 @@ function SessionViewContent({
               onQuoteAssistant={handleQuoteAssistant}
               onRegenerate={lastUserMessage !== null ? resendLastPrompt : undefined}
               regenerateDisabled={running || sendPending}
-              running={running}
+              running={running || workingAlone}
               chatStyle={engineSettings?.appearance.chatStyle ?? 'conversation'}
               chatSteps={engineSettings?.appearance.chatSteps ?? 'clean'}
               turnTimes={turnTimes}
               header={<PlanPanel sessionId={sessionId} refreshNonce={planNonce} />}
               onDiffComment={handleDiffComment}
               working={
-                running ? (
+                running || workingAlone ? (
                   <WorkingGlyph
-                    startedAt={telemetry.startedAt}
+                    startedAt={running ? telemetry.startedAt : background.workingSince}
                     waiting={approvals.length > 0 || pendingQuestion !== null}
                   />
                 ) : null

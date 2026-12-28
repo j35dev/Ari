@@ -71,6 +71,29 @@ describe('Claude SDK message mapping', () => {
     })
     expect(usage?.costUsd).toBeCloseTo(0.02)
   })
+  it('does not report a request Claude is retrying as a failure', () => {
+    const mapper = new ClaudeMessageMapper()
+    const retry = (uuid: string, extra: Record<string, unknown> = {}) =>
+      mapper.map(
+        message({
+          type: 'system',
+          subtype: 'api_retry',
+          uuid,
+          attempt: 1,
+          retry_delay_ms: 500,
+          error_status: null,
+          error: 'unknown',
+          ...extra,
+        }),
+      )
+    // A blip is not worth a word; a long silence is, once.
+    expect(retry('a')).toEqual([])
+    const silent = { no_response: { waited_ms: 194_000 } }
+    expect(retry('b', silent)).toEqual([
+      { type: 'notice', message: "Claude's servers are not answering. Trying again by itself." },
+    ])
+    expect(retry('c', { ...silent, attempt: 2 })).toEqual([])
+  })
   it('keeps rate_limit visible as an explicit provider error', () => {
     expect(
       new ClaudeMessageMapper().map(
