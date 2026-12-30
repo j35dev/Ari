@@ -84,6 +84,19 @@ beforeEach(() => {
 })
 
 describe('TeamChat', () => {
+  it('says which messages Aria posted for the user', async () => {
+    thread.messages = [
+      message({ kind: 'user' }, 'Mine'),
+      message({ kind: 'user', via: 'aria' }, 'Sent by Aria'),
+    ]
+    serve()
+    render(<TeamChat teamId={team.id} />)
+    const sent = await screen.findByText('Sent by Aria')
+    const note = screen.getByText('Aria asked the team')
+    expect(note.compareDocumentPosition(sent)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getAllByText('Aria asked the team')).toHaveLength(1)
+  })
+
   it('lets the user answer requests from the waiting team session', async () => {
     const sessionId = 'sess_team_forge'
     thread.waitingThreads = [{ botId: forge.bot.id, sessionId }]

@@ -836,17 +836,25 @@ export class BotService {
 
   // ───────── the bot's own CLI ─────────
 
+  /** Who runs an `ari bot` command: Aria, or the bot whose session it is. */
+  async controlCaller(
+    callerId: string,
+  ): Promise<{ aria: Session; own: null } | { aria: null; own: Bot }> {
+    const session = (await this.#deps.store.loadExisting(callerId))?.session
+    const own = await this.botForSession(session)
+    if (own) return { aria: null, own }
+    if (!session || !isHelmSession(session))
+      throw new Error('Bot commands work only inside a bot’s own chat, or from Aria.')
+    return { aria: session, own: null }
+  }
+
   /**
    * Answers `ari bot …`. From a bot's session it acts on that bot. From Aria
    * it acts on the bot the command names, and also creates, changes, asks and
    * deletes bots; the engine has already checked the brain and who may call.
    */
   async agentControl(callerId: string, method: BotControlMethod, raw: unknown): Promise<unknown> {
-    const session = (await this.#deps.store.loadExisting(callerId))?.session
-    const own = await this.botForSession(session)
-    if (!own && !(session && isHelmSession(session)))
-      throw new Error('Bot commands work only inside a bot’s own chat, or from Aria.')
-    const aria = own ? null : (session as Session)
+    const { aria, own } = await this.controlCaller(callerId)
     const named = (raw as { botId?: unknown } | null)?.botId
     if (own && named !== undefined && named !== own.id)
       throw new ControlFailure('scope_denied', 'A bot changes only its own memory and routines.')

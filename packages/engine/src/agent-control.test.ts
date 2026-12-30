@@ -1177,3 +1177,50 @@ it('lets Aria ask a bot in its chat and follow the reply, within its permissions
   expect(JSON.stringify(refused)).toContain('This bot has higher permissions than Aria')
   expect((await store.load(chat.id)).messages.filter((m) => m.role === 'user')).toHaveLength(1)
 })
+
+it('keeps bot teams to Aria, answers a repeated key once, and counts asks against the rate limit', async () => {
+  const aria: Session = { ...root, id: 'aria', projectId: 'helm', permissionMode: 'full' }
+  await store.append(aria.id, { type: 'session.created', session: aria })
+  const chat: Session = { ...root, id: 'chat', projectId: 'bot_abcdef', permissionMode: 'full' }
+  await store.append(chat.id, { type: 'session.created', session: chat })
+  const create = { name: 'Launch', botIds: ['bot_abcdef', 'bot_other1'], idempotencyKey: 'c1' }
+  expect(await service.invoke(aria.id, 'bot.team.create', create)).toMatchObject({
+    ok: false,
+    error: { code: 'unsupported' },
+  })
+  const botTeams = vi.fn(async (_caller: string, method: string) => ({ ok: method }))
+  host.botTeams = botTeams
+  for (const caller of [root.id, chat.id])
+    expect(await service.invoke(caller, 'bot.team.create', create)).toMatchObject({
+      ok: false,
+      error: { code: 'scope_denied' },
+    })
+  expect(await service.invoke(chat.id, 'bot.team.list', {})).toMatchObject({ ok: true })
+  expect(await service.invoke(root.id, 'bot.team.list', {})).toMatchObject({ ok: false })
+  botTeams.mockClear()
+  expect(await service.invoke(aria.id, 'bot.team.create', create)).toMatchObject({ ok: true })
+  expect(await service.invoke(aria.id, 'bot.team.create', create)).toMatchObject({ ok: true })
+  expect(botTeams).toHaveBeenCalledOnce()
+  expect(
+    await service.invoke(aria.id, 'bot.team.create', { ...create, name: 'Other' }),
+  ).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+  // One bot is no team, and an update has to change something.
+  for (const [method, params] of [
+    ['bot.team.create', { ...create, botIds: ['bot_abcdef'], idempotencyKey: 'c2' }],
+    ['bot.team.update', { teamId: 'team_abcdef', idempotencyKey: 'u1' }],
+  ] as const)
+    expect(await service.invoke(aria.id, method, params)).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_request' },
+    })
+  const ask = (n: number) =>
+    service.invoke(aria.id, 'bot.team.ask', {
+      teamId: 'team_abcdef',
+      text: 'Hi',
+      idempotencyKey: `ask-${n}`,
+    })
+  for (let n = 0; n < 60; n++) expect(await ask(n)).toMatchObject({ ok: true })
+  expect(await ask(60)).toMatchObject({ ok: false, error: { code: 'delegation_limit' } })
+  host.policy = () => delegationSettingsSchema.parse({ enabled: false })
+  expect(await ask(61)).toMatchObject({ ok: false, error: { code: 'delegation_disabled' } })
+})

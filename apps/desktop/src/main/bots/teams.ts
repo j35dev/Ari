@@ -9,7 +9,16 @@ import {
   type TeamThread,
   type TeamView,
 } from '@ari/contracts/bots'
+import {
+  ControlFailure,
+  type BotTeamControlMethod,
+  type BotTeamInfo,
+  type BotTeamTranscript,
+  type ControlParams,
+} from '@ari/contracts/agent-control'
+import { exceedsPermission } from '@ari/contracts/common'
 import type { JournalEvent } from '@ari/contracts/events'
+import type { Session } from '@ari/contracts/session'
 import { oneLine } from '@ari/engine/bot-routines'
 import { createLogger } from '@ari/shared/logger'
 import { withFileReferences } from '../../shared/prompt-files'
@@ -37,7 +46,11 @@ export type TeamBots = Pick<
   | 'runThreadTurn'
   | 'stopTurn'
   | 'destroyThreadSession'
+  | 'controlCaller'
 >
+
+/** Aria's chat, when it set a turn off: the turn reports there and stays within its permissions. */
+type TeamAsker = Pick<Session, 'id' | 'permissionMode'>
 
 export interface TeamNotice {
   title: string
@@ -77,7 +90,9 @@ export function teamPrompt(input: {
   const lines = unseen.map((message) => {
     const sender =
       message.from.kind === 'user'
-        ? 'User'
+        ? message.from.via === 'aria'
+          ? "Aria (the user's coordinator, on the user's behalf)"
+          : 'User'
         : message.from.kind === 'bot'
           ? nameOf(message.from.botId)
           : 'Note'
@@ -118,8 +133,8 @@ interface Round {
   /** Counts presses of Stop; a turn that began before one hands nothing on. */
   stops: number
   running: Map<string, Run>
-  /** Bots asked again while already answering: one follow-up each. */
-  queued: Set<string>
+  /** Bots asked again while already answering: one follow-up each, with who asked. */
+  queued: Map<string, TeamAsker | null>
   /** The newest bot message of the round, for the notification. */
   spoke: { name: string; text: string } | null
   done: Promise<void>
@@ -373,11 +388,17 @@ export class TeamService {
     teamId: string,
     text: string,
     files: Pick<TeamMessage, 'attachments' | 'documents'> = {},
+    asker: TeamAsker | null = null,
   ): Promise<TeamThread> {
     const team = await this.#require(teamId)
     const members = await this.#members(team)
     const mentions = parseMentions(text, members)
-    await this.store.append(teamId, { from: { kind: 'user' }, text, mentions, ...files })
+    await this.store.append(teamId, {
+      from: { kind: 'user', ...(asker ? { via: 'aria' as const } : {}) },
+      text,
+      mentions,
+      ...files,
+    })
     const first =
       team.leadBotId !== null && team.botIds.includes(team.leadBotId)
         ? team.leadBotId
@@ -387,7 +408,7 @@ export class TeamService {
     const round = this.#round(teamId)
     round.hops = 0
     round.limitNoted = false
-    for (const botId of targets) this.#trigger(teamId, round, botId)
+    for (const botId of targets) this.#trigger(teamId, round, botId, asker)
     return this.thread(teamId)
   }
 
@@ -421,7 +442,7 @@ export class TeamService {
       limitNoted: false,
       stops: 0,
       running: new Map(),
-      queued: new Set(),
+      queued: new Map(),
       spoke: null,
       done,
       finish,
@@ -430,22 +451,28 @@ export class TeamService {
     return round
   }
 
-  #trigger(teamId: string, round: Round, botId: string): void {
+  /** One more turn for a bot that is answering. Whoever asks last, Aria still hears about its ask. */
+  #queue(round: Round, botId: string, asker: TeamAsker | null): void {
+    round.queued.set(botId, asker ?? round.queued.get(botId) ?? null)
+  }
+
+  #trigger(teamId: string, round: Round, botId: string, asker: TeamAsker | null): void {
     if (round.running.has(botId)) {
       // It is already answering: it gets one more turn afterwards, however
       // many times it is named meanwhile.
-      round.queued.add(botId)
+      this.#queue(round, botId, asker)
       return
     }
     const run: Run = { sessionId: null, waitingNoted: false }
     round.running.set(botId, run)
-    void this.#answer(teamId, round, botId, run)
+    void this.#answer(teamId, round, botId, run, asker)
       .catch((error: unknown) =>
         log.warn('team turn failed', { teamId, botId, error: String(error) }),
       )
       .then(() => {
         round.running.delete(botId)
-        if (round.queued.delete(botId)) this.#trigger(teamId, round, botId)
+        const next = round.queued.get(botId)
+        if (round.queued.delete(botId)) this.#trigger(teamId, round, botId, next ?? null)
         if (round.running.size === 0) this.#finish(teamId, round)
       })
   }
@@ -470,7 +497,10 @@ export class TeamService {
   async #threadFor(team: Team, bot: Bot): Promise<string> {
     const known = (await this.store.state(team.id)).threads[bot.id]
     if (known) return known
-    const sessionId = await this.#deps.bots.createThreadSession(bot.id, `Team: ${team.name}`)
+    const sessionId = await this.#deps.bots.createThreadSession(
+      bot.id,
+      `${bot.name} in ${team.name}`,
+    )
     await this.store.patchState(team.id, (state) => ({
       ...state,
       threads: { ...state.threads, [bot.id]: sessionId },
@@ -479,10 +509,25 @@ export class TeamService {
   }
 
   /** One bot's turn: show it what it missed, post what it says, hand on to whom it names. */
-  async #answer(teamId: string, round: Round, botId: string, run: Run): Promise<void> {
+  async #answer(
+    teamId: string,
+    round: Round,
+    botId: string,
+    run: Run,
+    asker: TeamAsker | null,
+  ): Promise<void> {
     const team = await this.store.get(teamId)
     const bot = await this.#deps.bots.getBot(botId)
     if (!team || !bot || !team.botIds.includes(botId)) return
+    // Checked again for every turn: the user may have raised a member, or added one, since.
+    if (asker && exceedsPermission(bot.permissionMode, asker.permissionMode)) {
+      await this.#system(
+        teamId,
+        `${bot.name} did not answer: it has higher permissions than Aria, who asked`,
+        botId,
+      )
+      return
+    }
     const stops = round.stops
     const all = await this.store.messages(teamId)
     const cursor = (await this.store.state(teamId)).cursors[botId]
@@ -519,7 +564,7 @@ export class TeamService {
       await this.#system(teamId, `${bot.name} stopped`, botId)
       return
     }
-    if (hasMore) round.queued.add(botId)
+    if (hasMore) this.#queue(round, botId, asker)
 
     const stillMember = async (): Promise<boolean> =>
       ((await this.store.get(teamId))?.botIds.includes(botId) ?? false) &&
@@ -529,7 +574,11 @@ export class TeamService {
       result = await this.#deps.bots.runThreadTurn(
         sessionId,
         teamPrompt({ team, members: await this.#members(team), bot, unseen: batch }),
-        { timeoutMs: TURN_TIMEOUT_MS, ...(attachments.length > 0 ? { attachments } : {}) },
+        {
+          timeoutMs: TURN_TIMEOUT_MS,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...(asker ? { origin: { kind: 'session' as const, sessionId: asker.id } } : {}),
+        },
       )
     } catch (error) {
       // A removed member's thread is deleted under its turn; that is not a failure.
@@ -573,7 +622,144 @@ export class TeamService {
       round.hops++
       const name = members.find((member) => member.id === id)?.name ?? 'a teammate'
       await this.#system(teamId, `${bot.name} asked ${name}`, botId)
-      this.#trigger(teamId, round, id)
+      this.#trigger(teamId, round, id, asker)
+    }
+  }
+
+  // ───────── the `ari` CLI ─────────
+
+  /** A team as `ari bot team` shows it. A bot is not told its teammates' permissions or sessions. */
+  async #info(view: TeamView, aria: Session | null): Promise<BotTeamInfo> {
+    const { team } = view
+    const { threads } = await this.store.state(team.id)
+    return {
+      teamId: team.id,
+      name: team.name,
+      leadBotId: team.leadBotId,
+      members: (await this.#members(team)).map((bot) => ({
+        botId: bot.id,
+        name: bot.name,
+        role: bot.role,
+        working: view.workingBotIds.includes(bot.id),
+        ...(aria ? { permissionMode: bot.permissionMode, sessionId: threads[bot.id] ?? null } : {}),
+      })),
+      lastMessage: view.line,
+      lastMessageAt: view.lineAt,
+    }
+  }
+
+  async #transcript(
+    team: Team,
+    aria: Session | null,
+    limits: { tailMessages: number; maxChars: number },
+  ): Promise<BotTeamTranscript> {
+    const names = new Map((await this.#members(team)).map((bot) => [bot.id, bot.name]))
+    const all = await this.store.messages(team.id)
+    const messages: BotTeamTranscript['messages'] = []
+    let left = limits.maxChars
+    let clipped = false
+    for (const message of all.slice(-limits.tailMessages).reverse()) {
+      if (left <= 0) break
+      const { from } = message
+      const whole = withFileReferences(message.text, message.documents ?? [])
+      const text = whole.slice(0, left)
+      clipped ||= text.length < whole.length
+      left -= text.length
+      messages.unshift({
+        at: message.at,
+        ...(from.kind === 'bot'
+          ? { from: from.botId, name: names.get(from.botId) ?? 'A bot' }
+          : from.kind === 'system'
+            ? { from: 'note', name: 'Note' }
+            : from.via === 'aria'
+              ? { from: 'aria', name: 'Aria' }
+              : { from: 'user', name: 'User' }),
+        text,
+      })
+    }
+    return {
+      ...(await this.#info(await this.#view(team), aria)),
+      messages,
+      truncated: clipped || messages.length < all.length,
+    }
+  }
+
+  /**
+   * Aria does not steer a bot that may do more than Aria itself may, and any
+   * member can be handed work by another, so this holds for the whole team.
+   */
+  async #checkReach(aria: Session, botIds: readonly string[]): Promise<void> {
+    for (const id of botIds) {
+      const bot = await this.#deps.bots.getBot(id)
+      if (bot && exceedsPermission(bot.permissionMode, aria.permissionMode))
+        throw new ControlFailure(
+          'scope_denied',
+          `${bot.name} has higher permissions than Aria. Ask the user to do this in the Bots space, or to raise Aria permissions.`,
+        )
+    }
+  }
+
+  /** `ari bot team …`: Aria manages every team, and a bot only reads the ones it is in. */
+  async agentControl(
+    callerId: string,
+    method: Exclude<BotTeamControlMethod, 'bot.team.wait'>,
+    raw: unknown,
+  ): Promise<unknown> {
+    const { aria, own } = await this.#deps.bots.controlCaller(callerId)
+    if (method === 'bot.team.list') {
+      const views = (await this.list()).filter(({ team }) => !own || team.botIds.includes(own.id))
+      return { teams: await Promise.all(views.map((view) => this.#info(view, aria))) }
+    }
+    if (method === 'bot.team.show') {
+      const { teamId, ...limits } = raw as ControlParams<'bot.team.show'>
+      const team = await this.#require(teamId)
+      if (own && !team.botIds.includes(own.id))
+        throw new ControlFailure('scope_denied', 'A bot reads only the teams it is in.')
+      return this.#transcript(team, aria, limits)
+    }
+    if (!aria) throw new ControlFailure('scope_denied', 'Only Aria manages and messages bot teams.')
+    if (method === 'bot.team.create') {
+      const p = raw as ControlParams<'bot.team.create'>
+      await this.#checkReach(aria, p.botIds)
+      return this.#info(await this.create(p), aria)
+    }
+    const team = await this.#require((raw as { teamId: string }).teamId)
+    switch (method) {
+      case 'bot.team.update': {
+        const p = raw as ControlParams<'bot.team.update'>
+        const removed = p.removeBotIds ?? []
+        if (removed.some((id) => !team.botIds.includes(id)))
+          throw new Error('That bot is not in the team. Run `ari bot team show` for its members.')
+        const botIds = [
+          ...new Set([
+            ...team.botIds.filter((id) => !removed.includes(id)),
+            ...(p.addBotIds ?? []),
+          ]),
+        ]
+        // Taking a member out only ever narrows what the team can do.
+        if (p.name !== undefined || p.addBotIds || p.leadBotId !== undefined)
+          await this.#checkReach(aria, botIds)
+        const view = await this.update(team.id, {
+          name: p.name,
+          leadBotId: p.leadBotId,
+          ...(p.addBotIds || p.removeBotIds ? { botIds } : {}),
+        })
+        return this.#info(view, aria)
+      }
+      case 'bot.team.ask': {
+        const { text } = raw as ControlParams<'bot.team.ask'>
+        await this.#checkReach(aria, team.botIds)
+        const { workingBotIds } = await this.send(team.id, text, {}, aria)
+        return { teamId: team.id, name: team.name, posted: true, workingBotIds }
+      }
+      case 'bot.team.stop': {
+        const stopped = this.#working(team.id)
+        await this.stop(team.id)
+        return { teamId: team.id, name: team.name, stoppedBotIds: stopped }
+      }
+      case 'bot.team.delete':
+        await this.delete(team.id)
+        return { teamId: team.id, name: team.name, deleted: true }
     }
   }
 

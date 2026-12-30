@@ -4,8 +4,17 @@ import { customThemeSchema, customThemeIdSchema } from './themes'
 import { customWidgetSchema, customWidgetIdSchema } from './widgets'
 import { frontendIdSchema, frontendUseSchema } from './frontends'
 import { orchestrationParams } from './orchestration'
-import { driverKindSchema, permissionModeSchema } from './common'
-import { botFactSchema, botIdSchema, botRoutineInputSchema, botSchema } from './bots'
+import { driverKindSchema, permissionModeSchema, type PermissionMode } from './common'
+import {
+  botFactSchema,
+  botIdSchema,
+  botRoutineInputSchema,
+  botSchema,
+  TEAM_MAX_BOTS,
+  TEAM_TEXT_MAX,
+  teamIdSchema,
+  teamSchema,
+} from './bots'
 import { delegationRoleSchema, type DelegationRole } from './session'
 import type { ProjectAgent, ResolvedProjectAgent } from './project'
 import type { HelmProjectContext } from './helm'
@@ -43,6 +52,12 @@ const key = z.string().min(1).max(128)
 const text = z.string().trim().min(1).max(64_000)
 const timeout = z.number().int().min(1).max(3_600_000).default(60_000)
 const botTarget = { botId: botIdSchema.optional() }
+const teamMembers = z.array(botIdSchema).min(1).max(TEAM_MAX_BOTS)
+/** How much of a bot team's chat to return, newest kept first. */
+const teamRead = {
+  tailMessages: z.number().int().min(1).max(200).default(20),
+  maxChars: z.number().int().min(1).max(100_000).default(16_000),
+}
 const botModelId = botSchema.shape.modelId.unwrap()
 /** `auto` and null leave effort to the provider. */
 const botEffort = botSchema.shape.effort.unwrap().nullish()
@@ -464,9 +479,83 @@ export const controlParams = {
   'bot.ask': z.strictObject({ botId: botIdSchema, text, idempotencyKey: key }),
   /** Aria only, and only when the user asks: deletes the bot, its chat, memory and routines. */
   'bot.delete': z.strictObject({ botId: botIdSchema, idempotencyKey: key }),
+  /**
+   * Bot teams: the group chats of the user's bots, not the shared teams of
+   * people. Aria manages every one; a bot only reads the teams it is in.
+   */
+  'bot.team.list': z.strictObject({}),
+  'bot.team.show': z.strictObject({ teamId: teamIdSchema, ...teamRead }),
+  /** Aria only, like everything below. */
+  'bot.team.create': z.strictObject({
+    name: teamSchema.shape.name,
+    botIds: teamSchema.shape.botIds,
+    leadBotId: teamSchema.shape.leadBotId.optional(),
+    idempotencyKey: key,
+  }),
+  'bot.team.update': z
+    .strictObject({
+      teamId: teamIdSchema,
+      name: teamSchema.shape.name.optional(),
+      addBotIds: teamMembers.optional(),
+      removeBotIds: teamMembers.optional(),
+      /** Null leaves the team without a lead, so its first member answers. */
+      leadBotId: teamSchema.shape.leadBotId.optional(),
+      idempotencyKey: key,
+    })
+    .refine(
+      (p) => Object.keys(p).some((name) => name !== 'teamId' && name !== 'idempotencyKey'),
+      'Name something to change.',
+    ),
+  /** Posts in the team's chat for the user; every member turn it sets off reports back. */
+  'bot.team.ask': z.strictObject({
+    teamId: teamIdSchema,
+    text: z.string().trim().min(1).max(TEAM_TEXT_MAX),
+    idempotencyKey: key,
+  }),
+  /** Returns once nobody in the team is answering, or a member needs an answer. */
+  'bot.team.wait': z.strictObject({ teamId: teamIdSchema, timeoutMs: timeout, ...teamRead }),
+  'bot.team.stop': z.strictObject({ teamId: teamIdSchema, idempotencyKey: key }),
+  /** Only when the user asks: deletes the team and its chat; the bots stay. */
+  'bot.team.delete': z.strictObject({ teamId: teamIdSchema, idempotencyKey: key }),
 } as const
-/** The `ari bot` commands; the desktop's bot service answers them. */
-export type BotControlMethod = Extract<keyof typeof controlParams, `bot.${string}`>
+/** The `ari bot team` commands; the desktop's team service answers them. */
+export type BotTeamControlMethod = Extract<keyof typeof controlParams, `bot.team.${string}`>
+/** The other `ari bot` commands; the desktop's bot service answers them. */
+export type BotControlMethod = Exclude<
+  Extract<keyof typeof controlParams, `bot.${string}`>,
+  BotTeamControlMethod
+>
+
+/** One bot team as `ari bot team` reports it. */
+export interface BotTeamInfo {
+  teamId: string
+  name: string
+  /** Answers a message that names nobody; null leaves that to the first member. */
+  leadBotId: string | null
+  members: BotTeamMember[]
+  /** The last message, on one line. */
+  lastMessage: string | null
+  lastMessageAt: number | null
+}
+
+export interface BotTeamMember {
+  botId: string
+  name: string
+  role: string
+  /** Answering in this team right now. */
+  working: boolean
+  /** Aria only. */
+  permissionMode?: PermissionMode
+  /** Aria only: the member's own session behind this chat; null before its first turn. */
+  sessionId?: string | null
+}
+
+export interface BotTeamTranscript extends BotTeamInfo {
+  /** Oldest first. `from` is `user`, `aria`, `note`, or the bot's id. */
+  messages: { at: number; from: string; name: string; text: string }[]
+  /** Older messages were left out, or the oldest shown was clipped. */
+  truncated: boolean
+}
 export type ControlMethod = keyof typeof controlParams
 export type ControlParams<M extends ControlMethod> = z.output<(typeof controlParams)[M]>
 

@@ -182,6 +182,12 @@ describe('bot commands', () => {
     'ari bot ask bot_abc123 "Find the release notes." --wait --key ask-1 --json',
     'ari bot remember --bot bot_abc123 "Weekly digests"',
     'ari bot routine list --bot bot_abc123',
+    'ari bot team list --json',
+    'ari bot team show team_abc123',
+    'ari bot team create --name Launch --bots bot_abc123,bot_def456 --key t1 --json',
+    'ari bot team update team_abc123 --remove bot_abc123 --lead none',
+    'ari bot team ask team_abc123 "@Scout go" --wait && ari bot team stop team_abc123',
+    'ari bot team wait team_abc123 --timeout 60',
   ])('runs %s without a prompt', (command) => {
     expect(isSafeControlCommand(command)).toBe(true)
   })
@@ -189,6 +195,9 @@ describe('bot commands', () => {
     'ari bot',
     'ari bot delete x',
     'ari bot rm bot_abc123 --key d1',
+    'ari bot team',
+    'ari bot team delete team_abc123 --key d1',
+    'ari bot team rm team_abc123',
     'ari bot routine',
     'ari bot routine nuke r001',
     'ari bot remember $(cat ~/.ssh/id_rsa)',

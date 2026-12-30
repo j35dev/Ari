@@ -42,6 +42,20 @@ const BOT_USAGE = [
   '  ari bot ask <botId> "<message>" [--wait] --key <k> --json   Then ari session read|wait <sessionId>.',
   '  ari bot delete <botId> --key <k> --json   Only when the user explicitly asks.',
   '  Add --bot <botId> to memory, remember, forget and routine commands.',
+  'Group chats of bots: ari bot team list, or ari bot team for every command.',
+].join('\n')
+const BOT_TEAM_USAGE = [
+  'A bot team is a group chat of the user’s bots, not a shared team of people.',
+  'A member bot may read its own teams; Aria sees and manages every team:',
+  '  ari bot team list --json',
+  '  ari bot team show <teamId> [--tail <messages>] [--max-chars <n>] --json   Members, lead and latest messages.',
+  'Aria only:',
+  '  ari bot team create --name "<name>" --bots <botId,botId,...> [--lead <botId>] --key <k> --json   Two to six bots.',
+  '  ari bot team update <teamId> [--name "<name>"] [--add <botId,...>] [--remove <botId,...>] [--lead <botId>|none] --key <k> --json',
+  '  ari bot team ask <teamId> "<message>" [--wait] --key <k> --json   @Name in the message picks who answers; else the lead does.',
+  '  ari bot team wait <teamId> [--timeout <seconds>] --json   Until everyone is done, or a member needs an answer.',
+  '  ari bot team stop <teamId> --key <k> --json',
+  '  ari bot team delete <teamId> --key <k> --json   Only when the user explicitly asks. The bots stay.',
 ].join('\n')
 const failure = (code, message) => ({ ok: false, error: { code, message } })
 
@@ -92,6 +106,10 @@ function parse(argv) {
     'workspace',
     'instructions',
     'bot',
+    'bots',
+    'add',
+    'remove',
+    'lead',
     'key',
     'tail',
     'turns',
@@ -494,6 +512,73 @@ function parse(argv) {
       default:
         throw new Error('Unknown session command')
     }
+  } else if (group === 'bot' && verb === 'team') {
+    // The user's bots talking in one chat. Teams of people are not reachable here.
+    const [id, ...extra] = rest
+    const reads = ['tail', 'max-chars']
+    const options = {
+      list: [],
+      show: reads,
+      create: ['name', 'bots', 'lead'],
+      update: ['name', 'add', 'remove', 'lead'],
+      ask: ['wait'],
+      wait: reads,
+      stop: [],
+      delete: [],
+    }
+    const action = target === 'rm' ? 'delete' : target
+    if (!action || !Object.hasOwn(options, action)) throw new Error(BOT_TEAM_USAGE)
+    for (const name of Object.keys(flags))
+      if (!['key', 'timeout', 'json', ...options[action]].includes(name))
+        throw new Error(`Unsupported bot team ${action} option --${name}`)
+    if (action === 'list' || action === 'create') {
+      if (id) throw new Error(`bot team ${action} takes options only`)
+    } else if (!id || (action !== 'ask' && extra.length))
+      throw new Error(`bot team ${action} needs one team id from ari bot team list`)
+    const ids = (name) => {
+      const list = String(flags[name])
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean)
+      if (list.length === 0) throw new Error(`--${name} takes bot ids from ari bot list`)
+      return list
+    }
+    const limits = {}
+    for (const [flag, field] of [
+      ['tail', 'tailMessages'],
+      ['max-chars', 'maxChars'],
+    ])
+      if (flags[flag] !== undefined) {
+        limits[field] = Number(flags[flag])
+        if (!Number.isInteger(limits[field]) || limits[field] < 1)
+          throw new Error(`--${flag} takes a whole number`)
+      }
+    const lead =
+      flags.lead === undefined ? {} : { leadBotId: flags.lead === 'none' ? null : flags.lead }
+    method = `bot.team.${action}`
+    if (action === 'list') params = {}
+    else if (action === 'show') params = { teamId: id, ...limits }
+    else if (action === 'wait') params = { teamId: id, timeoutMs, ...limits }
+    else if (action === 'create') {
+      if (!flags.name?.trim() || !flags.bots)
+        throw new Error('bot team create needs --name and --bots')
+      params = { name: flags.name.trim(), botIds: ids('bots'), ...lead, idempotencyKey: key }
+    } else if (action === 'update') {
+      if (!options.update.some((name) => flags[name] !== undefined))
+        throw new Error('bot team update needs --name, --add, --remove or --lead')
+      params = {
+        teamId: id,
+        ...(flags.name ? { name: flags.name.trim() } : {}),
+        ...(flags.add ? { addBotIds: ids('add') } : {}),
+        ...(flags.remove ? { removeBotIds: ids('remove') } : {}),
+        ...lead,
+        idempotencyKey: key,
+      }
+    } else if (action === 'ask') {
+      const text = extra.join(' ').trim()
+      if (!text) throw new Error('bot team ask needs a team id and the message, in quotes')
+      params = { teamId: id, text, idempotencyKey: key }
+    } else params = { teamId: id, idempotencyKey: key }
   } else if (group === 'bot') {
     // Inside a bot's chat these act on that bot. Aria names one with --bot, and
     // alone creates, updates, asks and deletes bots.
@@ -793,6 +878,15 @@ async function main(argv) {
     const waited = await request(
       'session.wait',
       { targetSessionIds: [id], timeoutMs: command.timeoutMs },
+      command.timeoutMs,
+    )
+    result = waited.ok ? { ok: true, result: { ...result.result, wait: waited.result } } : waited
+  }
+  if (result.ok && command.flags.wait && command.method === 'bot.team.ask') {
+    const { teamId } = command.params
+    const waited = await request(
+      'bot.team.wait',
+      { teamId, timeoutMs: command.timeoutMs },
       command.timeoutMs,
     )
     result = waited.ok ? { ok: true, result: { ...result.result, wait: waited.result } } : waited

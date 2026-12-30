@@ -185,13 +185,21 @@ export function TeamMessages({
               {item.message.text}
             </ChatEvent>
           )
-        if (item.kind === 'me')
+        if (item.kind === 'me') {
+          const { from } = item.message
           return (
-            <div key={item.key} data-from="me" className="bot-me bot-bubble">
-              <MentionText text={item.message.text} bots={named(item.message, bots)} />
-              <MessageFiles message={item.message} />
-            </div>
+            <Fragment key={item.key}>
+              {/* Posted for the user, so it is not passed off as their own words. */}
+              {from.kind === 'user' && from.via === 'aria' ? (
+                <ChatEvent icon={Workflow}>Aria asked the team</ChatEvent>
+              ) : null}
+              <div data-from="me" className="bot-me bot-bubble">
+                <MentionText text={item.message.text} bots={named(item.message, bots)} />
+                <MessageFiles message={item.message} />
+              </div>
+            </Fragment>
           )
+        }
         const bot = bots.get(item.botId)
         const previous = items[index - 1]
         const continued = previous?.kind === 'bot' && previous.botId === item.botId
