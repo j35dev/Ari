@@ -95,10 +95,13 @@ export class ChatScroll {
     const view = this.#view
     if (view === null) return
     this.#tail = Math.min(this.#tail, tailOf(view))
-    if (this.following) {
+    // A finger can be there before the chat is. It holds nothing yet, so the chat still opens at its end.
+    const opening = this.#following && !this.#place?.marks.length
+    if (this.following || opening) {
       this.#place = null
       this.#scrollTo(view, view.scrollHeight)
-    } else this.#keepPlace(view)
+    }
+    if (!this.following) this.#keepPlace(view)
   }
 
   /** Back to the newest words, at the user's request. */
@@ -226,27 +229,41 @@ export class ChatScroll {
 
 const tailOf = (view: HTMLElement): number => view.scrollHeight - view.clientHeight
 
-/** Goes in from the message at the top of the view to the first thing in it wholly below the edge. */
+/** Not its final size yet. */
+const LOADING = '.chat-picture-wait, .ari-viz-pending'
+
 function placeIn(content: HTMLElement, edge: number): Place {
   const box = content.getBoundingClientRect()
-  const marks: Place['marks'] = []
   // Not the buttons above the messages, which stay at the top when an older page arrives below them.
-  let within: Element | null | undefined = content.querySelector('ol')
-  while (within) {
-    let next: Element | undefined
-    for (const child of within.children) {
-      // The time over a message goes once an older one arrives before it; the message itself stays.
-      if (child.tagName === 'TIME') continue
-      const { top, bottom, height } = child.getBoundingClientRect()
-      if (height === 0 || bottom <= edge) continue
-      marks.push({ element: child, top: top - box.top })
-      // A button is one thing; what moves inside it is only its icon.
-      if ((marks.length === 1 || top < edge) && child.tagName !== 'BUTTON') next = child
-      break
-    }
-    within = next
-  }
+  const messages = content.querySelector('ol')
+  const marks: Place['marks'] = []
+  if (messages !== null && !mark(messages, edge, marks, true)) mark(messages, edge, marks, false)
+  for (const each of marks) each.top -= box.top
   return { marks, height: box.height }
+}
+
+/**
+ * Goes in from the message at the top of the view to the first thing in it wholly below the edge.
+ * A picture that is cut by the edge and still loading grows at its foot, so it is what
+ * follows it that must stay, unless nothing does.
+ */
+function mark(within: Element, edge: number, marks: Place['marks'], pastLoading: boolean): boolean {
+  const message = marks.length === 0
+  for (const child of within.children) {
+    // The time over a message goes once an older one arrives before it; the message itself stays.
+    if (child.tagName === 'TIME') continue
+    const { top, bottom, height } = child.getBoundingClientRect()
+    if (height === 0 || bottom <= edge) continue
+    const cut = top < edge
+    if (pastLoading && cut && child.matches(LOADING)) continue
+    marks.push({ element: child, top })
+    // A button is one thing; what moves inside it is only its icon.
+    const found =
+      (message || cut) && child.tagName !== 'BUTTON' && mark(child, edge, marks, pastLoading)
+    if (found || !pastLoading || !cut || child.querySelector(LOADING) === null) return true
+    marks.pop()
+  }
+  return false
 }
 
 function movedBy({ marks, height }: Place, content: HTMLElement): number {

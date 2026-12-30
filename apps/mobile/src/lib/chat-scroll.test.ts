@@ -138,6 +138,22 @@ describe('following the newest words', () => {
     expect(end()).toBeGreaterThan(start)
   })
 
+  it('opens at the end for a finger that was there before the chat, then leaves it be', () => {
+    const { view, list, change, move, row, end } = page([])
+    touch('touchstart', view)
+    change(() => list.append(row(900), row(900)))
+    const opened = view.scrollTop
+    expect(opened).toBe(end())
+    expect(opened).toBeGreaterThan(0)
+    change(() => list.append(row(300)))
+    expect(view.scrollTop).toBe(opened)
+    move(opened - 40)
+    change(() => list.append(row(300)))
+    touch('touchend', view)
+    rest()
+    expect(view.scrollTop).toBe(opened - 40)
+  })
+
   it('takes up following again when a finger lifts without having scrolled up', () => {
     const { view, list, change, chat, end } = page([500, 500, 500])
     const live = list.lastElementChild as HTMLElement
@@ -268,6 +284,23 @@ describe('reading further up', () => {
     move(860)
     change(() => undefined)
     expect(seen(third!)).toBe(before + 20)
+  })
+
+  it('keeps the words under a picture that finishes loading while the edge of the view cuts it', () => {
+    const { list, change, move, row, seen } = page([400])
+    const reply = document.createElement('li')
+    const [picture, words] = [row(180), row(900)]
+    picture.className = 'chat-picture-wait'
+    change(() => {
+      reply.append(picture, words)
+      list.append(reply, row(900))
+    })
+    move(556)
+    rest()
+    expect(seen(picture)).toBeLessThan(0)
+    const before = seen(words)
+    change(() => (picture.dataset['h'] = '352'))
+    expect(seen(words)).toBe(before)
   })
 
   it('stays on the first message, not the button above it, when an older page arrives', () => {
