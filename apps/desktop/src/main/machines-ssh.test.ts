@@ -2,8 +2,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { createServer, type AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
+import { text } from 'node:stream/consumers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '@ari/engine/session-store'
 import { SSH_ROUTE_AUDIENCE } from '@ari/contracts/route-auth'
@@ -245,6 +247,33 @@ describe('computers over SSH', () => {
     child.emit('close', 0)
     await lost
     await vi.waitFor(() => expect(child.kill).toHaveBeenCalled())
+  })
+
+  it('delivers a complete reply when the gateway resets the connection after it', async () => {
+    const reply = 'HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok'
+    const gateway = createServer((socket) => {
+      socket.on('error', () => undefined)
+      socket.once('data', () =>
+        socket.write(reply, () => setTimeout(() => socket.resetAndDestroy(), 20)),
+      )
+    })
+    await new Promise<void>((resolve) => gateway.listen(0, '127.0.0.1', resolve))
+    const { port } = gateway.address() as AddressInfo
+    const control = await startHostControl(
+      tempDir('ari-ssh-reset-'),
+      async () => ({ ok: true, result: { ready: true, port } }) as never,
+      process.platform === 'win32' ? { path: `\\\\.\\pipe\\ari-host-${randomUUID()}` } : {},
+    )
+    const tunnels = new SshTunnels(fakeSsh(() => ({ endpoint: control.path })).deps)
+    cleanups.push(() => {
+      tunnels.dispose()
+      gateway.close()
+      return control.close()
+    })
+    const stream = await tunnels.connect('ssh://box')
+    const received = text(stream)
+    stream.write('GET / HTTP/1.1\r\n\r\n')
+    await expect(received).resolves.toBe(reply)
   })
 
   it('does not wake a disconnected SSH computer from the minute check', async () => {
