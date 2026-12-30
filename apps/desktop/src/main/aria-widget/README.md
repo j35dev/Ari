@@ -14,9 +14,7 @@ Settings also exposes a separate general dictation binding: `ctrl+alt+d` on
 Windows/Linux and `shift+meta+d` on macOS. It inserts into the captured focused
 text field without sending. External fields currently use Windows UI Automation
 and Unicode input; other platforms support Ari text fields only. The widget and
-session microphone share capture ownership. See
-[dictation routing](../../../../../docs/research/dictation-routing.md) for migration,
-target guards, native verification evidence, and platform limits.
+session microphone share capture ownership.
 
 The non-focusable renderer records while held. Releasing the chord stops and
 transcribes; Esc while held cancels. A new hold replaces a sent or error pill;
@@ -48,10 +46,7 @@ as an error fallback.
 
 Both global shortcuts share the optional audio-ducking path. Only current-hold
 first samples lower other apps, and stopping capture restores audio before
-transcription. Composer microphones keep their existing output behavior. See
-[combined speech compatibility](../../../../../docs/research/speech-compatibility.md)
-for joint headless verification and limitations. Previous Windows native checks
-do not verify the combined compatibility head.
+transcription. Composer microphones keep their existing output behavior.
 
 After a desktop build, run the screenshot and native background checks from
 `apps/desktop`:
