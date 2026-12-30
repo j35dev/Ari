@@ -16,4 +16,5 @@ jobs:
       - name: Loop under load
         run: |
           for i in 1 2 3 4; do yes > /dev/null & done
-          for i in 1 2 3 4 5 6; do pnpm --filter @ari/engine exec vitest run src/watcher.test.ts src/git || echo "ROUND FAILED $i"; done
+          (while true; do pnpm --filter @ari/engine exec vitest run src/git > /dev/null 2>&1; done) &
+          for i in $(seq 1 25); do pnpm --filter @ari/engine exec vitest run src/watcher.test.ts -t "someone" --disable-console-intercept 2>&1 | grep DIAG; done

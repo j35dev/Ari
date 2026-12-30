@@ -212,6 +212,7 @@ describe.runIf(wholeTree)('WorkspaceWatcher on one OS watch per root', () => {
       seen.clear()
       last = 0
       const start = Date.now()
+      if (recursive) (globalThis as any).__start = start
       await act()
       // Until it has been quiet for a while, or nothing came at all.
       while (Date.now() - (last || start + 1500) < 500) await sleep(50)
@@ -277,6 +278,7 @@ describe.runIf(wholeTree)('WorkspaceWatcher on one OS watch per root', () => {
         reported(theirs, false, () => act(theirs)),
       ])
       const folders = ['made', 'made/inner', 'moved', 'src', 'src/deep']
+      if (label === 'deletes a folder') console.log('DIAG', JSON.stringify(seen) === JSON.stringify(['src','src/b.ts','src/deep','src/deep/c.ts']) ? 'full' : 'PART', JSON.stringify({ seen, expected, start: (globalThis as any).__start, raw: (globalThis as any).__raw.slice(-14) }))
       expect(seen.filter((name) => !folders.includes(name))).toEqual(expected)
       if (label !== 'makes an empty folder') expect(expected).not.toEqual([])
     },
