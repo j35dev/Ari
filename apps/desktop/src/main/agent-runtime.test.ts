@@ -1152,9 +1152,10 @@ it('awaits session teardown before release and retries failed removals during st
         effects.push(`stopped ${id}`)
       },
     })
+    // The file goes first; Windows refuses to recreate a folder still being removed.
     await vi.waitFor(
       async () => {
-        await expect(readFile(join(locked, 'leftover.txt'))).rejects.toThrow()
+        expect(await readdir(join(dir, 'worktrees', 'project'))).not.toContain('locked-child')
       },
       { timeout: 10_000 },
     )
