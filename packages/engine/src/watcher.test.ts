@@ -184,41 +184,20 @@ describe.runIf(wholeTree)('WorkspaceWatcher on one OS watch per root', () => {
     recursive: boolean,
     act: () => Promise<unknown>,
   ): Promise<string[]> {
-    const probe = 'probe.ts'
     const seen = new Set<string>()
-    let last: number
     const watcher = new WorkspaceWatcher({
       recursive,
       debounceMs: 50,
-      events: {
-        onChange: (paths) => {
-          last = Date.now()
-          paths.forEach((path) => seen.add(relative(root, path)))
-        },
-      },
+      events: { onChange: (paths) => paths.forEach((path) => seen.add(relative(root, path))) },
     })
     try {
       watcher.watch(root)
-      // A busy machine can take a while to start watching, and what happens before that is lost.
-      await vi.waitFor(
-        async () => {
-          await writeFile(join(root, probe), String(Date.now()))
-          expect(seen).toContain(probe)
-        },
-        { timeout: 10_000, interval: 100 },
-      )
-      // macOS can still report what was written just before the watch began.
       await sleep(400)
+      // macOS can still report what was written just before the watch began.
       seen.clear()
-      last = 0
-      const start = Date.now()
       await act()
-      // Until it has been quiet for a while, or nothing came at all.
-      while (Date.now() - (last || start + 1500) < 500) await sleep(50)
-      return [...seen]
-        .map((name) => name.replaceAll('\\', '/'))
-        .filter((name) => name !== probe && name !== basename(root))
-        .sort()
+      await sleep(500)
+      return [...seen].map((name) => name.replaceAll('\\', '/')).sort()
     } finally {
       await watcher.close()
     }
@@ -243,7 +222,8 @@ describe.runIf(wholeTree)('WorkspaceWatcher on one OS watch per root', () => {
     expect(handles()).toBe(before)
   })
 
-  // Run on two trees of their own, so neither watcher sees or blocks the other's.
+  // Run on two trees of their own, one after the other: macOS restarts the event stream all
+  // watchers of a process share when one opens or closes, and the others miss what happens then.
   it.each<[string, (root: string) => Promise<unknown>]>([
     ['creates a file', (root) => writeFile(join(root, 'src', 'new.ts'), '1')],
     ['changes a file', (root) => writeFile(join(root, 'src', 'b.ts'), '22')],
@@ -267,21 +247,15 @@ describe.runIf(wholeTree)('WorkspaceWatcher on one OS watch per root', () => {
       },
     ],
     ['deletes a folder', (root) => rm(join(root, 'src'), { recursive: true })],
-  ])(
-    'reports the same files as chokidar when someone %s',
-    async (label, act) => {
-      const [ours, theirs] = [join(dir, 'ours'), join(dir, 'theirs')]
-      await Promise.all([seed(ours), seed(theirs)])
-      const [seen, expected] = await Promise.all([
-        reported(ours, true, () => act(ours)),
-        reported(theirs, false, () => act(theirs)),
-      ])
-      const folders = ['made', 'made/inner', 'moved', 'src', 'src/deep']
-      expect(seen.filter((name) => !folders.includes(name))).toEqual(expected)
-      if (label !== 'makes an empty folder') expect(expected).not.toEqual([])
-    },
-    30_000,
-  )
+  ])('reports the same files as chokidar when someone %s', async (label, act) => {
+    const [ours, theirs] = [join(dir, 'ours'), join(dir, 'theirs')]
+    await Promise.all([seed(ours), seed(theirs)])
+    const seen = await reported(ours, true, () => act(ours))
+    const expected = await reported(theirs, false, () => act(theirs))
+    const folders = ['made', 'made/inner', 'moved', 'src', 'src/deep']
+    expect(seen.filter((name) => !folders.includes(name))).toEqual(expected)
+    if (label !== 'makes an empty folder') expect(expected).not.toEqual([])
+  })
 
   it('reports a save through a temporary file under its real name', async () => {
     await seed(dir)
@@ -290,7 +264,7 @@ describe.runIf(wholeTree)('WorkspaceWatcher on one OS watch per root', () => {
       await rename(join(dir, 'a.ts.tmp'), join(dir, 'a.ts'))
     })
     expect(seen).toContain('a.ts')
-  }, 30_000)
+  })
 
   it('leaves the project folder and every folder in it free to be renamed', async () => {
     const root = join(dir, 'project')
