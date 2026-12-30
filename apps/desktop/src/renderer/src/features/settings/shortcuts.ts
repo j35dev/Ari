@@ -23,6 +23,7 @@ export const APP_SHORTCUTS: readonly AppShortcut[] = [
   { id: 'EveryStep', label: 'Show every step and thought', chord: 'Mod+O' },
   { id: 'PreviousPrompt', label: 'Previous prompt in the conversation', chord: 'Mod+↑' },
   { id: 'NextPrompt', label: 'Next prompt in the conversation', chord: 'Mod+↓' },
+  { id: 'TogglePanel', label: 'Toggle side panel', chord: 'Mod+Alt+B' },
   { id: 'ToggleTerminal', label: 'Toggle terminal panel', chord: 'Ctrl+`' },
   { id: 'JumpToSession', label: 'Jump to session 1–9', chord: 'Mod+1…9' },
   { id: 'NextSession', label: 'Next session', chord: 'Ctrl+Tab' },

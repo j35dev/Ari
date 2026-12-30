@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import type { BotMood, BotView, Team } from '@ari/contracts/bots'
-import { cx, sectionLabel, tab, tabSelected } from '../../../lib/recipes'
+import { cx, sectionLabel } from '../../../lib/recipes'
 import { BotAvatar } from '@ari/ui/bot-avatar'
 import { botLine, moodOf, statusDot } from '@ari/contracts/bot-format'
+import { PanelTabs, type PanelTab } from '../../../shell/PanelTabs'
 import { BotSidePanel } from '../BotSidePanel'
+import { closeBotsPanel } from '../bots-store'
 
-type PanelTab = 'team' | 'work'
+type TeamTab = 'team' | 'work'
 
 const GROUP = `${sectionLabel} px-4 pb-1 pt-4 font-normal`
 const HOVER = 'transition-colors hover:bg-fg/5 focus-visible:bg-fg/5 focus-visible:outline-none'
@@ -30,9 +32,9 @@ export function TeamPanel({
   onOpenBot: (botId: string) => void
   onOpenSession: (sessionId: string) => void
 }) {
-  const [active, setActive] = useState<PanelTab>('team')
+  const [active, setActive] = useState<TeamTab>('team')
   const work = members.flatMap((view) => view.working.map((session) => ({ view, session })))
-  const tabs: { id: PanelTab; label: string; count?: number }[] = [
+  const tabs: PanelTab<TeamTab>[] = [
     { id: 'team', label: 'Team' },
     { id: 'work', label: 'Work', count: work.length },
   ]
@@ -40,33 +42,14 @@ export function TeamPanel({
 
   return (
     <BotSidePanel label={`${team.name} details`}>
-      <div
-        role="tablist"
-        aria-label="Team panel"
-        className="flex h-11 shrink-0 items-center gap-0.5 border-b border-border px-2"
-        onKeyDown={(event) => {
-          if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-          event.preventDefault()
-          setActive((current) => (current === 'team' ? 'work' : 'team'))
-        }}
-      >
-        {tabs.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            role="tab"
-            aria-selected={entry.id === active}
-            tabIndex={entry.id === active ? 0 : -1}
-            onClick={() => setActive(entry.id)}
-            className={cx(tab, 'shrink-0', entry.id === active && tabSelected)}
-          >
-            {entry.label}
-            {entry.count ? (
-              <span className="text-xs tabular-nums text-fg-subtle">{entry.count}</span>
-            ) : null}
-          </button>
-        ))}
-      </div>
+      <PanelTabs
+        label="Team panel"
+        tabs={tabs}
+        active={active}
+        onSelect={setActive}
+        onClose={closeBotsPanel}
+        closeLabel="Close details"
+      />
 
       {active === 'team' ? (
         <div

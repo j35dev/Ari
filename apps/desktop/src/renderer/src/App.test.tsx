@@ -328,6 +328,20 @@ describe('Shell session navigation keys', () => {
     expect(botsState().route).toEqual({ kind: 'chat', botId: 'bot_scout01' })
     // The bot's own session never lands in a pane, where a session view would open it.
     expect(JSON.stringify(splitLayoutSnapshot())).not.toContain('sess_scout')
+
+    // The panel beside the chat closes from its own header, and comes back from the title bar.
+    const panel = (): HTMLElement | null =>
+      screen.queryByRole('complementary', { name: 'Scout details' })
+    fireEvent.click(within(panel()!).getByRole('button', { name: 'Close details' }))
+    expect(panel()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open panel' }))
+    expect(panel()).toBeInTheDocument()
+    // The keyboard does the same, from the message box too.
+    const box = screen.getByRole('textbox', { name: /Message Scout/ })
+    fireEvent.keyDown(box, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })
+    expect(panel()).toBeNull()
+    fireEvent.keyDown(box, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })
+    expect(panel()).toBeInTheDocument()
     resetBotsStore()
   })
 

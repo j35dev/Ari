@@ -18,12 +18,14 @@ export function PanelTabs<Id extends string>({
   onSelect,
   onClose,
   label = 'Panel',
+  closeLabel = 'Close inspector',
 }: {
   tabs: readonly PanelTab<Id>[]
   active: Id
   onSelect: (id: Id) => void
   onClose: () => void
   label?: string
+  closeLabel?: string
 }) {
   const move = (delta: number): void => {
     const index = tabs.findIndex((entry) => entry.id === active)
@@ -66,7 +68,13 @@ export function PanelTabs<Id extends string>({
           )
         })}
       </div>
-      <button type="button" aria-label="Close inspector" onClick={onClose} className={iconButton}>
+      <button
+        type="button"
+        aria-label={closeLabel}
+        title={closeLabel}
+        onClick={onClose}
+        className={iconButton}
+      >
         <X size={15} strokeWidth={1.7} aria-hidden />
       </button>
     </div>
