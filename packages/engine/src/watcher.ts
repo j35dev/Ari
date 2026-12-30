@@ -296,7 +296,6 @@ export class WorkspaceWatcher {
     try {
       const id = folderId(statSync(root, { bigint: true }))
       const handle = watchTree(root, { recursive: true }, (event, name) => {
-        ;((globalThis as any).__raw ??= []).push([Date.now(), event, name, root.slice(-20)])
         const tree = this.#trees.get(key)
         if (tree?.handle !== handle) return
         // No name: more changes than the OS buffer holds. Windows names the root

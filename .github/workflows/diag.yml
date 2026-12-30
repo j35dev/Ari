@@ -6,7 +6,7 @@ jobs:
   loop:
     runs-on: macos-latest
     timeout-minutes: 15
-    strategy: { fail-fast: false, matrix: { n: [1, 2] } }
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3] } }
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -17,4 +17,4 @@ jobs:
         run: |
           for i in 1 2 3 4; do yes > /dev/null & done
           (while true; do pnpm --filter @ari/engine exec vitest run src/git > /dev/null 2>&1; done) &
-          for i in $(seq 1 25); do pnpm --filter @ari/engine exec vitest run src/watcher.test.ts -t "someone" --disable-console-intercept 2>&1 | grep DIAG; done
+          for i in $(seq 1 30); do if pnpm --filter @ari/engine exec vitest run src/watcher.test.ts -t "someone" > out.txt 2>&1; then echo "DIAG pass"; else echo "DIAG fail"; grep -E "FAIL|AssertionError" out.txt; fi; done
