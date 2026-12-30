@@ -581,6 +581,33 @@ describe('Shell session navigation keys', () => {
     expect(localStorage.getItem('ari.browser.autoReveal')).toBe('1')
   })
 
+  it('tells an older Aria chat apart by its date in the palette', async () => {
+    const base = invokeMock.getMockImplementation()!
+    const settings = settingsSchema.parse({ version: 1, experimental: { ariaEnabled: true } })
+    const chat = { projectId: HELM_PROJECT_ID, title: 'Aria', messageCount: 1 }
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'settings.get') return settings
+      if (method === 'session.list')
+        return [
+          ...((await base(method, params)) as object[]),
+          { ...chat, id: 'sess_aria', updatedAt: NOW },
+          { ...chat, id: 'sess_aria_old', updatedAt: new Date(2026, 2, 9, 12).getTime() },
+        ]
+      if (method === 'aria.status') return { state: 'idle' }
+      return base(method, params)
+    })
+    render(<App />)
+    await screen.findByText('Alpha', {}, { timeout: 10_000 })
+    // The palette leaves out the chat already on screen.
+    fireEvent.click(screen.getByText('Alpha'))
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Search commands' }), { target: { value: 'aria' } })
+    const names = (await screen.findAllByRole('option')).map((option) => option.textContent)
+    const date = new Date(2026, 2, 9).toLocaleDateString(undefined, { dateStyle: 'medium' })
+    expect(names).toContain('Aria')
+    expect(names).toContain(`Aria, ${date}`)
+  })
+
   it('returns to a recent session without reloading or resubscribing it', async () => {
     render(<App />)
     await screen.findByText('Alpha', {}, { timeout: 10_000 })

@@ -1154,21 +1154,26 @@ function Shell({
     setWorkspaceDialog('usage')
   }, [remoteActive, toast])
 
-  const paletteSessions = useMemo(
-    () =>
-      navigation.sessions
-        .filter((session) => !session.archived && session.id !== activeSessionId)
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map((session) => ({
-          id: session.id,
-          title: session.title,
-          project:
-            navigation.sidebarProjects.find((project) => project.id === session.projectId)?.name ??
-            null,
-          open: () => selectSessionRef.current(session.id),
-        })),
-    [navigation.sessions, navigation.sidebarProjects, activeSessionId],
-  )
+  const paletteSessions = useMemo(() => {
+    const aria = navigation.sessions
+      .filter((session) => isHelmSession(session) && !session.archived)
+      .reduce((latest, session) => Math.max(latest, session.updatedAt), 0)
+    return navigation.sessions
+      .filter((session) => !session.archived && session.id !== activeSessionId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((session) => ({
+        id: session.id,
+        // Every Aria chat has one name, so an older one says when it was last used.
+        title:
+          isHelmSession(session) && session.updatedAt < aria
+            ? `${session.title}, ${new Date(session.updatedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}`
+            : session.title,
+        project:
+          navigation.sidebarProjects.find((project) => project.id === session.projectId)?.name ??
+          null,
+        open: () => selectSessionRef.current(session.id),
+      }))
+  }, [navigation.sessions, navigation.sidebarProjects, activeSessionId])
 
   const commands = useCommands({
     sessions: paletteSessions,

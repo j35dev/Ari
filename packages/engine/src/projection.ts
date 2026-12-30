@@ -6,6 +6,7 @@ import type {
   OrchestrationTaskRecord,
 } from '@ari/contracts/orchestration'
 import type { ApprovalOption } from '@ari/contracts/common'
+import { sessionName } from '@ari/contracts/helm'
 import { pushMessageParts, type Message, type MessagePart } from '@ari/contracts/message'
 import type { QueuedMessage } from '@ari/contracts/attachments'
 import type { Session, SessionStatus } from '@ari/contracts/session'
@@ -190,6 +191,7 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
       // concrete booleans even when folding pre-M18.2 journals.
       next.session = {
         ...event.session,
+        title: sessionName(event.session),
         archived: event.session.archived ?? false,
         pinned: event.session.pinned ?? false,
       }
@@ -415,7 +417,9 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
         ...(event.permissionMode !== undefined ? { permissionMode: event.permissionMode } : {}),
         ...(event.effort !== undefined ? { effort: event.effort } : {}),
         ...(event.speed !== undefined ? { speed: event.speed } : {}),
-        ...(event.title !== undefined ? { title: event.title } : {}),
+        ...(event.title !== undefined
+          ? { title: sessionName({ projectId: next.session.projectId, title: event.title }) }
+          : {}),
         ...(event.archived !== undefined ? { archived: event.archived } : {}),
         ...(event.pinned !== undefined ? { pinned: event.pinned } : {}),
       }

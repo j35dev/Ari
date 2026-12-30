@@ -209,6 +209,53 @@ describe('SQLite conversations', () => {
     expect((await createStore().load(session.id)).session?.title).toBe('After upgrade')
   })
 
+  it.each(['sqlite', 'jsonl'] as const)(
+    'shows an Aria chat saved under a generated title as Aria, and keeps what was saved (%s)',
+    async (storage) => {
+      const aria = { ...session, projectId: 'helm', title: 'New session' }
+      const old = createStore(storage === 'jsonl' ? 'jsonl' : undefined)
+      await old.append(aria.id, { type: 'session.created', session: aria })
+      await old.append(aria.id, { type: 'session.updated', title: 'Fix the flaky build' })
+      await old.append(aria.id, {
+        type: 'usage.recorded',
+        inputTokens: 5,
+        outputTokens: 1,
+        costUsd: null,
+      })
+      await old.closeJournal(aria.id)
+      await old.close()
+      // As an earlier version saved them: the generated title in every derived copy.
+      const stale = (json: string): string =>
+        json.replaceAll('"title":"Aria"', '"title":"Fix the flaky build"')
+      if (storage === 'sqlite') {
+        const raw = new DatabaseSync(join(rootDir, 'conversations.sqlite'))
+        const row = raw.prepare('SELECT state_json,index_json FROM conversations').get() as {
+          state_json: string
+          index_json: string
+        }
+        raw
+          .prepare('UPDATE conversations SET state_json=?,index_json=?')
+          .run(stale(row.state_json), stale(row.index_json))
+        raw.close()
+      } else {
+        const path = join(rootDir, aria.id, 'index.json')
+        await writeFile(path, stale(await readFile(path, 'utf8')))
+      }
+
+      const store = createStore()
+      expect((await store.listSessions()).map((row) => row.title)).toEqual(['Aria'])
+      expect((await store.usageSummary()).rows.map((row) => row.title)).toEqual(['Aria'])
+      expect((await store.loadOutline(aria.id))?.session?.title).toBe('Aria')
+      expect((await store.load(aria.id)).session?.title).toBe('Aria')
+      const history: unknown[] = []
+      for await (const chunk of (await store.openJournal(aria.id)).readByChunk())
+        for (const entry of chunk) if (entry.kind === 'value') history.push(entry.value)
+      expect(history).toContainEqual(
+        expect.objectContaining({ type: 'session.updated', title: 'Fix the flaky build' }),
+      )
+    },
+  )
+
   it('batches and compresses stream history while storing one current row per message', async () => {
     const store = createStore()
     await createTurn(store)

@@ -11,7 +11,7 @@ import {
   type SessionReadModel,
 } from './projection'
 import { deriveSliceTitle, isThinPrompt } from './title'
-import { canSwitchProvider } from '@ari/contracts/helm'
+import { canSwitchProvider, isCoordinatorSession, isHelmSession } from '@ari/contracts/helm'
 import { hasProviderContext } from '@ari/contracts/session'
 
 export type UnstampedJournalEvent = DistributiveOmit<JournalEvent, 'seq' | 'at' | 'sessionId'>
@@ -220,6 +220,8 @@ export function decideCommand(
 
     case 'session.update': {
       if (command.sessionId !== model.session.id) return reject('session id mismatch')
+      if (command.title !== undefined && isHelmSession(model.session))
+        return reject('Aria’s chat is always called Aria')
       const switched =
         command.driverKind !== undefined && command.driverKind !== model.session.driverKind
       if (switched && sessionHasContext(model)) {
@@ -351,8 +353,14 @@ function startTurn(
   // Auto-title: the first prompt that asks for something names an untouched
   // session; a greeting or "continue" leaves it unnamed for the next one.
   // A spawned child already has the title its parent chose. Replacing it with
-  // the prompt would throw away the only name a person sees.
-  if (!session.parentSessionId && session.title === 'New session' && !isThinPrompt(text)) {
+  // the prompt would throw away the only name a person sees. Aria's and a bot's
+  // chats go by their own names.
+  if (
+    !session.parentSessionId &&
+    !isCoordinatorSession(session) &&
+    session.title === 'New session' &&
+    !isThinPrompt(text)
+  ) {
     events.push({
       type: 'session.updated',
       title: deriveSliceTitle(text),

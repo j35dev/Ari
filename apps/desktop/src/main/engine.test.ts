@@ -514,7 +514,7 @@ describe('Aria provider switching', () => {
       }),
     ).toEqual({ accepted: true })
     expect(
-      await engine.dispatch({ type: 'session.update', sessionId: 'aria', title: 'Responsive' }),
+      await engine.dispatch({ type: 'session.update', sessionId: 'aria', pinned: true }),
     ).toEqual({ accepted: true })
     expect(created).toHaveLength(1)
     expect(captureCheckpoint).not.toHaveBeenCalled()
@@ -2784,6 +2784,31 @@ describe('session title source', () => {
 
     expect(await titleOf(sessionId)).toBe('Refactored the tokenizer in package.json')
   }, 10000)
+
+  it.each([
+    ['helm', 'Aria'],
+    ['bot_scout01', 'Scout'],
+  ])('never asks for a title for a chat in %s, which stays %s', async (projectId, name) => {
+    const generate = vi.fn(() => Promise.resolve('Fix the redirect loop'))
+    const engine = engineFor(
+      turnsDriver([
+        [{ type: 'text-delta', text: 'Here.' }],
+        [{ type: 'text-delta', text: 'Fixed the redirect.' }],
+      ]),
+      { generate },
+    )
+    const sessionId = 'sess_named'
+    await seedSession(store, sessionId, projectId, { title: name })
+    // Greeting a bot by its name once made that name look like an automatic title.
+    await engine.dispatch({ type: 'turn.start', sessionId, text: name.toLowerCase() } as Command)
+    await until('first settle', () => settles(sessionId) === 1)
+    const text = 'fix the redirect loop please'
+    await engine.dispatch({ type: 'turn.start', sessionId, text } as Command)
+    await until('second settle', () => settles(sessionId) === 2)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(generate).not.toHaveBeenCalled()
+    expect(await titleOf(sessionId)).toBe(name)
+  })
 
   it('keeps a spawned child on the title it was given', async () => {
     const engine = engineFor(

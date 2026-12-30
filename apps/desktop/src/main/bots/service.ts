@@ -1015,15 +1015,38 @@ export class BotService {
 
   /** Begins the timer. Runs left open by a previous process are closed first. */
   async start(): Promise<void> {
-    for (const bot of await this.bots.list())
+    const bots = await this.bots.list()
+    for (const bot of bots)
       await this.runs(bot.id)
         .closeStale(this.#now())
         .catch((error: unknown) =>
           log.warn('stale bot runs could not be closed', { botId: bot.id, error: String(error) }),
         )
+    await this.#restoreNames(bots)
     this.#timer ??= setInterval(() => void this.sweep(), SWEEP_INTERVAL_MS)
     this.#timer.unref?.()
     void this.sweep()
+  }
+
+  /** Earlier versions could name a bot's chat after a prompt; it goes by the bot's name again. */
+  async #restoreNames(bots: readonly Bot[]): Promise<void> {
+    if (bots.length === 0) return
+    try {
+      const titles = new Map(
+        (await this.#deps.store.listSessions()).map((row) => [row.id, row.title]),
+      )
+      for (const bot of bots) {
+        const title = bot.sessionId ? titles.get(bot.sessionId) : undefined
+        if (bot.sessionId && title !== undefined && title !== bot.name)
+          await this.#deps.dispatch({
+            type: 'session.update',
+            sessionId: bot.sessionId,
+            title: bot.name,
+          })
+      }
+    } catch (error) {
+      log.warn('bot chat names could not be restored', { error: String(error) })
+    }
   }
 
   dispose(): void {
