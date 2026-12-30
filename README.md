@@ -342,6 +342,8 @@ include recent sanitized warnings and errors.
 Ari has **no telemetry or analytics SDK** and needs no account. It talks to the network for what
 you use (your agents, the model endpoints you add, the phone connection) plus a few background
 checks: GitHub for Ari updates, models.dev for model lists, and the npm registry for agent CLI versions.
+Opening **Usage** also fetches ccusage from npm, which reads your local transcripts and looks up model
+prices online; Ari turns its usage ping off.
 
 Discord Rich Presence is **on by default**: with the Discord desktop app running it shows
 "Running N agents" or "Idle" and how long Ari has been open, nothing about your projects. Turn it

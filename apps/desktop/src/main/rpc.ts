@@ -132,6 +132,8 @@ import { SourceControlHost } from './source-control-host'
 import { SourceControlLive } from './source-control-live'
 import { listScripts } from './scripts-list'
 import { registerMusicEngine } from './music-engine'
+import { CcusageReports } from './ccusage/reports'
+import { CcusageTool } from './ccusage/tool'
 import { VoiceService } from './speech/voice-service'
 import { VoiceTurn } from './speech/voice-turn'
 import { GroqKeyStore } from './speech/groq-key'
@@ -233,7 +235,7 @@ import { createUpdateChecker } from '@ari/providers/updates'
 import { missingPrerequisite, planFor } from '@ari/providers/package-manager'
 import { ProviderProbes, ProviderUpdates } from './provider-updates'
 import { providerUpdateSessions } from './provider-update-sessions'
-import { programOnPath, runInstall } from '@ari/providers/install'
+import { programOnPath } from '@ari/providers/install'
 import { checkNativeLatest, nativeCheckCommand } from './provider-update-checks'
 import {
   AcpDriver,
@@ -3638,47 +3640,13 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     redeemReset(kind, { creditId }),
   )
 
-  // Run ccusage on demand. Reuse the daily report and share work if the dialog
-  // is closed and reopened before a scan finishes.
-  let ccusageCache: { at: number; result: RpcResults['usage.ccusage'] } | null = null
-  let dailyUsageRequest: Promise<RpcResults['usage.ccusage']> | null = null
-  const CCUSAGE_CACHE_TTL_MS = 10 * 60 * 1000
-  const runCcusage = (
-    sub: 'daily' | 'monthly' | 'blocks',
-  ): Promise<RpcResults['usage.ccusage']> => {
-    const stdout: string[] = []
-    let error: string | null = null
-    const handle = runInstall(
-      ['npx', '--prefer-offline', '-y', 'ccusage@latest', sub, '--json'],
-      (event) => {
-        if (event.type === 'progress' && event.line.stream === 'stdout') {
-          stdout.push(event.line.text)
-        } else if (event.type === 'failed') {
-          log.warn('could not start ccusage', event.reason)
-          error = 'Could not start the usage analyzer.'
-        } else if (event.type === 'exit' && event.code !== 0) {
-          log.warn('ccusage exited unsuccessfully', { code: event.code, timedOut: event.timedOut })
-          error = event.timedOut ? 'Loading usage timed out.' : 'Could not read local usage.'
-        }
-      },
-      { timeoutMs: 90_000, outputTailBytes: 64 * 1024 },
-    )
-    return handle.done.then(() => ({ ok: error === null, output: stdout.join('\n'), error }))
-  }
-  r.register('usage.ccusage', ({ subcommand = 'daily' }) => {
-    if (subcommand !== 'daily') return runCcusage(subcommand)
-    if (ccusageCache !== null && Date.now() - ccusageCache.at < CCUSAGE_CACHE_TTL_MS) {
-      return Promise.resolve(ccusageCache.result)
-    }
-    dailyUsageRequest ??= runCcusage('daily')
-      .then((result) => {
-        if (result.ok) ccusageCache = { at: Date.now(), result }
-        return result
-      })
-      .finally(() => {
-        dailyUsageRequest = null
-      })
-    return dailyUsageRequest
+  const ccusage = new CcusageReports({
+    file: join(app.getPath('userData'), 'ccusage', 'daily.json'),
+    tool: new CcusageTool({ dir: join(app.getPath('userData'), 'ccusage', 'tool') }),
+  })
+  r.register('usage.ccusage', async ({ subcommand = 'daily', saved }) => {
+    if (saved) return (await ccusage.saved()) ?? { ok: false, output: '', error: null, at: null }
+    return subcommand === 'daily' ? ccusage.daily() : ccusage.scan(subcommand)
   })
 
   // Focus music engine: resolver helper plus saved playlists. Every failure
