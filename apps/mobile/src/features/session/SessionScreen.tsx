@@ -2,7 +2,6 @@ import {
   lazy,
   Suspense,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -55,6 +54,7 @@ import { SheetRow } from '../../components/SheetRow'
 import { PlaceTag } from '../../components/PlaceTag'
 import { Unreachable } from '../../components/Unreachable'
 import { useReading } from '../../lib/use-reading'
+import { ChatScroll } from '../../lib/chat-scroll'
 import { placeOf } from '../../lib/places'
 import { Changes } from './Changes'
 import { AriaDesk } from '../aria/AriaDesk'
@@ -187,54 +187,41 @@ function SessionWorkspace({
   const [showJump, setShowJump] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
-  const follow = useRef(true)
-  const isFollowing = useCallback(() => follow.current, [])
-  const byHand = useRef(false)
-  /** Distance from the bottom before an older page was added above. */
-  const anchor = useRef<number | null>(null)
-  const firstMessageId = snapshot?.messages[0]?.id
-  // An older page is added above what the user is reading; keep their place.
-  useLayoutEffect(() => {
-    const element = scroll.current
-    if (element !== null && anchor.current !== null) {
-      element.scrollTop = element.scrollHeight - anchor.current
-      anchor.current = null
-    }
-  }, [firstMessageId])
   const { reading, onScrolled, placed, show } = useReading()
-  const stickToBottom = useCallback((): void => {
-    const element = scroll.current
-    if (element !== null && follow.current && view === 'conversation') {
-      element.scrollTop = element.scrollHeight
-      placed(element)
-    }
-  }, [view, placed])
+  const [chat] = useState(
+    () =>
+      new ChatScroll({
+        scrolled: onScrolled,
+        placed,
+        following: (following) => setShowJump(!following),
+      }),
+  )
+  const isFollowing = useCallback(() => chat.following, [chat])
   /** Where the conversation was left, to find it there again after a look at the files. */
   const leftAt = useRef<number | null>(null)
   useLayoutEffect(() => {
     const element = scroll.current
     if (element === null) return
     if (view !== 'conversation') element.scrollTop = 0
-    else if (leftAt.current !== null) element.scrollTop = leftAt.current
-    leftAt.current = null
+    else if (leftAt.current !== null) {
+      element.scrollTop = leftAt.current
+      leftAt.current = null
+    }
     placed(element)
   }, [view, placed])
   const hasTranscript = snapshot !== null
-  useEffect(() => {
-    // Content growing (a streamed reply, an image loading, the keyboard
-    // shrinking the viewport) keeps the newest line in view while following.
-    const element = scroll.current
-    const inner = content.current
-    if (element === null || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(stickToBottom)
-    observer.observe(element)
-    if (inner !== null) observer.observe(inner)
-    return () => observer.disconnect()
-  }, [stickToBottom, hasTranscript])
+  useLayoutEffect(() => {
+    if (view !== 'conversation' || scroll.current === null) return
+    return chat.attach(scroll.current)
+  }, [chat, view])
+  useLayoutEffect(() => {
+    if (view !== 'conversation' || content.current === null) return
+    return chat.watch(content.current)
+  }, [chat, view, hasTranscript])
   const { outbox, entries } = useOutbox(sessionId, snapshot)
   useSeen(app.origin, sessionId)
   const outgoing = entries.filter((entry) => !inTray(entry))
-  useLayoutEffect(stickToBottom, [snapshot, entries, stickToBottom])
+  useLayoutEffect(() => chat.changed(), [chat, snapshot, entries])
   const waiting =
     snapshot !== null && snapshot.pendingApprovals.length + snapshot.pendingInputs.length > 0
   /** The journal says running, yet nothing executes on the desktop. */
@@ -242,7 +229,7 @@ function SessionWorkspace({
   // The turn began with the last message the user sent.
   const workingSince = snapshot?.messages.findLast((message) => message.role === 'user')?.createdAt
   const open = (next: View): void => {
-    if (view === 'conversation' && next !== 'conversation' && !follow.current)
+    if (view === 'conversation' && next !== 'conversation' && showJump)
       leftAt.current = scroll.current?.scrollTop ?? null
     setView(next)
     show()
@@ -671,22 +658,6 @@ function SessionWorkspace({
         </nav>
         <div
           ref={scroll}
-          onTouchMove={() => (byHand.current = true)}
-          onWheel={() => (byHand.current = true)}
-          onKeyDown={() => (byHand.current = true)}
-          onScroll={() => {
-            const element = scroll.current
-            if (element !== null) {
-              if (view === 'conversation') onScrolled(element)
-              // Only a hand on the chat stops following: a picture that arrives
-              // moves it too, without anyone having scrolled.
-              if (element.scrollHeight - element.scrollTop - element.clientHeight < 120) {
-                follow.current = true
-                byHand.current = false
-              } else if (byHand.current) follow.current = false
-              if (showJump === follow.current) setShowJump(!follow.current)
-            }
-          }}
           className={`min-h-0 flex-1 overscroll-contain px-4 pb-6 pt-14 [overflow-anchor:none] ${view === 'terminal' ? 'overflow-hidden' : 'overflow-y-auto'}`}
         >
           {snapshot === null && app.connection !== 'connected' ? (
@@ -704,7 +675,7 @@ function SessionWorkspace({
             )
           )}
           {view === 'conversation' && snapshot !== null && (
-            <div ref={content}>
+            <div ref={content} className="flow-root">
               {parent !== null && (
                 <button
                   type="button"
@@ -721,11 +692,7 @@ function SessionWorkspace({
                   type="button"
                   className="mx-auto mb-4 flex min-h-9 items-center px-3 text-xs text-fg-subtle"
                   disabled={loadingEarlier}
-                  onClick={() => {
-                    const element = scroll.current
-                    if (element !== null) anchor.current = element.scrollHeight - element.scrollTop
-                    void loadEarlier()
-                  }}
+                  onClick={() => void loadEarlier()}
                 >
                   {loadingEarlier
                     ? 'Loading earlier messages…'
@@ -844,11 +811,7 @@ function SessionWorkspace({
             type="button"
             aria-label="Jump to latest messages"
             className="jump-in absolute -top-14 right-3 flex size-11 items-center justify-center rounded-full border border-border bg-surface-1 shadow-[var(--ari-shadow-2)]"
-            onClick={() => {
-              follow.current = true
-              setShowJump(false)
-              scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' })
-            }}
+            onClick={() => chat.toLatest()}
           >
             <ArrowDown size={19} strokeWidth={1.9} />
           </button>
