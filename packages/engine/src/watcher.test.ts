@@ -222,7 +222,8 @@ describe.runIf(wholeTree)('WorkspaceWatcher on one OS watch per root', () => {
     expect(handles()).toBe(before)
   })
 
-  // Run on two trees of their own, so neither watcher sees or blocks the other's.
+  // Run on two trees of their own, one after the other: macOS restarts the event stream all
+  // watchers of a process share when one opens or closes, and the others miss what happens then.
   it.each<[string, (root: string) => Promise<unknown>]>([
     ['creates a file', (root) => writeFile(join(root, 'src', 'new.ts'), '1')],
     ['changes a file', (root) => writeFile(join(root, 'src', 'b.ts'), '22')],
@@ -249,10 +250,8 @@ describe.runIf(wholeTree)('WorkspaceWatcher on one OS watch per root', () => {
   ])('reports the same files as chokidar when someone %s', async (label, act) => {
     const [ours, theirs] = [join(dir, 'ours'), join(dir, 'theirs')]
     await Promise.all([seed(ours), seed(theirs)])
-    const [seen, expected] = await Promise.all([
-      reported(ours, true, () => act(ours)),
-      reported(theirs, false, () => act(theirs)),
-    ])
+    const seen = await reported(ours, true, () => act(ours))
+    const expected = await reported(theirs, false, () => act(theirs))
     const folders = ['made', 'made/inner', 'moved', 'src', 'src/deep']
     expect(seen.filter((name) => !folders.includes(name))).toEqual(expected)
     if (label !== 'makes an empty folder') expect(expected).not.toEqual([])
