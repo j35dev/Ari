@@ -281,7 +281,8 @@ won't start, run `ari triage --export` in a terminal. You can also
 
 Ari has **no telemetry** and needs no account. Your code goes only to the agents and model
 endpoints you choose. In the background, Ari checks GitHub for updates, models.dev for model lists
-and the npm registry for agent versions.
+and the npm registry for agent versions. Opening your usage downloads
+[ccusage](https://github.com/ryoppippi/ccusage) from npm, which reads your agents' logs on your computer.
 
 Discord status is **on by default**: if Discord is open, it shows "Running N agents" or "Idle" and
 how long Ari has been open, and nothing about your projects. Turn it off in

@@ -974,7 +974,11 @@ export const rpcParams = {
       .regex(/^[a-z0-9_-]{1,40}$/)
       .optional(),
   }),
-  'usage.ccusage': z.object({ subcommand: z.enum(['daily', 'monthly', 'blocks']).optional() }),
+  'usage.ccusage': z.object({
+    subcommand: z.enum(['daily', 'monthly', 'blocks']).optional(),
+    /** Only the last daily report Ari kept, at once and however old; never starts a scan. */
+    saved: z.boolean().optional(),
+  }),
   'focus.music.search': z.object({ query: z.string().min(1).max(200) }),
   'focus.music.browse': z.undefined(),
   'focus.music.resolve': z.object({ url: z.string().min(8).max(2048) }),
@@ -1560,11 +1564,11 @@ export interface RpcResults
     | { ok: true; outcome: ResetCreditOutcome; allowance: ProviderAllowance }
     | { ok: false; error: string }
   /**
-   * Output of `npx ccusage` (the community Claude Code usage analyzer) run
-   * out-of-process. `ok` false carries the failure reason; `output` holds the
-   * tail-capped report text.
+   * A report from ccusage, the community usage analyzer, run out-of-process.
+   * `ok` false carries the failure reason, or no reason when `saved` found
+   * nothing. `at` is when the scan behind the report began.
    */
-  'usage.ccusage': { ok: boolean; output: string; error: string | null }
+  'usage.ccusage': { ok: boolean; output: string; error: string | null; at: number | null }
   /** Focus music engine (local playback); control failures arrive as data, never throws. */
   'focus.music.search': { tracks: FocusTrack[]; error?: string; code?: MusicErrorCode }
   'focus.music.browse': { tracks: FocusTrack[]; error?: string }

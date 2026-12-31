@@ -4,6 +4,8 @@ import { Skeleton } from '@ari/ui/skeleton'
 import { X } from 'lucide-react'
 import { iconButton, outlineButton } from '../../lib/recipes'
 import { rpc } from '../../lib/rpc'
+import { formatRelativeTime } from '../../shell/relative-time'
+import { useClock } from '../../shell/use-clock'
 import { CcusageDashboard } from './CcusageDashboard'
 import { isoDate, parseCcusageJson, type CcusageReport, type Granularity } from './parse-ccusage'
 
@@ -59,6 +61,13 @@ function Segmented<T>({
   )
 }
 
+/** "Updated just now", "Updated 5m ago", or the day once it is over a week old. */
+function UpdatedAt({ at }: { at: number }) {
+  const age = useClock((now) => formatRelativeTime(at, now))
+  if (age === 'now') return 'Updated just now'
+  return /^\d+[mhd]$/.test(age) ? `Updated ${age} ago` : `Updated ${age}`
+}
+
 export function UsageDialog({
   open,
   onOpenChange,
@@ -67,7 +76,8 @@ export function UsageDialog({
   onOpenChange: (open: boolean) => void
 }) {
   // Keep the last report on hand so reopening can show it while checking for updates.
-  const [report, setReport] = useState<CcusageReport | null>(null)
+  const [report, setReport] = useState<{ data: CcusageReport; at: number | null } | null>(null)
+  const [updating, setUpdating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [granularity, setGranularity] = useState<Granularity>('daily')
@@ -76,7 +86,18 @@ export function UsageDialog({
   useEffect(() => {
     if (!open) return
     let cancelled = false
+    let current = false
     setError(null)
+    setUpdating(true)
+    // The last report on disk shows at once, unless the current one is already here.
+    void rpc
+      .invoke('usage.ccusage', { saved: true })
+      .then((result) => {
+        if (cancelled || current || !result.ok) return
+        const data = parseCcusageJson(result.output)
+        if (data !== null) setReport({ data, at: result.at })
+      })
+      .catch(() => undefined)
     void rpc
       .invoke('usage.ccusage', { subcommand: 'daily' })
       .then((result) => {
@@ -85,15 +106,19 @@ export function UsageDialog({
           setError(result.error ?? 'Could not load usage.')
           return
         }
-        const parsed = parseCcusageJson(result.output)
-        if (parsed === null) {
+        const data = parseCcusageJson(result.output)
+        if (data === null) {
           setError('ccusage returned data Ari could not read.')
           return
         }
-        setReport(parsed)
+        current = true
+        setReport({ data, at: result.at })
       })
       .catch(() => {
         if (!cancelled) setError('Could not load usage.')
+      })
+      .finally(() => {
+        if (!cancelled) setUpdating(false)
       })
     return () => {
       cancelled = true
@@ -114,6 +139,15 @@ export function UsageDialog({
             <Dialog.Description className="mt-1">
               Token counts and estimated API costs from local agent transcripts.
             </Dialog.Description>
+            <p role="status" className="mt-1 min-h-4 text-xs tabular-nums text-fg-subtle">
+              {report === null &&
+                updating &&
+                'Reading your agent history. The first time can take a while.'}
+              {report !== null && report.at !== null && <UpdatedAt at={report.at} />}
+              {report !== null && updating && (
+                <span className="motion-safe:animate-pulse"> · Updating…</span>
+              )}
+            </p>
           </div>
           <Dialog.Close aria-label="Close usage" className={iconButton}>
             <X size={16} strokeWidth={1.7} aria-hidden />
@@ -161,7 +195,7 @@ export function UsageDialog({
               </div>
             )}
             {report !== null && (
-              <CcusageDashboard report={report} granularity={granularity} since={since} />
+              <CcusageDashboard report={report.data} granularity={granularity} since={since} />
             )}
           </div>
         </div>
