@@ -96,6 +96,17 @@ it('installs nothing when the program does not start here, or has no build for t
   expect(requests).toEqual([])
 })
 
+it('tries a download that failed again after an hour, not for every report', async () => {
+  const lost = vi.fn(() => Promise.reject(new Error('offline')))
+  const usage = tool({ fetch: lost })
+  expect(await usage.ensure()).toBeNull()
+  expect(await usage.ensure()).toBeNull()
+  expect(lost).toHaveBeenCalledOnce()
+  now += 60 * 60_000
+  await usage.ensure()
+  expect(lost).toHaveBeenCalledTimes(2)
+})
+
 it('looks for a new release twice a day and keeps the one in use beside it', async () => {
   const kept = tool()
   const old = await kept.ensure()

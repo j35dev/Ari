@@ -14,6 +14,8 @@ const REGISTRY = 'https://registry.npmjs.org'
 /** The hosts ccusage publishes a native program for. */
 const TARGETS = ['win32', 'darwin', 'linux'].flatMap((os) => [`${os}-x64`, `${os}-arm64`])
 const RELEASE_CHECK_MS = 12 * 60 * 60_000
+/** How long reports go through npx after a download that failed, rather than wait on it again. */
+const INSTALL_RETRY_MS = 60 * 60_000
 const LOOKUP_TIMEOUT_MS = 15_000
 const DOWNLOAD_TIMEOUT_MS = 90_000
 
@@ -46,6 +48,7 @@ export class CcusageTool {
   readonly #now: () => number
   readonly #tryRun: (binary: string) => Promise<unknown>
   #installing: Promise<string> | null = null
+  #failedAt: number | null = null
 
   constructor(options: CcusageToolOptions) {
     const platform = options.platform ?? process.platform
@@ -62,9 +65,12 @@ export class CcusageTool {
     const installed = await this.#installed()
     if (installed !== null) return this.#path(installed.version)
     if (!TARGETS.includes(this.#target)) return null
+    const failedFor = this.#failedAt === null ? Infinity : this.#now() - this.#failedAt
+    if (failedFor >= 0 && failedFor < INSTALL_RETRY_MS) return null
     try {
       return await this.#install()
     } catch (error) {
+      this.#failedAt = this.#now()
       log.warn('could not install ccusage', { error: String(error) })
       return null
     }
