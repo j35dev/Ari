@@ -166,9 +166,10 @@ describe('phone link', () => {
     expect(s.tunnels[0]!.stopped).toBe(0)
     s.up.add(STABLE)
     await pass(5_000)
-    expect(s.link.origin()).toBe(STABLE)
+    // The address is written to disk before it takes over, however long that takes.
+    await vi.waitFor(() => expect(s.link.origin()).toBe(STABLE))
     expect(s.link.state().next).toBeNull()
-    expect(s.tunnels[0]!.stopped).toBeGreaterThan(0)
+    await vi.waitFor(() => expect(s.tunnels[0]!.stopped).toBeGreaterThan(0))
     expect(s.link.allowedOrigins()).toEqual([STABLE])
   })
 
