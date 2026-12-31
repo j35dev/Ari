@@ -14,8 +14,8 @@ export interface ChiefMode {
   chief: RemoteChief
   /** Null until the computer has sent it. */
   board: Board | null
-  /** Why the board could not be read again; null while it can. */
-  failure: string | null
+  /** The board could not be read again. */
+  failed: boolean
   /** Null while it cannot be changed from here. */
   onEdit: (() => void) | null
 }
@@ -176,7 +176,7 @@ export function ChiefScreen({
         chief={{
           chief,
           board: details?.board ?? null,
-          failure,
+          failed: failure !== null,
           onEdit: canEdit ? () => setEditing(true) : null,
         }}
       />

@@ -275,7 +275,7 @@ describe('the board', () => {
             card({ id: 'task_2', column: 'planned', title: 'Write docs', sessionId: null }),
           ],
         }}
-        failure={null}
+        failed={false}
         onOpen={onOpen}
         onAnswer={onAnswer}
       />,
@@ -290,17 +290,17 @@ describe('the board', () => {
     expect(screen.queryByRole('button', { name: /Write docs/ })).toBeNull()
   })
 
-  it('says why it cannot be read instead of waiting forever', () => {
+  it('says it cannot be read instead of waiting forever', () => {
     render(
       <ChiefBoard
         chief={atlas}
         board={null}
-        failure="The task list is damaged."
+        failed
         onOpen={vi.fn()}
         onAnswer={vi.fn()}
       />,
     )
-    expect(screen.getByRole('alert').textContent).toContain('The task list is damaged.')
+    expect(screen.getByRole('alert').textContent).toContain('could not read this board')
     expect(screen.queryByText('Reading from your computer')).toBeNull()
   })
 
@@ -309,7 +309,7 @@ describe('the board', () => {
       <ChiefBoard
         chief={{ ...atlas, rule: 'instructions' }}
         board={empty}
-        failure={null}
+        failed={false}
         onOpen={vi.fn()}
         onAnswer={vi.fn()}
       />,

@@ -20,23 +20,23 @@ const ROW = 'flex min-h-[60px] w-full items-start gap-3 py-2.5 text-left'
 export function ChiefBoard({
   chief,
   board,
-  failure,
+  failed,
   onOpen,
   onAnswer,
 }: {
   chief: RemoteChief
   /** Null until the computer has sent it. */
   board: Board | null
-  /** Why it could not be read again; what is shown may be old. */
-  failure: string | null
+  /** It could not be read again, so what is shown may be old. */
+  failed: boolean
   onOpen: (sessionId: string) => void
   onAnswer: () => void
 }): ReactNode {
   const app = useApp()
   const { label, dot } = chiefState(chief)
-  const alert = failure !== null && app.connection === 'connected' && (
+  const alert = failed && app.connection === 'connected' && (
     <p role="alert" className="error-banner mb-4">
-      {`Could not read this board. ${failure}`}
+      Your computer could not read this board. Trying again.
     </p>
   )
   if (board === null)
