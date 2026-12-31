@@ -317,10 +317,12 @@ function SessionWorkspace({
     return done
   }
   function sendAgain(entry: OutboxEntry): void {
+    outbox.remove(entry.key)
+    sendWords(entry)
+  }
+  function sendWords({ text, attachmentIds }: Pick<OutboxEntry, 'text' | 'attachmentIds'>): void {
     const { session } = app
     if (session === null) return
-    outbox.remove(entry.key)
-    const { text, attachmentIds } = entry
     const mode = snapshot?.session.status === 'running' && !stalled ? 'queue' : 'send'
     void outbox
       .send(
@@ -333,6 +335,16 @@ function SessionWorkspace({
         if (sent.is !== 'refused') return
         setFailure(sent.reason)
         setPrefill({ text, nonce: Date.now(), add: true })
+      })
+  }
+  /** An Ari before 0.6.0 cannot start a message left in its queue, so it goes out anew. */
+  function sendPending(message: QueuedMessage): void {
+    const left = message.delivery === undefined && snapshot?.session.status !== 'running'
+    if (!left || message.attachments.length > 0 || !can('session.dequeue'))
+      void settlePending('session.steer.attachments', message)
+    else
+      void settlePending('session.dequeue', message).then((taken) => {
+        if (taken) sendWords({ text: message.text, attachmentIds: [] })
       })
   }
   async function archive(): Promise<void> {
@@ -355,9 +367,9 @@ function SessionWorkspace({
       setRestoring(false)
     }
   }
-  const latest = useRef({ open, update, settlePending, snapshot })
+  const latest = useRef({ open, update, settlePending, sendPending, snapshot })
   useLayoutEffect(() => {
-    latest.current = { open, update, settlePending, snapshot }
+    latest.current = { open, update, settlePending, sendPending, snapshot }
   })
   const openChanges = useCallback(() => latest.current.open('changes'), [])
   // What the composer is given stays the same while a reply is written, so it is not redrawn.
@@ -411,8 +423,7 @@ function SessionWorkspace({
     () => ({
       ...(canSendPending
         ? {
-            onSend: (message: QueuedMessage) =>
-              void latest.current.settlePending('session.steer.attachments', message),
+            onSend: (message: QueuedMessage) => latest.current.sendPending(message),
           }
         : {}),
       ...(canDequeue

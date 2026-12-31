@@ -122,6 +122,41 @@ describe('session controls in the composer', () => {
   })
 })
 
+describe('Send on a message nothing will send by itself', () => {
+  const ops = () =>
+    app.session.send.mock.calls.map(([command]) => {
+      const { op, text } = command as { op: string; text?: string }
+      return [op, text]
+    })
+  const left = (extra: object) =>
+    app.session.query.mockResolvedValue({
+      ...snapshot,
+      ...extra,
+    })
+
+  it('sends it anew on an older desktop, which cannot start what it queued', async () => {
+    left({ queuedMessages: [{ text: 'left over', attachments: [] }] })
+    render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(ops()).toEqual([
+        ['session.dequeue', 'left over'],
+        ['session.prompt', 'left over'],
+      ]),
+    )
+  })
+
+  it('leaves it to a desktop that knows it was not sent', async () => {
+    left({
+      queuedMessages: [],
+      unsentMessages: [{ id: 'msg_1', text: 'unread', attachments: [], delivery: 'stopped' }],
+    })
+    render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(ops()).toEqual([['session.steer.attachments', 'unread']]))
+  })
+})
+
 describe('when the agent is waiting on the user', () => {
   const approval = {
     approvalId: 'ap_1',
