@@ -448,6 +448,8 @@ function emit(
   child.stdout.write(`${JSON.stringify({ method, params, ...(id !== undefined ? { id } : {}) })}\n`)
 }
 
+/** What a handler returns to leave a request open. */
+const UNANSWERED = Symbol('unanswered')
 type ServerHandler = (method: string, params: Record<string, unknown>, id: number) => unknown
 
 /** Minimal scripted app-server: answers client requests, nothing else. */
@@ -469,7 +471,7 @@ function serve(child: FakeChild, handler: ServerHandler): void {
         if (typeof frame.method === 'string' && typeof frame.id === 'number') {
           try {
             const result = handler(frame.method, frame.params ?? {}, frame.id)
-            child.stdout.write(`${JSON.stringify({ id: frame.id, result })}\n`)
+            if (result !== UNANSWERED) child.stdout.write(`${JSON.stringify({ id: frame.id, result })}\n`)
           } catch (error) {
             // A handler that throws models a server-side refusal, which the
             // JSON-RPC layer reports back as an error response.
@@ -932,6 +934,52 @@ describe('codex root and native child ownership', () => {
       complete(child, root, turn, status)
       const events = await drained
       expect(events.filter(({ type }) => type.startsWith('message-'))).toEqual([event])
+    },
+  )
+
+  it.each([
+    ['refuses', false, []],
+    [
+      'takes',
+      'pending',
+      [{ type: 'message-dropped', messageId: 'msg_1', outcome: 'unknown' }],
+    ],
+  ] as const)(
+    'waits to hear about a steer sent as the turn ended, when Codex %s it',
+    async (_what, outcome, fate) => {
+      const child = fakeChild()
+      let id = 0
+      serve(child, (method, params, requestId) => {
+        if (method !== 'turn/steer') return standardServer()(method, params, requestId)
+        id = requestId
+        return UNANSWERED
+      })
+      const answer = (ok: boolean) =>
+        child.stdout.write(
+          `${JSON.stringify(ok ? { id, result: { turnId: turn } } : { id, error: { code: -32600, message: 'no active turn to steer' } })}\n`,
+        )
+      const adapter = await createCodexAppServerAdapter('/bin/codex', SESSION, () => child)
+      const events: AgentEvent[] = []
+      const drained = (async () => {
+        for await (const event of adapter.start()) events.push(event)
+      })()
+      await sleep(10)
+      start(child, root, turn)
+      emit(child, 'item/started', {
+        threadId: root,
+        turnId: turn,
+        item: { type: 'userMessage', id: 'prompt', clientId: null, content: [] },
+      })
+      await sleep(10)
+      const steered = adapter.steer('run tests', [], 'msg_1')
+      complete(child, root, turn)
+      await sleep(20)
+      expect(events.some((event) => event.type === 'done')).toBe(false)
+      answer(outcome === 'pending')
+      await expect(steered).resolves.toBe(outcome)
+      await drained
+      expect(events.filter(({ type }) => type.startsWith('message-'))).toEqual(fate)
+      expect(events.at(-1)).toMatchObject({ type: 'done', stopReason: 'completed' })
     },
   )
 

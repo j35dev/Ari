@@ -400,6 +400,9 @@ function serverDecision(decision: AdapterApprovalDecision): string {
   return typeof decision === 'string' ? APPROVAL_DECISIONS[decision] : decision.optionId
 }
 
+/** How long the end of a turn waits to hear whether a message sent meanwhile was refused. */
+const STEER_ANSWER_MS = 2_000
+
 /**
  * Live adapter over one `codex app-server` process for a single turn:
  * initialize → thread/start|thread/resume → turn/start, folding server
@@ -498,6 +501,10 @@ export async function createCodexAppServerAdapter(
   const beforeTurn: string[] = []
   /** Steered messages Codex has not shown in the turn, which is when the model gets them. */
   const steered = new Set<string>()
+  /** Steers Codex has not answered yet. */
+  const asking = new Set<Promise<unknown>>()
+  /** The turn is over and its end waits for those answers. */
+  let endHeld = false
   /** Whether this Codex names the message it shows; null until it shows one. */
   let showsSteered: boolean | null = null
   const settleSteered = (stopped: boolean): AgentEvent[] => {
@@ -693,27 +700,45 @@ export async function createCodexAppServerAdapter(
       clearServerTurnTimer()
       activeTurnId = null
       const status = (params['turn'] as { status?: string } | undefined)?.status
-      push(settleSteered(status === 'interrupted'))
-      push(children.end())
-      push(
-        inbound.events.map((event) =>
-          event.type === 'done'
-            ? {
-                ...event,
-                ...(['completed', 'interrupted', 'failed'].includes(status ?? '')
-                  ? {
-                      stopReason:
-                        status === 'interrupted'
-                          ? 'interrupted'
-                          : status === 'failed'
-                            ? 'error'
-                            : 'completed',
-                    }
-                  : {}),
-              }
-            : event,
-        ),
-      )
+      const end = (): void => {
+        endHeld = false
+        push(settleSteered(status === 'interrupted'))
+        push(children.end())
+        push(
+          inbound.events.map((event) =>
+            event.type === 'done'
+              ? {
+                  ...event,
+                  ...(['completed', 'interrupted', 'failed'].includes(status ?? '')
+                    ? {
+                        stopReason:
+                          status === 'interrupted'
+                            ? 'interrupted'
+                            : status === 'failed'
+                              ? 'error'
+                              : 'completed',
+                      }
+                    : {}),
+                }
+              : event,
+          ),
+        )
+      }
+      if (asking.size === 0) {
+        end()
+        return
+      }
+      // A message sent just now: its answer says whether it was refused, and so
+      // can run next, or was taken by a turn that no longer reads.
+      endHeld = true
+      let timer: NodeJS.Timeout | undefined
+      void Promise.race([
+        Promise.allSettled([...asking]),
+        new Promise((resolve) => (timer = setTimeout(resolve, STEER_ANSWER_MS))),
+      ]).then(() => {
+        clearTimeout(timer)
+        end()
+      })
       return
     }
     push(inbound.events)
@@ -1020,7 +1045,7 @@ export async function createCodexAppServerAdapter(
           return
         }
       }
-      if (connection.closed && queue.length === 0) {
+      if (connection.closed && !endHeld && queue.length === 0) {
         push(children.end())
         if (interrupted) {
           const done: AgentEvent & { stopReason: 'interrupted' } = {
@@ -1043,7 +1068,7 @@ export async function createCodexAppServerAdapter(
       await new Promise<void>((resolve) => {
         notify = resolve
         // Re-check after subscribing to avoid missed-notification races.
-        if (queue.length > 0 || connection.closed) resolve()
+        if (queue.length > 0 || (connection.closed && !endHeld)) resolve()
       })
     }
   })()
@@ -1102,17 +1127,19 @@ export async function createCodexAppServerAdapter(
       }
       // The turn may show the message before the request is answered.
       if (messageId !== undefined && showsSteered !== false) steered.add(messageId)
+      const asked = connection.request(
+        'turn/steer',
+        {
+          threadId,
+          expectedTurnId: activeTurnId,
+          input: [{ type: 'text', text }],
+          ...(messageId !== undefined ? { clientUserMessageId: messageId } : {}),
+        },
+        10_000,
+      )
+      asking.add(asked)
       try {
-        await connection.request(
-          'turn/steer',
-          {
-            threadId,
-            expectedTurnId: activeTurnId,
-            input: [{ type: 'text', text }],
-            ...(messageId !== undefined ? { clientUserMessageId: messageId } : {}),
-          },
-          10_000,
-        )
+        await asked
         return messageId === undefined || showsSteered === false ? true : 'pending'
       } catch (error: unknown) {
         log.debug('codex steer failed', { error: formatUnknownError(error) })
@@ -1123,6 +1150,8 @@ export async function createCodexAppServerAdapter(
           return false
         }
         throw error
+      } finally {
+        asking.delete(asked)
       }
     },
     dispose: async () => {
