@@ -75,6 +75,7 @@ async function boot(dir: string, recover = false) {
       ),
     dispatch: (command) => engine.dispatch(command),
     rule: (kind) => registry.get(kind)?.toolGuard ?? 'instructions',
+    defaultPermission: () => defaultPermission,
     tasks: async (sessionId) =>
       (
         await late.runtime!.orchestration.invoke(
@@ -152,7 +153,9 @@ async function boot(dir: string, recover = false) {
 
 let dir: string
 let app: Awaited<ReturnType<typeof boot>>
+let defaultPermission: Session['permissionMode']
 beforeEach(async () => {
+  defaultPermission = 'full'
   dir = await mkdtemp(join(tmpdir(), 'ari-chiefs-'))
   app = await boot(dir)
 })
@@ -278,6 +281,20 @@ it('survives a restart, and keeps the model chosen in its chat', async () => {
   await say(chief.sessionId!, 'Still you?')
   expect(app.seen.at(-1)?.toolGuard).toBeDefined()
   expect(app.seen.at(-1)?.prompt).toContain('You are Marlow, the Chief of this project')
+})
+
+it('starts a Chief with the permissions the user gives new sessions', async () => {
+  defaultPermission = 'ask'
+  const { chief } = await app.chiefs.create({ projectId: 'shop', name: 'Marlow', ...brain })
+  expect(chief.permissionMode).toBe('ask')
+  expect((await app.store.loadExisting(chief.sessionId!))?.session.permissionMode).toBe('ask')
+  const own = await app.chiefs.create({
+    projectId: 'blog',
+    name: 'Otto',
+    ...brain,
+    permissionMode: 'allow-edits',
+  })
+  expect(own.chief.permissionMode).toBe('allow-edits')
 })
 
 it('runs its agents on their default, holds them to its cap and queues the rest', async () => {

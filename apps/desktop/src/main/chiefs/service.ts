@@ -41,6 +41,8 @@ export interface ChiefServiceDeps {
   dispatch(command: Command): Promise<{ accepted: boolean; reason?: string }>
   /** How far Ari can hold a provider to "never codes"; null while it has not been found. */
   rule(driverKind: Chief['driverKind']): ChiefRule | null
+  /** What the user lets new sessions do, for a Chief made without its own choice. */
+  defaultPermission?(): Chief['permissionMode']
   /** Everything a session handed out, as its board shows it. */
   tasks(sessionId: string): Promise<readonly (ChildTask | OrchestrationTask)[]>
   publish(frame: ChiefsChangedFrame): void
@@ -172,11 +174,11 @@ export class ChiefService {
       if (!project) throw new Error('That project is not in Ari.')
       if (!project.available) throw new Error('That project folder is missing.')
       const adopted = input.adoptSessionId ? await this.#adoptable(input) : null
+      // A chat that is carried on keeps its own permissions unless told otherwise.
+      const permissionMode =
+        input.permissionMode ?? adopted?.permissionMode ?? this.#deps.defaultPermission?.()
       const created = await this.chiefs.create(
-        // A chat that is carried on keeps its own permissions unless told otherwise.
-        adopted
-          ? { ...input, permissionMode: input.permissionMode ?? adopted.permissionMode }
-          : input,
+        { ...input, ...(permissionMode ? { permissionMode } : {}) },
         adopted?.id ?? null,
       )
       try {

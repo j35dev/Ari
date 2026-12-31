@@ -1,4 +1,5 @@
 import { readFile, rename } from 'node:fs/promises'
+import { createLogger } from '@ari/shared/logger'
 import {
   CHIEF_AGENTS_DEFAULT,
   CHIEF_ID_PREFIX,
@@ -9,6 +10,8 @@ import {
   type ChiefLook,
 } from '@ari/contracts/chiefs'
 import { randomBotLook, shortId, writeAtomic } from './bots'
+
+const log = createLogger('engine:chiefs')
 
 /** What the store may change; `id`, `projectId` and `createdAt` never do. */
 export type ChiefRecordPatch = Partial<Omit<Chief, 'id' | 'projectId' | 'createdAt' | 'updatedAt'>>
@@ -73,7 +76,11 @@ export class ChiefStore {
     }
     if (!Array.isArray(list)) {
       // Set aside rather than overwritten, so it can still be repaired by hand.
-      await rename(this.#path, `${this.#path}.${String(this.#now())}.broken`)
+      const kept = `${this.#path}.${String(this.#now())}.broken`
+      await rename(this.#path, kept)
+      log.error('the Chiefs file is damaged, so their chats are ordinary leads until it is repaired', {
+        kept,
+      })
       return state
     }
     for (const entry of list) {

@@ -2241,6 +2241,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const driver = driverRegistry.get(kind)
       return driver && (driver.toolGuard ?? 'instructions')
     },
+    defaultPermission: () => getSettingsStore().current.sessions.defaultPermissionMode,
     // Before the runtime is up nothing runs; its start announces every Chief again.
     tasks: async (sessionId) =>
       runtime
