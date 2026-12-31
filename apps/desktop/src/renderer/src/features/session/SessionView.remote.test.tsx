@@ -219,7 +219,8 @@ describe('normal remote SessionView', () => {
       await subscribed()
       terminal(5)
       const retry = await screen.findByRole('button', { name: 'Retry history' })
-      expect(screen.queryByText('Loading earlier messages…')).toBeNull()
+      // The line is drawn from a deferred value, so it can go one render after the button comes.
+      await waitFor(() => expect(screen.queryByText('Loading earlier messages…')).toBeNull())
       expect(shown()).toEqual(['Third answer'])
       fireEvent.click(retry)
       const streams = () => bridge.subscribe.mock.calls.filter(([name]) => name === 'machines.events').map(([, params]) => params)
