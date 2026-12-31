@@ -141,7 +141,10 @@ function receive(update: CoworkUpdate): void {
         activeTeamId,
         ...(switched ? { route: activeTeamId ? { kind: 'home' } : state.route } : {}),
       })
-      if (activeTeamId && !state.snapshots[activeTeamId]) void loadSnapshot(activeTeamId)
+      const connection = update.connections.find((entry) => entry.teamId === activeTeamId)
+      if (activeTeamId && !state.snapshots[activeTeamId] && connection?.status === 'online') {
+        void loadSnapshot(activeTeamId)
+      }
       return
     }
     case 'snapshot':
