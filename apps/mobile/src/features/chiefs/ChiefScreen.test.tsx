@@ -136,6 +136,24 @@ describe('a Chief on the phone', () => {
     expect(app.session.send.mock.calls).toEqual([[{ op: 'chiefs.open', chiefId: 'chief_atlas1' }]])
   })
 
+  it('leaves a chat put away while it shows, until it is asked for', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      open()
+      await waitFor(() => expect(app.session.query).toHaveBeenCalled())
+      app.session.query.mockResolvedValue({ ...details, chief: { ...atlas, sessionId: null } })
+      await vi.advanceTimersByTimeAsync(5000)
+      const again = await screen.findByRole('button', { name: 'Open the chat' })
+      expect(app.session.send).not.toHaveBeenCalled()
+      fireEvent.click(again)
+      await waitFor(() =>
+        expect(sent('chiefs.open')).toEqual({ op: 'chiefs.open', chiefId: 'chief_atlas1' }),
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('says so when the Chief is gone', async () => {
     app.chiefs = []
     app.session.query.mockResolvedValue(null)
@@ -171,6 +189,20 @@ describe('a Chief on the phone', () => {
         patch: { name: 'Rhea' },
       }),
     )
+  })
+
+  it('does not undo what the computer changed while the form was open', async () => {
+    const form = (given: RemoteChiefDetails): React.ReactNode => (
+      <ChiefSheet details={given} onClose={vi.fn()} onSaved={vi.fn()} />
+    )
+    const { rerender } = render(form(details))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Rhea' } })
+    rerender(
+      form({ ...details, chief: { ...atlas, modelId: 'sonnet' }, instructions: 'Changed there.' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('chiefs.update')).toMatchObject({ patch: { name: 'Rhea' } }))
+    expect(Object.keys(sent('chiefs.update')?.['patch'] as object)).toEqual(['name'])
   })
 })
 
@@ -243,6 +275,7 @@ describe('the board', () => {
             card({ id: 'task_2', column: 'planned', title: 'Write docs', sessionId: null }),
           ],
         }}
+        failure={null}
         onOpen={onOpen}
         onAnswer={onAnswer}
       />,
@@ -257,11 +290,26 @@ describe('the board', () => {
     expect(screen.queryByRole('button', { name: /Write docs/ })).toBeNull()
   })
 
+  it('says why it cannot be read instead of waiting forever', () => {
+    render(
+      <ChiefBoard
+        chief={atlas}
+        board={null}
+        failure="The task list is damaged."
+        onOpen={vi.fn()}
+        onAnswer={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('alert').textContent).toContain('The task list is damaged.')
+    expect(screen.queryByText('Reading from your computer')).toBeNull()
+  })
+
   it('says plainly where a provider cannot be stopped from editing', () => {
     render(
       <ChiefBoard
         chief={{ ...atlas, rule: 'instructions' }}
         board={empty}
+        failure={null}
         onOpen={vi.fn()}
         onAnswer={vi.fn()}
       />,

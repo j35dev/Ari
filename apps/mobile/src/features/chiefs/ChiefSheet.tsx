@@ -58,7 +58,9 @@ export function ChiefSheet({
 }): ReactNode {
   const app = useApp()
   const { session } = app
-  const editing = details?.chief ?? null
+  // What the sheet opened with: a change made on the computer meanwhile is not one made here.
+  const [start] = useState(() => details)
+  const editing = start?.chief ?? null
   const [look, setLook] = useState<ChiefLook>(
     () => editing?.look ?? unusedChiefLook(app.chiefs.map((chief) => chief.look)),
   )
@@ -66,7 +68,7 @@ export function ChiefSheet({
   const [projectId, setProjectId] = useState('')
   const [brain, setBrain] = useState<ChiefBrain | null>(editing === null ? null : brainOf(editing))
   const [agents, setAgents] = useState<ChiefBrain | null>(editing?.agents ?? null)
-  const [instructions, setInstructions] = useState(details?.instructions ?? '')
+  const [instructions, setInstructions] = useState(start?.instructions ?? '')
   const [choosingProject, setChoosingProject] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -105,7 +107,7 @@ export function ChiefSheet({
                   : { look }),
                 ...(sameBrain(brain, brainOf(editing)) ? {} : { brain }),
                 ...(sameBrain(agents, editing.agents) ? {} : { agents }),
-                ...(instructions.trim() === details?.instructions
+                ...(instructions.trim() === start?.instructions
                   ? {}
                   : { instructions: instructions.trim() }),
               },

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BottomSheet } from './ui'
 
@@ -35,6 +35,22 @@ describe('bottom sheet', () => {
       .getByRole('dialog', { name: 'Effort' })
       .querySelector<HTMLElement>('.sheet-rise')
     expect(panel?.style.transform).toBe('')
+  })
+
+  it('stays open while a sheet it opened is dragged away', () => {
+    const outer = vi.fn()
+    const inner = vi.fn()
+    render(
+      <BottomSheet title="New Chief" onClose={outer}>
+        <BottomSheet title="Model" onClose={inner}>
+          <button type="button">Opus</button>
+        </BottomSheet>
+      </BottomSheet>,
+    )
+    const model = screen.getByRole('dialog', { name: 'Model' })
+    drag(within(model).getByTestId('sheet-grip'), 160)
+    expect(inner).toHaveBeenCalledOnce()
+    expect(outer).not.toHaveBeenCalled()
   })
 
   it('still closes from its backdrop and its close button', () => {

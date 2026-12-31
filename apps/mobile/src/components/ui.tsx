@@ -219,6 +219,10 @@ export function BottomSheet({
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      // React hands a sheet's touches to the sheet that opened it, which would close with it.
+      onTouchStart={(event) => event.stopPropagation()}
+      onTouchMove={(event) => event.stopPropagation()}
+      onTouchEnd={(event) => event.stopPropagation()}
     >
       <button
         type="button"

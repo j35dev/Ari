@@ -20,24 +20,34 @@ const ROW = 'flex min-h-[60px] w-full items-start gap-3 py-2.5 text-left'
 export function ChiefBoard({
   chief,
   board,
+  failure,
   onOpen,
   onAnswer,
 }: {
   chief: RemoteChief
   /** Null until the computer has sent it. */
   board: Board | null
+  /** Why it could not be read again; what is shown may be old. */
+  failure: string | null
   onOpen: (sessionId: string) => void
   onAnswer: () => void
 }): ReactNode {
   const app = useApp()
   const { label, dot } = chiefState(chief)
+  const alert = failure !== null && app.connection === 'connected' && (
+    <p role="alert" className="error-banner mb-4">
+      {`Could not read this board. ${failure}`}
+    </p>
+  )
   if (board === null)
     return (
-      <p role="status" className="text-[15px] text-fg-muted">
-        {app.connection === 'connected'
-          ? 'Reading from your computer'
-          : 'Shows once your computer is back.'}
-      </p>
+      alert || (
+        <p role="status" className="text-[15px] text-fg-muted">
+          {app.connection === 'connected'
+            ? 'Reading from your computer'
+            : 'Shows once your computer is back.'}
+        </p>
+      )
     )
   const question = chiefQuestion(chief, board)
   const note = chiefRuleNote(chief.name, providerName(chief.driverKind), chief.rule)
@@ -48,6 +58,7 @@ export function ChiefBoard({
   }).filter(({ count }) => count > 0)
   return (
     <div className="pb-4">
+      {alert}
       <p className="text-[15px] text-fg-muted">
         {chiefOf(chief.projectName)}
         <span

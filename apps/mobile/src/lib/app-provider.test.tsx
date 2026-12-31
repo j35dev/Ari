@@ -10,15 +10,17 @@ const control = vi.hoisted<{
   change: (state: ConnectionState) => void
   connect: ReturnType<typeof vi.fn<() => void>>
   query: ReturnType<typeof vi.fn<(op: string) => Promise<unknown>>>
+  offers: string[]
 }>(() => ({
   state: 'connected',
   change: (_state: ConnectionState): void => {},
   connect: vi.fn(),
   query: vi.fn<(op: string) => Promise<unknown>>(),
+  offers: [],
 }))
 vi.mock('./session', () => ({
   MobileSession: class {
-    capabilities = ['project.list', 'session.list']
+    capabilities = ['project.list', 'session.list', ...control.offers]
     constructor(options: { onState: (state: ConnectionState) => void }) {
       control.change = (state) => {
         control.state = state
@@ -36,8 +38,8 @@ vi.mock('./session', () => ({
       control.change('connected')
       return 'connected'
     }
-    supports(): boolean {
-      return false
+    supports(op: string): boolean {
+      return control.offers.includes(op)
     }
     disconnect(): void {}
     query(op: string): Promise<unknown> {
@@ -61,6 +63,46 @@ afterEach(() => {
   localStorage.clear()
   sessionStorage.clear()
   vi.clearAllMocks()
+  control.offers = []
+})
+
+describe('the Chiefs of a computer', () => {
+  const Chiefs = (): React.ReactNode => {
+    const app = useApp()
+    return (
+      <>
+        <p data-testid="lists">{`${app.sessions.length}:${app.chiefsOffered ? app.chiefs.length : 'none'}`}</p>
+        <button onClick={() => void app.refresh()}>Refresh</button>
+      </>
+    )
+  }
+
+  it('never hold back the chats, and stay as they were when they cannot be read', async () => {
+    control.offers = ['chiefs.list']
+    let answer: ((chiefs: unknown) => void) | undefined
+    control.query.mockImplementation((op) =>
+      op === 'chiefs.list'
+        ? new Promise((resolve) => {
+            answer = resolve
+          })
+        : Promise.resolve([{}]),
+    )
+    render(
+      <AppProvider store={new MemoryDeviceStore()}>
+        <Chiefs />
+      </AppProvider>,
+    )
+    const lists = (): string | null => screen.getByTestId('lists').textContent
+    await waitFor(() => expect(lists()).toBe('1:none'))
+    await act(async () => answer?.([{ id: 'chief_1' }]))
+    expect(lists()).toBe('1:1')
+    control.query.mockImplementation(async (op) => {
+      if (op === 'chiefs.list') throw new Error('unreadable')
+      return [{}, {}]
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(lists()).toBe('2:1'))
+  })
 })
 
 describe('private computer origin selection', () => {

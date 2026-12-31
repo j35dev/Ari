@@ -840,6 +840,7 @@ function SessionWorkspace({
             <ChiefBoard
               chief={chief.chief}
               board={chief.board}
+              failure={chief.failure}
               onOpen={onOpenSession}
               onAnswer={() => open('conversation')}
             />

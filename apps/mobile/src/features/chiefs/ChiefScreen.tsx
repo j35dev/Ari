@@ -14,6 +14,8 @@ export interface ChiefMode {
   chief: RemoteChief
   /** Null until the computer has sent it. */
   board: Board | null
+  /** Why the board could not be read again; null while it can. */
+  failure: string | null
   /** Null while it cannot be changed from here. */
   onEdit: (() => void) | null
 }
@@ -65,28 +67,33 @@ export function ChiefScreen({
     }, POLL_MS)
     return () => clearInterval(timer)
   }, [connected, load, wake])
-  // A chat that was deleted or archived comes back as the Chief is opened, once by itself.
+  // A chat that was deleted or archived comes back as the Chief is opened. One put away
+  // while this shows stays away until it is asked for.
   const [stuck, setStuck] = useState<string | null>(null)
-  const asked = useRef(false)
+  const [opening, setOpening] = useState(false)
+  const [entered, setEntered] = useState(false)
   const openChat = useCallback(async (): Promise<void> => {
     if (session === null) return
     setStuck(null)
+    setOpening(true)
     try {
       await session.send({ op: 'chiefs.open', chiefId })
       await load()
       void refresh().catch(() => undefined)
     } catch (error) {
       setStuck(error instanceof Error ? error.message : 'Could not open this chat.')
+    } finally {
+      setOpening(false)
     }
   }, [session, chiefId, load, refresh])
   const chatless = chief !== null && chief.sessionId === null
+  // The list may be older than what the computer just said.
+  const read = details !== null
   useEffect(() => {
-    if (!chatless) asked.current = false
-    else if (connected && !missing && !asked.current) {
-      asked.current = true
-      void openChat()
-    }
-  }, [chatless, connected, missing, openChat])
+    if (!read || entered || (chatless && !connected)) return
+    setEntered(true)
+    if (chatless) void openChat()
+  }, [read, entered, chatless, connected, openChat])
 
   const sheet =
     editing && details !== null ? (
@@ -104,7 +111,10 @@ export function ChiefScreen({
       />
     ) : null
   const canEdit = connected && details !== null && session?.supports('chiefs.update') === true
-  const problem = stuck ?? failure
+  const problem =
+    stuck ??
+    failure ??
+    (chatless && entered && !opening ? 'This chat was put away on your computer.' : null)
   if (chief === null || missing || chief.sessionId === null)
     return (
       <div className="mobile-shell">
@@ -134,7 +144,7 @@ export function ChiefScreen({
                   disabled={!connected}
                   onClick={() => void (chatless ? openChat() : load())}
                 >
-                  Try again
+                  {chatless ? 'Open the chat' : 'Try again'}
                 </button>
                 {canEdit && (
                   <button
@@ -166,6 +176,7 @@ export function ChiefScreen({
         chief={{
           chief,
           board: details?.board ?? null,
+          failure,
           onEdit: canEdit ? () => setEditing(true) : null,
         }}
       />
