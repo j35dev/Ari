@@ -1,6 +1,6 @@
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import type { PermissionMode } from '@ari/contracts/common'
-import type { AdapterApprovalDecision } from '@ari/providers/driver'
+import type { AdapterApprovalDecision, ToolGuard } from '@ari/providers/driver'
 import { newId } from '@ari/shared/ids'
 import type { ChatImage, ChatMessage } from './protocols/openai-chat'
 import type { AllowRule } from './allowlist'
@@ -16,6 +16,19 @@ import {
   type ToolImage,
   type ToolOutput,
 } from './tools'
+
+/** Why the host refuses this call, or null. Arguments it cannot read are refused. */
+function guardCall(guard: ToolGuard, tool: string, argsJson: string): string | null {
+  try {
+    return guard({
+      tool,
+      input: JSON.parse(argsJson || '{}'),
+      shell: process.platform === 'win32' ? 'cmd' : 'posix',
+    })
+  } catch {
+    return 'Ari could not check this tool call.'
+  }
+}
 
 export interface AgentLoopOptions {
   /** Streams one model round: given messages, yields normalized events. */
@@ -69,6 +82,8 @@ export interface AgentLoopOptions {
    * writes are gated by it; an absent mode is treated as `ask` (fail-closed).
    */
   permissionMode?: PermissionMode
+  /** Asked before any tool runs, in every mode; a string refuses the call. */
+  toolGuard?: ToolGuard
   /**
    * Permission rules enforced inside the tool context. Rules intersect with
    * the mode: a call must pass both to run.
@@ -550,11 +565,17 @@ export async function* runAgentLoop(
     // one file must not race. Results are still yielded in call order, so the
     // transcript and the message list are identical either way.
     const inFlight = new Map<string, Promise<ToolOutcome>>()
+    const refused = new Map<string, string>()
+    if (options.toolGuard)
+      for (const call of pending) {
+        const reason = guardCall(options.toolGuard, call.name, call.argsJson)
+        if (reason !== null) refused.set(call.callId, reason)
+      }
     const steeredDuringRound = options.hasSteering?.() === true || signal?.aborted === true
     if (loopRedirect === null && !steeredDuringRound) {
       for (const call of pending) {
         const tool = toolset.get(call.name)
-        if (tool && isConcurrencySafe(tool)) {
+        if (tool && isConcurrencySafe(tool) && !refused.has(call.callId)) {
           inFlight.set(
             call.callId,
             executeTool(tool, call.argsJson, { ...ctx, ...(signal ? { signal } : {}) }),
@@ -579,6 +600,9 @@ export async function* runAgentLoop(
       } else if (steeredBeforeStart) {
         isError = true
         resultJson = JSON.stringify(steerSkipText)
+      } else if (refused.has(call.callId)) {
+        isError = true
+        resultJson = JSON.stringify(refused.get(call.callId))
       } else if (concurrent) {
         const outcome = await concurrent
         resultJson = outcome.resultJson

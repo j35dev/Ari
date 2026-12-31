@@ -111,6 +111,7 @@ export function ModelSelector({
   effort,
   speed,
   disabled = false,
+  unchosen,
 }: {
   driverKind: DriverKind
   modelId: string | null
@@ -136,6 +137,8 @@ export function ModelSelector({
     disabled?: boolean
   }
   disabled?: boolean
+  /** Nothing is picked yet: the trigger says this, and no row is checked. */
+  unchosen?: string | undefined
 }) {
   const [open, setOpen] = useState(false)
   const [activeKind, setActiveKind] = useState<DriverKind | null>(null)
@@ -286,6 +289,7 @@ export function ModelSelector({
    * same model ("Opus 5.5") once the agent's own list replaces it.
    */
   const currentId = useMemo(() => {
+    if (unchosen !== undefined) return ''
     const pick = modelId ?? agentDefaults[driverKind] ?? null
     if (driverKind === 'ari-core') return pick ?? ''
     if (pick === null) return `${driverKind}:`
@@ -297,7 +301,7 @@ export function ModelSelector({
           ? live
           : bundledModels(driverKind)
     return `${driverKind}:${resolveOfferedModel(pick, list) ?? pick}`
-  }, [driverKind, modelId, agentDefaults, catalog, hostCatalog])
+  }, [driverKind, modelId, agentDefaults, catalog, hostCatalog, unchosen])
   const currentKindLabel = driverLabel(driverKind)
   const speeds = useMemo(
     () =>
@@ -645,7 +649,11 @@ export function ModelSelector({
           setActiveKind(lockedTo ?? defaultKind)
           loadCatalogs()
         }}
-        aria-label={`Model: ${currentKindLabel} · ${triggerLabel}${faster ? `, ${faster.label} speed` : ''}`}
+        aria-label={
+          unchosen !== undefined
+            ? `Model: ${unchosen}`
+            : `Model: ${currentKindLabel} · ${triggerLabel}${faster ? `, ${faster.label} speed` : ''}`
+        }
         title={
           effort
             ? `${triggerLabel}, ${effortName(effort)} effort${faster ? `, ${faster.label} speed` : ''}`
@@ -658,10 +666,16 @@ export function ModelSelector({
         // never painting under the next chip.
         className={cx(textButton, 'w-full min-w-8 max-w-72 overflow-hidden', open && 'bg-fg/6')}
       >
-        <span className="flex shrink-0">
-          <ProviderLogo kind={driverKind} size={13} />
-        </span>
-        <span className="min-w-0 flex-1 truncate font-medium text-fg">{triggerLabel}</span>
+        {unchosen !== undefined ? (
+          <span className="min-w-0 flex-1 truncate text-start text-fg-subtle">{unchosen}</span>
+        ) : (
+          <>
+            <span className="flex shrink-0">
+              <ProviderLogo kind={driverKind} size={13} />
+            </span>
+            <span className="min-w-0 flex-1 truncate font-medium text-fg">{triggerLabel}</span>
+          </>
+        )}
         {effort && !(effort.resettable && effort.value === null) ? (
           <span className="ari-picker-label shrink-0 text-fg-subtle">{effortName(effort)}</span>
         ) : null}
@@ -838,7 +852,12 @@ export function ModelSelector({
               </div>
             ) : null}
           </div>
-          {effort === undefined ? null : <EffortFooter effort={effort} />}
+          {effort === undefined ? null : (
+            <EffortFooter
+              effort={effort}
+              none={unchosen === undefined ? undefined : 'Effort shows once a model is picked'}
+            />
+          )}
           {speed === undefined || speeds.length === 0 ? null : (
             <div className="shrink-0 border-t border-border px-2.5">
               <SpeedChoice

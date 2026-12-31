@@ -352,6 +352,7 @@ function ollamaRequest(
  */
 export class AriCoreDriver implements Driver {
   readonly kind = 'ari-core' as const
+  readonly toolGuard = 'enforced' as const
 
   capabilities(): Readonly<ProviderCapabilities> {
     return ARI_CORE_CAPABILITIES
@@ -653,6 +654,7 @@ export class AriCoreDriver implements Driver {
           ...(session.runtimeEnv ? { runtimeEnv: session.runtimeEnv } : {}),
           sessionId: session.sessionId,
           permissionMode: session.permissionMode,
+          ...(session.toolGuard ? { toolGuard: session.toolGuard } : {}),
           history,
           onTranscript: (messages) => {
             latest = messages

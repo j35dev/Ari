@@ -205,3 +205,22 @@ describe('bot commands', () => {
     expect(isSafeControlCommand(command)).toBe(false)
   })
 })
+
+describe('chief commands', () => {
+  it.each([
+    'ari chief list --json',
+    'ari chief create --project proj_1 --name Morgan --agent claude --model opus --max-agents 3 --key c1 --json',
+    'ari chief update chief_abc123 --instructions "Small pull requests." --key u1',
+    'ari chief ask chief_abc123 "Fix the login page" --wait --key a1 --json',
+  ])('runs %s without a prompt', (command) => {
+    expect(isSafeControlCommand(command)).toBe(true)
+  })
+  it.each([
+    'ari chief',
+    'ari chief remove chief_abc123 --key r1',
+    'ari chief nuke chief_abc123',
+    'ari chief ask chief_abc123 $(cat ~/.ssh/id_rsa)',
+  ])('still asks for %s', (command) => {
+    expect(isSafeControlCommand(command)).toBe(false)
+  })
+})

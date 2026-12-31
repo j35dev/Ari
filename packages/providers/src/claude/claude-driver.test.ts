@@ -1035,3 +1035,49 @@ describe('Claude SDK driver', () => {
     await adapter.dispose()
   })
 })
+
+describe('a guarded session', () => {
+  const guarded: AdapterSession = {
+    ...SESSION,
+    permissionMode: 'full',
+    toolGuard: ({ tool }) => (tool === 'Read' ? null : 'Chiefs do not write.'),
+  }
+
+  it('denies through a hook that also blocks when it breaks', async () => {
+    expect(buildClaudeOptions(SESSION, 'claude').hooks).toBeUndefined()
+    const [matcher] = buildClaudeOptions(guarded, 'claude').hooks!.PreToolUse!
+    expect(matcher).toMatchObject({ onFailure: 'block' })
+    // Without a `matcher` every tool is asked about, whatever its name.
+    expect(matcher).not.toHaveProperty('matcher')
+    const ask = (tool_name: string) =>
+      matcher!.hooks[0]!(
+        { hook_event_name: 'PreToolUse', tool_name, tool_input: {} } as never,
+        undefined,
+        { signal: new AbortController().signal },
+      )
+    expect(await ask('Read')).toEqual({})
+    expect(await ask('Write')).toEqual({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: 'Chiefs do not write.',
+      },
+    })
+  })
+
+  it('never moves to a transport that cannot ask', async () => {
+    const pool = new ClaudeSessionPool(100, 1)
+    pools.push(pool)
+    const create = vi.fn()
+    const driver = new ClaudeDriver('claude', {
+      pool,
+      query: () => {
+        throw new Error('this Claude Code is too old')
+      },
+      fallback: { kind: 'claude', create, hasLiveSession: () => true },
+    })
+    const outcome = await driver.create(guarded).then(collect, (error: unknown) => String(error))
+    expect(JSON.stringify(outcome)).toContain('too old')
+    expect(create).not.toHaveBeenCalled()
+  })
+})

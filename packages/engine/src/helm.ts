@@ -330,6 +330,7 @@ function line(entry: Omit<HelmSessionRow, 'preview'>, titles: ReadonlyMap<string
 const MAX_ACTIVE = 25
 const MAX_FINISHED = 8
 const MAX_BOTS = 12
+const MAX_CHIEFS = 25
 const DAY_MS = 24 * 3_600_000
 
 function compact(text: string, max: number): string {
@@ -405,6 +406,22 @@ export function helmBotTeamsBlock(
   const more =
     teams.length > MAX_BOTS ? `\n(${teams.length - MAX_BOTS} more; use ari bot team list.)` : ''
   return `Bot teams (group chats of these bots, not teams of people; message one with \`ari bot team ask <teamId> "<message>"\`):\n${lines.join('\n')}${more}`
+}
+
+/** The projects' Chiefs for Aria's snapshot, one short line each; null when there are none. */
+export function helmChiefsBlock(
+  chiefs: readonly { chiefId: string; name: string; project: string; status: string }[],
+): string | null {
+  if (chiefs.length === 0) return null
+  const lines = chiefs
+    .slice(0, MAX_CHIEFS)
+    .map(
+      (chief) =>
+        `- ${compact(chief.name, 40)} (${chief.chiefId}) leads ${compact(chief.project, 80)}: ${chief.status}`,
+    )
+  const more =
+    chiefs.length > MAX_CHIEFS ? `\n(${chiefs.length - MAX_CHIEFS} more; use ari chief list.)` : ''
+  return `Chiefs (work for these projects goes to \`ari chief ask <chiefId> "<message>"\`):\n${lines.join('\n')}${more}`
 }
 
 /**

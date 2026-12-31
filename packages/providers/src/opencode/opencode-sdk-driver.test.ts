@@ -554,3 +554,66 @@ describe('OpenCode 2 turn', () => {
     })
   })
 })
+
+describe('a guarded session', () => {
+  const guarded: AdapterSession = {
+    ...base,
+    permissionMode: 'full',
+    toolGuard: ({ input }) =>
+      (input as { command: string }).command === 'git status' ? null : 'Chiefs do not write.',
+  }
+
+  it('denies edits up front and answers shell requests itself', async () => {
+    const { driver, server, requests } = setup('v1', { 'GET /config': {} })
+    const adapter = await driver.create(guarded)
+    const created = requests.find((r) => r.method === 'POST' && r.path === '/session')
+    const rules = (created?.body as { permission: { permission: string; action: string }[] })
+      .permission
+    // Later rules win, so the catch-all comes first and nothing allows an edit after it.
+    expect(rules[0]).toMatchObject({ permission: '*', action: 'deny' })
+    expect(rules.find((rule) => rule.permission === 'edit')).toBeUndefined()
+    expect(rules.at(-1)).toMatchObject({ permission: 'bash', action: 'ask' })
+
+    const events = await run(adapter, async () => {
+      const ask = (id: string, patterns: string[], metadata?: unknown) =>
+        server.emit(
+          v1('permission.asked', {
+            id,
+            sessionID: 'ses_new',
+            permission: 'bash',
+            patterns,
+            metadata,
+          }),
+        )
+      ask('per_1', ['git status'], { command: 'git status' })
+      // The whole line decides, not the harmless part OpenCode picked out of it.
+      ask('per_2', ['git status'], { command: 'git status > x' })
+      ask('per_3', ['git status', 'rm x'])
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      server.emit(v1('session.idle', { sessionID: 'ses_new' }))
+    })
+    expect(events.filter((event) => event.type === 'approval-requested')).toEqual([])
+    const refusal = { reply: 'reject', message: 'Chiefs do not write.' }
+    expect(
+      requests.filter((r) => r.path.startsWith('/permission/')).map((r) => [r.path, r.body]),
+    ).toEqual([
+      ['/permission/per_1/reply', { reply: 'once' }],
+      ['/permission/per_2/reply', refusal],
+      ['/permission/per_3/reply', refusal],
+    ])
+  })
+
+  it('fails instead of moving to ACP, which cannot ask', async () => {
+    const create = vi.fn()
+    const fallback: Driver = { kind: 'opencode', create, hasLiveSession: () => true }
+    const { driver, pool } = setup('v1', {}, undefined, fallback)
+    pool.acquire.mockRejectedValue(new Error('spawn ENOENT'))
+    await expect(driver.create(guarded)).rejects.toThrow('ENOENT')
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('does not claim to guard OpenCode 2', () => {
+    expect(setup('v1').driver.toolGuard).toBe('partial')
+    expect(setup('v2').driver.toolGuard).toBeUndefined()
+  })
+})

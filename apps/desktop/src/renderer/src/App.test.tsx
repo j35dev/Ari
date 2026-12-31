@@ -28,9 +28,10 @@ import {
 } from './features/terminal/terminal-dock'
 import { localSnapshotFixture } from './features/machines/fixtures.test-support'
 import { botsState, resetBotsStore } from './features/bots/bots-store'
+import { resetChiefsStore } from './features/chiefs/chiefs-store'
+import { cardFixture, chiefViewFixture } from './features/chiefs/test-fixtures'
 import { viewFixture } from './features/bots/test-fixtures'
 import { sidebarView } from './shell/use-sidebar-view'
-
 
 describe('AppProviders', () => {
   beforeEach(() => {
@@ -343,6 +344,48 @@ describe('Shell session navigation keys', () => {
     fireEvent.keyDown(box, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })
     expect(panel()).toBeInTheDocument()
     resetBotsStore()
+  })
+
+  it('gives a Chief’s chat a tile and a board instead of a row', async () => {
+    resetChiefsStore()
+    const base = invokeMock.getMockImplementation()!
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'chiefs.list')
+        return [chiefViewFixture({ status: 'working' }, { sessionId: 'sess_alpha' })]
+      if (method === 'chiefs.board')
+        return {
+          planned: [],
+          working: [cardFixture({ sessionId: 'sess_beta' })],
+          'needs-you': [],
+          done: [],
+        }
+      return base(method, params)
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    const tile = await screen.findByRole('button', { name: 'Rhea, Chief of Ari: Working' })
+    const list = screen.getByRole('navigation', { name: 'Sessions' })
+    expect(await within(list).findByText('Beta')).toBeInTheDocument()
+    expect(within(list).queryByText('Alpha')).toBeNull()
+
+    await user.click(tile)
+    const board = await screen.findByRole('complementary', { name: 'Board' })
+    expect(tile).toHaveAttribute('aria-current', 'page')
+    // Put away, it stays away when the chat is opened again.
+    await user.click(within(board).getByRole('button', { name: 'Close inspector' }))
+    await user.click(within(list).getByText('Beta'))
+    await user.click(tile)
+    expect(screen.queryByRole('complementary', { name: 'Board' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Chief of Ari' }))
+    const again = await screen.findByRole('complementary', { name: 'Board' })
+
+    // A job opens the agent doing it, and the board leaves with its Chief.
+    await user.click(await within(again).findByRole('button', { name: /Speed up search/ }))
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('complementary', { name: 'Board' })).toBeNull(),
+    )
+    expect(JSON.stringify(splitLayoutSnapshot())).toContain('sess_beta')
+    resetChiefsStore()
   })
 
   it('cleans durable draft entries only after confirmed session deletion', async () => {

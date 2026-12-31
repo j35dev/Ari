@@ -17,6 +17,7 @@ import type {
   CommandListRequest,
   Driver,
   ProviderAdapter,
+  ToolGuard,
 } from '../driver'
 import { ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
 import { ConversationMissingError, saysConversationMissing } from '../missing-conversation'
@@ -124,6 +125,40 @@ export function buildClaudeOptions(session: AdapterSession, binaryPath: string):
     // Repeats each message as Claude reads it, which is how Ari knows it did.
     extraArgs: { 'replay-user-messages': null },
     env: session.runtimeEnv ?? { ...process.env },
+    ...(session.toolGuard ? { hooks: guardHooks(session.toolGuard) } : {}),
+  }
+}
+
+/**
+ * Asks the guard before every tool call, sub-agents' included. A hook decides
+ * ahead of the permission mode, so this holds under full access too. `block`
+ * keeps a call from running when the hook itself fails, and stops a Claude Code
+ * too old to promise that from starting at all.
+ */
+function guardHooks(guard: ToolGuard): NonNullable<Options['hooks']> {
+  return {
+    PreToolUse: [
+      {
+        onFailure: 'block',
+        hooks: [
+          (input) => {
+            if (input.hook_event_name !== 'PreToolUse') return Promise.resolve({})
+            const reason = guard({ tool: input.tool_name, input: input.tool_input })
+            return Promise.resolve(
+              reason === null
+                ? {}
+                : {
+                    hookSpecificOutput: {
+                      hookEventName: 'PreToolUse' as const,
+                      permissionDecision: 'deny' as const,
+                      permissionDecisionReason: reason,
+                    },
+                  },
+            )
+          },
+        ],
+      },
+    ],
   }
 }
 
@@ -1046,6 +1081,7 @@ function openClaudeSession(
 export class ClaudeDriver implements Driver {
   readonly kind = 'claude' as const
   readonly systemInstructions = true
+  readonly toolGuard = 'enforced' as const
   constructor(
     private readonly binaryPath: string,
     private readonly options: ClaudeDriverOptions = {},
@@ -1065,6 +1101,8 @@ export class ClaudeDriver implements Driver {
     )
   }
   async create(session: AdapterSession): Promise<ProviderAdapter> {
+    // The compatibility transports cannot ask about a call before it runs.
+    if (session.toolGuard) return this.createSdk(session)
     if (
       !this.hasLiveSession(session.sessionId) &&
       this.options.fallback?.hasLiveSession?.(session.sessionId)
@@ -1120,6 +1158,7 @@ export class ClaudeDriver implements Driver {
       session.instructions ?? null,
       session.runtimeEnv ?? null,
       mcpServers ?? null,
+      session.toolGuard !== undefined,
     ])
     const reused = pool?.take(session.sessionId, key, session.resumeOf) ?? null
     const { loaded, missing } = await loadImageData(stagedImagesOf(session))

@@ -11,7 +11,13 @@ import type {
 import { randomUUID } from 'node:crypto'
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import type { SlashCommand } from '@ari/contracts/slash-commands'
-import type { AdapterSession, Driver, ProviderAdapter, AdapterApprovalDecision } from '../driver'
+import type {
+  AdapterSession,
+  Driver,
+  ProviderAdapter,
+  AdapterApprovalDecision,
+  ToolGuard,
+} from '../driver'
 import { ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
 import { ConversationMissingError, saysConversationMissing } from '../missing-conversation'
 import { AsyncQueue } from '../claude/async-queue'
@@ -95,6 +101,39 @@ export function buildQoderOptions(session: AdapterSession, binary: string): Opti
       preset: 'qodercli',
       ...(session.instructions ? { append: session.instructions } : {}),
     },
+    ...(session.toolGuard ? { hooks: guardHooks(session.toolGuard) } : {}),
+  }
+}
+
+/** Asks the guard before each tool call. A guard that throws refuses the call. */
+function guardHooks(guard: ToolGuard): NonNullable<Options['hooks']> {
+  return {
+    PreToolUse: [
+      {
+        hooks: [
+          (input) => {
+            if (input.hook_event_name !== 'PreToolUse') return Promise.resolve({})
+            let reason: string | null
+            try {
+              reason = guard({ tool: input.tool_name, input: input.tool_input })
+            } catch {
+              reason = 'Ari could not check this tool call.'
+            }
+            return Promise.resolve(
+              reason === null
+                ? {}
+                : {
+                    hookSpecificOutput: {
+                      hookEventName: 'PreToolUse' as const,
+                      permissionDecision: 'deny' as const,
+                      permissionDecisionReason: reason,
+                    },
+                  },
+            )
+          },
+        ],
+      },
+    ],
   }
 }
 async function userMessage(
@@ -605,6 +644,7 @@ export class QoderDriver implements Driver {
         session.runtimeEnv,
         session.instructions,
         opts.mcpServers,
+        session.toolGuard !== undefined,
       ])
       process = this.#pool?.take(session.sessionId, key, session.resumeOf) ?? null
       const continuing = process !== null

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import { delegationRoleSchema, type Session } from '@ari/contracts/session'
 import { visualizationSchema } from '@ari/contracts/visualization'
-import { controlPreamble } from './control-preamble'
+import { chiefReminder, controlPreamble, type ChiefPersona } from './control-preamble'
 
 const root: Session = {
   id: 'root',
@@ -274,9 +274,69 @@ it('tells a bot who it is, then its instructions, its memory, then the control n
 })
 
 it('names the bot in the brief of a session that bot started', () => {
-  const launched: Session = { ...root, id: 'work', createdBy: { kind: 'session', sessionId: 'chat' } }
+  const launched: Session = {
+    ...root,
+    id: 'work',
+    createdBy: { kind: 'session', sessionId: 'chat' },
+  }
   expect(controlPreamble(launched, 'Scout', 'system')).toContain(
     "You were started by Scout, one of the user's bots in Ari,",
   )
   expect(controlPreamble(launched, null, 'system')).toContain('You were started by Aria,')
+})
+
+const chief: ChiefPersona = {
+  id: 'chief_abc123',
+  projectId: 'p',
+  name: 'Morgan',
+  look: { shape: 'gem', colour: 0 },
+  driverKind: 'claude',
+  modelId: 'opus',
+  effort: null,
+  agents: { driverKind: 'codex', modelId: 'gpt', effort: 'low' },
+  permissionMode: 'full',
+  instructions: 'Keep pull requests small.',
+  maxAgents: 4,
+  sessionId: 'root',
+  createdAt: 1,
+  updatedAt: 1,
+  rule: 'enforced',
+}
+
+it('tells a Chief who it is, that it never codes, and what only the user may decide', () => {
+  const text = controlPreamble({ ...root, lead: true }, null, 'system', true, chief)
+  expect(text).toContain('You are Morgan, the Chief of this project')
+  expect(text).toContain('You never write the code yourself')
+  expect(text).toContain('Keep pull requests small.')
+  expect(text).toContain('your agents run on codex gpt at low effort')
+  expect(text).toContain('At most 4 of them work at the same time')
+  expect(text).toContain('You may open pull requests')
+  expect(text).toContain(
+    'Merge, release, publish or deploy only when the user has said so for that piece of work',
+  )
+  expect(text).toContain('approvals always stay with the user')
+  expect(text).toContain('Ari refuses such edits and commands for you')
+})
+
+it('does not claim a block on a provider that only has the instructions', () => {
+  const told = { ...chief, rule: 'instructions' as const }
+  const text = controlPreamble({ ...root, lead: true }, null, 'system', true, told)
+  expect(text).toContain('You never write the code yourself')
+  expect(text).not.toContain('Ari refuses such edits')
+})
+
+it('repeats a Chief’s rules in the note that rides on later turns', () => {
+  const note = chiefReminder(chief)
+  expect(note).toContain('the user did not type this')
+  expect(note).toContain('You never write the code yourself')
+  expect(note).toContain('Keep pull requests small.')
+  expect(note).toContain('Merge or release only when the user says so')
+})
+
+it('sends Aria to a project’s Chief, and leaves creating one and its model to the user', () => {
+  const text = controlPreamble({ ...root, projectId: 'helm' }, null, 'system')
+  expect(text).toContain('its work goes to the Chief')
+  expect(text).toContain('Create a Chief only when the user asks')
+  expect(text).toContain('never pick one yourself')
+  expect(text).toContain('only when the user explicitly asks; its chat, agents')
 })

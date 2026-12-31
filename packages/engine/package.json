@@ -24,6 +24,8 @@
     "./settings": "./src/settings.ts",
     "./projects": "./src/projects.ts",
     "./bots": "./src/bots.ts",
+    "./chiefs": "./src/chiefs.ts",
+    "./chief-guard": "./src/chief-guard.ts",
     "./bot-memory": "./src/bot-memory.ts",
     "./bot-routines": "./src/bot-routines.ts",
     "./watcher": "./src/watcher.ts",

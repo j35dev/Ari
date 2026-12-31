@@ -25,11 +25,18 @@ export function effortName(effort: EffortControl): string {
  * The effort slider under the models it belongs to. It keeps its height where
  * a model offers no choice, so a pick never moves the rows under the pointer.
  */
-export function EffortFooter({ effort }: { effort: EffortControl | null }) {
+export function EffortFooter({
+  effort,
+  none = 'No effort levels for this model',
+}: {
+  effort: EffortControl | null
+  /** Said where there is nothing to set. */
+  none?: string | undefined
+}) {
   if (effort === null || effort.options.length < 2)
     return (
       <p className="flex h-24 shrink-0 items-center justify-center border-t border-border px-2.5 text-xs text-fg-subtle">
-        No effort levels for this model
+        {none}
       </p>
     )
   return (
