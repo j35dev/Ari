@@ -1568,6 +1568,8 @@ export class AcpDriver implements Driver {
   }
   readonly kind: DriverKind
   readonly systemInstructions: boolean
+  /** ACP agents run most tools without asking, so only the fallback can hold them back. */
+  readonly toolGuard?: 'enforced' | 'partial'
 
   capabilities() {
     return this.launch === null && this.fallback
@@ -1584,6 +1586,7 @@ export class AcpDriver implements Driver {
     private readonly mcpServers: (session: AdapterSession) => AcpMcpServer[] = () => [],
   ) {
     this.kind = kind
+    if (fallback?.toolGuard) this.toolGuard = fallback.toolGuard
     // Every available path must take them, including an ACP-only provider.
     this.systemInstructions =
       systemInstructionsMeta(kind, 'probe') !== null &&
@@ -1605,8 +1608,9 @@ export class AcpDriver implements Driver {
     // A prior ACP fallback may still own live native agents. Reuse that
     // process rather than opening the same conversation in a second transport.
     if (this.fallback?.hasLiveSession?.(session.sessionId)) return this.fallback.create(session)
-    if (this.fallback && needsNativeTier(this.kind, session.speed)) {
-      // The app-server takes any tier; the parked adapter must let go of the thread first.
+    const guarded = session.toolGuard !== undefined && this.toolGuard !== undefined
+    if (this.fallback && (guarded || needsNativeTier(this.kind, session.speed))) {
+      // The parked adapter must let go of the thread first.
       await acpSessionPool.release(session.sessionId)
       return this.fallback.create(session)
     }
