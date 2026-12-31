@@ -47,7 +47,7 @@ const CAPABILITIES = {
 } as const
 export type QoderQuery = AsyncIterable<SDKMessage> &
   Pick<Query, 'initializationResult' | 'interrupt' | 'close'> &
-  Partial<Pick<Query, 'supportedCommands' | 'stopTask'>>
+  Partial<Pick<Query, 'supportedCommands' | 'stopTask' | 'cancelAsyncMessage'>>
 export type QoderMcpServers = NonNullable<Options['mcpServers']>
 export interface QoderDriverOptions {
   fallback?: Driver
@@ -142,8 +142,16 @@ function openSession(
     }
   >()
   const elicitation = new Map<string, { reply: (value: string) => void; cancel: () => void }>()
+  interface Turn {
+    events: AsyncQueue<AgentEvent>
+    interrupted: boolean
+    /** Steered messages Qoder has not shown as read, by the uuid they were sent with. */
+    steered: Map<string, { message: SDKUserMessage; messageId: string | undefined }>
+  }
+  /** Whether this Qoder repeats a message as it reads it; the prompt itself shows that. */
+  let replays = false
   const state: {
-    turn: { events: AsyncQueue<AgentEvent>; interrupted: boolean } | null
+    turn: Turn | null
     onEnded: ClaudeSessionProcess['onEnded']
   } = { turn: null, onEnded: null }
   let closed = false
@@ -167,6 +175,43 @@ function openSession(
     if (rootOnly) return
     for (const entry of elicitation.values()) entry.cancel()
     elicitation.clear()
+  }
+  const noteRead = (turn: Turn, uuid: string): void => {
+    const messageId = turn.steered.get(uuid)?.messageId
+    if (turn.steered.delete(uuid) && messageId !== undefined)
+      turn.events.push({ type: 'message-read', messageId })
+  }
+  const endTurn = (turn: Turn, events: AgentEvent[]): void => {
+    if (state.turn !== turn) return
+    // Background agents can still await their own decisions after the
+    // parent answers. Their native abort signals own cancellation.
+    deny(true)
+    emit(events)
+    turn.events.end()
+    state.turn = null
+  }
+  /**
+   * A steered message never starts a reply by itself, so one that missed the
+   * last step would sit unanswered. Whatever Qoder gives back was not read: it
+   * is sent again as a prompt and answered in this same turn.
+   */
+  const answerUnread = async (turn: Turn, end: AgentEvent[]): Promise<void> => {
+    const late: { message: SDKUserMessage; messageId: string | undefined }[] = []
+    for (const [uuid, entry] of [...turn.steered]) {
+      const taken = await runtime.cancelAsyncMessage?.(uuid).catch(() => false)
+      if (taken !== true) noteRead(turn, uuid)
+      else if (turn.steered.delete(uuid)) late.push(entry)
+    }
+    if (state.turn !== turn) return
+    if (late.length === 0) {
+      endTurn(turn, end)
+      return
+    }
+    for (const { message, messageId } of late) {
+      const uuid = randomUUID()
+      turn.steered.set(uuid, { message, messageId })
+      input.push({ ...message, uuid })
+    }
   }
   const canUseTool: CanUseTool = (name, args, details) =>
     new Promise<PermissionResult>((resolve) => {
@@ -320,13 +365,19 @@ function openSession(
         if (closed) break
         if (message.session_id && !('parent_tool_use_id' in message && message.parent_tool_use_id))
           ref = message.session_id
-        emit(mapper.map(message))
-        if (message.type === 'result' && state.turn) {
-          // Background agents can still await their own decisions after the
-          // parent answers. Their native abort signals own cancellation.
-          deny(true)
-          state.turn.events.end()
-          state.turn = null
+        if (message.type === 'user' && 'isReplay' in message && message.uuid) {
+          replays = true
+          if (state.turn) noteRead(state.turn, message.uuid)
+        }
+        const events = mapper.map(message)
+        if (message.type !== 'result' || !state.turn) emit(events)
+        else if (state.turn.steered.size === 0) endTurn(state.turn, events)
+        else {
+          emit(events.filter((event) => event.type !== 'done'))
+          void answerUnread(
+            state.turn,
+            events.filter((event) => event.type === 'done'),
+          )
         }
       }
       if (!closed && state.turn)
@@ -461,7 +512,7 @@ function openSession(
     beginTurn: (prompt, park, continuing) => {
       if (closed || state.turn) throw new Error('Qoder session is closed or already running.')
       mapper.beginTurn()
-      const turn = { events: new AsyncQueue<AgentEvent>(), interrupted: false }
+      const turn: Turn = { events: new AsyncQueue(), interrupted: false, steered: new Map() }
       state.turn = turn
       let parked = false
       beforeTurn.splice(0).forEach((event) => turn.events.push(event))
@@ -477,11 +528,13 @@ function openSession(
         respondInput,
         continuesBackgroundWork: () => continuing === true,
         keepsBackgroundWork: () => parked,
-        steer: async (text, attachments = []) => {
+        steer: async (text, attachments = [], messageId) => {
           if (closed || state.turn !== turn || turn.interrupted) return false
           const message = await userMessage(text, [...attachments])
           if (closed || state.turn !== turn || turn.interrupted) return false
-          return input.push({ ...message, shouldQuery: false })
+          if (!input.push({ ...message, shouldQuery: false })) return false
+          turn.steered.set(message.uuid!, { message, messageId })
+          return messageId === undefined || !replays ? true : 'pending'
         },
         interrupt: () => {
           if (turn.interrupted || state.turn !== turn) return

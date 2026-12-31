@@ -42,7 +42,7 @@ export interface ToolContext {
   /** Tool names cleared for the rest of the run via an `always-allow` decision. */
   approvedTools?: ReadonlySet<string>
   /**
-   * Aborted when the user steers or stops the turn. Bash stops its child
+   * Aborted when the user stops the turn. Bash stops its child
    * process; other tools may ignore it.
    */
   signal?: AbortSignal
@@ -430,7 +430,7 @@ const BASH_MAX_TIMEOUT_SECONDS = 1_800
  */
 async function executeBash(args: BashArgs, ctx: ToolContext): Promise<string> {
   if (ctx.signal?.aborted === true) {
-    return 'Stopped: the user steered the turn before the command started.'
+    return 'Stopped: the user stopped the turn before the command started.'
   }
   const requested = args.timeout ?? BASH_DEFAULT_TIMEOUT_SECONDS
   const timeoutMs = Math.min(Math.max(1, requested), BASH_MAX_TIMEOUT_SECONDS) * 1000
@@ -477,7 +477,7 @@ async function executeBash(args: BashArgs, ctx: ToolContext): Promise<string> {
   })
   let text = outcome.text
   if (outcome.stopped) {
-    text += '\n\n[Command stopped because the user steered the turn]'
+    text += '\n\n[Command stopped because the user stopped the turn]'
   } else if (outcome.timedOut) {
     text += `\n\n[Command timed out after ${timeoutMs / 1000} seconds and was killed]`
   } else if (outcome.exitCode !== null && outcome.exitCode !== 0) {

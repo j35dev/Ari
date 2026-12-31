@@ -473,7 +473,6 @@ describe('remote host capabilities', () => {
   })
 })
 
-
 describe('reading sessions', () => {
   it('sends the messages still waiting in the queue', async () => {
     const store = await tempStore()
@@ -843,6 +842,27 @@ describe('agent actions', () => {
     return { host: hostFor(store, engine, overrides), engine }
   }
 
+  it('hurries a message that is already waiting instead of sending it twice', async () => {
+    const store = await tempStore()
+    await store.append('sess_a', sessionCreated('sess_a'))
+    await store.append('sess_a', {
+      type: 'message.enqueued',
+      id: 'msg_1',
+      text: 'waiting here',
+      attachments: [],
+      delivery: 'waiting',
+    })
+    const engine = fakeEngine()
+    const host = hostFor(store, engine)
+    await host.execute(
+      CALLER,
+      command('session.steer', { sessionId: 'sess_a', text: 'waiting here' }),
+    )
+    expect(engine.dispatched).toEqual([
+      { type: 'message.steer', sessionId: 'sess_a', text: 'waiting here', attachments: [] },
+    ])
+  })
+
   it('maps each remote command onto the engine command it names', async () => {
     const { host, engine } = await grantedHost()
 
@@ -865,9 +885,11 @@ describe('agent actions', () => {
     )
 
     expect(engine.dispatched).toEqual([
-      { type: 'turn.start', sessionId: 'sess_a', text: 'hello', attachments: [] },
-      { type: 'message.enqueue', sessionId: 'sess_a', text: 'later', attachments: [] },
-      { type: 'message.steer', sessionId: 'sess_a', text: 'stop', attachments: [] },
+      // One meaning for all three: the engine decides whether it joins the
+      // running turn, follows it, or starts one.
+      { type: 'message.enqueue', live: true, sessionId: 'sess_a', text: 'hello', attachments: [] },
+      { type: 'message.enqueue', live: true, sessionId: 'sess_a', text: 'later', attachments: [] },
+      { type: 'message.enqueue', live: true, sessionId: 'sess_a', text: 'stop', attachments: [] },
       { type: 'turn.interrupt', sessionId: 'sess_a', keepWorkers: true },
       { type: 'session.update', sessionId: 'sess_a', archived: true },
       // The exact option the provider offered, never re-expanded from a kind.
@@ -1853,7 +1875,12 @@ describe('mobile workspace capabilities', () => {
         command('session.prompt', { sessionId: 'sess_a', text: '', attachmentIds: [id] }),
       ),
     ).toMatchObject({ ok: true })
-    expect(engine.dispatched[0]).toMatchObject({ type: 'turn.start', text: '', attachments: refs })
+    expect(engine.dispatched[0]).toMatchObject({
+      type: 'message.enqueue',
+      live: true,
+      text: '',
+      attachments: refs,
+    })
     expect(
       await host.execute(
         CALLER,

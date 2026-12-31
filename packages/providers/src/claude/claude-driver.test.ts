@@ -105,6 +105,129 @@ describe('Claude SDK driver', () => {
     expect(queries[0]!.close).toHaveBeenCalledOnce()
     await adapter.dispose()
   })
+  describe('a message sent while Claude works', () => {
+    const steered = async (resumeOf: string | null = null) => {
+      const { driver, queries } = harness()
+      const adapter = await driver.create({ ...SESSION, resumeOf })
+      const query = queries[0]!
+      const events: AgentEvent[] = []
+      const reading = (async () => {
+        for await (const event of adapter.start()) events.push(event)
+      })()
+      expect(await adapter.steer!('Also this', [], 'msg_1')).toBe('pending')
+      await vi.waitFor(() => expect(query.sent).toHaveLength(2))
+      const uuid = query.sent[1]!.uuid!
+      const prompt = query.sent[0]!.uuid
+      return { adapter, query, events, reading, uuid, prompt }
+    }
+    const of = (events: AgentEvent[], type: AgentEvent['type']) =>
+      events.filter((event) => event.type === type)
+
+    it('is given back when the conversation to resume is gone', async () => {
+      const { adapter, query, events, reading } = await steered('lost')
+      query.emit({
+        type: 'result',
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['No conversation found with session ID: lost'],
+      })
+      await reading
+      expect(events.map((event) => event.type)).toEqual(
+        expect.arrayContaining(['message-dropped', 'error', 'done']),
+      )
+      expect(of(events, 'message-dropped')).toEqual([
+        { type: 'message-dropped', messageId: 'msg_1', outcome: 'unsent' },
+      ])
+      expect(of(events, 'error')).toMatchObject([{ reason: 'conversation-missing' }])
+      expect(of(events, 'message-read')).toEqual([])
+      await adapter.dispose()
+    })
+
+    it('counts as read only when Claude repeats it', async () => {
+      const { adapter, query, events, reading, uuid } = await steered()
+      expect(query.options.extraArgs).toMatchObject({ 'replay-user-messages': null })
+      query.emit({ type: 'user', uuid, isReplay: true, message: { content: 'Also this' } })
+      query.finish({ user_message_uuids: [uuid] })
+      await reading
+      expect(of(events, 'message-read')).toEqual([{ type: 'message-read', messageId: 'msg_1' }])
+      await adapter.dispose()
+    })
+
+    it('that missed the reply keeps the turn open for the reply Claude starts on it', async () => {
+      const { adapter, query, events, reading, uuid, prompt } = await steered()
+      query.finish({ user_message_uuids: [prompt] })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(of(events, 'done')).toEqual([])
+      query.emit({ type: 'user', uuid, isReplay: true, message: { content: 'Also this' } })
+      query.emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'On it.' }] } })
+      query.finish({ user_message_uuids: [uuid] })
+      await reading
+      expect(events.map(({ type }) => type).filter((type) => type !== 'usage')).toEqual([
+        'message-read',
+        'text-delta',
+        'done',
+      ])
+      expect(query.close).not.toHaveBeenCalled()
+      await adapter.dispose()
+    })
+
+    it('is handed back when Claude never starts on it', async () => {
+      const { adapter, query, events, reading, uuid, prompt } = await steered()
+      vi.useFakeTimers()
+      query.finish({ user_message_uuids: [prompt] })
+      await vi.advanceTimersByTimeAsync(10_000)
+      await reading
+      expect(query.cancelAsyncMessage).toHaveBeenCalledExactlyOnceWith(uuid)
+      expect(of(events, 'message-dropped')).toEqual([
+        { type: 'message-dropped', messageId: 'msg_1', outcome: 'unsent' },
+      ])
+      expect(events.at(-1)).toEqual({ type: 'done' })
+      await adapter.dispose()
+    })
+
+    it('is handed back by Stop, and cannot start a reply afterwards', async () => {
+      const { adapter, query, events, reading, uuid } = await steered()
+      query.interrupt.mockResolvedValue({ still_queued: [uuid] })
+      adapter.interrupt({ keepWorkers: true })
+      await reading
+      expect(query.cancelAsyncMessage).toHaveBeenCalledWith(uuid)
+      expect(of(events, 'message-dropped')).toEqual([
+        { type: 'message-dropped', messageId: 'msg_1', outcome: 'unsent' },
+      ])
+      expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'interrupted' })
+      await adapter.dispose()
+    })
+
+    it.each([true, false])(
+      'sent as Stop goes out is taken back too, though the receipt misses it (still cancellable: %s)',
+      async (cancellable) => {
+        const { adapter, query, events, reading, uuid, prompt } = await steered()
+        query.interrupt.mockResolvedValue({ still_queued: [] })
+        query.cancelAsyncMessage.mockResolvedValue(cancellable)
+        adapter.interrupt({ keepWorkers: true })
+        query.finish({ user_message_uuids: [prompt] })
+        await reading
+        expect(query.cancelAsyncMessage).toHaveBeenCalledWith(uuid)
+        expect(of(events, 'message-dropped')).toHaveLength(cancellable ? 1 : 0)
+        expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'interrupted' })
+        // Out of reach, it could still start a reply: only closing Claude rules that out.
+        expect(query.close).toHaveBeenCalledTimes(cancellable ? 0 : 1)
+        await adapter.dispose()
+      },
+    )
+
+    it('can be taken back until Claude reads it', async () => {
+      const { adapter, query, events, reading, uuid, prompt } = await steered()
+      query.cancelAsyncMessage.mockResolvedValueOnce(false)
+      expect(await adapter.withdraw!('msg_1')).toBe(false)
+      expect(await adapter.withdraw!('msg_1')).toBe(true)
+      expect(query.cancelAsyncMessage).toHaveBeenLastCalledWith(uuid)
+      query.finish({ user_message_uuids: [prompt] })
+      await reading
+      expect(of(events, 'message-read')).toEqual([])
+      await adapter.dispose()
+    })
+  })
   it('surfaces a permission replayed during SDK initialization before the prompt is submitted', async () => {
     const pool = new ClaudeSessionPool()
     pools.push(pool)

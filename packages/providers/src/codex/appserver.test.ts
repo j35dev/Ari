@@ -892,6 +892,67 @@ describe('codex root and native child ownership', () => {
     await expect(adapter.steer('after completion')).resolves.toBe(false)
   })
 
+  it.each([
+    ['shows it', 'completed', true, { type: 'message-read', messageId: 'msg_1' }],
+    [
+      'stops first',
+      'interrupted',
+      false,
+      { type: 'message-dropped', messageId: 'msg_1', outcome: 'unsent' },
+    ],
+    [
+      'ends without showing it',
+      'completed',
+      false,
+      { type: 'message-dropped', messageId: 'msg_1', outcome: 'unknown' },
+    ],
+  ] as const)(
+    'an accepted steer is settled when the turn %s',
+    async (_when, status, shown, event) => {
+      const child = fakeChild()
+      serve(child, standardServer())
+      const adapter = await createCodexAppServerAdapter('/bin/codex', SESSION, () => child)
+      const drained = drain(adapter)
+      await sleep(10)
+      start(child, root, turn)
+      const show = (clientId: string | null) =>
+        emit(child, 'item/started', {
+          threadId: root,
+          turnId: turn,
+          item: { type: 'userMessage', id: clientId ?? 'prompt', clientId, content: [] },
+        })
+      show(null)
+      await expect(adapter.steer('run tests', [], 'msg_1')).resolves.toBe('pending')
+      expect(
+        child.sent.find((frame) => frame['method'] === 'turn/steer')?.['params'],
+      ).toMatchObject({
+        clientUserMessageId: 'msg_1',
+      })
+      if (shown) show('msg_1')
+      complete(child, root, turn, status)
+      const events = await drained
+      expect(events.filter(({ type }) => type.startsWith('message-'))).toEqual([event])
+    },
+  )
+
+  it('takes a steer as delivered from a Codex too old to name what it shows', async () => {
+    const child = fakeChild()
+    serve(child, standardServer())
+    const adapter = await createCodexAppServerAdapter('/bin/codex', SESSION, () => child)
+    const drained = drain(adapter)
+    await sleep(10)
+    start(child, root, turn)
+    emit(child, 'item/started', {
+      threadId: root,
+      turnId: turn,
+      item: { type: 'userMessage', id: 'prompt', content: [] },
+    })
+    await sleep(10)
+    await expect(adapter.steer('run tests', [], 'msg_1')).resolves.toBe(true)
+    complete(child, root, turn)
+    await drained
+  })
+
   it('child startup cannot redirect root steering or interruption; interruption stays explicit', async () => {
     const child = fakeChild()
     serve(child, standardServer())

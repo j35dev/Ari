@@ -1,3 +1,4 @@
+import type { QueuedMessage } from '@ari/contracts/attachments'
 import type { Message } from '@ari/contracts/message'
 import { needsFreshConversation, readableFailure } from '@ari/contracts/missing-conversation'
 import { groupBlocks } from '../../transcript/groupBlocks'
@@ -124,7 +125,8 @@ export interface MeItem {
   key: string
   text: string
   images: TranscriptImage[]
-  queued?: boolean
+  /** Set while the bot has not read it. */
+  pending?: QueuedMessage
 }
 
 /** A small centred line: a routine ran, another bot asked, a session reported back. */
@@ -148,8 +150,8 @@ export interface ChatContext {
   spawns?: readonly ChatSpawn[]
   /** Older messages are still to come, so a session started among them waits for its place. */
   earlierPending?: boolean
-  /** What the user sent while the bot was working: not in the transcript until its turn starts. */
-  queued?: readonly string[]
+  /** What the user sent and the bot has not read: not in the transcript until it does. */
+  pending?: readonly QueuedMessage[]
   /** A routine's name by id, for the line that marks its run. */
   routineName?: (routineId: string) => string | undefined
   /** Who a session id belongs to, when another bot or session wrote in. */
@@ -775,9 +777,15 @@ export function chatItems(
       !dropped.has(item) &&
       (item.kind !== 'bot' || item.pieces.length > 0 || item.stepCount > 0 || item.live),
   )
-  // A message waiting its turn is still something the user said: it shows at once.
-  ;(context.queued ?? []).forEach((text, index) => {
-    shown.push({ kind: 'me', key: `queued:${String(index)}`, text, images: [], queued: true })
+  // A message the bot has not read is still something the user said: it shows at once.
+  context.pending?.forEach((message, index) => {
+    shown.push({
+      kind: 'me',
+      key: `pending:${message.id ?? String(index)}`,
+      text: message.text,
+      images: message.attachments.map(({ id, ...image }) => ({ attachmentId: id, ...image })),
+      pending: message,
+    })
   })
   return shown
 }

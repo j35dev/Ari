@@ -339,15 +339,99 @@ describe('a saved provider conversation that no longer exists', () => {
     ])
     await engine.dispatch({ type: 'turn.start', sessionId: 'chat', text: 'One', attachments: [] })
     await expect.poll(() => launches.length).toBe(1)
-    const extra = { sessionId: 'chat', text: 'And this', attachments: [] }
-    await engine.dispatch({ type: 'message.enqueue', ...extra })
-    await expect
-      .poll(async () => (await engine.dispatch({ type: 'message.steer', ...extra })).accepted)
-      .toBe(true)
+    await engine.dispatch({
+      type: 'message.enqueue',
+      live: true,
+      sessionId: 'chat',
+      text: 'And this',
+      attachments: [],
+    })
+    await expect.poll(texts).toEqual(['One', 'And this'])
     fail()
     await engine.quiesce('chat')
     expect(launches).toHaveLength(2)
     expect(launches[1]!.prompt).toMatch(/One\n\nAnd this$/)
+    expect(steer).toHaveBeenCalledTimes(1)
+  })
+
+  /** A lost attempt that takes a message without ever saying it read it, and a fresh one that reads it. */
+  function unreadInLostAttempt(recovering?: () => Promise<void>) {
+    let fail!: () => void
+    const gate = new Promise<void>((resolve) => (fail = resolve))
+    let read!: (id: string) => void
+    const taken = new Promise<string>((resolve) => (read = resolve))
+    const live = { ...UNKNOWN_PROVIDER_CAPABILITIES, steering: 'live' as const }
+    const lost = vi.fn(async () => 'pending' as const)
+    const fresh = vi.fn(async (_text: string, _images?: unknown, id = '') => {
+      read(id)
+      return 'pending' as const
+    })
+    const { engine, launches } = engineFor([
+      () => ({
+        start: () =>
+          (async function* () {
+            await gate
+            yield MISSING
+          })(),
+        interrupt: () => undefined,
+        dispose: async () => recovering?.(),
+        capabilities: () => live,
+        steer: lost,
+      }),
+      () => ({
+        start: () =>
+          (async function* (): AsyncGenerator<AgentEvent> {
+            yield { type: 'text-delta', text: 'Starting over.' }
+            yield { type: 'message-read', messageId: await taken }
+            yield { type: 'done' }
+          })(),
+        interrupt: () => undefined,
+        dispose: () => Promise.resolve(),
+        capabilities: () => live,
+        steer: fresh,
+      }),
+    ])
+    const start = async (): Promise<void> => {
+      const message = { sessionId: 'chat', attachments: [] }
+      await engine.dispatch({ type: 'turn.start', ...message, text: 'One' })
+      await expect.poll(() => launches.length).toBe(1)
+      await engine.dispatch({ type: 'message.enqueue', live: true, ...message, text: 'And this' })
+      await expect.poll(() => lost.mock.calls.length).toBe(1)
+    }
+    return { engine, launches, lost, fresh, start, fail: () => fail() }
+  }
+
+  it('hands a message the lost attempt never read to the new one, once', async () => {
+    await seed()
+    const { engine, launches, lost, fresh, start, fail } = unreadInLostAttempt()
+    await start()
+    fail()
+    await engine.quiesce('chat')
+    const model = await store.load('chat')
+    expect(launches).toHaveLength(2)
+    expect(launches[1]!.prompt).not.toContain('And this')
+    expect([lost.mock.calls.length, fresh.mock.calls.length]).toEqual([1, 1])
+    expect(model.messages.filter((message) => message.role === 'user').length).toBe(3)
+    expect([model.queuedMessages, model.unsentMessages ?? []]).toEqual([[], []])
+    expect(
+      published.some((event) => event.type === 'message.dequeued' && event.delivery === 'uncertain'),
+    ).toBe(false)
+  })
+
+  it('keeps such a message as not sent when Stop comes while it starts over', async () => {
+    await seed()
+    let engine!: Engine
+    const setup = unreadInLostAttempt(async () => {
+      await engine.dispatch({ type: 'turn.interrupt', sessionId: 'chat' })
+    })
+    engine = setup.engine
+    await setup.start()
+    setup.fail()
+    await engine.quiesce('chat')
+    const model = await store.load('chat')
+    expect(setup.launches).toHaveLength(1)
+    expect(model.queuedMessages).toEqual([])
+    expect(model.unsentMessages).toMatchObject([{ text: 'And this', delivery: 'stopped' }])
   })
 
   it('starts over on request, keeping the messages', async () => {

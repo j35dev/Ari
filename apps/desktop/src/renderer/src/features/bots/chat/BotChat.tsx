@@ -163,7 +163,7 @@ function Conversation({
           turns: session.turns,
           spawns: session.spawns,
           earlierPending: session.earlierPending,
-          queued: session.queued,
+          pending: session.pending,
           draftPlatform,
           routineName: (id) => routineNames.get(id),
           senderName: (id) => senderNames.get(id),
@@ -177,7 +177,7 @@ function Conversation({
       session.turns,
       session.spawns,
       session.earlierPending,
-      session.queued,
+      session.pending,
       bot.name,
       routineNames,
       senderNames,
@@ -252,7 +252,7 @@ function Conversation({
   // A file or screenshot the bot shares opens in this bot's own panel, not the
   // workspace's side panel. Closing the panel lets it go.
   const [preview, setPreview] = useState<OpenedSharedFile | null>(null)
-  const [draft, setDraft] = useState<{ text: string } | null>(null)
+  const [draft, setDraft] = useState<{ text: string; add?: boolean } | null>(null)
   const openPreview = useCallback((file: OpenedSharedFile) => {
     setPreview(file)
     openBotsPanel()
@@ -294,6 +294,14 @@ function Conversation({
                 approvals={session.approvals}
                 question={session.question}
                 working={working}
+                running={session.running}
+                onSendPending={session.sendPending}
+                onRemovePending={(message) => void session.removePending(message)}
+                onEditPending={(message) =>
+                  void session
+                    .removePending(message)
+                    .then((taken) => taken && setDraft({ text: message.text, add: true }))
+                }
                 onRespondApproval={session.respondApproval}
                 onAnswer={session.answer}
                 startFresh={{ start: session.startFresh, done: session.startedFresh }}

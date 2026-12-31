@@ -46,7 +46,7 @@ type Sender = Pick<MobileSession, 'send' | 'query'> &
 /** An accepted message the chat never shows is let go after this long. */
 const SHOWN_WITHIN_MS = 10_000
 
-const OPS = { send: 'session.prompt', queue: 'session.queue', steer: 'session.steer' } as const
+const OPS = { send: 'session.prompt', queue: 'session.queue' } as const
 
 const wasAccepted = (result: unknown): boolean =>
   typeof result === 'object' && result !== null && 'accepted' in result && result.accepted === true
@@ -134,7 +134,7 @@ export class Outbox {
         void this.#find(session, entry.key)
   }
 
-  /** The chat itself is the best witness: what it shows, or holds in its queue, has arrived. */
+  /** The chat itself is the best witness: what it shows, or holds unread, has arrived. */
   seen(messages: readonly Message[], queued: readonly QueuedMessage[] | null): void {
     const arrived = this.#entries.filter(
       (entry) => entry.state !== 'refused' && hasArrived(entry, messages, queued),

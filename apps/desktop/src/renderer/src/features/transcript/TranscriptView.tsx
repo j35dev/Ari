@@ -169,6 +169,7 @@ export function TranscriptView({
   onRetryTurnDiff,
   onUndoTurn,
   working,
+  pending,
   activity,
   delegations,
   providerSwitches,
@@ -236,6 +237,8 @@ export function TranscriptView({
   onUndoTurn?: (turnId: string) => Promise<boolean>
   /** Live working indicator, rendered where the next assistant reply will land. */
   working?: React.ReactNode
+  /** What the person sent and the agent has not read yet, under the live reply. */
+  pending?: React.ReactNode
   /**
    * Kept mounted off screen. Rows that land meanwhile are not announced: the
    * entrance would wait for the view to show and then play for all of them.
@@ -622,7 +625,7 @@ export function TranscriptView({
 
   // The working indicator sits outside the observed column, and re-pinning
   // has to land on the tail at once rather than at the next resize.
-  useLayoutEffect(snapTail, [snapTail, atBottom, hasWorking])
+  useLayoutEffect(snapTail, [snapTail, atBottom, hasWorking, pending])
 
   const stopFollowing = useCallback((): void => {
     atBottomRef.current = false
@@ -888,7 +891,9 @@ export function TranscriptView({
             </div>
           ) : null}
 
-          {!loading && rows.length === 0 && !working ? (
+          {pending}
+
+          {!loading && rows.length === 0 && !working && !pending ? (
             <div className="flex h-full items-center justify-center text-sm text-fg-subtle">
               No messages yet — say hello.
             </div>
@@ -1208,7 +1213,7 @@ function renderRowBody({
  * bubble. Bytes load lazily from the main process (`attachments.read`,
  * cached per id); a missing file renders its filename, never a broken image.
  */
-function ImageRow({ images, right }: { images: TranscriptImage[]; right: boolean }) {
+export function ImageRow({ images, right }: { images: TranscriptImage[]; right: boolean }) {
   const client = useSessionClient()
   const openImage = useOpenImage()
   const [urls, setUrls] = useState<Record<string, string | null>>({})
@@ -1363,7 +1368,7 @@ function SentFiles({ paths, spaced }: { paths: string[]; spaced: boolean }) {
  * a glance. Copy and edit show on hover beside it. Edit hands the text back via
  * `onEdit`, which fills the composer for an edit-and-resend flow.
  */
-function UserBubble({
+export function UserBubble({
   text,
   onEdit,
   labelled = false,

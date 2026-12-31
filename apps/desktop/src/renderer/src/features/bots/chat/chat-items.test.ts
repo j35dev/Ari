@@ -324,11 +324,27 @@ describe('chatItems', () => {
   it('shows a message sent while the bot works, below the turn still running', () => {
     const items = chatItems(
       [message('user', 't1', [text('Go')]), message('assistant', 't1', [text('On it')])],
-      { ...context, running: true, queued: ['Also check 610'] },
+      {
+        ...context,
+        running: true,
+        pending: [
+          {
+            id: 'msg_1',
+            text: 'Also check 610',
+            attachments: [{ id: 'att_1', name: 'a.png', mimeType: 'image/png', size: 4 }],
+            delivery: 'sending',
+          },
+        ],
+      },
     )
     expect(items.map((item) => item.kind)).toEqual(['me', 'bot', 'me'])
     expect(items[1]).toMatchObject({ live: true })
-    expect(items[2]).toMatchObject({ text: 'Also check 610', images: [] })
+    expect(items[2]).toMatchObject({
+      key: 'pending:msg_1',
+      text: 'Also check 610',
+      images: [{ attachmentId: 'att_1' }],
+      pending: { delivery: 'sending' },
+    })
   })
 
   it('keeps reasoning out of the conversation', () => {

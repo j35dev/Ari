@@ -342,6 +342,46 @@ it('answers approval and input requests on their own channels and waits for Pi t
   }
 })
 
+it('reports each steer as Pi reads it, and hands back what it never read', async () => {
+  const wire = fixture()
+  const userMessage = { type: 'message_start', message: { role: 'user', content: [] } }
+  wire.handlers.set('prompt', (prompt) => {
+    wire.reply(prompt, { disposition: 'started' })
+    wire.send({ type: 'agent_start' })
+    wire.send(userMessage)
+  })
+  wire.handlers.set('steer', (command) => {
+    wire.reply(command, { disposition: 'queued' })
+    if (command.message !== 'second') return
+    wire.send(userMessage)
+    wire.send({
+      type: 'message_end',
+      message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'OK' }] },
+    })
+    wire.send({ type: 'agent_settled' })
+  })
+  wire.handlers.set('clear_queue', (command) => wire.reply(command))
+  const adapter = await new PiDriver('pi', { spawn: wire.spawn }).create(base)
+  try {
+    const reading = collect(adapter.start())
+    await vi.waitFor(() =>
+      expect(wire.commands.some((command) => command.type === 'prompt')).toBe(true),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(await adapter.steer?.('first', [], 'msg_1')).toBe('pending')
+    expect(await adapter.steer?.('second', [], 'msg_2')).toBe('pending')
+    const events = await reading
+    expect(events.filter(({ type }) => type.startsWith('message-'))).toEqual([
+      { type: 'message-read', messageId: 'msg_1' },
+      { type: 'message-dropped', messageId: 'msg_2', outcome: 'unsent' },
+    ])
+    expect(wire.commands.at(-1)?.type).toBe('clear_queue')
+    expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'completed' })
+  } finally {
+    await adapter.dispose()
+  }
+})
+
 it('does not submit a prompt when the Pi approval extension failed to load', async () => {
   const wire = fixture(undefined, false)
   const adapter = await new PiDriver('pi', { spawn: wire.spawn }).create(base)

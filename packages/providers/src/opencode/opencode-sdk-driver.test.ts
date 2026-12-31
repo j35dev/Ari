@@ -1,6 +1,6 @@
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { AdapterSession, Driver, ProviderAdapter } from '../driver'
+import type { AdapterSession, Driver, ProviderAdapter, SteerOutcome } from '../driver'
 import { ConversationMissingError } from '../missing-conversation'
 import { fakeHttp } from './__fixtures__/fake-http'
 import {
@@ -444,7 +444,7 @@ describe('OpenCode 2 turn', () => {
       'POST /api/session/ses_new/prompt': { data: {} },
     })
     const adapter = await driver.create(base)
-    let accepted: boolean | undefined
+    let accepted: SteerOutcome | undefined
     const events = await run(adapter, async () => {
       accepted = await adapter.steer!('also this')
       server.emit(v2('session.execution.interrupted', { sessionID: 'ses_new', reason: 'user' }))
@@ -453,6 +453,24 @@ describe('OpenCode 2 turn', () => {
     expect(requests.at(-1)?.body).toEqual({ text: 'also this', delivery: 'steer' })
     expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'interrupted' })
     expect(await adapter.steer!('too late')).toBe(false)
+  })
+
+  it('cannot say whether a steer the server took after the run ended was read', async () => {
+    let answer!: () => void
+    const { driver, server } = setup('v2', {
+      'POST /api/session/ses_new/prompt': (n: number) =>
+        n === 1 ? { data: {} } : new Promise((resolve) => (answer = () => resolve({ data: {} }))),
+    })
+    const adapter = await driver.create(base)
+    let steer!: Promise<unknown>
+    await run(adapter, async () => {
+      steer = Promise.resolve(adapter.steer!('just late'))
+      steer.catch(() => undefined)
+      await vi.waitFor(() => expect(answer).toBeDefined())
+      server.emit(v2('session.execution.succeeded', { sessionID: 'ses_new' }))
+    })
+    answer()
+    await expect(steer).rejects.toThrow()
   })
 
   it('reports a steer the server refused as not delivered', async () => {

@@ -1,9 +1,11 @@
 import type { PermissionMode } from '@ari/contracts/common'
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import type { Writable } from 'node:stream'
+import { randomUUID } from 'node:crypto'
 import { createLogger } from '@ari/shared/logger'
 import { mapClaudeLine, type NativeLine } from './mapper'
 import { ClaudeBackgroundTasks } from './background-tasks'
+import { LATE_READ_MS, SteeredMessages } from './steered'
 import { claudeSessionPool, type ClaudeSessionPool } from './session-pool'
 import type {
   AdapterApprovalDecision,
@@ -11,6 +13,7 @@ import type {
   Driver,
   ProviderAdapter,
   SessionAttachment,
+  SteerOutcome,
 } from '../driver'
 import { ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
 import { loadImageData, missingImagesNote, stagedImagesOf } from '../attachments'
@@ -55,6 +58,7 @@ export function buildClaudeArgs(session: AdapterSession): string[] {
     '--include-partial-messages',
     '--permission-prompt-tool',
     'stdio',
+    '--replay-user-messages',
   ]
   if (session.modelId) args.push('--model', session.modelId)
   if (session.effort) args.push('--effort', session.effort)
@@ -104,7 +108,7 @@ function permissionModeFlag(mode: PermissionMode): string {
 export function buildUserFrame(
   text: string,
   images: { dataBase64: string; mimeType: string }[] = [],
-): unknown {
+): object {
   const content: unknown[] = []
   if (text.length > 0) content.push({ type: 'text', text })
   for (const image of images) {
@@ -187,7 +191,11 @@ export interface ClaudeControlAdapter extends ProviderAdapter {
   /** Writes one control frame as a JSON line to the CLI stdin. */
   send(frame: unknown): void
   /** Steers a running turn by appending a user message; false when stdin is gone. */
-  steer(text: string, attachments?: readonly SessionAttachment[]): boolean | Promise<boolean>
+  steer(
+    text: string,
+    attachments?: readonly SessionAttachment[],
+    messageId?: string,
+  ): SteerOutcome | Promise<SteerOutcome>
   /** Answers a pending can_use_tool permission prompt via control_response. */
   respondApproval(approvalId: string, decision: AdapterApprovalDecision): void
 }
@@ -245,6 +253,9 @@ export function wireClaudeProcess(child: ControlProcessLike): ClaudeControlProce
   let backgroundHandler: ClaudeControlProcess['onBackground'] = null
   let endedHandler: ClaudeControlProcess['onEnded'] = null
   interface Turn {
+    steered: SteeredMessages
+    /** Set while a result is kept back for a message Claude accepted but has not read. */
+    lateRead: ReturnType<typeof setTimeout> | null
     queue: AgentEvent[]
     notify: (() => void) | null
     completed: boolean
@@ -314,7 +325,26 @@ export function wireClaudeProcess(child: ControlProcessLike): ClaudeControlProce
       try {
         answerUnhandledControl(line)
         const native = JSON.parse(line) as NativeLine
-        const events = [...tasks.observe(native), ...mapClaudeLine(line)]
+        const events = [
+          ...(active?.steered.observe(native) ?? []),
+          ...tasks.observe(native),
+          ...mapClaudeLine(line),
+        ]
+        const turn = active
+        if (turn && !turn.interrupted) {
+          if (turn.lateRead) clearTimeout(turn.lateRead)
+          turn.lateRead = null
+          if (native.type === 'result' && turn.steered.unread.length > 0) {
+            // Claude answers the unread message with another reply of its own.
+            turn.lateRead = setTimeout(() => {
+              if (active !== turn) return
+              // It cannot be taken back here; closing the process keeps it from running later.
+              turn.interrupted = true
+              finish(turn, { type: 'done' })
+            }, LATE_READ_MS)
+            return events.filter((event) => event.type !== 'done')
+          }
+        }
         return active === null
           ? events.filter((event) => event.type !== 'approval-requested')
           : events
@@ -346,6 +376,13 @@ export function wireClaudeProcess(child: ControlProcessLike): ClaudeControlProce
       return
     if (backgroundHandler) backgroundHandler([event])
     else pendingBackground.push(event)
+  }
+  const finish = (turn: Turn, done: AgentEvent): void => {
+    turn.queue.push(done)
+    turn.completed = true
+    active = null
+    turn.notify?.()
+    turn.notify = null
   }
   async function pump(): Promise<void> {
     try {
@@ -426,6 +463,8 @@ export function wireClaudeProcess(child: ControlProcessLike): ClaudeControlProce
       if (closed || closing || active)
         throw new Error('Claude process is unavailable for a new turn')
       const turn: Turn = {
+        steered: new SteeredMessages(),
+        lateRead: null,
         queue: tasks.running(),
         notify: null,
         completed: false,
@@ -462,19 +501,27 @@ export function wireClaudeProcess(child: ControlProcessLike): ClaudeControlProce
         start: () => ({ [Symbol.asyncIterator]: () => iterator }),
         continuesBackgroundWork: () => continuing,
         keepsBackgroundWork: () => parked,
-        steer: (text, attachments = []) => {
+        steer: (text, attachments = [], messageId) => {
           const live = (): boolean => active === turn && !turn.interrupted
-          if (attachments.length === 0)
-            return live() && text.length > 0 && writeLine(buildUserFrame(text))
+          const submit = (words: string, images?: Parameters<typeof buildUserFrame>[1]) => {
+            const uuid = randomUUID()
+            if (!live() || !writeLine({ ...buildUserFrame(words, images), uuid })) return false
+            turn.steered.add(uuid, messageId)
+            return messageId === undefined ? true : 'pending'
+          }
+          if (attachments.length === 0) return text.length > 0 && submit(text)
           if (!live()) return false
           // Reading the staged bytes takes a moment; the turn may end meanwhile.
-          return loadImageData([...attachments]).then(
-            ({ loaded, missing }) =>
-              live() && writeLine(buildUserFrame(text + missingImagesNote(missing), loaded)),
+          return loadImageData([...attachments]).then(({ loaded, missing }) =>
+            submit(text + missingImagesNote(missing), loaded),
           )
         },
         interrupt: () => {
           turn.interrupted = true
+          if (turn.lateRead) {
+            clearTimeout(turn.lateRead)
+            finish(turn, { type: 'done', stopReason: 'interrupted' })
+          }
           if (child.killed || killFallback !== null) return
           const delivered = writeLine(buildInterruptFrame())
           // The CLI runs under a cmd.exe shim on Windows: a bare kill() ends

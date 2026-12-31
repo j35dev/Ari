@@ -25,6 +25,7 @@ import type {
   Driver,
   ProviderAdapter,
   SessionAttachment,
+  SteerOutcome,
 } from '../driver'
 import { UNKNOWN_PROVIDER_CAPABILITIES, ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
 import { ConversationMissingError, saysConversationMissing } from '../missing-conversation'
@@ -265,7 +266,11 @@ export function threadOptions(mode: PermissionMode): {
 export interface CodexAppServerAdapter extends ProviderAdapter {
   respondApproval(approvalId: string, decision: AdapterApprovalDecision): void
   /** False when there is no live turn or the server refused the steer. */
-  steer(text: string, attachments?: readonly SessionAttachment[]): Promise<boolean>
+  steer(
+    text: string,
+    attachments?: readonly SessionAttachment[],
+    messageId?: string,
+  ): Promise<SteerOutcome>
   /** Bounded, transient wire evidence; child output never becomes root prose. */
   diagnostics(): CodexFrameDiagnostic[]
 }
@@ -392,6 +397,28 @@ export async function createCodexAppServerAdapter(
   let disposed = false
   const beforeThread: string[] = []
   const beforeTurn: string[] = []
+  /** Steered messages Codex has not shown in the turn, which is when the model gets them. */
+  const steered = new Set<string>()
+  /** Whether this Codex names the message it shows; null until it shows one. */
+  let showsSteered: boolean | null = null
+  const settleSteered = (stopped: boolean): AgentEvent[] => {
+    const left = [...steered]
+    steered.clear()
+    // Codex drops what a stopped turn has not read.
+    return left.map((messageId) =>
+      showsSteered === false
+        ? { type: 'message-read', messageId }
+        : { type: 'message-dropped', messageId, outcome: stopped ? 'unsent' : 'unknown' },
+    )
+  }
+  const observeUserMessage = (item: unknown): AgentEvent[] => {
+    const shown = item as { type?: string; clientId?: string | null } | undefined
+    if (shown?.type !== 'userMessage') return []
+    showsSteered ??= 'clientId' in shown
+    if (!showsSteered) return settleSteered(false)
+    const messageId = shown.clientId ?? ''
+    return steered.delete(messageId) ? [{ type: 'message-read', messageId }] : []
+  }
   /** `/goal` set the goal active: Ari stays on while Codex works toward it. */
   let goalPursuit = false
   let goalActive = false
@@ -491,6 +518,7 @@ export async function createCodexAppServerAdapter(
       clearServerTurnTimer()
     }
     if (isRoot && (method === 'item/started' || method === 'item/completed')) {
+      push(observeUserMessage(params['item']))
       if ((params['item'] as { type?: string } | undefined)?.type === 'collabAgentToolCall') {
         diagnose(line, method, 'native-collaboration')
       }
@@ -558,6 +586,7 @@ export async function createCodexAppServerAdapter(
       clearServerTurnTimer()
       activeTurnId = null
       const status = (params['turn'] as { status?: string } | undefined)?.status
+      push(settleSteered(status === 'interrupted'))
       push(children.end())
       push(
         inbound.events.map((event) =>
@@ -949,13 +978,15 @@ export async function createCodexAppServerAdapter(
       pendingApprovals.delete(approvalId)
       connection.respond(pending.requestId, { decision: serverDecision(decision) })
     },
-    steer: async (message, attachments = []) => {
+    steer: async (message, attachments = [], messageId) => {
       // Same image path as the turn's prompt: the staged files, named in text.
       const text = textWithAttachments(message, attachments)
       if (activeTurnId === null || terminal || disposed || connection.closed) {
         log.debug('codex steer ignored: no active turn')
         return false
       }
+      // The turn may show the message before the request is answered.
+      if (messageId !== undefined && showsSteered !== false) steered.add(messageId)
       try {
         await connection.request(
           'turn/steer',
@@ -963,16 +994,19 @@ export async function createCodexAppServerAdapter(
             threadId,
             expectedTurnId: activeTurnId,
             input: [{ type: 'text', text }],
+            ...(messageId !== undefined ? { clientUserMessageId: messageId } : {}),
           },
           10_000,
         )
-        return true
+        return messageId === undefined || showsSteered === false ? true : 'pending'
       } catch (error: unknown) {
         log.debug('codex steer failed', { error: formatUnknownError(error) })
         // A refusal is safe to queue. A lost reply may follow accepted input,
         // so preserve uncertainty without failing the active turn's stream.
-        if (error instanceof AppServerRequestError && error.requestOutcome !== 'uncertain')
+        if (error instanceof AppServerRequestError && error.requestOutcome !== 'uncertain') {
+          if (messageId !== undefined) steered.delete(messageId)
           return false
+        }
         throw error
       }
     },
