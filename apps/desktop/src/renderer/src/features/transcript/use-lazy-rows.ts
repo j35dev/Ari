@@ -25,13 +25,15 @@ export interface LazyRows {
  * remounts anything. Rows that arrive after the history (a live turn) mount
  * at once; older history arriving above it waits like the rest.
  *
- * Without IntersectionObserver every row mounts, as before.
+ * Fewer than `minRows` rows mount whole. Without IntersectionObserver every row
+ * mounts, as before.
  */
 export function useLazyRows(
   scrollRef: RefObject<HTMLElement | null>,
   rows: readonly { key: string }[],
   sessionId: string,
   estimate: (index: number) => number,
+  { minRows = LAZY_MIN_ROWS, tailPx = TAIL_BUDGET_PX }: { minRows?: number; tailPx?: number } = {},
 ): LazyRows {
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const mountedRef = useRef(new Set<string>())
@@ -47,10 +49,10 @@ export function useLazyRows(
   }
   const mounted = mountedRef.current
   const known = knownRef.current
-  const lazy = rows.length >= LAZY_MIN_ROWS && typeof IntersectionObserver !== 'undefined'
+  const lazy = rows.length >= minRows && typeof IntersectionObserver !== 'undefined'
   if (known.size === 0 && rows.length > 0) {
     // The history a session opens with: mount the tail the reader lands on.
-    let budget = lazy ? TAIL_BUDGET_PX : Number.POSITIVE_INFINITY
+    let budget = lazy ? tailPx : Number.POSITIVE_INFINITY
     for (let i = rows.length - 1; i >= 0; i--) {
       const key = rows[i]?.key
       if (key === undefined) continue

@@ -15,6 +15,7 @@ import { duration, plural } from '@ari/contracts/bot-format'
 import { ChatEvent, ChatNotice, ChatPresence, ChatTime } from './chat-parts'
 import { replyHasWork, type BotGroup, type BotPiece, type ChatItem } from './chat-items'
 import { CardView } from './CardView'
+import { ChatPlaceholder, textHeight, type LazyChat } from './lazy-chat'
 import { useBotCards, type BotCards } from './use-bot-cards'
 import type { PendingApproval, PendingQuestion } from './use-bot-session'
 
@@ -438,9 +439,24 @@ function Question({
   )
 }
 
+/** Roughly how tall an item is, for its place in the thread before it is drawn. */
+export function chatItemHeight(item: ChatItem): number {
+  if (item.kind === 'event') return 20
+  if (item.kind === 'me') return 20 + textHeight(item.text) + (item.images.length > 0 ? 24 : 0)
+  let height = 28
+  for (const piece of item.pieces) {
+    if (piece.kind === 'card') height += 220
+    else if (piece.kind === 'session') height += 60
+    else if (piece.kind === 'note') height += 36
+    else if (!piece.narration) height += 18 + textHeight(piece.text)
+  }
+  return height
+}
+
 export function BotThread({
   bot,
   items,
+  lazy,
   approvals = [],
   question = null,
   working = new Map(),
@@ -451,6 +467,8 @@ export function BotThread({
 }: {
   bot: Bot
   items: readonly ChatItem[]
+  /** Draws only the messages near the reader; without it the whole thread is drawn. */
+  lazy?: LazyChat<ChatItem>
   approvals?: readonly PendingApproval[]
   question?: PendingQuestion | null
   working?: ReadonlyMap<string, WorkingSession>
@@ -465,6 +483,15 @@ export function BotThread({
   return (
     <div className="bot-chat-thread" data-awaiting-input={asking ? '' : undefined}>
       {items.map((item) => {
+        if (lazy && !lazy.rows.isMounted(item.key))
+          return (
+            <ChatPlaceholder
+              key={item.key}
+              rowKey={item.key}
+              height={lazy.heightOf(item)}
+              observe={lazy.rows.observe}
+            />
+          )
         if (item.kind === 'event') {
           if (item.icon === 'stopped')
             return (

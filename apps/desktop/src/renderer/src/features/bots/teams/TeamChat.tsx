@@ -12,10 +12,11 @@ import { useBotSession } from '../chat/use-bot-session'
 import { BotAvatar, TeamMark, botTint } from '@ari/ui/bot-avatar'
 import { errorText, refreshBots, setBotsRoute, useBots } from '../bots-store'
 import { ChatHeader, ChatIntro, ChatNotice, ChatRequestHeading } from '../chat/chat-parts'
+import { useLazyChat } from '../chat/lazy-chat'
 import { useChatScroll } from '../chat/use-chat-scroll'
 import { TeamComposer } from './TeamComposer'
 import { TeamFormDialog, type TeamFormValue } from './TeamForm'
-import { TeamMessages } from './TeamMessages'
+import { TeamMessages, teamItemHeight, teamItems } from './TeamMessages'
 import { TeamPanel } from './TeamPanel'
 
 /** There is no push channel for teams: the thread is re-read, faster while bots answer. */
@@ -161,10 +162,11 @@ export function TeamChat({
     [team?.botIds, roster],
   )
   const memberBots = useMemo(() => members.map((view) => view.bot), [members])
-  const messages = thread?.messages ?? []
+  const items = useMemo(() => teamItems(thread?.messages ?? []), [thread?.messages])
+  const lazy = useLazyChat(viewport, items, teamId, teamItemHeight)
   const workingBotIds = thread?.workingBotIds ?? []
   const waitingThreads = thread?.waitingThreads ?? []
-  const lastId = messages.at(-1)?.id ?? null
+  const lastId = items.at(-1)?.key ?? null
 
   // Opening the chat, or a new message arriving while it is open, marks it read.
   useEffect(() => {
@@ -177,7 +179,7 @@ export function TeamChat({
   const lead = members.find((view) => view.bot.id === team.leadBotId) ?? members[0]
   const colour = lead?.bot.look.colour ?? 0
   const colours = memberBots.map((bot) => bot.look.colour)
-  const empty = messages.length === 0 && workingBotIds.length === 0 && waitingThreads.length === 0
+  const empty = items.length === 0 && workingBotIds.length === 0 && waitingThreads.length === 0
   const update = async (patch: Partial<TeamFormValue>): Promise<void> => {
     await rpc.invoke('bots.teams.update', { teamId, patch })
     await Promise.all([reload(), refreshBots()])
@@ -272,7 +274,8 @@ export function TeamChat({
             ) : (
               <div className="bot-chat-thread">
                 <TeamMessages
-                  messages={messages}
+                  items={items}
+                  lazy={lazy}
                   bots={byId}
                   workingBotIds={workingBotIds.filter(
                     (id) => !waitingThreads.some((entry) => entry.botId === id),

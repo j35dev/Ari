@@ -124,6 +124,7 @@ import { isChatProjectId } from '@ari/contracts/loose'
 import type { HelmProject } from '@ari/contracts/agent-control'
 import { RpcRegistry } from './rpc-registry'
 import { AppNavigation } from './app-navigation'
+import { newestFirst } from './newest-first'
 import { streamSessionReplay } from './session-replay'
 import { fetchAllowanceReading, ProviderAllowanceReader } from './provider-allowance'
 import { resetCreditId, resetCreditService } from './reset-credits'
@@ -4645,13 +4646,14 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
                     error: String(error),
                   }),
                 )
+        const send = (frame: SessionEventFrame): void => rpcRegistry.sendTo(params.id, frame)
         void streamSessionReplay(
           sessionId,
           async (sendChunk, sendSnapshot) => {
             await settled
             await engine.openSession(sessionId, sendChunk, sendSnapshot)
           },
-          (frame) => rpcRegistry.sendTo(params.id, frame),
+          params.params['newestFirst'] === true ? newestFirst(send) : send,
           (error) => log.warn('journal replay failed', { sessionId, error: String(error) }),
           () => engine.liveTurnId(sessionId),
           () => engine.worksBetweenTurns(sessionId),
