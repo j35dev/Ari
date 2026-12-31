@@ -6,7 +6,7 @@ import {
 } from '@ari/contracts/session'
 import { journalEventSchema, type JournalEvent } from '@ari/contracts/events'
 import { newTypedId } from '@ari/shared/ids'
-import { isHelmSession } from '@ari/contracts/helm'
+import { isHelmSession, sessionName } from '@ari/contracts/helm'
 import { createLogger } from '@ari/shared/logger'
 import { Journal } from './journal'
 import {
@@ -217,7 +217,7 @@ export function parseSessionIndex(raw: string): SessionIndex | null {
     lastSeq: value['lastSeq'],
     hasSession: value['hasSession'],
     projectId: value['projectId'],
-    title: value['title'],
+    title: sessionName({ projectId: value['projectId'], title: value['title'] }),
     updatedAt: value['updatedAt'],
     messageCount: value['messageCount'],
     lastMessagePreview: preview,

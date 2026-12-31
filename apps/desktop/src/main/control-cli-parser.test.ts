@@ -571,3 +571,62 @@ it('parses the Aria bot commands, naming a bot with --bot', () => {
   ])
     expect(() => cli.parse(bad)).toThrow()
 })
+
+it('parses the bot team commands', () => {
+  const parse = (...args: string[]) => {
+    const { method, params } = cli.parse(['bot', 'team', ...args])
+    return [method, params]
+  }
+  expect(parse('list')).toEqual(['bot.team.list', {}])
+  expect(parse('show', 'team_abc123', '--tail', '5')).toEqual([
+    'bot.team.show',
+    { teamId: 'team_abc123', tailMessages: 5 },
+  ])
+  expect(
+    parse('create', '--name', ' Launch ', '--bots', 'bot_a, bot_b', '--lead', 'bot_a', '--key', 'k'),
+  ).toEqual([
+    'bot.team.create',
+    { name: 'Launch', botIds: ['bot_a', 'bot_b'], leadBotId: 'bot_a', idempotencyKey: 'k' },
+  ])
+  expect(
+    parse('update', 'team_abc123', '--add', 'bot_c', '--remove', 'bot_a,bot_b', '--lead', 'none', '--key', 'k'),
+  ).toEqual([
+    'bot.team.update',
+    {
+      teamId: 'team_abc123',
+      addBotIds: ['bot_c'],
+      removeBotIds: ['bot_a', 'bot_b'],
+      leadBotId: null,
+      idempotencyKey: 'k',
+    },
+  ])
+  expect(parse('ask', 'team_abc123', '@Scout', 'go', '--wait', '--key', 'k')).toEqual([
+    'bot.team.ask',
+    { teamId: 'team_abc123', text: '@Scout go', idempotencyKey: 'k' },
+  ])
+  expect(parse('wait', 'team_abc123', '--timeout', '5')).toEqual([
+    'bot.team.wait',
+    { teamId: 'team_abc123', timeoutMs: 5_000 },
+  ])
+  expect(parse('stop', 'team_abc123', '--key', 'k')[0]).toBe('bot.team.stop')
+  expect(parse('delete', 'team_abc123', '--key', 'k')).toEqual([
+    'bot.team.delete',
+    { teamId: 'team_abc123', idempotencyKey: 'k' },
+  ])
+  for (const bad of [
+    [],
+    ['nuke', 'team_abc123'],
+    ['toString'],
+    ['list', 'team_abc123'],
+    ['show'],
+    ['show', 'team_abc123', '--tail', 'x'],
+    ['create', '--name', 'Launch'],
+    ['create', '--bots', 'bot_a,bot_b'],
+    ['create', '--name', 'Launch', '--bots', ','],
+    ['update', 'team_abc123'],
+    ['update', 'team_abc123', '--agent', 'claude'],
+    ['ask', 'team_abc123'],
+    ['delete', 'team_abc123', 'team_def456'],
+  ])
+    expect(() => parse(...bad)).toThrow()
+})

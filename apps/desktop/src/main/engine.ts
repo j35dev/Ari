@@ -35,7 +35,7 @@ import { isBotSession } from '@ari/contracts/bots'
 import { customizationPrompt } from '@ari/contracts/customize'
 import { helmReportRecipient } from '@ari/engine/helm'
 import { forEachOutline } from '@ari/engine/session-outline'
-import { isHelmSession } from '@ari/contracts/helm'
+import { isCoordinatorSession, isHelmSession } from '@ari/contracts/helm'
 import {
   coordinationContext,
   freshTurnContext,
@@ -2314,7 +2314,8 @@ export class Engine {
   async #generateTitle(sessionId: string, completedTurnId: string | null): Promise<boolean> {
     const model = await this.#deps.store.load(sessionId)
     const session = model.session
-    if (!session || session.parentSessionId) return true
+    // Aria's and a bot's chats keep their own names, so no model is asked for one.
+    if (!session || session.parentSessionId || isCoordinatorSession(session)) return true
     const prompts = model.messages
       .filter((m) => m.role === 'user')
       .map((m) => m.parts.find((p) => p.type === 'text')?.text ?? '')

@@ -18,15 +18,28 @@ export interface BotsState {
   /** Why the last read failed; null once one succeeds. */
   error: string | null
   route: BotsRoute
-  /** The panel beside a bot's chat. */
+  /** The panel beside a bot's or team's chat. */
   panelOpen: boolean
 }
 
 /** There is no push channel for bots: the roster is re-read while something shows it. */
 export const BOTS_POLL_MS = 4000
 
+const PANEL_KEY = 'ari.bot-panel.open'
+
 const HOME: BotsRoute = { kind: 'home' }
-let state: BotsState = { bots: null, teams: null, error: null, route: HOME, panelOpen: true }
+
+function initial(): BotsState {
+  let panelOpen = true
+  try {
+    panelOpen = localStorage.getItem(PANEL_KEY) !== '0'
+  } catch {
+    // Without storage the panel starts open.
+  }
+  return { bots: null, teams: null, error: null, route: HOME, panelOpen }
+}
+
+let state: BotsState = initial()
 const listeners = new Set<() => void>()
 let timer: ReturnType<typeof setInterval> | null = null
 let request = 0
@@ -110,11 +123,25 @@ export function setBotsRoute(route: BotsRoute): void {
   set({ route })
 }
 
-export function toggleBotsPanel(): void {
-  set({ panelOpen: !state.panelOpen })
+/** The user opened or closed the panel; the choice outlives a restart, like the sidebar's. */
+function choosePanel(panelOpen: boolean): void {
+  try {
+    localStorage.setItem(PANEL_KEY, panelOpen ? '1' : '0')
+  } catch {
+    // Remembering the choice is a convenience.
+  }
+  set({ panelOpen })
 }
 
-/** Shows the panel beside a bot's chat, e.g. for a file the bot shared. */
+export function toggleBotsPanel(): void {
+  choosePanel(!state.panelOpen)
+}
+
+export function closeBotsPanel(): void {
+  choosePanel(false)
+}
+
+/** Shows the panel for a file the bot shared; the remembered choice stays as it was. */
 export function openBotsPanel(): void {
   if (!state.panelOpen) set({ panelOpen: true })
 }
@@ -136,5 +163,5 @@ export function resetBotsStore(): void {
   request++
   pollers = 0
   listeners.clear()
-  state = { bots: null, teams: null, error: null, route: HOME, panelOpen: true }
+  state = initial()
 }

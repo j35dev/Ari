@@ -32,6 +32,14 @@ export function isHelmSession(session: { projectId: string } | null | undefined)
 }
 
 /**
+ * The name a session goes by. Aria's chat is always Aria: earlier versions named
+ * it after its first prompt, and a title saved then is kept but never shown.
+ */
+export function sessionName(session: { projectId: string; title: string }): string {
+  return isHelmSession(session) ? HELM_NAME : session.title
+}
+
+/**
  * Aria and every bot work the same way: from a home of their own they start
  * and follow sessions in the user's projects, and hear back when those finish.
  */

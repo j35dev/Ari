@@ -13,6 +13,8 @@ import {
   type ChildTask,
   type CreatedProject,
   type BotControlMethod,
+  type BotTeamControlMethod,
+  type BotTeamTranscript,
   type ControlMethod,
   type ControlParams,
   type ControlResult,
@@ -99,6 +101,8 @@ function projectAgentError(
   return `${choice} project agent ${identity}: ${reason}. Keep the saved choice; restore availability and retry with the same key.`
 }
 const PROJECT_HUMAN_WAIT_MS = 3 * 60_000
+/** How often a wait looks at a bot team, whose turns hand on to each other. */
+const BOT_TEAM_POLL_MS = 500
 
 /** Aria reads, waits on, asks and stops the user's bots; bots never reach each other. */
 function ariaReachesBot(caller: Session, target: Session): boolean {
@@ -260,6 +264,12 @@ export interface ControlHost {
   deliverCoordination?(message: CoordinationMessage): Promise<boolean>
   /** A bot's own memory and routines, answered for the bot whose session is calling. */
   bots?(callerId: string, method: BotControlMethod, params: unknown): Promise<unknown>
+  /** The group chats of the user's bots; waiting on one is answered here, from `show`. */
+  botTeams?(
+    callerId: string,
+    method: Exclude<BotTeamControlMethod, 'bot.team.wait'>,
+    params: unknown,
+  ): Promise<unknown>
   isolate(
     parent: Session,
     childId: string,
@@ -428,19 +438,11 @@ export class AgentControlService {
       if (named !== undefined && named !== caller.projectId)
         throw new ControlFailure('scope_denied', 'A bot changes only its own memory and routines.')
     }
-    const call = async (params: unknown): Promise<unknown> => {
-      try {
+    const call = (params: unknown): Promise<unknown> =>
+      this.#botAnswer(async () => {
         if (!this.host.bots) throw new ControlFailure('unsupported', 'Bots are unavailable.')
-        return await this.host.bots(caller.id, method, params)
-      } catch (error) {
-        if (error instanceof ControlFailure) throw error
-        // Limits and missing ids are worded for the agent to read and act on.
-        throw new ControlFailure(
-          'invalid_request',
-          error instanceof Error ? error.message : 'The bot command failed.',
-        )
-      }
-    }
+        return this.host.bots(caller.id, method, params)
+      })
     switch (method) {
       case 'bot.create': {
         const p = raw as ControlParams<'bot.create'>
@@ -464,6 +466,114 @@ export class AgentControlService {
       }
       default:
         return call(raw)
+    }
+  }
+
+  async #botAnswer<R>(run: () => Promise<R>): Promise<R> {
+    try {
+      return await run()
+    } catch (error) {
+      if (error instanceof ControlFailure) throw error
+      // Limits and missing ids are worded for the agent to read and act on.
+      throw new ControlFailure(
+        'invalid_request',
+        error instanceof Error ? error.message : 'The bot command failed.',
+      )
+    }
+  }
+
+  /**
+   * `ari bot team …`: the group chats of the user's bots. Aria manages them; a
+   * bot lists and reads the ones it is in, which the service checks along with
+   * each member's permissions.
+   */
+  async #botTeam(
+    caller: Session,
+    method: BotTeamControlMethod,
+    raw: unknown,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    if (isHelmSession(caller)) {
+      if (caller.archived)
+        throw new ControlFailure('scope_denied', 'Restore Aria before managing bot teams.')
+    } else if (!isBotSession(caller) || caller.archived)
+      throw new ControlFailure(
+        'scope_denied',
+        'Bot team commands work only from Aria, or inside a member bot’s own chat.',
+      )
+    else if (method !== 'bot.team.list' && method !== 'bot.team.show')
+      throw new ControlFailure('scope_denied', 'Only Aria manages and messages bot teams.')
+    const call = (
+      asked: Exclude<BotTeamControlMethod, 'bot.team.wait'>,
+      params: unknown,
+    ): Promise<unknown> =>
+      this.#botAnswer(async () => {
+        if (!this.host.botTeams)
+          throw new ControlFailure('unsupported', 'Bot teams are unavailable in this runtime.')
+        return this.host.botTeams(caller.id, asked, params)
+      })
+    if (method === 'bot.team.wait')
+      return this.#waitForBotTeam(
+        caller,
+        raw as ControlParams<'bot.team.wait'>,
+        (params) => call('bot.team.show', params) as Promise<BotTeamTranscript>,
+        signal,
+      )
+    if (method === 'bot.team.ask') this.#spendMessage(caller)
+    return call(method, raw)
+  }
+
+  /**
+   * Blocks until the team is quiet, a member asks Aria something, or everyone
+   * still answering is held up by the user. What it returns was read here, so
+   * those turns do not report to Aria again.
+   */
+  async #waitForBotTeam(
+    caller: Session,
+    { teamId, timeoutMs, ...limits }: ControlParams<'bot.team.wait'>,
+    show: (params: ControlParams<'bot.team.show'>) => Promise<BotTeamTranscript>,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      if (signal?.aborted) throw new ControlFailure('wait_cancelled', 'Wait was cancelled.')
+      const team = await show({ teamId, ...limits })
+      const working = team.members.filter((member) => member.working)
+      if (working.length === 0) {
+        for (const { sessionId } of team.members) {
+          const state = sessionId ? await this.host.store.loadExisting(sessionId) : null
+          const turnId = state?.lastTurn?.turnId
+          if (sessionId && state && turnId && turnRequester(state, turnId) === caller.id)
+            await this.#acknowledge(caller.id, sessionId, turnId, 'wait')
+        }
+        return { status: 'settled', ...team }
+      }
+      const waiting = []
+      for (const { botId, sessionId } of working) {
+        const state = sessionId ? await this.host.store.loadExisting(sessionId) : null
+        if (!state || (!state.pendingInputs.length && !state.pendingApprovals.length)) continue
+        const yours = (await questionOwnerSessionId(this.host.store, state)) === caller.id
+        waiting.push({
+          botId,
+          sessionId,
+          /** Aria answers these with `session answer`; anything else is the user's. */
+          questions: yours ? state.pendingInputs : [],
+          needsUser: state.pendingApprovals.length > 0 || !yours,
+        })
+      }
+      if (waiting.some((entry) => entry.questions.length > 0))
+        return { status: 'question', waiting, ...team }
+      if (waiting.length === working.length) return { status: 'needs_user', waiting, ...team }
+      if (Date.now() >= deadline) return { status: 'timeout', waiting, ...team }
+      await new Promise<void>((resolve) => {
+        const done = (): void => {
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', done)
+          resolve()
+        }
+        const timer = setTimeout(done, Math.min(BOT_TEAM_POLL_MS, deadline - Date.now()))
+        signal?.addEventListener('abort', done, { once: true })
+      })
     }
   }
 
@@ -799,7 +909,7 @@ export class AgentControlService {
             'bot.update',
           ].includes(method) && parsed.error.issues.some((issue) => issue.path[0] === 'modelId')
             ? 'This command requires --model. Ask the user which model to use.'
-            : /^(?:theme|widget|frontend)\./.test(method)
+            : /^(?:theme|widget|frontend|bot\.team)\./.test(method)
               ? parsed.error.issues
                   .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
                   .join('; ')
@@ -1111,6 +1221,15 @@ export class AgentControlService {
       case 'bot.ask':
       case 'bot.delete':
         return this.#bot(caller, method, raw)
+      case 'bot.team.list':
+      case 'bot.team.show':
+      case 'bot.team.create':
+      case 'bot.team.update':
+      case 'bot.team.ask':
+      case 'bot.team.wait':
+      case 'bot.team.stop':
+      case 'bot.team.delete':
+        return this.#botTeam(caller, method, raw, signal)
       case 'image.show': {
         if (!this.host.showImages)
           throw new ControlFailure('unsupported', 'Chat images are unavailable in this runtime.')
@@ -2764,11 +2883,8 @@ export class AgentControlService {
     }
   }
 
-  async #prompt(caller: Session, target: Session, text: string): Promise<SessionPromptReceipt> {
-    if (isCoordinatorSession(caller) && caller.archived)
-      throw new ControlFailure('scope_denied', 'Restore Aria before prompting a session.')
-    if (target.archived)
-      throw new ControlFailure('scope_denied', 'Restore the target session before prompting it.')
+  /** Counts one message this caller sends to another agent, against the shared rate limit. */
+  #spendMessage(caller: Session): void {
     if (!this.host.policy().enabled)
       throw new ControlFailure('delegation_disabled', 'Delegation is disabled.')
     const rate = this.#rates.get(caller.id)
@@ -2776,6 +2892,14 @@ export class AgentControlService {
     if (++bucket.count > 60)
       throw new ControlFailure('delegation_limit', 'Agent message rate limit reached.')
     this.#rates.set(caller.id, bucket)
+  }
+
+  async #prompt(caller: Session, target: Session, text: string): Promise<SessionPromptReceipt> {
+    if (isCoordinatorSession(caller) && caller.archived)
+      throw new ControlFailure('scope_denied', 'Restore Aria before prompting a session.')
+    if (target.archived)
+      throw new ControlFailure('scope_denied', 'Restore the target session before prompting it.')
+    this.#spendMessage(caller)
     const state = await this.host.store.load(target.id)
     if (state.queuedMessages.length >= 32)
       throw new ControlFailure('delegation_limit', 'Target message queue is full.')

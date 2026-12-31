@@ -389,6 +389,31 @@ describe('decideCommand', () => {
     expect(result.events.some((e) => e.type === 'session.updated')).toBe(false)
   })
 
+  it('never names Aria’s or a bot’s chat after a prompt, and refuses to rename Aria’s', () => {
+    for (const projectId of ['helm', 'bot_scout01']) {
+      const chat = applyEvent(initialReadModel(), {
+        type: 'session.created',
+        seq: 0,
+        at: 1000,
+        sessionId: session.id,
+        session: { ...session, projectId, title: 'New session' },
+      })
+      const sent = decideCommand(
+        chat,
+        { type: 'turn.start', sessionId: 'sess_1', text: 'fix the parser', attachments: [] },
+        ids,
+      )
+      expect(sent.accepted).toBe(true)
+      expect(sent.events.some((event) => event.type === 'session.updated')).toBe(false)
+      const renamed = decideCommand(
+        chat,
+        { type: 'session.update', sessionId: 'sess_1', title: 'Parser work' },
+        ids,
+      )
+      expect(renamed.accepted).toBe(projectId !== 'helm')
+    }
+  })
+
   it('names an untitled root from its first prompt and leaves a child title alone', () => {
     const root = applyEvent(initialReadModel(), {
       type: 'session.created',

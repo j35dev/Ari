@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Maximize, Monitor, PanelLeftOpen, PanelRight, SquarePlus, Users } from 'lucide-react'
 import { rpc } from '../lib/rpc'
+import { chordLabel } from '../lib/chord'
 import { cx, iconButton, iconButtonActive, textButton } from '../lib/recipes'
 import { MACOS_TRAFFIC_LIGHT_PAD, useWindowCaption } from '../lib/window-caption'
 import { WidgetSlot } from '../features/widgets'
@@ -23,6 +24,7 @@ const NO_DRAG = { WebkitAppRegion: 'no-drag' } as React.CSSProperties
  */
 export function Titlebar({
   panelOpen = false,
+  openPanelHint = 'Open panel: changes, files, terminal, browser',
   onTogglePanel,
   onExpandSidebar,
   minimal = false,
@@ -40,6 +42,8 @@ export function Titlebar({
 }: {
   /** The panel beside the session is showing. */
   panelOpen?: boolean
+  /** What the closed toggle says it opens. */
+  openPanelHint?: string
   /** Opens the panel on the tab last used, or closes it. Absent hides the toggle. */
   onTogglePanel?: () => void
   onExpandSidebar?: () => void
@@ -252,7 +256,7 @@ export function Titlebar({
               type="button"
               aria-label={panelOpen ? 'Close panel' : 'Open panel'}
               aria-pressed={panelOpen}
-              title={panelOpen ? 'Close panel' : 'Open panel: changes, files, terminal, browser'}
+              title={`${panelOpen ? 'Close panel' : openPanelHint} (${chordLabel('Mod+Alt+B')})`}
               onClick={onTogglePanel}
               className={cx(iconButton, panelOpen && iconButtonActive)}
             >

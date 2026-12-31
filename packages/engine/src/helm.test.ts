@@ -12,6 +12,7 @@ import { providerTurnContext } from './provider-context'
 import {
   findSessions,
   helmBotsBlock,
+  helmBotTeamsBlock,
   helmRow,
   helmSnapshot,
   helmReportRecipient,
@@ -1433,6 +1434,26 @@ it('lists the user’s bots in one short line each, and nothing when there are n
   expect(text).toContain(`${'r'.repeat(79)}…`)
   expect(text?.split('\n').filter((line) => line.startsWith('- '))).toHaveLength(12)
   expect(text).toContain('(2 more; use ari bot list.)')
+})
+
+it('lists bot teams with their members, apart from teams of people', () => {
+  expect(helmBotTeamsBlock([])).toBeNull()
+  const team = {
+    teamId: 'team_abc123',
+    name: 'Launch',
+    members: [
+      { name: 'Scout', lead: true, working: true },
+      { name: 'Quill', lead: false, working: false },
+    ],
+  }
+  const text = helmBotTeamsBlock([
+    team,
+    ...Array.from({ length: 12 }, (_, i) => ({ ...team, teamId: `team_more${i}` })),
+  ])
+  expect(text).toContain('not teams of people')
+  expect(text).toContain('ari bot team ask <teamId> "<message>"')
+  expect(text).toContain('- Launch (team_abc123): Scout (lead, answering), Quill')
+  expect(text).toContain('(1 more; use ari bot team list.)')
 })
 
 it('uses the saved project model rather than Aria current model or recent project sessions', async () => {

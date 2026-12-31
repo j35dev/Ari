@@ -386,6 +386,27 @@ export function helmBotsBlock(
   return `Bots (message one with \`ari bot ask <botId> "<message>"\`):\n${lines.join('\n')}${more}`
 }
 
+/** The group chats of those bots, one line each with every member; null when there are none. */
+export function helmBotTeamsBlock(
+  teams: readonly {
+    teamId: string
+    name: string
+    members: readonly { name: string; lead: boolean; working: boolean }[]
+  }[],
+): string | null {
+  if (teams.length === 0) return null
+  const lines = teams.slice(0, MAX_BOTS).map((team) => {
+    const members = team.members.map(({ name, lead, working }) => {
+      const notes = [...(lead ? ['lead'] : []), ...(working ? ['answering'] : [])]
+      return `${compact(name, 40)}${notes.length > 0 ? ` (${notes.join(', ')})` : ''}`
+    })
+    return `- ${compact(team.name, 40)} (${team.teamId}): ${members.join(', ')}`
+  })
+  const more =
+    teams.length > MAX_BOTS ? `\n(${teams.length - MAX_BOTS} more; use ari bot team list.)` : ''
+  return `Bot teams (group chats of these bots, not teams of people; message one with \`ari bot team ask <teamId> "<message>"\`):\n${lines.join('\n')}${more}`
+}
+
 /**
  * What Aria is told at the start of every turn: the projects it can reach,
  * what is running across them, and which of the sessions it asked for work

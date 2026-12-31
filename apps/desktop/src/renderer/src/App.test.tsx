@@ -328,6 +328,20 @@ describe('Shell session navigation keys', () => {
     expect(botsState().route).toEqual({ kind: 'chat', botId: 'bot_scout01' })
     // The bot's own session never lands in a pane, where a session view would open it.
     expect(JSON.stringify(splitLayoutSnapshot())).not.toContain('sess_scout')
+
+    // The panel beside the chat closes from its own header, and comes back from the title bar.
+    const panel = (): HTMLElement | null =>
+      screen.queryByRole('complementary', { name: 'Scout details' })
+    fireEvent.click(within(panel()!).getByRole('button', { name: 'Close details' }))
+    expect(panel()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open panel' }))
+    expect(panel()).toBeInTheDocument()
+    // The keyboard does the same, from the message box too.
+    const box = screen.getByRole('textbox', { name: /Message Scout/ })
+    fireEvent.keyDown(box, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })
+    expect(panel()).toBeNull()
+    fireEvent.keyDown(box, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })
+    expect(panel()).toBeInTheDocument()
     resetBotsStore()
   })
 
@@ -565,6 +579,33 @@ describe('Shell session navigation keys', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Go to Browser' }))
     expect(await screen.findByRole('textbox', { name: 'Address' })).toBeInTheDocument()
     expect(localStorage.getItem('ari.browser.autoReveal')).toBe('1')
+  })
+
+  it('tells an older Aria chat apart by its date in the palette', async () => {
+    const base = invokeMock.getMockImplementation()!
+    const settings = settingsSchema.parse({ version: 1, experimental: { ariaEnabled: true } })
+    const chat = { projectId: HELM_PROJECT_ID, title: 'Aria', messageCount: 1 }
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'settings.get') return settings
+      if (method === 'session.list')
+        return [
+          ...((await base(method, params)) as object[]),
+          { ...chat, id: 'sess_aria', updatedAt: NOW },
+          { ...chat, id: 'sess_aria_old', updatedAt: new Date(2026, 2, 9, 12).getTime() },
+        ]
+      if (method === 'aria.status') return { state: 'idle' }
+      return base(method, params)
+    })
+    render(<App />)
+    await screen.findByText('Alpha', {}, { timeout: 10_000 })
+    // The palette leaves out the chat already on screen.
+    fireEvent.click(screen.getByText('Alpha'))
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Search commands' }), { target: { value: 'aria' } })
+    const names = (await screen.findAllByRole('option')).map((option) => option.textContent)
+    const date = new Date(2026, 2, 9).toLocaleDateString(undefined, { dateStyle: 'medium' })
+    expect(names).toContain('Aria')
+    expect(names).toContain(`Aria, ${date}`)
   })
 
   it('returns to a recent session without reloading or resubscribing it', async () => {

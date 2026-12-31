@@ -293,6 +293,7 @@ export const TEAM_MIN_BOTS = 2
 export const TEAM_MAX_BOTS = 6
 /** Bot-to-bot handoffs a single user message may set off before the team waits for the user. */
 export const TEAM_MAX_HOPS = 6
+export const TEAM_TEXT_MAX = 32_000
 
 export const teamSchema = z.object({
   id: teamIdSchema,
@@ -321,12 +322,13 @@ export const teamMessageSchema = z.object({
   teamId: teamIdSchema,
   at: timestampSchema,
   from: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('user') }),
+    /** `via` marks what Aria posted for the user. */
+    z.object({ kind: z.literal('user'), via: z.literal('aria').optional() }),
     z.object({ kind: z.literal('bot'), botId: botIdSchema }),
     /** A one-line event, such as a handoff or a member joining. */
     z.object({ kind: z.literal('system'), botId: botIdSchema.optional() }),
   ]),
-  text: z.string().max(32_000),
+  text: z.string().max(TEAM_TEXT_MAX),
   ...teamMessageFiles,
   /** Bots this message addresses with an @mention. */
   mentions: z.array(botIdSchema),
@@ -579,7 +581,7 @@ export const botsRpcParams = {
     limit: z.number().int().min(1).max(500).optional(),
   }),
   'bots.teams.send': z
-    .strictObject({ ...team, text: z.string().trim().max(32_000), ...teamMessageFiles })
+    .strictObject({ ...team, text: z.string().trim().max(TEAM_TEXT_MAX), ...teamMessageFiles })
     .refine(
       ({ text, attachments, documents }) =>
         Boolean(text || attachments?.length || documents?.length),

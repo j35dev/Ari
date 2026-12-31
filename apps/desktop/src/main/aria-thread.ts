@@ -1,5 +1,4 @@
-import { isHelmSession, HELM_PROJECT_ID } from '@ari/contracts/helm'
-import { DEFAULT_SESSION_TITLE } from '@ari/engine/title'
+import { isHelmSession, HELM_NAME, HELM_PROJECT_ID } from '@ari/contracts/helm'
 import type { SessionCreateParams, SessionSummary } from '@ari/contracts/rpc'
 import type { Settings } from '@ari/contracts/settings'
 import type { Session } from '@ari/contracts/session'
@@ -47,7 +46,7 @@ export class AriaThread {
       ...defaults,
       permissionMode: settings.sessions.defaultPermissionMode,
       projectId: HELM_PROJECT_ID,
-      title: DEFAULT_SESSION_TITLE,
+      title: HELM_NAME,
     })
   }
 
@@ -71,7 +70,7 @@ export class AriaThread {
       await this.deps.destroySession(current.id)
       return createSession(this.deps, {
         projectId: HELM_PROJECT_ID,
-        title: DEFAULT_SESSION_TITLE,
+        title: HELM_NAME,
         driverKind: session.driverKind,
         modelId: session.modelId,
         effort: session.effort,

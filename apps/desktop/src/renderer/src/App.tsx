@@ -940,6 +940,7 @@ function Shell({
   // Late-bound so the global key handler (registered before the session
   // starters exist) can still open the new-session rail.
   const newSessionRef = useRef<(() => void) | null>(null)
+  const togglePanelRef = useRef<(() => void) | undefined>(undefined)
   /** Opens a composer that belongs to no project; the same indirection. */
   const startChatRef = useRef<() => void>(() => undefined)
 
@@ -1153,21 +1154,26 @@ function Shell({
     setWorkspaceDialog('usage')
   }, [remoteActive, toast])
 
-  const paletteSessions = useMemo(
-    () =>
-      navigation.sessions
-        .filter((session) => !session.archived && session.id !== activeSessionId)
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map((session) => ({
-          id: session.id,
-          title: session.title,
-          project:
-            navigation.sidebarProjects.find((project) => project.id === session.projectId)?.name ??
-            null,
-          open: () => selectSessionRef.current(session.id),
-        })),
-    [navigation.sessions, navigation.sidebarProjects, activeSessionId],
-  )
+  const paletteSessions = useMemo(() => {
+    const aria = navigation.sessions
+      .filter((session) => isHelmSession(session) && !session.archived)
+      .reduce((latest, session) => Math.max(latest, session.updatedAt), 0)
+    return navigation.sessions
+      .filter((session) => !session.archived && session.id !== activeSessionId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((session) => ({
+        id: session.id,
+        // Every Aria chat has one name, so an older one says when it was last used.
+        title:
+          isHelmSession(session) && session.updatedAt < aria
+            ? `${session.title}, ${new Date(session.updatedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}`
+            : session.title,
+        project:
+          navigation.sidebarProjects.find((project) => project.id === session.projectId)?.name ??
+          null,
+        open: () => selectSessionRef.current(session.id),
+      }))
+  }, [navigation.sessions, navigation.sidebarProjects, activeSessionId])
 
   const commands = useCommands({
     sessions: paletteSessions,
@@ -1487,6 +1493,12 @@ function Shell({
         if (tabsVisible && !paletteOpen && !searchOpen) {
           e.preventDefault()
           createSpace()
+        }
+      }
+      if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && altLetter('b')) {
+        if (togglePanelRef.current && !paletteOpen && !searchOpen && !settingsOpen) {
+          e.preventDefault()
+          togglePanelRef.current()
         }
       }
       if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && altLetter('w')) {
@@ -2363,6 +2375,40 @@ function Shell({
       : botsShown
         ? botsChrome.route.kind === 'chat' || botsChrome.route.kind === 'team'
         : !triageShown
+  const togglePanel = !panelAvailable
+    ? undefined
+    : () => {
+        // In a team thread the toggle is for the thread's own panel.
+        if (teamShown) {
+          toggleCoworkPanel()
+          return
+        }
+        // In a bot's or a team's chat the toggle is for that chat's own panel.
+        if (botsShown) {
+          toggleBotsPanel()
+          return
+        }
+        if (inspector !== null) {
+          if (inspector === 'browser') setBrowserAutoReveal(false)
+          setInspector(null)
+          return
+        }
+        const last = lastPanelRef.current
+        const next: InspectorId =
+          last === 'overview'
+            ? ariaActive
+              ? 'overview'
+              : 'changes'
+            : (last === 'browser' && remoteActive) || (last === 'preview' && !sharedFile)
+              ? 'changes'
+              : last
+        leaveWorkspaceTool()
+        setFullPage(null)
+        if (next === 'changes') setSourceControlTab('changes')
+        if (next === 'browser') setBrowserAutoReveal(true)
+        setInspector(next)
+      }
+  togglePanelRef.current = togglePanel
   /** An unnamed space is called after what it holds: its session, or its draft's project. */
   const spaceTitle = (space: (typeof spaceStore.spaces)[number]): string => {
     if (!/^Space \d+$/.test(space.name)) return space.name
@@ -2424,41 +2470,8 @@ function Shell({
         panelOpen={
           botsShown ? botsChrome.panelOpen : teamShown ? coworkChrome.panelOpen : inspector !== null
         }
-        onTogglePanel={
-          !panelAvailable
-            ? undefined
-            : () => {
-                // In a team thread the toggle is for the thread's own panel.
-                if (teamShown) {
-                  toggleCoworkPanel()
-                  return
-                }
-                // In a bot's or a team's chat the toggle is for that chat's own panel.
-                if (botsShown) {
-                  toggleBotsPanel()
-                  return
-                }
-                if (inspector !== null) {
-                  if (inspector === 'browser') setBrowserAutoReveal(false)
-                  setInspector(null)
-                  return
-                }
-                const last = lastPanelRef.current
-                const next: InspectorId =
-                  last === 'overview'
-                    ? ariaActive
-                      ? 'overview'
-                      : 'changes'
-                    : (last === 'browser' && remoteActive) || (last === 'preview' && !sharedFile)
-                      ? 'changes'
-                      : last
-                leaveWorkspaceTool()
-                setFullPage(null)
-                if (next === 'changes') setSourceControlTab('changes')
-                if (next === 'browser') setBrowserAutoReveal(true)
-                setInspector(next)
-              }
-        }
+        openPanelHint={botsShown || teamShown ? 'Open panel' : undefined}
+        onTogglePanel={togglePanel}
         leading={
           // The hub brings a list of its own where the sidebar was.
           workspaceToolOpen ? (

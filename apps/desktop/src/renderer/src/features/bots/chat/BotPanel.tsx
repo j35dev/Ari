@@ -1,21 +1,23 @@
 import { useEffect, useState } from 'react'
 import type { BotRoutine, BotView } from '@ari/contracts/bots'
-import { cx, quietButton, sectionLabel, tab, tabSelected } from '../../../lib/recipes'
+import { cx, quietButton, sectionLabel } from '../../../lib/recipes'
 import { FileExplorer } from '../../files/FileExplorer'
 import { SharedFilePreview } from '../../shared-files/SharedFilePreview'
 import type { OpenedSharedFile } from '../../shared-files/shared-file-store'
 import { ErrorBoundary } from '../../../shell/ErrorBoundary'
+import { PanelTabs, type PanelTab } from '../../../shell/PanelTabs'
 import { BotComputer } from '../computer/BotComputer'
 import type { BotDetails } from '../bot-details'
 import { ModelBadge, PERMISSION_OPTIONS } from '../BotBrain'
 import { BotKnowledgeCard } from '../BotKnowledge'
 import { BotSidePanel } from '../BotSidePanel'
+import { closeBotsPanel } from '../bots-store'
 import { FactList, RoutineDialog, RoutineList } from '../BotRoutines'
 import type { DatedCard } from './chat-items'
 import { InboxTab } from './InboxTab'
 import { useBotCards } from './use-bot-cards'
 
-type PanelTab = 'overview' | 'preview' | 'inbox' | 'computer' | 'files'
+type BotTab = 'overview' | 'preview' | 'inbox' | 'computer' | 'files'
 
 export interface NeedsYou {
   key: string
@@ -82,7 +84,7 @@ export function BotPanel({
   /** Where the model and permissions are changed. */
   onOpenProfile: () => void
 }) {
-  const [picked, setActive] = useState<PanelTab>(preview ? 'preview' : 'overview')
+  const [picked, setActive] = useState<BotTab>(preview ? 'preview' : 'overview')
   const active = picked === 'preview' && !preview ? 'overview' : picked
   // Opening a file from the chat brings its preview forward.
   useEffect(() => {
@@ -91,7 +93,7 @@ export function BotPanel({
   const [editing, setEditing] = useState<BotRoutine | 'new' | null>(null)
   const cards = useBotCards(view.bot.id)
   const open = handed.filter((entry) => !cards.get(entry.card.id)?.status).length
-  const tabs: { id: PanelTab; label: string; count?: number }[] = [
+  const tabs: PanelTab<BotTab>[] = [
     { id: 'overview', label: 'Overview' },
     ...(preview ? [{ id: 'preview' as const, label: 'Preview' }] : []),
     ...(handed.length > 0 ? [{ id: 'inbox' as const, label: 'Inbox', count: open }] : []),
@@ -105,36 +107,14 @@ export function BotPanel({
 
   return (
     <BotSidePanel label={`${view.bot.name} details`}>
-      <div
-        role="tablist"
-        aria-label="Bot panel"
-        className="flex h-11 shrink-0 items-center gap-px overflow-x-auto border-b border-border px-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        onKeyDown={(event) => {
-          if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-          event.preventDefault()
-          const index = tabs.findIndex((entry) => entry.id === active)
-          const next =
-            tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]
-          if (next) setActive(next.id)
-        }}
-      >
-        {tabs.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            role="tab"
-            aria-selected={entry.id === active}
-            tabIndex={entry.id === active ? 0 : -1}
-            onClick={() => setActive(entry.id)}
-            className={cx(tab, 'shrink-0 px-2', entry.id === active && tabSelected)}
-          >
-            {entry.label}
-            {entry.count ? (
-              <span className="text-xs tabular-nums text-fg-subtle">{entry.count}</span>
-            ) : null}
-          </button>
-        ))}
-      </div>
+      <PanelTabs
+        label="Bot panel"
+        tabs={tabs}
+        active={active}
+        onSelect={setActive}
+        onClose={closeBotsPanel}
+        closeLabel="Close details"
+      />
       {details.error ? (
         <p role="status" className="px-4 pt-3 text-[13px] text-fg-subtle">
           {details.error}

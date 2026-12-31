@@ -673,7 +673,8 @@ Aria also manages the user's bots (see Bots below for the commands). The
 `ari bot ask`, create one only when the user asks, and choose its provider and
 model exactly as for project sessions: the one the user named, otherwise ask
 the user once, suggesting your current model. Delete a bot only when the user
-explicitly asks to delete it.
+explicitly asks to delete it. The block also lists bot teams, the group chats of
+those bots, with their members; see Bot teams below.
 
 ## Getting results
 
@@ -828,7 +829,7 @@ A bot starts and follows work in the user's projects the way Aria does:
 Finished sessions report back to the bot's chat. A session started in a
 project without a saved agent runs on the bot's own provider and model.
 Creating projects, project leads, switching providers, destroying sessions,
-managing other bots and `ari app open` remain Aria's.
+managing other bots and bot teams, and `ari app open` remain Aria's.
 
 ### Bots, from Aria
 
@@ -861,6 +862,55 @@ with higher permissions than its own. Bot chats are not opened with
 the bot, its chat, memory and routines, and stops the work it started. It
 cannot be undone, so unlike the other `ari bot` commands it keeps the usual
 shell permission prompt.
+
+### Bot teams
+
+A bot team is a group chat of two to six of the user's bots with the user. It is
+not one of Ari's shared teams of people, which the CLI does not manage.
+
+```sh
+ari bot team list --json                 # every bot team with its members; a bot sees only its own teams
+ari bot team show TEAM_ID [--tail 20] [--max-chars 16000] --json   # members, lead and latest messages
+```
+
+Everything else is Aria's:
+
+```sh
+ari bot team create --name "Launch" --bots BOT_ID,BOT_ID [--lead BOT_ID] --key launch-1 --json
+ari bot team update TEAM_ID [--name "Release"] [--add BOT_ID,BOT_ID] [--remove BOT_ID] [--lead BOT_ID|none] --key launch-2 --json
+ari bot team ask TEAM_ID "@Scout check the build, @Quill draft the notes." [--wait] --key ask-1 --json
+ari bot team wait TEAM_ID [--timeout 600] --json
+ari bot team stop TEAM_ID --key stop-1 --json
+ari bot team delete TEAM_ID --key delete-1 --json   # only when the user explicitly asks
+```
+
+Teams come back as `{ teamId, name, leadBotId, members, lastMessage,
+lastMessageAt }`. Each member has `botId`, `name`, `role` and `working`, and for
+Aria `permissionMode` and `sessionId`, the member's own session behind this chat
+(null before its first turn; `ari session read` shows its work). `show` adds
+`messages`, oldest first, with `from` set to `user`, `aria`, `note` or a bot id,
+and `truncated` when older ones were left out.
+
+`ask` posts in the team's chat, marked as coming from Aria for the user. Members
+named with `@Name` answer; if it names nobody the lead does, or the first member
+when there is no lead. A member that names a teammate hands it work, up to six
+handoffs per message. The team answers in the background, and each member's turn
+reports back to Aria like a session Aria prompted, titled "<bot> in <team>". A
+reply of exactly `[pass]` means it had nothing to add and is not posted. A
+member's question comes to Aria: answer it with `ari session answer SESSION_ID
+--input INPUT_ID "..."`. Approvals stay with the user.
+
+`wait` (or `ask --wait`) returns `status`: `settled` when everyone is done,
+`question` when a member asks Aria something, `needs_user` when everyone still
+answering waits on the user, or `timeout`, with `waiting` and the latest
+messages. Turns read through a settled `wait` are not reported again.
+
+Removing a member deletes its session for that chat; the bot itself stays. If
+the lead leaves, the team has no lead. A team keeps at least two bots. Aria
+cannot message a team, or create, rename or add to one, or set its lead, while a
+member has higher permissions than Aria; it can still read it, take members out,
+stop it and delete it. `delete` removes the team and its chat, not the bots; it
+cannot be undone, so it keeps the usual shell permission prompt.
 
 ## Integrating changes
 

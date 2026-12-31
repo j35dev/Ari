@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BOT_HUES, type TeamMessage, type TeamThread } from '@ari/contracts/bots'
-import { botsState, resetBotsStore } from '../bots-store'
+import { botsState, openBotsPanel, resetBotsStore, toggleBotsPanel } from '../bots-store'
 import { teamFixture, viewFixture } from '../test-fixtures'
 import { nameList, TeamChat } from './TeamChat'
 import { mentionDraft } from './TeamComposer'
@@ -78,12 +78,26 @@ const calls = (method: string): unknown[] =>
 beforeEach(() => {
   invoke.mockReset()
   useBotSession.mockReset()
+  localStorage.removeItem('ari.bot-panel.open')
   resetBotsStore()
   n = 0
   thread = { team: launch, messages: history(), workingBotIds: [], waitingThreads: [] }
 })
 
 describe('TeamChat', () => {
+  it('says which messages Aria posted for the user', async () => {
+    thread.messages = [
+      message({ kind: 'user' }, 'Mine'),
+      message({ kind: 'user', via: 'aria' }, 'Sent by Aria'),
+    ]
+    serve()
+    render(<TeamChat teamId={team.id} />)
+    const sent = await screen.findByText('Sent by Aria')
+    const note = screen.getByText('Aria asked the team')
+    expect(note.compareDocumentPosition(sent)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getAllByText('Aria asked the team')).toHaveLength(1)
+  })
+
   it('lets the user answer requests from the waiting team session', async () => {
     const sessionId = 'sess_team_forge'
     thread.waitingThreads = [{ botId: forge.bot.id, sessionId }]
@@ -292,6 +306,29 @@ describe('TeamChat', () => {
     ])
     await userEvent.click(within(panel).getByRole('button', { name: /Quill/ }))
     expect(botsState().route).toEqual({ kind: 'chat', botId: quill.bot.id })
+  })
+
+  it('closes its panel, and stays closed after a restart until it is opened again', async () => {
+    serve()
+    const first = render(<TeamChat teamId={team.id} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Close details' }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(screen.queryByRole('separator', { name: 'Resize panel' })).toBeNull()
+    first.unmount()
+
+    resetBotsStore()
+    const second = render(<TeamChat teamId={team.id} />)
+    await screen.findByRole('region', { name: team.name })
+    expect(screen.queryByRole('complementary')).toBeNull()
+    // A shared file brings the panel up without changing what the user chose.
+    act(() => openBotsPanel())
+    expect(screen.getByRole('complementary')).toBeInTheDocument()
+    second.unmount()
+    resetBotsStore()
+    expect(botsState().panelOpen).toBe(false)
+    toggleBotsPanel()
+    resetBotsStore()
+    expect(botsState().panelOpen).toBe(true)
   })
 
   it('lists the sessions members are running under Work', async () => {

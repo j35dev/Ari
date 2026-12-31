@@ -837,17 +837,25 @@ export class BotService {
 
   // ───────── the bot's own CLI ─────────
 
+  /** Who runs an `ari bot` command: Aria, or the bot whose session it is. */
+  async controlCaller(
+    callerId: string,
+  ): Promise<{ aria: Session; own: null } | { aria: null; own: Bot }> {
+    const session = (await this.#deps.store.loadExisting(callerId))?.session
+    const own = await this.botForSession(session)
+    if (own) return { aria: null, own }
+    if (!session || !isHelmSession(session))
+      throw new Error('Bot commands work only inside a bot’s own chat, or from Aria.')
+    return { aria: session, own: null }
+  }
+
   /**
    * Answers `ari bot …`. From a bot's session it acts on that bot. From Aria
    * it acts on the bot the command names, and also creates, changes, asks and
    * deletes bots; the engine has already checked the brain and who may call.
    */
   async agentControl(callerId: string, method: BotControlMethod, raw: unknown): Promise<unknown> {
-    const session = (await this.#deps.store.loadExisting(callerId))?.session
-    const own = await this.botForSession(session)
-    if (!own && !(session && isHelmSession(session)))
-      throw new Error('Bot commands work only inside a bot’s own chat, or from Aria.')
-    const aria = own ? null : (session as Session)
+    const { aria, own } = await this.controlCaller(callerId)
     const named = (raw as { botId?: unknown } | null)?.botId
     if (own && named !== undefined && named !== own.id)
       throw new ControlFailure('scope_denied', 'A bot changes only its own memory and routines.')
@@ -1008,15 +1016,38 @@ export class BotService {
 
   /** Begins the timer. Runs left open by a previous process are closed first. */
   async start(): Promise<void> {
-    for (const bot of await this.bots.list())
+    const bots = await this.bots.list()
+    for (const bot of bots)
       await this.runs(bot.id)
         .closeStale(this.#now())
         .catch((error: unknown) =>
           log.warn('stale bot runs could not be closed', { botId: bot.id, error: String(error) }),
         )
+    await this.#restoreNames(bots)
     this.#timer ??= setInterval(() => void this.sweep(), SWEEP_INTERVAL_MS)
     this.#timer.unref?.()
     void this.sweep()
+  }
+
+  /** Earlier versions could name a bot's chat after a prompt; it goes by the bot's name again. */
+  async #restoreNames(bots: readonly Bot[]): Promise<void> {
+    if (bots.length === 0) return
+    try {
+      const titles = new Map(
+        (await this.#deps.store.listSessions()).map((row) => [row.id, row.title]),
+      )
+      for (const bot of bots) {
+        const title = bot.sessionId ? titles.get(bot.sessionId) : undefined
+        if (bot.sessionId && title !== undefined && title !== bot.name)
+          await this.#deps.dispatch({
+            type: 'session.update',
+            sessionId: bot.sessionId,
+            title: bot.name,
+          })
+      }
+    } catch (error) {
+      log.warn('bot chat names could not be restored', { error: String(error) })
+    }
   }
 
   dispose(): void {

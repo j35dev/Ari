@@ -114,7 +114,7 @@ import { RunningTurnCounter } from './running-turns'
 import { SessionNotifier } from './session-notifier'
 import { ResumeSchedule, routineHost } from './resume-schedule'
 import { controlCliApproval } from '@ari/engine/control-cli'
-import { helmBotsBlock, helmSnapshot } from '@ari/engine/helm'
+import { helmBotsBlock, helmBotTeamsBlock, helmSnapshot } from '@ari/engine/helm'
 import { initialReadModel } from '@ari/engine/projection'
 import { modelTitleStrategy } from '@ari/engine/title'
 import type { SessionListEntry } from '@ari/engine/session-store'
@@ -2031,9 +2031,22 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const roster = helmBotsBlock(
         bots.map(({ bot, status }) => ({ botId: bot.id, name: bot.name, role: bot.role, status })),
       )
+      const teams = await (teamsRef?.list() ?? Promise.resolve([])).catch(() => [])
+      const botNames = new Map(bots.map(({ bot }) => [bot.id, bot.name]))
+      const teamRoster = helmBotTeamsBlock(
+        teams.map(({ team, workingBotIds }) => ({
+          teamId: team.id,
+          name: team.name,
+          members: team.botIds.map((id) => ({
+            name: botNames.get(id) ?? id,
+            lead: id === team.leadBotId,
+            working: workingBotIds.includes(id),
+          })),
+        })),
+      )
       const name = (await profileRef?.name().catch(() => '')) ?? ''
-      const who = name ? `\n\nThe user's name is ${name}.` : ''
-      return roster === null ? `${snapshot}${who}` : `${snapshot}\n\n${roster}${who}`
+      const who = name ? `The user's name is ${name}.` : null
+      return [snapshot, roster, teamRoster, who].filter((part) => part !== null).join('\n\n')
     },
     deliversResults: () => {
       const { enabled, autoDeliverResults } = getSettingsStore().current.delegation
@@ -2289,6 +2302,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         projects: helmProjects,
         themes: themeLibrary,
         bots: (callerId, method, params) => bots.agentControl(callerId, method, params),
+        botTeams: (callerId, method, params) => teams.agentControl(callerId, method, params),
         widgets: widgetLibrary,
         ...(options.frontends ? { frontends: options.frontends } : {}),
         openApp: (callerId, target, requestId, signal) =>
