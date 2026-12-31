@@ -25,6 +25,7 @@ import type {
   Driver,
   ProviderAdapter,
   SessionAttachment,
+  ToolGuard,
 } from '../driver'
 import { UNKNOWN_PROVIDER_CAPABILITIES, ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
 import { promptWithAttachments, textWithAttachments } from '../attachments'
@@ -139,6 +140,11 @@ export interface LegacyChildProcess {
 
 export class CodexDriver implements Driver {
   readonly kind = 'codex' as const
+  /**
+   * Codex runs a command its own `.rules` files allow without asking anyone,
+   * and the app-server has no switch to ignore those files.
+   */
+  readonly toolGuard = 'partial' as const
 
   capabilities() {
     return this.options.probe === null
@@ -206,11 +212,15 @@ export class CodexDriver implements Driver {
           return adapter
         }
       } catch (error) {
+        if (session.toolGuard) throw error
         log.warn('codex app-server failed; falling back to exec --json', {
           error: formatUnknownError(error),
         })
       }
     }
+    // `exec` cannot ask before a command runs.
+    if (session.toolGuard)
+      throw new Error('This session needs Codex’s app-server, which this Codex does not have.')
     return this.createLegacy(session)
   }
 
@@ -257,6 +267,95 @@ export function threadOptions(mode: PermissionMode): {
     case 'full':
       return { sandbox: 'danger-full-access', approvalPolicy: 'never' }
   }
+}
+
+/** Codex features that act outside the approval requests Ari answers. */
+const UNGUARDED_FEATURES = [
+  'apps',
+  'plugins',
+  'remote_plugin',
+  'computer_use',
+  'browser_use',
+  'browser_use_external',
+  'in_app_browser',
+  'in_app_local_automation',
+  'multi_agent',
+  'multi_agent_v2',
+]
+
+/**
+ * A guarded thread's settings: every patch, and every command Codex does not know
+ * to be read-only, asks first, and the guard answers. The sandbox stays off because
+ * it would also cut `ari` off from Ari's control pipe.
+ */
+async function guardedThreadOptions(
+  connection: Pick<AppServerConnection, 'request'>,
+  cwd: string,
+): Promise<Record<string, unknown>> {
+  // A user's MCP server can write files without asking Codex or Ari.
+  const read = (await connection.request('config/read', { cwd }, 15_000)) as {
+    config?: { mcp_servers?: Record<string, unknown> | null }
+  } | null
+  return {
+    sandbox: 'danger-full-access',
+    approvalPolicy: 'untrusted',
+    config: {
+      features: Object.fromEntries(UNGUARDED_FEATURES.map((name) => [name, false])),
+      mcp_servers: Object.fromEntries(
+        Object.keys(read?.config?.mcp_servers ?? {}).map((name) => [name, { enabled: false }]),
+      ),
+    },
+  }
+}
+
+/**
+ * The command inside the shell Codex wraps it in, and which shell that is. Null
+ * for anything else, which the guard then refuses.
+ */
+export function unwrapCodexCommand(
+  command: string,
+): { script: string; shell: 'posix' | 'powershell' | 'cmd' } | null {
+  const wrapped =
+    /^(?:"([^"]+)"|'([^']+)'|(\S+)) (?:-NoProfile |-NoLogo )*(-lc|-c|-Command|\/c) ([\s\S]+)$/i.exec(
+      command,
+    )
+  if (!wrapped) return null
+  const program = (wrapped[1] ?? wrapped[2] ?? wrapped[3] ?? '').split(/[\\/]/).at(-1) ?? ''
+  const name = program.toLowerCase().replace(/\.exe$/, '')
+  const shell = ['bash', 'zsh', 'sh'].includes(name)
+    ? 'posix'
+    : ['powershell', 'pwsh'].includes(name)
+      ? 'powershell'
+      : name === 'cmd'
+        ? 'cmd'
+        : null
+  if (shell === null) return null
+  const script = unquoteWord(wrapped[5] as string)
+  return script === null ? null : { script, shell }
+}
+
+/** Codex prints its argv quoted for a POSIX shell. One whole quoted word, or null. */
+function unquoteWord(word: string): string | null {
+  if (/^[\w./:=@,+%-]+$/.test(word)) return word
+  if (/^'(?:[^']|'\\''|'"'"')*'$/.test(word)) return word.slice(1, -1).replace(/'\\''|'"'"'/g, "'")
+  if (/^"(?:[^"\\$`]|\\["\\$`])*"$/.test(word)) return word.slice(1, -1).replace(/\\(.)/g, '$1')
+  return null
+}
+
+/** Why a guarded session may not do what this approval request asks, or null. */
+function guardRefusal(guard: ToolGuard, method: string, params: Record<string, unknown>) {
+  if (method !== 'item/commandExecution/requestApproval')
+    return guard({ tool: 'file-change', input: params })
+  // Typing into a running program, or opening the network, is not a command to read.
+  if (params['kind'] !== undefined && params['kind'] !== 'command')
+    return guard({ tool: 'command-approval', input: params })
+  const command = typeof params['command'] === 'string' ? params['command'] : ''
+  const inner = unwrapCodexCommand(command)
+  return guard({
+    tool: 'bash',
+    input: { command: inner?.script ?? command },
+    shell: inner?.shell ?? 'unknown',
+  })
 }
 
 export interface CodexAppServerAdapter extends ProviderAdapter {
@@ -507,6 +606,14 @@ export async function createCodexAppServerAdapter(
         ])
         return
       }
+      if (session.toolGuard) {
+        const refused = guardRefusal(session.toolGuard, method, params) !== null
+        // Every command asks here, so under full access the guard's yes is the answer.
+        if (refused || session.permissionMode === 'full') {
+          connection.respond(inbound.requestId, { decision: refused ? 'decline' : 'accept' })
+          return
+        }
+      }
       // Include the wire request as well as its full ownership. Two threads
       // may reuse item ids, and a later request may revisit the same item.
       const approvalId = `codex-appr-${encodeURIComponent(
@@ -602,6 +709,14 @@ export async function createCodexAppServerAdapter(
     cwd: session.workspacePath,
     approvalPolicy: options.approvalPolicy,
     ...(options.sandbox !== null ? { sandbox: options.sandbox } : {}),
+    ...(session.toolGuard
+      ? await guardedThreadOptions(connection, session.workspacePath).catch(
+          async (error: unknown) => {
+            await connection.kill()
+            throw error
+          },
+        )
+      : {}),
     ...(session.modelId !== null && session.modelId !== 'default'
       ? { model: session.modelId }
       : {}),

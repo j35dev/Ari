@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AdapterSession } from '../driver'
-import { buildCodexArgs } from './codex-driver'
+import { buildCodexArgs, unwrapCodexCommand } from './codex-driver'
 
 const base: AdapterSession = {
   sessionId: 'sess_1',
@@ -64,5 +64,30 @@ describe('buildCodexArgs', () => {
     expect(args.slice(2, 5)).toEqual(['exec', 'resume', 'thr_old'])
     expect(args).toContain('--json')
     expect(args[args.length - 1]).toBe('-')
+  })
+})
+
+describe('unwrapCodexCommand', () => {
+  it.each([
+    [`/bin/zsh -lc 'git status'`, { script: 'git status', shell: 'posix' }],
+    ['bash -lc ls', { script: 'ls', shell: 'posix' }],
+    [`bash -lc 'echo '\\''hi'\\'''`, { script: `echo 'hi'`, shell: 'posix' }],
+    [
+      `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command 'git log'`,
+      { script: 'git log', shell: 'powershell' },
+    ],
+    [`cmd.exe /c 'dir'`, { script: 'dir', shell: 'cmd' }],
+  ])('reads %s', (command, expected) => {
+    expect(unwrapCodexCommand(command)).toEqual(expected)
+  })
+  it.each([
+    'git status',
+    `python -c 'print(1)'`,
+    // More than one word after the flag: what the shell runs is not just the first.
+    `bash -lc 'ls' 'rm -rf .'`,
+    `bash -lc 'ls'; rm x`,
+    'bash -lc "echo $(rm x)"',
+  ])('does not claim to know what %s runs', (command) => {
+    expect(unwrapCodexCommand(command)).toBeNull()
   })
 })

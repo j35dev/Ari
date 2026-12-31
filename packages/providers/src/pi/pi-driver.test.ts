@@ -425,3 +425,34 @@ it('discovers local models and mapped thinking levels without selecting or promp
     'get_available_models',
   ])
 })
+
+it('answers a guarded session’s tool checks itself, and blocks a call it cannot read', async () => {
+  const wire = fixture()
+  const ask = (id: string, title: string) =>
+    wire.send({ type: 'extension_ui_request', id, method: 'input', title })
+  wire.handlers.set('prompt', (prompt) => {
+    wire.reply(prompt, { disposition: 'started' })
+    wire.send({ type: 'agent_start' })
+    ask('read', 'ARI_PI_GUARD:' + JSON.stringify({ tool: 'read', input: { path: 'a' } }))
+    ask('write', 'ARI_PI_GUARD:' + JSON.stringify({ tool: 'write', input: { path: 'a' } }))
+    ask('broken', 'ARI_PI_GUARD:{')
+    wire.send({ type: 'agent_settled' })
+  })
+  const adapter = await new PiDriver('pi', { spawn: wire.spawn }).create({
+    ...base,
+    permissionMode: 'full',
+    toolGuard: ({ tool }) => (tool === 'read' ? null : 'Chiefs do not write.'),
+  })
+  try {
+    const events = await collect(adapter.start())
+    expect(events.filter((event) => event.type === 'input-requested')).toEqual([])
+    expect(wire.commands.filter((command) => command.type === 'extension_ui_response')).toEqual([
+      { type: 'extension_ui_response', id: 'read', value: 'allow' },
+      { type: 'extension_ui_response', id: 'write', value: 'Chiefs do not write.' },
+      { type: 'extension_ui_response', id: 'broken', value: 'Ari could not check this tool call.' },
+    ])
+    expect(wire.spawn.mock.calls[0]?.at(-1)).toMatchObject({ env: { ARI_PI_GUARDED: '1' } })
+  } finally {
+    await adapter.dispose()
+  }
+})

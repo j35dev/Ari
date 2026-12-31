@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import { createAppServerProbe } from './appserver-probe'
 import { CodexDriver, createCodexAppServerAdapter, threadOptions } from './codex-driver'
-import type { AdapterSession, ProviderAdapter } from '../driver'
+import type { AdapterSession, ProviderAdapter, ToolGuardCall } from '../driver'
 import { getProviderCapabilities } from '../driver'
 import { createAppServerMapper } from './mapper'
 
@@ -1315,4 +1315,71 @@ describe('codex driver transport selection', () => {
       processContinuity: 'turn-only',
     })
   }, 10_000)
+})
+
+describe('a guarded codex session', () => {
+  const guard = vi.fn((call: ToolGuardCall) =>
+    call.tool === 'bash' && (call.input as { command: string }).command === 'git status'
+      ? null
+      : 'no',
+  )
+  const guarded: AdapterSession = { ...SESSION, permissionMode: 'full', toolGuard: guard }
+
+  it('has Codex ask first, and answers for itself without troubling the user', async () => {
+    guard.mockClear()
+    const child = fakeChild()
+    const standard = standardServer()
+    serve(child, (method, params, id) =>
+      method === 'config/read'
+        ? { config: { mcp_servers: { files: { command: 'x' } } } }
+        : standard(method, params, id),
+    )
+    const adapter = await createCodexAppServerAdapter('/bin/codex', guarded, () => child)
+    expect(child.sent.find((sent) => sent['method'] === 'thread/start')?.['params']).toMatchObject({
+      approvalPolicy: 'untrusted',
+      config: { features: { multi_agent: false }, mcp_servers: { files: { enabled: false } } },
+    })
+    const drained = drain(adapter)
+    await sleep(10)
+    const turn = { threadId: 'thr_68b2', turnId: 'turn_1' }
+    const send = (frame: unknown) => child.stdout.write(`${JSON.stringify(frame)}\n`)
+    const ask = (id: number, kind: string, params: Record<string, unknown>) =>
+      send({
+        id,
+        method: `item/${kind}/requestApproval`,
+        params: { ...turn, itemId: `i${String(id)}`, ...params },
+      })
+    ask(1, 'commandExecution', { command: `/bin/bash -lc 'git status'` })
+    ask(2, 'commandExecution', { command: `/bin/bash -lc 'touch x'` })
+    ask(3, 'fileChange', {})
+    ask(4, 'commandExecution', { kind: 'network', command: `/bin/bash -lc 'git status'` })
+    await sleep(10)
+    expect(child.sent.filter((sent) => sent['result'] !== undefined)).toEqual([
+      { id: 1, result: { decision: 'accept' } },
+      { id: 2, result: { decision: 'decline' } },
+      { id: 3, result: { decision: 'decline' } },
+      { id: 4, result: { decision: 'decline' } },
+    ])
+    expect(guard.mock.calls[0]?.[0]).toEqual({
+      tool: 'bash',
+      input: { command: 'git status' },
+      shell: 'posix',
+    })
+    send({
+      method: 'turn/completed',
+      params: { ...turn, turn: { id: 'turn_1', status: 'completed' } },
+    })
+    const events = await drained
+    expect(events.filter((event) => event.type === 'approval-requested')).toEqual([])
+  })
+
+  it('fails instead of running on exec, which cannot ask', async () => {
+    const spawnLegacy = vi.fn(() => fakeLegacyChild([]))
+    const driver = new CodexDriver('/bin/codex', {
+      probe: { supportsAppServer: () => Promise.resolve(false) },
+      spawnLegacy,
+    })
+    await expect(driver.create(guarded)).rejects.toThrow(/app-server/)
+    expect(spawnLegacy).not.toHaveBeenCalled()
+  })
 })

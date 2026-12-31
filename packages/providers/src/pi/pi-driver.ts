@@ -59,6 +59,7 @@ function piCommands(data: unknown) {
 export class PiDriver implements Driver {
   readonly kind = 'pi' as const
   readonly systemInstructions = true
+  readonly toolGuard = 'enforced' as const
   constructor(
     private readonly binaryPath: string,
     private readonly options: PiDriverOptions = {},
@@ -86,6 +87,7 @@ export class PiDriver implements Driver {
         env: {
           ...(session.runtimeEnv ?? process.env),
           ARI_PI_PERMISSION_MODE: session.permissionMode,
+          ARI_PI_GUARDED: session.toolGuard ? '1' : '0',
           ARI_PI_MCP_SERVERS: JSON.stringify(this.options.mcpServers?.(session) ?? {}),
         },
       })
@@ -152,6 +154,18 @@ function createPiAdapter(
     dialogs.set(id, method)
     if (ended || interrupted) {
       answer(id, { cancelled: true })
+      return
+    }
+    const guardPrefix = 'ARI_PI_GUARD:'
+    if (session.toolGuard && typeof title === 'string' && title.startsWith(guardPrefix)) {
+      let verdict: string
+      try {
+        const call = JSON.parse(title.slice(guardPrefix.length)) as { tool: string; input: unknown }
+        verdict = session.toolGuard(call) ?? 'allow'
+      } catch {
+        verdict = 'Ari could not check this tool call.'
+      }
+      answer(id, { value: verdict })
       return
     }
     const approvalPrefix = 'ARI_PI_APPROVAL:'

@@ -1,6 +1,7 @@
 import type { PermissionMode } from '@ari/contracts/common'
 import type { QuestionItem } from '../acp/client-requests'
 import type { CatalogModel } from '../catalogs'
+import type { ToolGuardCall } from '../driver'
 import { OcHttpError } from './http'
 import type { OcHttp } from './http'
 import type {
@@ -16,6 +17,7 @@ import {
   asRecord,
   contextHint,
   encodeId,
+  guardedRules,
   num,
   permissionRules,
   str,
@@ -223,18 +225,18 @@ export class WireV1 implements OpencodeWire {
     }
   }
 
-  #rules(mode: PermissionMode) {
-    return permissionRules(mode, 'bash').map((rule) => ({
+  #rules(mode: PermissionMode, guarded: boolean) {
+    return (guarded ? guardedRules(mode) : permissionRules(mode, 'bash')).map((rule) => ({
       permission: rule.action,
       pattern: '*',
       action: rule.effect,
     }))
   }
 
-  async createSession(directory: string, mode: PermissionMode) {
+  async createSession(directory: string, mode: PermissionMode, guarded = false) {
     const created = await this.http.request<{ id?: unknown }>('POST', '/session', {
       directory,
-      body: { permission: this.#rules(mode) },
+      body: { permission: this.#rules(mode, guarded) },
     })
     const id = str(asRecord(created)?.['id'])
     if (!id) throw new Error('OpenCode did not return a session id.')
@@ -257,10 +259,25 @@ export class WireV1 implements OpencodeWire {
     }
   }
 
-  async setPermissions(sessionID: string, directory: string, mode: PermissionMode): Promise<void> {
+  /** Its own order on Windows: the `shell` setting, `SHELL`, then PowerShell. */
+  async shell(
+    directory: string,
+    env: Record<string, string | undefined>,
+  ): Promise<ToolGuardCall['shell']> {
+    if (process.platform !== 'win32') return 'posix'
+    const config = asRecord(await this.http.request<unknown>('GET', '/config', { directory }))
+    return config && !config['shell'] && !env['SHELL'] ? 'powershell' : 'unknown'
+  }
+
+  async setPermissions(
+    sessionID: string,
+    directory: string,
+    mode: PermissionMode,
+    guarded = false,
+  ): Promise<void> {
     await this.http.request('PATCH', `/session/${encodeId(sessionID)}`, {
       directory,
-      body: { permission: this.#rules(mode) },
+      body: { permission: this.#rules(mode, guarded) },
     })
   }
 
@@ -305,10 +322,11 @@ export class WireV1 implements OpencodeWire {
     requestID: string,
     directory: string,
     reply: OcPermissionReply,
+    message?: string,
   ): Promise<void> {
     await this.http.request('POST', `/permission/${encodeId(requestID)}/reply`, {
       directory,
-      body: { reply },
+      body: { reply, ...(message ? { message } : {}) },
     })
   }
 

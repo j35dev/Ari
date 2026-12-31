@@ -1,6 +1,7 @@
 import type { PermissionMode } from '@ari/contracts/common'
 import type { QuestionItem } from '../acp/client-requests'
 import type { CatalogModel } from '../catalogs'
+import type { ToolGuardCall } from '../driver'
 
 /**
  * One internal event vocabulary for both OpenCode server generations. The
@@ -107,10 +108,21 @@ export interface OpencodeWire {
   createSession(
     directory: string,
     mode: PermissionMode,
+    guarded?: boolean,
   ): Promise<{ id: string; rulesApplied: boolean }>
   deleteSession(sessionID: string, directory: string): Promise<void>
   sessionExists(sessionID: string, directory: string): Promise<boolean>
-  setPermissions(sessionID: string, directory: string, mode: PermissionMode): Promise<void>
+  setPermissions(
+    sessionID: string,
+    directory: string,
+    mode: PermissionMode,
+    guarded?: boolean,
+  ): Promise<void>
+  /** Which shell a server started with `env` runs commands in, when that can be told. */
+  shell?(
+    directory: string,
+    env: Record<string, string | undefined>,
+  ): Promise<ToolGuardCall['shell']>
   /** Only OpenCode 2 runs shell tools in a per-session environment. */
   setEnvironment?(sessionID: string, directory: string, env: Record<string, string>): Promise<void>
   prompt(sessionID: string, directory: string, input: OcPromptInput): Promise<void>
@@ -122,6 +134,8 @@ export interface OpencodeWire {
     requestID: string,
     directory: string,
     reply: OcPermissionReply,
+    /** Why, for the model. Without one a rejection ends the turn. */
+    message?: string,
   ): Promise<void>
   replyQuestion(
     sessionID: string,
@@ -158,6 +172,39 @@ export function permissionRules(
     { action: 'edit', effect: mode === 'allow-edits' ? 'allow' : 'ask' },
     { action: shellAction, effect: 'ask' },
     { action: 'webfetch', effect: 'ask' },
+  ]
+}
+
+/** Classic OpenCode's tools that only read, plus Ari's own browser. */
+const GUARDED_READS = [
+  'read',
+  'glob',
+  'grep',
+  'list',
+  'lsp',
+  'skill',
+  'question',
+  'todoread',
+  'todowrite',
+  'ari-browser_*',
+]
+
+/**
+ * Rules for a session whose tool calls Ari checks: every tool is off except the
+ * reading ones, and each shell command asks, so Ari sees it before it runs.
+ */
+export function guardedRules(
+  mode: PermissionMode,
+): { action: string; effect: 'allow' | 'ask' | 'deny' }[] {
+  const reach = mode === 'full' ? ('allow' as const) : ('ask' as const)
+  return [
+    { action: '*', effect: 'deny' },
+    ...GUARDED_READS.map((action) => ({ action, effect: 'allow' as const })),
+    ...['webfetch', 'websearch', 'codesearch', 'external_directory', 'doom_loop'].map((action) => ({
+      action,
+      effect: reach,
+    })),
+    { action: 'bash', effect: 'ask' },
   ]
 }
 
