@@ -83,7 +83,7 @@ describe('ChiefsSection', () => {
   it('narrows to what a search finds, by name or project, and steps aside otherwise', async () => {
     invoke.mockResolvedValue([rhea, otto])
     const { rerender } = render(
-      <ChiefsSection activeSessionId={null} query="ticket" onOpen={() => undefined} />,
+      <ChiefsSection activeSessionId={null} query="recipe" onOpen={() => undefined} />,
     )
     const section = await screen.findByRole('region', { name: 'Chiefs' })
     expect(within(section).queryByRole('button', { name: /Rhea/ })).toBeNull()
