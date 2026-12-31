@@ -35,7 +35,9 @@ import type { AttachmentRef } from '@ari/contracts/attachments'
 import type { Message } from '@ari/contracts/message'
 import type { Session } from '@ari/contracts/session'
 import { hasProviderContext } from '@ari/contracts/session'
+import type { Chief } from '@ari/contracts/chiefs'
 import { canSwitchProvider, isHelmSession } from '@ari/contracts/helm'
+import { ChiefAvatar } from '@ari/ui/chief-avatar'
 import type { ProviderSwitch, TurnTimes } from '../transcript/types'
 import type {
   CatalogModelInfo,
@@ -361,6 +363,7 @@ function SessionViewContent({
   onOpenAria,
   ariaStatus,
   ariaDesk,
+  chief,
   hidden = false,
   onComposerReady,
 }: {
@@ -385,6 +388,8 @@ function SessionViewContent({
   ariaStatus?: ReturnType<typeof ariaActivity>
   /** Aria's empty chat: how things stand, and the work under the composer. */
   ariaDesk?: { heading: string; list?: ReactNode }
+  /** Whose chat this is, when it is a Chief's. */
+  chief?: Pick<Chief, 'name' | 'look'> | undefined
   /**
    * Kept mounted behind the pane's current session. The journal subscription
    * stays live so the view is current when it returns, but its subtree's
@@ -2174,6 +2179,11 @@ function SessionViewContent({
     ],
   )
 
+  const chiefMark = useMemo(
+    () => (chief ? <ChiefAvatar look={chief.look} size={64} /> : undefined),
+    [chief],
+  )
+
   // The composer is built only when something it shows changes: a session
   // view re-render (telemetry, child snapshots) must not re-render the editor
   // and its chips, nor re-measure the dock's layout animation around it.
@@ -2181,7 +2191,13 @@ function SessionViewContent({
     () => (
       <Composer
         centered={centered}
-        placeholder={helm ? 'Ask Aria to start, check or finish work in any project…' : undefined}
+        placeholder={
+          helm
+            ? 'Ask Aria to start, check or finish work in any project…'
+            : chief
+              ? `Message ${chief.name}`
+              : undefined
+        }
         onReady={
           !hidden && centered && metadataReadySession === sessionId ? onComposerReady : undefined
         }
@@ -2380,6 +2396,7 @@ function SessionViewContent({
     [
       centered,
       viewKey,
+      chief,
       remote,
       hostCatalog,
       hostBlocked,
@@ -2694,7 +2711,10 @@ function SessionViewContent({
           aria={helm}
           ariaState={ariaStatus?.state}
           desk={helm ? ariaDesk?.list : undefined}
-          heading={helm ? ariaDesk?.heading : undefined}
+          heading={
+            helm ? ariaDesk?.heading : chief ? `What should ${chief.name} take care of?` : undefined
+          }
+          mark={chiefMark}
         >
           <SessionStatusContext.Provider value={status}>{composer}</SessionStatusContext.Provider>
         </ComposerDock>
@@ -2873,7 +2893,8 @@ export function SessionModelPicker({
     onChange: onEffortChange,
     disabledReason,
   })
-  return <ModelSelector {...model} effort={control} />
+  // Effort belongs to a model, so it waits until one is picked.
+  return <ModelSelector {...model} effort={model.unchosen === undefined ? control : null} />
 }
 
 /** Permission-mode chip in the composer foot. */

@@ -179,6 +179,7 @@ it.each(['idle', 'responding'] as const)(
                 authStatus: 'authenticated',
               },
             ]
+          case 'chiefs.list':
           case 'providers.models':
           case 'endpoints.list':
           case 'session.tasks':

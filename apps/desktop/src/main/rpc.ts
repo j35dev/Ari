@@ -1295,7 +1295,7 @@ function hydrateDrivers(registry: DriverRegistry, only?: readonly DriverKind[]):
   // A full round reads the shared detection round that providers.detect and
   // the catalog wait on too, rather than spawning every CLI a second time.
   const shared = only === undefined ? rawDetections() : null
-  void resolveDetectionEnvironment().then((env) =>
+  const found = resolveDetectionEnvironment().then((env) =>
     Promise.all(
       rounds.map(async ({ candidate, generation }) => {
         try {
@@ -1437,6 +1437,10 @@ function hydrateDrivers(registry: DriverRegistry, only?: readonly DriverKind[]):
       }),
     ),
   )
+  // Whether a Chief can be held to its rule depends on the drivers just found.
+  void found
+    .then(() => chiefsRef?.announce())
+    .catch((error: unknown) => log.warn('chiefs not announced', { error: String(error) }))
 }
 
 /**
@@ -2208,7 +2212,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     createSession: (input) =>
       createSession(sessionDeps, { ...input, lead: true, workspaceMode: 'shared' }),
     dispatch: (command) => engine.dispatch(command),
-    rule: (kind) => driverRegistry.get(kind)?.toolGuard ?? 'instructions',
+    rule: (kind) => {
+      const driver = driverRegistry.get(kind)
+      return driver && (driver.toolGuard ?? 'instructions')
+    },
     // Before the runtime is up nothing runs; its start announces every Chief again.
     tasks: async (sessionId) =>
       runtime

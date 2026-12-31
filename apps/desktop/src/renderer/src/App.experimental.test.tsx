@@ -73,6 +73,7 @@ beforeEach(() => {
         return { homeDir: '/home', platform: 'win32' }
       case 'session.workspace':
         return { path: '/p' }
+      case 'chiefs.list':
       case 'providers.detect':
       case 'providers.models':
       case 'endpoints.list':

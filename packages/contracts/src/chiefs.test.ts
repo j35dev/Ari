@@ -68,7 +68,11 @@ it('fills in what a launch leaves out from the default for the Chief’s agents'
   expect(withChiefAgent({ modelId: 'x' }, null)).toEqual({ modelId: 'x' })
 })
 
-function delegated(id: string, workState: ChildTask['workState'], stop?: 'error'): ChildTask {
+function delegated(
+  id: string,
+  workState: ChildTask['workState'],
+  stop?: 'error' | 'interrupted',
+): ChildTask {
   return {
     sessionId: id,
     title: `Work ${id}`,
@@ -95,6 +99,7 @@ function task(
     currentAttemptId: null,
     results: [],
     currentResultId: null,
+    stopRequestedAt: null,
     child: null,
     currentActivity: { decisionOwner: null, waitReason: null, freshness: 'live', ...activity },
     ...extra,
@@ -113,14 +118,15 @@ it('sorts delegated sessions into the four columns', () => {
     delegated('asks-user', 'blocked_on_user'),
     delegated('finished', 'result_available'),
     delegated('broke', 'result_available', 'error'),
+    delegated('cut-off', 'result_available', 'interrupted'),
   ])
   expect(ids(board)).toEqual({
     planned: ['new', 'queued'],
     working: ['busy', 'asks-chief'],
-    'needs-you': ['asks-user', 'broke'],
+    'needs-you': ['asks-user', 'broke', 'cut-off'],
     done: ['finished'],
   })
-  expect(chiefCounts(board)).toEqual({ planned: 2, working: 2, 'needs-you': 2, done: 1 })
+  expect(chiefCounts(board)).toEqual({ planned: 2, working: 2, 'needs-you': 3, done: 1 })
   expect(board.planned[1]).toEqual({
     id: 'queued',
     column: 'planned',
@@ -164,4 +170,23 @@ it('sorts tasks by what holds them up, and leaves out an agent’s own helpers',
     agent: { driverKind: 'codex', modelId: 'gpt', effort: 'low' },
   })
   expect(board.done[0]?.status).toBe('Integrated')
+})
+
+it('never calls work done that a restart cut off, unless somebody stopped or accepted it', () => {
+  const cut = { phase: 'ended', terminalStatus: 'interrupted' } as const
+  const board = chiefBoard([
+    task('cut-off', cut),
+    task('stopped', cut, { stopRequestedAt: 1 }),
+    task('accepted', cut, {
+      currentResultId: 'r',
+      results: [{ resultId: 'r', reviewState: 'accepted' }],
+    } as unknown as Partial<OrchestrationTask>),
+  ])
+  expect(board['needs-you'].map((card) => [card.id, card.status])).toEqual([
+    ['cut-off', 'Interrupted'],
+  ])
+  expect(board.done.map((card) => [card.id, card.status])).toEqual([
+    ['stopped', 'Stopped'],
+    ['accepted', 'Accepted'],
+  ])
 })

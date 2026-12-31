@@ -1,0 +1,12 @@
+/*
+ * The Chiefs' own style: flat sectors, each a step lighter or deeper, like a cut gem.
+ * With `ChiefTexture` in ChiefAvatar.tsx this is all there is to it.
+ */
+.chief-facet {
+  --facet: light-dark(
+    oklch(calc(var(--bot-l-light) + var(--facet-l)) var(--bot-c-light) var(--bot-h, 250)),
+    oklch(calc(var(--bot-l-dark) + var(--facet-l)) var(--bot-c-dark) var(--bot-h, 250))
+  );
+  fill: var(--facet);
+  stroke: var(--facet);
+}

@@ -39,8 +39,8 @@ export interface ChiefServiceDeps {
     permissionMode: Chief['permissionMode']
   }): Promise<{ sessionId: string }>
   dispatch(command: Command): Promise<{ accepted: boolean; reason?: string }>
-  /** How far Ari can hold a provider to "never codes". */
-  rule(driverKind: Chief['driverKind']): ChiefRule
+  /** How far Ari can hold a provider to "never codes"; null while it has not been found. */
+  rule(driverKind: Chief['driverKind']): ChiefRule | null
   /** Everything a session handed out, as its board shows it. */
   tasks(sessionId: string): Promise<readonly (ChildTask | OrchestrationTask)[]>
   publish(frame: ChiefsChangedFrame): void
@@ -304,7 +304,7 @@ export class ChiefService {
     const chief = await this.chiefs.forSession(sessionId)
     if (!chief) return null
     const current = await this.#current(chief)
-    return { ...current, rule: this.#deps.rule(current.driverKind) }
+    return { ...current, rule: this.#deps.rule(current.driverKind) ?? 'instructions' }
   }
 
   /** Something happened in this session or below it. */
@@ -326,7 +326,7 @@ export class ChiefService {
     })
   }
 
-  /** Work can be read from now on, so what was drawn before is out of date. */
+  /** Work can be read, or providers were found, so what was drawn before is out of date. */
   async announce(): Promise<void> {
     for (const chief of await this.chiefs.list()) this.#changed(chief, 'activity')
   }

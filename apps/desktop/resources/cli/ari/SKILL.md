@@ -899,7 +899,8 @@ history and its agents. `chief ask` queues a message in the Chief's chat like
 `session prompt`; the reply reports back to Aria, and
 `ari session read|wait SESSION_ID` follows it. `neverCodes` says whether Ari
 blocks the Chief's edits on its provider: `enforced`, `partial` (some ways
-around it remain) or `instructions` (it is only told).
+around it remain) or `instructions` (it is only told); null while Ari has not found
+that provider.
 
 `chief remove` forgets the Chief. Its chat stays as the project's ordinary lead
 session, and its agents, their worktrees and every project file stay too.

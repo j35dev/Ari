@@ -148,7 +148,8 @@ export interface ChiefView {
   projectName: string | null
   /** False when the project's folder is missing or the project was removed. */
   projectAvailable: boolean
-  rule: ChiefRule
+  /** Null until Ari has found the provider, so nothing untrue is said about it. */
+  rule: ChiefRule | null
   status: ChiefStatus
   /** What the Chief is doing or last said, one line; null before any turn. */
   line: string | null
@@ -191,8 +192,9 @@ const COLUMN: Record<WorkState, ChiefColumn> = {
   // Neither finished nor moving. Shown where it gets looked at, never as done.
   failed: 'needs-you',
   unknown: 'needs-you',
+  // Cut off by a restart or a crash. Work somebody chose to stop is `done`.
+  interrupted: 'needs-you',
   completed: 'done',
-  interrupted: 'done',
 }
 
 function isOrchestrationTask(task: ChildTask | OrchestrationTask): task is OrchestrationTask {
@@ -228,7 +230,12 @@ export function chiefBoard(tasks: readonly (ChildTask | OrchestrationTask)[]): C
       phase === 'waiting' &&
       decisionOwner === null &&
       (waitReason === 'dependencies' || waitReason === 'capacity')
-    const column = held ? 'planned' : COLUMN[state]
+    const result = task.results.find((entry) => entry.resultId === task.currentResultId)
+    const stopped = state === 'interrupted' && task.stopRequestedAt !== null
+    const settled =
+      state === 'interrupted' &&
+      (stopped || result?.reviewState === 'accepted' || result?.reviewState === 'integrated')
+    const column = held ? 'planned' : settled ? 'done' : COLUMN[state]
     const attempt = task.attempts.find((entry) => entry.attemptId === task.currentAttemptId)
     board[column].push({
       id: task.taskId,
@@ -237,7 +244,7 @@ export function chiefBoard(tasks: readonly (ChildTask | OrchestrationTask)[]): C
       agent: { driverKind: task.driverKind, modelId: task.modelId, effort: task.effort },
       sessionId: attempt?.sessionId ?? task.child?.sessionId ?? null,
       state,
-      status: label,
+      status: stopped ? 'Stopped' : label,
     })
   }
   return board
