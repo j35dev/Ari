@@ -274,4 +274,31 @@ describe('BotThread', () => {
     expect(live).toHaveLength(1)
     expect(live[0]).toHaveTextContent('All green.')
   })
+
+  it('starts a fresh conversation from the failure that needs it, and says when it is ready', async () => {
+    const items = chatItems(
+      [
+        message('user', 't1', [text('Hi')]),
+        message('assistant', 't1', [
+          text('\n\n⚠ The provider’s saved conversation is missing. Start a fresh one.'),
+        ]),
+      ],
+      { botName: 'Scout', running: false },
+    )
+    const start = vi.fn()
+    const thread = (done: boolean) => (
+      <BotThread
+        bot={bot}
+        items={items}
+        startFresh={{ start, done }}
+        onOpenSession={() => undefined}
+      />
+    )
+    const { rerender } = render(thread(false))
+    await userEvent.click(screen.getByRole('button', { name: 'Start fresh conversation' }))
+    expect(start).toHaveBeenCalledOnce()
+    rerender(thread(true))
+    expect(screen.queryByRole('button', { name: 'Start fresh conversation' })).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('Ready. Send your message again.')
+  })
 })

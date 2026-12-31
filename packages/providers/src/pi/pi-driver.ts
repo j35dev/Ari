@@ -7,6 +7,7 @@ import { slashCommandSchema } from '@ari/contracts/slash-commands'
 import { formatUnknownError } from '@ari/shared/result'
 import type { AdapterSession, Driver, ProviderAdapter } from '../driver'
 import { ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
+import { saysConversationMissing } from '../missing-conversation'
 import { loadImageData, missingImagesNote, stagedImagesOf } from '../attachments'
 import { AsyncQueue } from '../claude/async-queue'
 import { ACP_PROVIDER_DEFAULT_EFFORT } from '../acp/thought'
@@ -131,8 +132,16 @@ function createPiAdapter(
   }
   const fail = (error: unknown) => {
     if (interrupted) return
+    const message = formatUnknownError(error)
     publish([
-      { type: 'error', message: formatUnknownError(error), rawJson: null },
+      {
+        type: 'error',
+        message,
+        rawJson: null,
+        ...(!submitted && session.resumeOf !== null && saysConversationMissing(message)
+          ? { reason: 'conversation-missing' }
+          : {}),
+      },
       { type: 'done', stopReason: 'error' },
     ])
   }

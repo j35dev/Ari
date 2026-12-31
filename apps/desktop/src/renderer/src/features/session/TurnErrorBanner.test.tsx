@@ -1,13 +1,12 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TurnErrorBanner } from './TurnErrorBanner'
 
 afterEach(cleanup)
 
 const AUTH_ERROR =
   'AuthError: claude is not authenticated yet — run its login flow once in a terminal, then retry'
-
 
 describe('TurnErrorBanner', () => {
   it('shows a short timeout and keeps legacy adapter timings behind Details', async () => {
@@ -89,5 +88,28 @@ describe('TurnErrorBanner', () => {
     expect(screen.getByText('Turn failed —')).toBeInTheDocument()
     expect(screen.queryByText(/Turn failed — Turn failed/)).not.toBeInTheDocument()
     expect(screen.getByText(/empty response \(3 attempts\)/)).toBeInTheDocument()
+  })
+
+  it('offers a fresh conversation, without the raw id, when the saved one is gone', async () => {
+    const onStartFresh = vi.fn()
+    const banner = (message: string) => (
+      <TurnErrorBanner
+        message={message}
+        canRetry
+        retryDisabled={false}
+        onRetry={() => undefined}
+        onDismiss={() => undefined}
+        onStartFresh={onStartFresh}
+      />
+    )
+    const { rerender } = render(banner('No conversation found with session ID: 11111111-2222'))
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('Your messages stay here.')
+    expect(alert).not.toHaveTextContent('11111111')
+    await userEvent.click(screen.getByRole('button', { name: 'Start fresh conversation' }))
+    expect(onStartFresh).toHaveBeenCalledOnce()
+    rerender(banner('Something else went wrong'))
+    expect(screen.queryByRole('button', { name: 'Start fresh conversation' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Retry last message' })).toBeInTheDocument()
   })
 })

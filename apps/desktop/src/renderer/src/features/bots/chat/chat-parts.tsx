@@ -144,18 +144,22 @@ export function ChatTime({ at }: { at: number }) {
 export function ChatNotice({
   tone,
   alert,
+  action,
   children,
 }: {
   tone: 'error' | 'notice' | 'stopped'
   alert?: boolean
+  /** The way out, beside the words. */
+  action?: ReactNode
   children: ReactNode
 }) {
   const Icon = tone === 'error' ? CircleAlert : tone === 'stopped' ? Square : Info
   return (
-    <p className="bot-chat-notice" data-tone={tone} role={alert ? 'alert' : undefined}>
+    <div className="bot-chat-notice" data-tone={tone} role={alert ? 'alert' : undefined}>
       <Icon size={14} strokeWidth={1.7} aria-hidden />
       <span>{children}</span>
-    </p>
+      {action}
+    </div>
   )
 }
 

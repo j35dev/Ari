@@ -384,4 +384,44 @@ describe('splitBubbles', () => {
       previous = next
     }
   })
+
+  it.each([
+    ['routine', { origin: { kind: 'routine' as const, routineId: 'rt_1' } }, 'event'],
+    ['message', {}, 'me'],
+  ])('shows why a %s failed before the bot wrote anything', (_name, extra, kind) => {
+    const asked = message('user', 't1', [text('Daily check')], extra)
+    const turns = new Map([['t1', { startedAt: 1, endedAt: 2, error: 'spawn failed' }]])
+    const items = chatItems([asked, message('user', 't2', [text('Next')])], { ...context, turns })
+    expect(items.map((item) => item.kind)).toEqual([kind, 'bot', 'me'])
+    expect((items[1] as BotGroup).pieces).toEqual([
+      { kind: 'note', key: 'failed:t1', tone: 'error', text: 'spawn failed' },
+    ])
+  })
+
+  it('says a failure once when the bot’s own message already has it', () => {
+    const turns = new Map([['t1', { startedAt: 1, endedAt: 2, error: 'Not logged in' }]])
+    const items = chatItems(
+      [
+        message('user', 't1', [text('Hi')]),
+        message('assistant', 't1', [text('\n\n⚠ Not logged in')]),
+      ],
+      { ...context, turns },
+    )
+    expect((items[1] as BotGroup).pieces).toHaveLength(1)
+  })
+
+  it('offers a fresh conversation instead of showing the provider’s raw id', () => {
+    const items = chatItems(
+      [
+        message('user', 't1', [text('Hi')]),
+        message('assistant', 't1', [
+          text('\n\n⚠ No conversation found with session ID: 11111111-2222'),
+        ]),
+      ],
+      context,
+    )
+    const [note] = (items[1] as BotGroup).pieces
+    expect(note).toMatchObject({ kind: 'note', tone: 'error', startFresh: true })
+    expect(note).toHaveProperty('text', expect.not.stringContaining('11111111'))
+  })
 })

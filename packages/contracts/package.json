@@ -21,6 +21,7 @@
     "./loose": "./src/loose.ts",
     "./common": "./src/common.ts",
     "./session": "./src/session.ts",
+    "./missing-conversation": "./src/missing-conversation.ts",
     "./message": "./src/message.ts",
     "./agent-event": "./src/agent-event.ts",
     "./background-task": "./src/background-task.ts",

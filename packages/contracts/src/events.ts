@@ -214,6 +214,11 @@ export const journalEventSchema = z.discriminatedUnion('type', [
     effort: z.string().min(1).nullable(),
     afterTurnId: z.string().nullable(),
     afterMessageId: z.string().nullable(),
+    /**
+     * Present when the provider stayed the same and only its conversation
+     * started over: it was gone, or the user asked for a new one.
+     */
+    reason: z.enum(['conversation-missing', 'restarted']).optional(),
   }),
   eventBase.extend({
     type: z.literal('session.provider.context.started'),

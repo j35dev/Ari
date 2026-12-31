@@ -109,6 +109,8 @@ export class AcpConnectionError extends Error {
     message: string,
     code: number | null = null,
     readonly requestOutcome?: 'not_submitted' | 'refused' | 'uncertain',
+    /** The agent's own detail, for telling one refusal from another. */
+    readonly data?: unknown,
   ) {
     super(message)
     this.name = 'AcpConnectionError'
@@ -555,13 +557,19 @@ export class AcpConnection {
       this.#pending.delete(message['id'] as number)
       if (pending.timer !== null) clearTimeout(pending.timer)
       if (pending.stallTimer !== null) clearInterval(pending.stallTimer)
-      const error = message['error'] as { code?: number; message?: string } | undefined
+      const error = message['error'] as
+        { code?: number; message?: string; data?: unknown } | undefined
       if (error !== undefined && error !== null) {
         if (error.code === AUTH_REQUIRED_ERROR) {
           pending.reject(this.#authRequired())
         } else {
           pending.reject(
-            new AcpConnectionError(error.message ?? 'agent error', error.code ?? null, 'refused'),
+            new AcpConnectionError(
+              error.message ?? 'agent error',
+              error.code ?? null,
+              'refused',
+              error.data,
+            ),
           )
         }
       } else {

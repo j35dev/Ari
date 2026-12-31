@@ -14,9 +14,14 @@ import type { MessageOrigin, MessagePart } from '@ari/contracts/message'
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import { runningBackgroundTasks, type BackgroundTask } from '@ari/contracts/background-task'
 import type { ApprovalOption } from '@ari/contracts/common'
-import { decideCommand, findQueued, previewDispatch } from '@ari/engine/dispatcher'
+import {
+  decideCommand,
+  findQueued,
+  previewDispatch,
+  restartedConversation,
+} from '@ari/engine/dispatcher'
 import type { DispatchIds } from '@ari/engine/dispatcher'
-import type { UnstampedEvent } from '@ari/engine/projection'
+import type { SessionReadModel, UnstampedEvent } from '@ari/engine/projection'
 import type { SessionStore } from '@ari/engine/session-store'
 import { resolveSessionWorkspace } from '@ari/engine/workspace'
 import {
@@ -33,6 +38,7 @@ import { forEachOutline } from '@ari/engine/session-outline'
 import { isHelmSession } from '@ari/contracts/helm'
 import {
   coordinationContext,
+  freshTurnContext,
   providerTurnContext,
   type ProviderTurnContext,
 } from '@ari/engine/provider-context'
@@ -54,7 +60,13 @@ import {
   type ProviderAdapter,
   type SessionMcpServer,
 } from '@ari/providers/driver'
+import { ConversationMissingError } from '@ari/providers/missing-conversation'
 import type { CoordinationMessage } from '@ari/contracts/coordination'
+import {
+  CONVERSATION_MISSING_FAILURE,
+  CONVERSATION_MISSING_NOTICE,
+  restartFailure,
+} from '@ari/contracts/missing-conversation'
 import type { SessionCommands, SessionEventFrame } from '@ari/contracts/rpc'
 import { ARI_SLASH_COMMANDS } from '@ari/contracts/slash-commands'
 import { loadChatImages } from './chat-images'
@@ -123,6 +135,33 @@ function subagentPartsAppended(
               ...(activity.type === 'tool-progress' ? { isPartial: true } : {}),
             }
   return { type: 'background.task.parts.appended', taskId: event.taskId, parts: [part] }
+}
+
+/** A message pushed into a running turn, kept in case its provider conversation is gone. */
+interface SteeredInput {
+  text: string
+  attachments: SessionAttachment[]
+}
+
+/** Whether an event shows the provider acted on the message, however little. */
+function isProviderWork(event: AgentEvent): boolean {
+  switch (event.type) {
+    case 'text-delta':
+    case 'thinking-delta':
+      return event.text.length > 0
+    case 'usage':
+      return event.inputTokens > 0 || event.outputTokens > 0
+    case 'session-ref':
+    case 'commands':
+    case 'status':
+    case 'context-usage':
+    case 'notice':
+    case 'error':
+    case 'done':
+      return false
+    default:
+      return true
+  }
 }
 
 function attributedInput(text: string, origin?: MessageOrigin): string {
@@ -914,7 +953,7 @@ export class Engine {
                 attributedInput(startRequest.text, origin),
                 startRequest.attachments,
                 ids.turnId,
-                providerTurnContext(model),
+                model,
               )
             : undefined,
         )
@@ -1229,18 +1268,76 @@ export class Engine {
   }
 
   /**
-   * Runs one provider turn: spawns the adapter, maps normalized agent events
-   * into journal parts (coalescing text), and settles the turn. Context is
-   * frozen when the turn starts: a provider switch affects the following
-   * turn even if this adapter is still starting or reporting its thread id.
+   * Runs one turn. `before` is the session as the turn found it, frozen so a
+   * provider switch affects the following turn even while this one starts.
+   *
+   * When the provider no longer has the conversation to resume, the same turn
+   * runs once more in a fresh one with Ari's own history. Only an attempt in
+   * which the provider did nothing ends that way, and the second one resumes
+   * nothing, so a message can neither run twice nor loop.
    */
   async #runTurn(
     session: Session,
     prompt: string,
     attachments: AttachmentRef[],
     turnId: string,
-    providerContext: ProviderTurnContext,
+    before: SessionReadModel,
   ): Promise<void> {
+    const context = providerTurnContext(before)
+    const steered: SteeredInput[] = []
+    const outcome = await this.#attemptTurn(session, prompt, attachments, turnId, context, {
+      steered,
+    })
+    if (outcome !== 'conversation-missing') return
+    const current = await this.#deps.store.load(session.id)
+    // Stopped meanwhile: that settled the turn, and the next one resumes nothing gone.
+    if (current.activeTurnId !== turnId) return
+    log.warn('provider conversation is missing; continuing from the saved history', {
+      sessionId: session.id,
+      driverKind: session.driverKind,
+    })
+    // A provider the user switched to meanwhile already starts from the history.
+    const contextSeq =
+      (current.providerContextSeq ?? 0) === context.contextSeq
+        ? (
+            await this.#append(
+              session.id,
+              restartedConversation({ ...current, session }, 'conversation-missing'),
+            )
+          ).seq
+        : context.contextSeq
+    // Its own message, so neither the reply nor a quiet routine carries it.
+    await this.#append(session.id, {
+      type: 'assistant.parts.appended',
+      messageId: newTypedId('msg'),
+      parts: [{ type: 'text', text: `\n\nℹ ${CONVERSATION_MISSING_NOTICE}` }],
+    })
+    await this.#attemptTurn(
+      session,
+      [prompt, ...steered.map((message) => message.text)].filter(Boolean).join('\n\n'),
+      attachments,
+      turnId,
+      freshTurnContext(before, contextSeq),
+      { steered, retry: true },
+    )
+  }
+
+  /**
+   * One launch of the provider for a turn: spawns the adapter, maps normalized
+   * agent events into journal parts (coalescing text), and settles the turn.
+   * Resolves 'conversation-missing', with the turn still open, when the first
+   * attempt found nothing to resume before the provider did any work.
+   */
+  async #attemptTurn(
+    session: Session,
+    prompt: string,
+    attachments: AttachmentRef[],
+    turnId: string,
+    providerContext: ProviderTurnContext,
+    /** `steered` collects what was pushed into the first attempt, for the retry to carry. */
+    attempt: { steered: SteeredInput[]; retry?: boolean },
+  ): Promise<'conversation-missing' | undefined> {
+    const recoverable = providerContext.resumeOf !== null && attempt.retry !== true
     if (this.#closing || (isHelmSession(session) && this.#deps.ariaEnabled?.() === false)) {
       await this.#settle(session.id, turnId, 'interrupted', null)
       return
@@ -1314,6 +1411,8 @@ export class Engine {
     let adapter
     /** Whether this turn's process was given the `ari` control CLI. */
     let hasControl: boolean
+    /** Whether the prompt carried the handoff; a slash command goes out alone. */
+    let handoffSent: boolean
     let inboxMessageIds: string[] = []
     // Stop during startup must not wait out a slow or wedged provider launch:
     // the turn is already settled, and the next message queues behind this task.
@@ -1373,6 +1472,7 @@ export class Engine {
       // A provider only expands a slash command that opens the prompt, so a
       // command turn goes out exactly as typed, without history or context.
       const command = slash.kind === 'rpc' || slash.kind === 'verbatim' ? slash.invocation : null
+      handoffSent = command === null
       // Older resumed threads without a system channel never received this capability.
       const imageHint =
         hasControl && !fresh ? `[Ari: ${IMAGE_DISPLAY_GUIDANCE} ${SHARED_FILES_GUIDANCE}]` : null
@@ -1382,8 +1482,10 @@ export class Engine {
           : [handoff, imageHint, context, inbox?.text ?? null, customizationPrompt(prompt)]
               .filter((part) => part !== null)
               .join('\n\n')
-      const resolvedAttachments =
-        attachments.length > 0 ? await this.#resolveAttachments(attachments) : []
+      const resolvedAttachments = [
+        ...(attachments.length > 0 ? await this.#resolveAttachments(attachments) : []),
+        ...(attempt.retry ? attempt.steered.flatMap((message) => message.attachments) : []),
+      ]
       // A turn still runs when the servers cannot be read; it only lacks them.
       const mcpServers = await (
         this.#deps.sessionMcpServers?.(session) ?? Promise.resolve([])
@@ -1432,6 +1534,10 @@ export class Engine {
           )
       }
     } catch (e) {
+      const missing = e instanceof ConversationMissingError
+      // Nothing reached the provider, so the inbox goes out with the retry.
+      if (missing && recoverable && !startup.controller.signal.aborted)
+        return 'conversation-missing'
       for (const id of inboxMessageIds) {
         const message = (await this.#deps.store.load(session.id)).inbox?.[id]
         if (message && (message.status === 'pending' || message.status === 'delivering'))
@@ -1451,7 +1557,12 @@ export class Engine {
             error: String(error),
           }),
       )
-      await this.#settle(session.id, turnId, 'error', String(e))
+      const reason = missing
+        ? CONVERSATION_MISSING_FAILURE
+        : attempt.retry
+          ? restartFailure(e instanceof Error ? e.message : String(e))
+          : String(e)
+      await this.#settle(session.id, turnId, 'error', reason)
       return
     } finally {
       if (this.#startups.get(session.id) === startup) this.#startups.delete(session.id)
@@ -1486,6 +1597,10 @@ export class Engine {
 
     let interrupted = false
     let acceptingImages = true
+    /** The provider did something this turn, so running the message again could repeat it. */
+    let worked = false
+    let conversationMissing = false
+    const steering = new Set<Promise<unknown>>()
     let messageId = newTypedId('msg')
     // A result joins the message holding its call, even across a split.
     const callMessageIds = new Map<string, string>()
@@ -1520,12 +1635,19 @@ export class Engine {
         adapter.respondInput?.(inputId, value)
       },
       steer: async (text, attachments) => {
-        if (adapter.steer === undefined) return false
+        if (adapter.steer === undefined || conversationMissing) return false
+        const sending = Promise.resolve(adapter.steer(text, attachments))
+        steering.add(sending)
         try {
-          return await adapter.steer(text, attachments)
+          const accepted = await sending
+          if (accepted && recoverable)
+            attempt.steered.push({ text, attachments: [...(attachments ?? [])] })
+          return accepted
         } catch (e) {
           log.debug('steer failed', { sessionId: session.id, error: String(e) })
           throw e
+        } finally {
+          steering.delete(sending)
         }
       },
       showImages: async (images, signal) => {
@@ -1648,7 +1770,8 @@ export class Engine {
       }
     }
 
-    let handoffPending = providerContext.handoffPending
+    // A slash command goes out alone, so the history still waits for the next message.
+    let handoffPending = providerContext.handoffPending && handoffSent
     const acceptContext = async (): Promise<void> => {
       if (!handoffPending) return
       await append({ type: 'session.provider.context.started', contextSeq })
@@ -1659,9 +1782,19 @@ export class Engine {
     let errorMessage: string | null
     try {
       let firstErrorMessage: string | null = null
-      for await (const event of interrupted ? [] : adapter.start()) {
+      for await (const received of interrupted ? [] : adapter.start()) {
+        let event = received
         // A timed flush that could not journal fails the turn like any other.
         if (timedFlush.error !== null) throw timedFlush.error
+        if (event.type === 'error' && event.reason === 'conversation-missing') {
+          if (recoverable && !worked && !interrupted) {
+            conversationMissing = true
+            break
+          }
+          event = { ...event, message: CONVERSATION_MISSING_FAILURE }
+        } else if (event.type === 'error' && attempt.retry && !worked)
+          event = { ...event, message: restartFailure(event.message) }
+        worked ||= isProviderWork(event)
         switch (event.type) {
           case 'text-delta':
           case 'thinking-delta': {
@@ -1867,6 +2000,17 @@ export class Engine {
       acceptingImages = false
       if (flushTimer !== null) clearTimeout(flushTimer)
     }
+    if (conversationMissing) {
+      try {
+        await Promise.allSettled(steering)
+        await dispose()
+      } catch (error) {
+        log.warn('provider disposal failed', { sessionId: session.id, error: String(error) })
+      } finally {
+        this.#activeTurns.delete(session.id)
+      }
+      return 'conversation-missing'
+    }
     // The reply reads as done as soon as it ends; the next turn still waits
     // for provider teardown so an old process cannot mutate its new context.
     try {
@@ -1911,6 +2055,7 @@ export class Engine {
         error: String(error),
       })
     }
+    return undefined
   }
 
   async #settle(
@@ -2085,7 +2230,7 @@ export class Engine {
               attributedInput(next.text, next.origin),
               next.attachments,
               ids.turnId,
-              providerTurnContext(fresh),
+              fresh,
             )
           : undefined,
       )

@@ -1,3 +1,5 @@
+import { needsFreshConversation } from '@ari/contracts/missing-conversation'
+
 /**
  * Turns raw agent failure text into a short headline plus an actionable hint.
  * The engine already decodes the deep failure modes (npm exit codes, handshake
@@ -17,7 +19,9 @@ export interface TurnErrorView {
 export const THROTTLED_TITLE = 'Provider is throttling'
 
 /** Ordered families — the first match wins. */
-const PATTERNS: ReadonlyArray<readonly [RegExp, string, string]> = [
+const PATTERNS: ReadonlyArray<
+  readonly [RegExp | ((message: string) => boolean), string, string | null]
+> = [
   [
     // Ari Core reports an over-long request in these words because the status
     // it arrives with (a plain 400) says nothing useful. Matched first: the
@@ -75,6 +79,8 @@ const PATTERNS: ReadonlyArray<readonly [RegExp, string, string]> = [
     'Turn stopped early',
     'Ari Core stopped the turn itself and kept everything it had done — send another message to carry on from there.',
   ],
+  // Last, so a fresh conversation that failed for a reason above keeps that reason.
+  [needsFreshConversation, 'Chat could not continue', null],
 ]
 
 /**
@@ -89,7 +95,8 @@ const FALLBACK: TurnErrorView = { title: UNCLASSIFIED_TITLE, hint: null }
 /** Classifies one raw failure message into a headline + hint. */
 export function classifyTurnError(message: string): TurnErrorView {
   for (const [pattern, title, hint] of PATTERNS) {
-    if (pattern.test(message)) return { title, hint }
+    if (typeof pattern === 'function' ? pattern(message) : pattern.test(message))
+      return { title, hint }
   }
   return FALLBACK
 }

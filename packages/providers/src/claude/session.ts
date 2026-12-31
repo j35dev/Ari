@@ -14,6 +14,8 @@ export interface ClaudeSessionProcess {
   onEnded: (() => void) | null
   beginTurn(prompt?: unknown, park?: () => boolean, continuing?: boolean): ProviderAdapter
   shutdown(): Promise<void>
+  /** After a failed start: whether the conversation to resume no longer exists. */
+  lostConversation?(): Promise<boolean>
   /** Stops the native subagents still running, without touching a turn; returns how many. */
   stopSubagents?(): number
   respondApproval?: ProviderAdapter['respondApproval']

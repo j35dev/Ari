@@ -218,6 +218,13 @@ export function decideCommand(
       return accept(providerSwitch(model, command))
     }
 
+    case 'session.provider.restart': {
+      if (command.sessionId !== model.session.id) return reject('session id mismatch')
+      if (model.activeTurnId !== null) return reject('wait for the current turn to finish')
+      if (!sessionHasContext(model)) return accept([])
+      return accept([restartedConversation(model, 'restarted')])
+    }
+
     case 'session.update': {
       if (command.sessionId !== model.session.id) return reject('session id mismatch')
       const switched =
@@ -277,20 +284,40 @@ function providerSwitch(
       },
     ]
   return [
-    {
-      type: 'session.provider.switched',
-      driverKind,
-      modelId,
-      effort,
-      afterTurnId: model.activeTurnId ?? model.lastTurn?.turnId ?? null,
-      afterMessageId:
-        model.messages.findLast(
-          (message) =>
-            !message.origin ||
-            !['completion', 'question', 'coordination'].includes(message.origin.kind),
-        )?.id ?? null,
-    },
+    { type: 'session.provider.switched', driverKind, modelId, effort, ...switchPosition(model) },
   ]
+}
+
+function switchPosition(model: SessionReadModel): {
+  afterTurnId: string | null
+  afterMessageId: string | null
+} {
+  return {
+    afterTurnId: model.activeTurnId ?? model.lastTurn?.turnId ?? null,
+    afterMessageId:
+      model.messages.findLast(
+        (message) =>
+          !message.origin ||
+          !['completion', 'question', 'coordination'].includes(message.origin.kind),
+      )?.id ?? null,
+  }
+}
+
+/** The same provider and settings with a new conversation, which Ari's history is handed to. */
+export function restartedConversation(
+  model: SessionReadModel,
+  reason: 'conversation-missing' | 'restarted',
+): Extract<UnstampedJournalEvent, { type: 'session.provider.switched' }> {
+  const session = model.session
+  if (!session) throw new Error('a session is required to restart its conversation')
+  return {
+    type: 'session.provider.switched',
+    driverKind: session.driverKind,
+    modelId: session.modelId,
+    effort: session.effort ?? null,
+    ...switchPosition(model),
+    reason,
+  }
 }
 
 function sessionHasContext(model: SessionReadModel): boolean {

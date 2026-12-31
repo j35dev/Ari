@@ -122,6 +122,11 @@ export const commandSchema = z.discriminatedUnion('type', [
     effort: z.string().min(1).nullable(),
   }),
   z.object({
+    /** Starts the provider's conversation over from Ari's own history; the messages stay. */
+    type: z.literal('session.provider.restart'),
+    sessionId: z.string(),
+  }),
+  z.object({
     type: z.literal('session.update'),
     sessionId: z.string(),
     driverKind: driverKindSchema.optional(),

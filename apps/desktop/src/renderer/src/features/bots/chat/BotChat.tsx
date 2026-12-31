@@ -258,6 +258,7 @@ function Conversation({
                 working={working}
                 onRespondApproval={session.respondApproval}
                 onAnswer={session.answer}
+                startFresh={{ start: session.startFresh, done: session.startedFresh }}
                 onOpenSession={onOpenSession}
               />
             )}

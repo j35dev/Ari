@@ -1,6 +1,7 @@
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { AdapterSession, Driver, ProviderAdapter } from '../driver'
+import { ConversationMissingError } from '../missing-conversation'
 import { fakeHttp } from './__fixtures__/fake-http'
 import {
   OpencodeSdkDriver,
@@ -220,16 +221,14 @@ describe('classic OpenCode turn', () => {
     expect(requests.some((r) => r.method === 'POST' && r.path === '/session')).toBe(false)
   })
 
-  it('starts fresh when the session to resume is gone', async () => {
-    const { driver, server, requests } = setup('v1', {
+  it('reports a session that is gone instead of opening an empty one', async () => {
+    const { driver, requests } = setup('v1', {
       'GET /session/ses_gone': new Response('', { status: 404 }),
     })
-    const adapter = await driver.create({ ...base, resumeOf: 'ses_gone' })
-    const events = await run(adapter, () =>
-      server.emit(v1('session.idle', { sessionID: 'ses_new' })),
+    await expect(driver.create({ ...base, resumeOf: 'ses_gone' })).rejects.toBeInstanceOf(
+      ConversationMissingError,
     )
-    expect(events[0]).toEqual({ type: 'session-ref', ref: 'ses_new' })
-    expect(requests.some((r) => r.path === '/session/ses_gone/prompt_async')).toBe(false)
+    expect(requests.some((r) => r.method === 'POST')).toBe(false)
   })
 
   it('round-trips a permission and a question to their endpoints', async () => {

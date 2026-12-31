@@ -11,6 +11,7 @@ import {
 } from '@ari/contracts/bots'
 import type { JournalEvent } from '@ari/contracts/events'
 import { oneLine } from '@ari/engine/bot-routines'
+import { readableFailure } from '@ari/contracts/missing-conversation'
 import { createLogger } from '@ari/shared/logger'
 import { withFileReferences } from '../../shared/prompt-files'
 import type { RpcRegistry } from '../rpc-registry'
@@ -545,7 +546,10 @@ export class TeamService {
       return
     }
     if (result.stopReason === 'error') {
-      const reason = oneLine(result.errorMessage ?? 'The turn ended with an error.', 160)
+      const reason = oneLine(
+        readableFailure(result.errorMessage ?? 'The turn ended with an error.'),
+        160,
+      )
       await this.#system(teamId, `${bot.name} failed: ${reason}`, botId)
       return
     }

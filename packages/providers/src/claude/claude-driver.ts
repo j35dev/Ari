@@ -19,6 +19,7 @@ import type {
   ProviderAdapter,
 } from '../driver'
 import { ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
+import { ConversationMissingError, saysConversationMissing } from '../missing-conversation'
 import { loadImageData, missingImagesNote, stagedImagesOf } from '../attachments'
 import { teardownChild } from '../teardown'
 import { parseAskUserQuestions, encodeQuestionnaire, replyAskUser } from '../acp/client-requests'
@@ -244,6 +245,7 @@ function openClaudeSession(
   /** A stopped reply Ari already settled, whose own result is still to come. */
   let stoppedReplyOpen = false
   let closed = false
+  let conversationMissing = false
   let sessionRef: string | null = session.resumeOf
   let lastActivity = Date.now()
   let interruptFallback: ReturnType<typeof setTimeout> | null = null
@@ -400,7 +402,10 @@ function openClaudeSession(
           { action: 'cancel' },
         )
       },
-      stderr: (text) => log.debug('claude stderr', { text: text.slice(0, 500) }),
+      stderr: (text) => {
+        if (session.resumeOf !== null && saysConversationMissing(text)) conversationMissing = true
+        log.debug('claude stderr', { text: text.slice(0, 500) })
+      },
       // Capture the actual CLI child. Windows kills must reach its tool/MCP descendants
       // before TerminateProcess loses the ancestry needed by taskkill /T.
       spawnClaudeCodeProcess: (spawnOptions) => {
@@ -482,6 +487,8 @@ function openClaudeSession(
         // The rest of a reply the user stopped is not new work.
         if (autonomousRunning && !target && !stoppedReplyOpen) tellAutonomous(true)
         let events = [...tasks.observe(native), ...mapper.map(message)]
+        if (events.some((event) => event.type === 'error' && event.reason !== undefined))
+          conversationMissing = true
         if (fastMode && target) events.unshift(...fastMode(native))
         if (target) {
           stoppedReplyOpen = false
@@ -724,12 +731,18 @@ function openClaudeSession(
     .catch((error: unknown) =>
       log.debug('Claude command list unavailable', { error: String(error) }),
     )
-  void pump().catch((error: unknown) =>
+  const ended = pump().catch((error: unknown) =>
     log.warn('claude query cleanup failed', { error: String(error) }),
   )
   return {
     transport: 'sdk',
     ready,
+    lostConversation: async () => {
+      // The CLI says why on its way out, just behind the handshake it broke off.
+      if (!conversationMissing)
+        await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 1_000))])
+      return conversationMissing
+    },
     ...controls,
     get closed() {
       return closed
@@ -975,6 +988,7 @@ export class ClaudeDriver implements Driver {
     } catch (error) {
       if (
         !this.options.fallback ||
+        error instanceof ConversationMissingError ||
         /authentication|log.?in|sign.?in|credential|token.*expired/i.test(String(error))
       )
         throw error
@@ -1044,7 +1058,10 @@ export class ClaudeDriver implements Driver {
         reused !== null,
       )
     } catch (error) {
+      const missing =
+        session.resumeOf !== null && reused === null && (await process.lostConversation?.())
       await process.shutdown()
+      if (missing) throw new ConversationMissingError(session.resumeOf!)
       throw error
     }
   }

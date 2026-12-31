@@ -15,6 +15,7 @@ import type {
   SessionAttachment,
 } from '../driver'
 import { ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
+import { ConversationMissingError } from '../missing-conversation'
 import { OcHttpError } from './http'
 import { OpencodeTurnMapper } from './sdk-mapper'
 import { OpencodeServerPool } from './server'
@@ -229,6 +230,8 @@ export class OpencodeSdkDriver implements Driver {
       if (mode !== 'full' && this.#withoutRules.has(server)) throw new RulesUnsupportedError()
       const resumed =
         session.resumeOf !== null && (await wire.sessionExists(session.resumeOf, directory))
+      if (session.resumeOf !== null && !resumed)
+        throw new ConversationMissingError(session.resumeOf)
       if (resumed) {
         nativeId = session.resumeOf!
         if (this.#modes.get(nativeId) !== mode)
@@ -259,6 +262,7 @@ export class OpencodeSdkDriver implements Driver {
       input = await promptInput(session, session.prompt, session.attachments ?? [])
     } catch (error) {
       if (server) this.#pool.release(server)
+      if (error instanceof ConversationMissingError) throw error
       // Nothing was prompted yet, so a fallback cannot run the turn twice.
       log.warn(
         error instanceof RulesUnsupportedError

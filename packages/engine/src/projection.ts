@@ -382,7 +382,7 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
         driverKind: event.driverKind,
         modelId: event.modelId,
         effort: event.effort,
-        ...(next.session.speed ? { speed: null } : {}),
+        ...(next.session.speed && !event.reason ? { speed: null } : {}),
       }
       next.providerSessionId = null
       next.providerContextSeq = event.seq

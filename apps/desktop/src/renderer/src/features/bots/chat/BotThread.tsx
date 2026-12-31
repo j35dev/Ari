@@ -198,6 +198,12 @@ function SessionLink({
   )
 }
 
+/** Starting the provider's conversation over, offered on a failure it would solve. */
+export interface StartFresh {
+  start: () => void
+  done: boolean
+}
+
 function BotReply({
   group,
   bot,
@@ -205,6 +211,7 @@ function BotReply({
   latest,
   working,
   cards,
+  startFresh,
   onOpenSession,
 }: {
   group: BotGroup
@@ -213,6 +220,7 @@ function BotReply({
   latest: boolean
   working: ReadonlyMap<string, WorkingSession>
   cards: BotCards
+  startFresh?: StartFresh
   onOpenSession: (sessionId: string) => void
 }) {
   const [initiallyLive] = useState(group.live)
@@ -274,7 +282,27 @@ function BotReply({
           )
         if (piece.kind === 'note')
           return (
-            <ChatNotice key={piece.key} tone={piece.tone}>
+            <ChatNotice
+              key={piece.key}
+              tone={piece.tone}
+              action={
+                piece.startFresh && latest && startFresh ? (
+                  startFresh.done ? (
+                    <span role="status" className="ms-auto shrink-0 text-fg-muted">
+                      Ready. Send your message again.
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={startFresh.start}
+                      className={cx(outlineButton, 'ms-auto shrink-0')}
+                    >
+                      Start fresh conversation
+                    </button>
+                  )
+                ) : null
+              }
+            >
               {piece.text}
             </ChatNotice>
           )
@@ -418,6 +446,7 @@ export function BotThread({
   working = new Map(),
   onRespondApproval,
   onAnswer,
+  startFresh,
   onOpenSession,
 }: {
   bot: Bot
@@ -427,6 +456,7 @@ export function BotThread({
   working?: ReadonlyMap<string, WorkingSession>
   onRespondApproval?: (approvalId: string, answer: ApprovalAnswer) => void
   onAnswer?: (value: string) => void
+  startFresh?: StartFresh
   onOpenSession: (sessionId: string) => void
 }) {
   const asking = approvals.length > 0 || question !== null
@@ -483,6 +513,7 @@ export function BotThread({
             latest={item.key === latest}
             working={working}
             cards={cards}
+            startFresh={startFresh}
             onOpenSession={onOpenSession}
           />
         )

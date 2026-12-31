@@ -27,6 +27,7 @@ import type {
   SessionAttachment,
 } from '../driver'
 import { UNKNOWN_PROVIDER_CAPABILITIES, ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
+import { ConversationMissingError, saysConversationMissing } from '../missing-conversation'
 import { promptWithAttachments, textWithAttachments } from '../attachments'
 import { streamProcessEvents } from '../process-stream'
 import { spawnCli, writeCliPrompt } from '../spawn-cli'
@@ -206,6 +207,7 @@ export class CodexDriver implements Driver {
           return adapter
         }
       } catch (error) {
+        if (error instanceof ConversationMissingError) throw error
         log.warn('codex app-server failed; falling back to exec --json', {
           error: formatUnknownError(error),
         })
@@ -231,6 +233,7 @@ export class CodexDriver implements Driver {
 
     const iterator = streamProcessEvents(child, mapCodexLine, {
       label: 'codex',
+      resuming: session.resumeOf !== null,
       stderrLog: (text) => log.debug('codex stderr', { text: text.slice(0, 500) }),
     })[Symbol.asyncIterator]()
 
@@ -612,7 +615,16 @@ export async function createCodexAppServerAdapter(
       ? { ...baseThreadParams, threadId: session.resumeOf }
       : baseThreadParams,
     30_000,
-  )) as { thread?: { id?: string }; threadId?: string } | null
+  ).catch((error: unknown) => {
+    if (
+      session.resumeOf !== null &&
+      error instanceof AppServerRequestError &&
+      error.requestOutcome === 'refused' &&
+      saysConversationMissing(error.message)
+    )
+      throw new ConversationMissingError(session.resumeOf)
+    throw error
+  })) as { thread?: { id?: string }; threadId?: string } | null
   const threadId =
     typeof threadResult?.thread?.id === 'string'
       ? threadResult.thread.id

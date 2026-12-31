@@ -177,7 +177,13 @@ export const agentEventSchema = z.discriminatedUnion('type', [
    * a turn that ran on the wrong model still ran.
    */
   z.object({ type: z.literal('notice'), message: z.string() }),
-  z.object({ type: z.literal('error'), message: z.string(), rawJson: z.string().nullable() }),
+  z.object({
+    type: z.literal('error'),
+    message: z.string(),
+    rawJson: z.string().nullable(),
+    /** The provider no longer has the conversation this turn asked it to resume. */
+    reason: z.literal('conversation-missing').optional(),
+  }),
   z.object({
     type: z.literal('done'),
     stopReason: z.enum(['completed', 'interrupted', 'error']).optional(),

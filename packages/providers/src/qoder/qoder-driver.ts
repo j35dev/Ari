@@ -13,6 +13,7 @@ import type { AgentEvent } from '@ari/contracts/agent-event'
 import type { SlashCommand } from '@ari/contracts/slash-commands'
 import type { AdapterSession, Driver, ProviderAdapter, AdapterApprovalDecision } from '../driver'
 import { ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
+import { ConversationMissingError, saysConversationMissing } from '../missing-conversation'
 import { AsyncQueue } from '../claude/async-queue'
 import { ClaudeSessionPool } from '../claude/session-pool'
 import type { ClaudeSessionProcess } from '../claude/session'
@@ -333,10 +334,17 @@ function openSession(
           { type: 'error', message: 'Qoder SDK stream ended before its result.', rawJson: null },
           { type: 'done', stopReason: 'error' },
         ])
-    } catch {
+    } catch (error) {
       if (!closed)
         emit([
-          { type: 'error', message: 'Qoder SDK stream failed.', rawJson: null },
+          {
+            type: 'error',
+            message: 'Qoder SDK stream failed.',
+            rawJson: null,
+            ...(session.resumeOf !== null && saysConversationMissing(String(error))
+              ? { reason: 'conversation-missing' as const }
+              : {}),
+          },
           { type: 'done', stopReason: 'error' },
         ])
     } finally {
@@ -587,6 +595,8 @@ export class QoderDriver implements Driver {
     } catch (error) {
       await process?.shutdown()
       if (!process) await daemon?.stop()
+      if (session.resumeOf !== null && saysConversationMissing(String(error)))
+        throw new ConversationMissingError(session.resumeOf)
       // Only initialization/attachment preparation reaches here. No user prompt
       // has been submitted, so compatibility fallback cannot execute it twice.
       if (this.options.fallback) return this.options.fallback.create(fallbackSession)

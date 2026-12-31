@@ -17,7 +17,9 @@ export function ProviderSwitchDivider({
     <div role="separator" className="my-5 flex items-center gap-4 text-xs text-fg-subtle">
       <span aria-hidden className="h-px flex-1 bg-border" />
       <span>
-        Switched to {driverLabel(change.driverKind)} · {label}
+        {change.reason
+          ? `Started a fresh conversation with ${driverLabel(change.driverKind)}. Earlier messages stay.`
+          : `Switched to ${driverLabel(change.driverKind)} · ${label}`}
       </span>
       <span aria-hidden className="h-px flex-1 bg-border" />
     </div>

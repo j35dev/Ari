@@ -1,6 +1,7 @@
 import type { Bot, BotRoutine, BotStatus, BotView } from '@ari/contracts/bots'
 import { askedFor } from '@ari/contracts/bot-format'
 import { isHiddenProjectId } from '@ari/contracts/helm'
+import { readableFailure } from '@ari/contracts/missing-conversation'
 import { finalAssistantText } from '@ari/engine/delegation-state'
 import { sessionState } from '@ari/engine/helm'
 import type { SessionReadModel } from '@ari/engine/projection'
@@ -78,7 +79,9 @@ export function chatSnapshot(model: SessionReadModel): ChatSnapshot {
       ? {
           stopReason: last.stopReason,
           text: lastText ? oneLine(plainLine(lastText), LINE_CHARS) || null : null,
-          errorMessage: last.errorMessage ? oneLine(last.errorMessage, LINE_CHARS) : null,
+          errorMessage: last.errorMessage
+            ? oneLine(readableFailure(last.errorMessage), LINE_CHARS)
+            : null,
           at: last.settledAt,
         }
       : null,
