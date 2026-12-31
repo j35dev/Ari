@@ -28,7 +28,6 @@ it('keeps a Chief, its settings and its chat across a restart', async () => {
     {
       ...input,
       look: { shape: 'ghost', colour: 3 },
-      agents: { driverKind: 'codex', modelId: 'gpt', effort: 'low' },
       instructions: 'Small pull requests.',
       maxAgents: 5,
     },
@@ -52,7 +51,7 @@ it('keeps a Chief, its settings and its chat across a restart', async () => {
 
 it('defaults to three agents and picks a look', async () => {
   const chief = await new ChiefStore({ path }).create(input)
-  expect(chief).toMatchObject({ maxAgents: CHIEF_AGENTS_DEFAULT, agents: null })
+  expect(chief).toMatchObject({ maxAgents: CHIEF_AGENTS_DEFAULT })
   expect(chiefLookSchema.safeParse(chief.look).success).toBe(true)
   expect(CHIEF_AGENTS_DEFAULT).toBe(3)
 })

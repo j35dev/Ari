@@ -130,7 +130,6 @@ function chiefReceipt(chief: Chief) {
       effort: chief.effort,
       permissionMode: chief.permissionMode,
     },
-    agents: chief.agents,
     maxAgents: chief.maxAgents,
   }
 }
@@ -700,7 +699,7 @@ export class AgentControlService {
             throw new ControlFailure('project_unavailable', 'That project folder is missing.')
           if (p.adoptSessionId)
             this.#checkReachPermission(caller, await this.#get(p.adoptSessionId))
-          const { look, agents, ...rest } = p
+          const { look, ...rest } = p
           return chiefReceipt(
             await chiefs.create({
               ...rest,
@@ -711,7 +710,6 @@ export class AgentControlService {
                 : { permissionMode: caller.permissionMode }),
               ...(await this.#catalogBrain(caller, p, 'Chief')),
               ...(look ? { look: { ...randomChiefLook(), ...look } } : {}),
-              ...(agents ? { agents: await this.#chiefAgents(caller, agents) } : {}),
             }),
           )
         }
@@ -719,15 +717,12 @@ export class AgentControlService {
           const { idempotencyKey: _, chiefId, ...p } = raw as ControlParams<'chief.update'>
           const chief = await chiefs.get(chiefId)
           this.#checkChiefPermission(caller, chief)
-          const { look, agents, effort: __, ...rest } = p
+          const { look, effort: __, ...rest } = p
           return chiefReceipt(
             await chiefs.update(chiefId, {
               ...rest,
               ...(await this.#catalogBrain(caller, p, 'Chief')),
               ...(look ? { look: { ...chief.look, ...look } } : {}),
-              ...(agents === undefined
-                ? {}
-                : { agents: agents && (await this.#chiefAgents(caller, agents)) }),
             }),
           )
         }
@@ -762,18 +757,6 @@ export class AgentControlService {
         'scope_denied',
         'This Chief has higher permissions than Aria. Ask the user to change it or raise Aria permissions.',
       )
-  }
-
-  async #chiefAgents(
-    caller: Session,
-    agents: NonNullable<ControlParams<'chief.update'>['agents']>,
-  ): Promise<Chief['agents']> {
-    const { driverKind, modelId, effort } = await this.#catalogBrain(caller, agents, 'Chief')
-    return {
-      driverKind: driverKind ?? agents.driverKind,
-      modelId: modelId ?? agents.modelId,
-      effort: effort ?? null,
-    }
   }
 
   /** The Chief a session belongs to, or null; only a top-level lead can be one. */

@@ -398,7 +398,6 @@ describe('Chiefs for a paired phone', () => {
     driverKind: 'claude',
     modelId: 'model-a',
     effort: null,
-    agents: null,
     permissionMode: 'ask',
     instructions: '',
     maxAgents: 3,

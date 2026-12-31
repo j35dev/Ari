@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { X } from 'lucide-react'
 import {
   CHIEF_INSTRUCTIONS_MAX,
   CHIEF_NAME_MAX,
@@ -12,7 +11,7 @@ import type { BotMood } from '@ari/contracts/bots'
 import { ChiefAvatar } from '@ari/ui/chief-avatar'
 import { Dialog } from '@ari/ui/dialog'
 import { rpc } from '../../lib/rpc'
-import { card, cx, iconButton, outlineButton, primaryButton, quietButton } from '../../lib/recipes'
+import { card, cx, outlineButton, primaryButton, quietButton } from '../../lib/recipes'
 import { destructiveButton } from '../approvals/buttons'
 import { ShapeAndColour } from '../bots/LookPicker'
 import { SessionModelPicker } from '../session/SessionView'
@@ -82,15 +81,12 @@ function BrainField({
   brain,
   unchosen,
   onChange,
-  onClear,
 }: {
   label: string
   brain: ChiefBrain | null
   /** What the field says while there is no choice. */
   unchosen: string
   onChange: (brain: ChiefBrain) => void
-  /** Goes back to no choice, where that is a choice of its own. */
-  onClear?: () => void
 }) {
   return (
     <Choice label={label}>
@@ -111,17 +107,6 @@ function BrainField({
         }}
         disabledReason={null}
       />
-      {brain !== null && onClear ? (
-        <button
-          type="button"
-          aria-label="Use the Chief’s model"
-          title="Use the Chief’s model"
-          onClick={onClear}
-          className={cx(iconButton, 'chief-field-clear')}
-        >
-          <X size={14} strokeWidth={1.7} aria-hidden />
-        </button>
-      ) : null}
     </Choice>
   )
 }
@@ -162,7 +147,6 @@ export function ChiefForm({
   const project = projects.find((entry) => entry.id === projectId) ?? null
   /** Null until the user picks one here; what is saved for the project shows meanwhile. */
   const [picked, setPicked] = useState<ChiefBrain | null>(null)
-  const [agents, setAgents] = useState<ChiefBrain | null>(view?.chief.agents ?? null)
   const [instructions, setInstructions] = useState(view?.chief.instructions ?? '')
   const [adopt, setAdopt] = useState(FRESH)
   const [busy, setBusy] = useState(false)
@@ -207,7 +191,6 @@ export function ChiefForm({
           ...(shownName !== chief.name ? { name: shownName } : {}),
           ...(look.shape !== chief.look.shape || look.colour !== chief.look.colour ? { look } : {}),
           ...(picked !== null && !sameBrain(picked, own) ? picked : {}),
-          ...(sameBrain(agents, chief.agents) ? {} : { agents }),
           ...(instructions.trim() !== chief.instructions
             ? { instructions: instructions.trim() }
             : {}),
@@ -220,7 +203,6 @@ export function ChiefForm({
             name: shownName,
             look,
             ...brain,
-            agents,
             instructions: instructions.trim(),
             ...(lead ? { adoptSessionId: lead.id } : {}),
           },
@@ -393,13 +375,6 @@ export function ChiefForm({
                     brain={brain}
                     unchosen="Choose a model"
                     onChange={setPicked}
-                  />
-                  <BrainField
-                    label="Its agents run on"
-                    brain={agents}
-                    unchosen="Same as the Chief"
-                    onChange={setAgents}
-                    onClear={() => setAgents(null)}
                   />
                 </div>
                 <label className="mt-4 block">

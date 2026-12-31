@@ -50,7 +50,6 @@ const atlas: RemoteChief = {
   driverKind: 'claude',
   modelId: 'opus',
   effort: null,
-  agents: null,
   sessionId: 'chat-atlas',
   rule: 'enforced',
   status: 'idle',
@@ -243,7 +242,6 @@ describe('setting up a Chief', () => {
         driverKind: 'claude',
         modelId: 'sonnet',
         effort: null,
-        agents: null,
         instructions: '',
       },
     })

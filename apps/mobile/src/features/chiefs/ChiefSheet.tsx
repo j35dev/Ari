@@ -67,7 +67,6 @@ export function ChiefSheet({
   const [name, setName] = useState(editing?.name ?? '')
   const [projectId, setProjectId] = useState('')
   const [brain, setBrain] = useState<ChiefBrain | null>(editing === null ? null : brainOf(editing))
-  const [agents, setAgents] = useState<ChiefBrain | null>(editing?.agents ?? null)
   const [instructions, setInstructions] = useState(start?.instructions ?? '')
   const [choosingProject, setChoosingProject] = useState(false)
   const [removing, setRemoving] = useState(false)
@@ -95,7 +94,7 @@ export function ChiefSheet({
           ? {
               op: 'chiefs.create',
               projectId,
-              chief: { name: shownName, look, ...brain, agents, instructions: instructions.trim() },
+              chief: { name: shownName, look, ...brain, instructions: instructions.trim() },
             }
           : {
               op: 'chiefs.update',
@@ -106,7 +105,6 @@ export function ChiefSheet({
                   ? {}
                   : { look }),
                 ...(sameBrain(brain, brainOf(editing)) ? {} : { brain }),
-                ...(sameBrain(agents, editing.agents) ? {} : { agents }),
                 ...(instructions.trim() === start?.instructions
                   ? {}
                   : { instructions: instructions.trim() }),
@@ -278,23 +276,6 @@ export function ChiefSheet({
               unchosen="Choose a model"
               onChange={setBrain}
             />
-            <div>
-              <BrainField
-                label="Its agents run on"
-                brain={agents}
-                unchosen="Same as the Chief"
-                onChange={setAgents}
-              />
-              {agents !== null && (
-                <button
-                  type="button"
-                  className="min-h-11 px-3 text-[14px] text-fg-muted"
-                  onClick={() => setAgents(null)}
-                >
-                  Use the Chief’s model
-                </button>
-              )}
-            </div>
             <label className="block">
               <span className={LABEL}>Always do this</span>
               <textarea

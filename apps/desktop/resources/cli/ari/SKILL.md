@@ -927,22 +927,20 @@ never edits the project itself. A project has at most one Chief. These commands
 are Aria's:
 
 ```sh
-ari chief list --json      # every Chief: chiefId, name, projectId, projectName, status, sessionId, agent, agents, maxAgents, work, neverCodes
+ari chief list --json      # every Chief: chiefId, name, projectId, projectName, status, sessionId, agent, maxAgents, work, neverCodes
 ari chief create --project PROJECT_ID --name "Marlow" --agent claude --model MODEL_ID [--effort high] [--max-agents 3] [--instructions "Keep the changelog current."] --key chief-1 --json
 ari chief create --project PROJECT_ID --name "Marlow" --agent claude --model MODEL_ID --adopt LEAD_SESSION_ID --key chief-2 --json
 ari chief update CHIEF_ID [--name ...] [--instructions ...] [--max-agents 5] [--permission ...] [--agent codex --model MODEL_ID [--effort ...]] --key chief-3 --json
-ari chief update CHIEF_ID --agents-agent codex --agents-model MODEL_ID [--agents-effort medium] --key chief-4 --json
 ari chief ask CHIEF_ID "Add a dark mode to the settings page." [--wait] --key ask-1 --json
 ari chief remove CHIEF_ID --key remove-1 --json   # only when the user explicitly asks
 ```
 
 Create a Chief only when the user asks for one, on the provider and model the
-user named; otherwise ask the user once and never pick one yourself. Its agents
-run on `--agents-agent` and `--agents-model`, or on the Chief's own provider and
-model when those are unset (`--agents-same` goes back to that). `--max-agents`
-is how many of them work at the same time, 3 unless changed; more work waits in
-the queue instead of failing. `--shape` and `--colour` set its look, picked
-at random when unset. Permissions default to Aria's own and cannot exceed them.
+user named; otherwise ask the user once and never pick one yourself. `--max-agents`
+is how many of its agents work at the same time, 3 unless changed; more work
+waits in the queue instead of failing. `--shape` and `--colour` set its look,
+picked at random when unset. Permissions default to Aria's own and cannot exceed
+them.
 
 `--adopt` turns an existing project lead into the Chief: the same chat, with its
 history and its agents. `chief ask` queues a message in the Chief's chat like
@@ -955,8 +953,9 @@ that provider.
 `chief remove` forgets the Chief. Its chat stays as the project's ordinary lead
 session, and its agents, their worktrees and every project file stay too.
 
-Inside a Chief's own chat, `ari session spawn` and `ari task launch` may leave
-out the provider and model: its agents have a default.
+Inside a Chief's own chat, the Chief picks each agent's provider, model and
+effort for the task from `ari agents --json`, unless the user names one. If it
+leaves them out, the agent runs on the Chief's own provider and model.
 
 ## Integrating changes
 

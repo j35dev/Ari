@@ -59,8 +59,6 @@ export const chiefSchema = z.object({
   look: chiefLookSchema,
   /** What the Chief itself runs on. */
   ...chiefBrainSchema.shape,
-  /** What its agents run on unless it names something else; null means the same as the Chief. */
-  agents: chiefBrainSchema.nullable(),
   /** The ceiling for the Chief's agents, as for any session that delegates. */
   permissionMode: permissionModeSchema,
   /** Standing instructions, in Markdown, the Chief always runs under. */
@@ -81,7 +79,6 @@ export const chiefCreateSchema = z.strictObject({
   driverKind: driverKindSchema,
   modelId: chiefSchema.shape.modelId,
   effort: chiefSchema.shape.effort.optional(),
-  agents: chiefSchema.shape.agents.optional(),
   permissionMode: permissionModeSchema.optional(),
   instructions: chiefSchema.shape.instructions.optional(),
   maxAgents: chiefSchema.shape.maxAgents.optional(),
@@ -96,7 +93,6 @@ export const chiefPatchSchema = z
     name: chiefSchema.shape.name,
     look: chiefLookSchema,
     ...chiefBrainSchema.shape,
-    agents: chiefSchema.shape.agents,
     permissionMode: permissionModeSchema,
     instructions: chiefSchema.shape.instructions,
     maxAgents: chiefSchema.shape.maxAgents,
@@ -104,14 +100,16 @@ export const chiefPatchSchema = z
   .partial()
 export type ChiefPatch = z.output<typeof chiefPatchSchema>
 
-/** What an agent the Chief starts runs on when nothing else is named. */
+/**
+ * What an agent the Chief starts runs on when the launch names nothing: the
+ * Chief's own provider, model and effort. The Chief picks each agent's brain
+ * per task from the catalog when it wants another.
+ */
 export function chiefAgentBrain(chief: Chief): ChiefBrain {
-  return (
-    chief.agents ?? { driverKind: chief.driverKind, modelId: chief.modelId, effort: chief.effort }
-  )
+  return { driverKind: chief.driverKind, modelId: chief.modelId, effort: chief.effort }
 }
 
-/** Fills in what a launch left out from the Chief's default for its agents. */
+/** Fills in what a launch left out from the Chief's own provider and model. */
 export function withChiefAgent<
   T extends {
     driverKind?: ChiefBrain['driverKind'] | undefined
