@@ -100,6 +100,7 @@ describe('isReadOnlyCommand', () => {
     'git diff --output=a.txt',
     'git diff --outpu=a.txt',
     'git grep -Ovim x',
+    'git grep -lOvim x',
     'git log --ext-diff',
     'git branch feat/new',
     'git branch -D main',
@@ -150,5 +151,10 @@ describe('isReadOnlyCommand', () => {
     expect(allowed('ls > a.txt')).toBe(false)
     expect(allowed('ls 2>/dev/null')).toBe(false)
     expect(allowed('ls | ForEach-Object { rm $_ }')).toBe(false)
+    // Windows PowerShell passes these on unescaped, so git would see one more option.
+    expect(allowed(`git log 'a" --output=x "'`)).toBe(false)
+    expect(allowed("git log 'a \\' ' --output=x '")).toBe(false)
+    expect(allowed("git -C '' log push")).toBe(false)
+    expect(allowed("git log --grep 'two words' -- 'C:\\my dir\\a.ts'")).toBe(true)
   })
 })

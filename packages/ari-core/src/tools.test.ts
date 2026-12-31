@@ -219,6 +219,23 @@ describe('bash tool', () => {
     }
   })
 
+  it('hands a program its quoted words whole', async () => {
+    const { dir, cleanup } = await workspace()
+    try {
+      await writeFile(
+        join(dir, 'args.cjs'),
+        'process.stdout.write(JSON.stringify(process.argv.slice(2)))',
+      )
+      const result = await findTool('bash')?.execute(
+        { command: 'node "args.cjs" --title "Fix login" "a & b"' },
+        READ_CTX(dir),
+      )
+      expect(result).toBe('["--title","Fix login","a & b"]')
+    } finally {
+      await cleanup()
+    }
+  })
+
   it('keeps the tail of oversized output', async () => {
     const { dir, cleanup } = await workspace()
     try {

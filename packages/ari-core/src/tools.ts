@@ -441,8 +441,11 @@ async function executeBash(args: BashArgs, ctx: ToolContext): Promise<string> {
     stopped: boolean
   }>((resolve) => {
     const command = args.command
-    const shell = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh'
-    const shellArg = process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-c', command]
+    const windows = process.platform === 'win32'
+    const shell = windows ? 'cmd.exe' : '/bin/sh'
+    // Handed over as written: Node would escape inner quotes in a way cmd does not
+    // read, so quoted words came apart.
+    const shellArg = windows ? ['/d', '/s', '/c', `"${command}"`] : ['-c', command]
     execFile(
       shell,
       shellArg,
@@ -452,6 +455,7 @@ async function executeBash(args: BashArgs, ctx: ToolContext): Promise<string> {
         timeout: timeoutMs,
         maxBuffer: 4 * 1024 * 1024,
         windowsHide: true,
+        windowsVerbatimArguments: windows,
         signal: ctx.signal,
       },
       (error, stdout, stderr) => {

@@ -13,6 +13,9 @@ const BLOCKED =
   'Blocked by Ari: a Chief does not change the project itself. Give this work to an agent with ari session spawn or ari task launch. You can still read files, search, and use ari.'
 const BLOCKED_COMMAND = `${BLOCKED} For shell commands, use plain read commands such as ls, cat, rg, git log, git diff or gh pr view, without redirects or substitutions.`
 
+const POWERSHELL_QUOTES =
+  'In PowerShell, leave double quotes out of the text you pass on; it hands them to a program in pieces.'
+
 /** Tool names lowercased with `_`, `-` and spaces removed. */
 const READ_TOOLS = new Set([
   'read',
@@ -80,9 +83,9 @@ export function chiefToolGuard({
   if (named === null) return BLOCKED
   const shells = runsIn === 'unknown' ? SHELLS : [runsIn ?? named]
   const command = (input as { command?: unknown } | null)?.command
-  return typeof command === 'string' && shells.every((shell) => isReadOnlyCommand(command, shell))
-    ? null
-    : BLOCKED_COMMAND
+  if (typeof command === 'string' && shells.every((shell) => isReadOnlyCommand(command, shell)))
+    return null
+  return shells.includes('powershell') ? `${BLOCKED_COMMAND} ${POWERSHELL_QUOTES}` : BLOCKED_COMMAND
 }
 
 /** True when a command line only reads, or only drives Ari through `ari`. */
@@ -109,7 +112,12 @@ function split(command: string, shell: Shell): Word[][] | null {
   let words: Word[] = []
   let current: Word | null = null
   let quote: '"' | "'" | null = null
+  let regrouped = false
   const endWord = (): void => {
+    // PowerShell 5.1 hands a program its words unescaped: an empty one is lost,
+    // and an inner quote or a last backslash makes it read the words differently.
+    if (current !== null && shell === 'powershell' && /^$|"|\s.*\\$/s.test(current.text))
+      regrouped = true
     if (current !== null) words.push(current)
     current = null
   }
@@ -191,7 +199,7 @@ function split(command: string, shell: Shell): Word[][] | null {
   }
   if (quote !== null) return null
   endSegment()
-  return segments
+  return regrouped ? null : segments
 }
 
 /** Commands that only print. None of their options write a file or start a program. */
@@ -283,6 +291,8 @@ function isReadOnlyGit(all: readonly string[]): boolean {
   while (args[0] === '--no-pager' || args[0] === '-C') args = args.slice(args[0] === '-C' ? 2 : 1)
   const [verb, ...rest] = args
   if (verb === undefined || rest.some((arg) => GIT_UNSAFE_OPTION.test(arg))) return false
+  // `git grep -O` opens matches in a program, also in a cluster such as -lO.
+  if (verb === 'grep' && rest.some((arg) => /^-[A-Za-z0-9]*O/.test(arg))) return false
   if (GIT_READERS.has(verb)) return true
   switch (verb) {
     case 'branch':
