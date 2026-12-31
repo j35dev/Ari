@@ -287,7 +287,7 @@ it('starts a Chief with the permissions the user gives new sessions', async () =
   defaultPermission = 'ask'
   const { chief } = await app.chiefs.create({ projectId: 'shop', name: 'Marlow', ...brain })
   expect(chief.permissionMode).toBe('ask')
-  expect((await app.store.loadExisting(chief.sessionId!))?.session.permissionMode).toBe('ask')
+  expect((await app.store.load(chief.sessionId!)).session?.permissionMode).toBe('ask')
   const own = await app.chiefs.create({
     projectId: 'blog',
     name: 'Otto',
