@@ -69,7 +69,8 @@ class FakeBots implements TeamBots {
   getBot = async (id: string): Promise<Bot | null> => this.bots.get(id) ?? null
   listBots = async (): Promise<Bot[]> => [...this.bots.values()]
 
-  controlCaller = async () => ({ aria, own: null })
+  aria: Session = aria
+  controlCaller = async () => ({ aria: this.aria, own: null })
 
   createThreadSession = async (botId: string): Promise<string> => {
     const id = `sess_thread_${String(++this.#made)}`
@@ -594,7 +595,8 @@ it('keeps what Aria asked for reporting to Aria, whoever else asks meanwhile', a
   const toAria = { kind: 'session', sessionId: aria.id }
   await teams.send(teamId, '@Scout first')
   await answering('Scout')
-  await teams.send(teamId, '@Scout from Aria', {}, { id: aria.id, permissionMode: 'full' })
+  fake.aria = { ...aria, permissionMode: 'full' }
+  await teams.send(teamId, '@Scout from Aria', {}, fake.aria)
   await teams.send(teamId, '@Scout one more')
   fake.script = { Scout: (_, nth) => (nth === 2 ? '@Quill take it' : '[pass]'), Quill: () => 'Ok.' }
   fake.say('Scout', 'Done.')
@@ -620,6 +622,17 @@ it('does not hand Aria’s work to a member raised above it while the team was a
   await teams.whenIdle(teamId)
   expect(fake.turns.map(({ name }) => name)).toEqual(['Forge'])
   expect((await lines(teamId)).at(-1)).toContain('Scout did not answer: it has higher permissions')
+})
+
+it('stops handing Aria’s work on once the user lowers what Aria may do', async () => {
+  for (const member of [forge, scout, quill]) fake.add({ ...member, permissionMode: 'allow-edits' })
+  const teamId = await launch()
+  await teams.agentControl(aria.id, 'bot.team.ask', { teamId, text: 'Go', idempotencyKey: 'a' })
+  await answering('Forge')
+  fake.aria = { ...aria, permissionMode: 'ask' }
+  fake.say('Forge', '@Scout take it')
+  await teams.whenIdle(teamId)
+  expect(fake.turns.map(({ name }) => name)).toEqual(['Forge'])
 })
 
 it('shows the CLI the newest messages that fit', async () => {

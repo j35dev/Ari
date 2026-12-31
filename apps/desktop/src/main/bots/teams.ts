@@ -520,8 +520,14 @@ export class TeamService {
     const team = await this.store.get(teamId)
     const bot = await this.#deps.bots.getBot(botId)
     if (!team || !bot || !team.botIds.includes(botId)) return
-    // Checked again for every turn: the user may have raised a member, or added one, since.
-    if (asker && exceedsPermission(bot.permissionMode, asker.permissionMode)) {
+    // Checked again for every turn: the user may have raised a member, added one, or
+    // lowered Aria, since.
+    const now =
+      asker && (await this.#deps.bots.controlCaller(asker.id).catch(() => ({ aria: null })))?.aria
+    if (
+      asker &&
+      exceedsPermission(bot.permissionMode, now?.permissionMode ?? asker.permissionMode)
+    ) {
       await this.#system(
         teamId,
         `${bot.name} did not answer: it has higher permissions than Aria, who asked`,
@@ -604,9 +610,9 @@ export class TeamService {
     }
     const text = result.text.trim()
     if (!text || isPass(text)) return
-    const now = await this.store.get(teamId)
-    if (!now) return
-    const members = await this.#members(now)
+    const latest = await this.store.get(teamId)
+    if (!latest) return
+    const members = await this.#members(latest)
     // A bot never sets itself off.
     const mentions = parseMentions(text, members).filter((id) => id !== botId)
     await this.store.append(teamId, { from: { kind: 'bot', botId }, text, mentions })
