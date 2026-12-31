@@ -39,7 +39,8 @@ const SPAWN_APPROVAL_CEILING_MS = 330_000
 
 function requestDeadlineMs(method: ControlMethod, params: unknown, fallbackMs: number): number {
   if (method === 'session.spawn') return Math.max(fallbackMs, SPAWN_APPROVAL_CEILING_MS)
-  if (method !== 'session.wait' || typeof params !== 'object' || params === null) return fallbackMs
+  if (method !== 'session.wait' && method !== 'bot.team.wait') return fallbackMs
+  if (typeof params !== 'object' || params === null) return fallbackMs
   const timeoutMs = 'timeoutMs' in params ? params.timeoutMs : undefined
   if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs)) return fallbackMs
   return Math.max(fallbackMs, timeoutMs + 5_000)

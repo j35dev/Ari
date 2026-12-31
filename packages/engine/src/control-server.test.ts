@@ -199,7 +199,7 @@ it('times out one request without closing the socket or cancelling its sibling',
           signal.addEventListener('abort', () => resolve(), { once: true }),
         )
       }
-      if (method === 'session.wait') {
+      if (method === 'session.wait' || method === 'bot.team.wait') {
         await new Promise((resolve) => setTimeout(resolve, 50))
       }
       return { ok: true, result: { method } }
@@ -230,6 +230,12 @@ it('times out one request without closing the socket or cancelling its sibling',
               method: 'session.wait',
               params: { targetSessionIds: ['s'], timeoutMs: 100 },
             },
+            {
+              type: 'request',
+              id: 'team',
+              method: 'bot.team.wait',
+              params: { teamId: 'team_abc123', timeoutMs: 100 },
+            },
           ]
             .map((frame) => JSON.stringify(frame))
             .join('\n') + '\n',
@@ -242,7 +248,7 @@ it('times out one request without closing the socket or cancelling its sibling',
           replies.push(JSON.parse(buffer.slice(0, end)) as unknown)
           buffer = buffer.slice(end + 1)
         }
-        if (replies.length === 4) resolve()
+        if (replies.length === 5) resolve()
       })
     })
     expect(replies).toContainEqual({ type: 'ready', version: 1 })
@@ -263,6 +269,12 @@ it('times out one request without closing the socket or cancelling its sibling',
       id: 'wait',
       ok: true,
       result: { method: 'session.wait' },
+    })
+    expect(replies).toContainEqual({
+      type: 'response',
+      id: 'team',
+      ok: true,
+      result: { method: 'bot.team.wait' },
     })
   } finally {
     socket.destroy()
