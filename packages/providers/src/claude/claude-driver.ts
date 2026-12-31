@@ -17,8 +17,10 @@ import type {
   CommandListRequest,
   Driver,
   ProviderAdapter,
+  ToolGuard,
 } from '../driver'
 import { ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
+import { ConversationMissingError, saysConversationMissing } from '../missing-conversation'
 import { loadImageData, missingImagesNote, stagedImagesOf } from '../attachments'
 import { teardownChild } from '../teardown'
 import { parseAskUserQuestions, encodeQuestionnaire, replyAskUser } from '../acp/client-requests'
@@ -32,6 +34,7 @@ import { CLAUDE_APPROVAL_OPTIONS, ClaudeMessageMapper, type NativeLine } from '.
 import { claudeSdkExecutable } from './executable'
 import { claudeSessionPool, type ClaudeSessionPool } from './session-pool'
 import type { ClaudeSessionProcess } from './session'
+import { LATE_READ_MS, SteeredMessages } from './steered'
 import type { SlashCommand } from '@ari/contracts/slash-commands'
 import { claudeSlashCommands } from '../slash-commands'
 import { discoverExtensions } from '../extensions/inventory'
@@ -119,7 +122,43 @@ export function buildClaudeOptions(session: AdapterSession, binaryPath: string):
     // Ari stops background agents itself (`stopTask`). Without saying so, Claude
     // ends all of them whenever a reply is interrupted.
     perTaskStopAffordance: true,
+    // Repeats each message as Claude reads it, which is how Ari knows it did.
+    extraArgs: { 'replay-user-messages': null },
     env: session.runtimeEnv ?? { ...process.env },
+    ...(session.toolGuard ? { hooks: guardHooks(session.toolGuard) } : {}),
+  }
+}
+
+/**
+ * Asks the guard before every tool call, sub-agents' included. A hook decides
+ * ahead of the permission mode, so this holds under full access too. `block`
+ * keeps a call from running when the hook itself fails, and stops a Claude Code
+ * too old to promise that from starting at all.
+ */
+function guardHooks(guard: ToolGuard): NonNullable<Options['hooks']> {
+  return {
+    PreToolUse: [
+      {
+        onFailure: 'block',
+        hooks: [
+          (input) => {
+            if (input.hook_event_name !== 'PreToolUse') return Promise.resolve({})
+            const reason = guard({ tool: input.tool_name, input: input.tool_input })
+            return Promise.resolve(
+              reason === null
+                ? {}
+                : {
+                    hookSpecificOutput: {
+                      hookEventName: 'PreToolUse' as const,
+                      permissionDecision: 'deny' as const,
+                      permissionDecisionReason: reason,
+                    },
+                  },
+            )
+          },
+        ],
+      },
+    ],
   }
 }
 
@@ -144,6 +183,31 @@ export function buildClaudeUserMessage(
   }
 }
 
+/** What the CLI says about why it asks. The SDK passes these on but does not type them. */
+interface AskReason {
+  decisionReasonType?: string
+  matchedAskRule?: unknown
+  requiresUserInteraction?: boolean
+}
+/** Asks someone set up on purpose, which full access does not answer for them. */
+const DELIBERATE_ASKS = new Set(['rule', 'hook', 'classifier', 'permissionPromptTool'])
+
+/**
+ * Whether full access answers this ask. `bypassPermissions` still asks when
+ * Claude's own safety check cannot read a command, such as `cd x; rm -f y/*`,
+ * and no "always allow" can settle that check. The user already chose not to be
+ * asked; only their own ask rules and hooks still reach them.
+ */
+function fullAccessAllows(toolName: string, reason: AskReason): boolean {
+  return (
+    toolName !== 'ExitPlanMode' &&
+    toolName !== 'AskUserQuestion' &&
+    reason.matchedAskRule === undefined &&
+    reason.requiresUserInteraction !== true &&
+    !DELIBERATE_ASKS.has(reason.decisionReasonType ?? '')
+  )
+}
+
 /** How long a message may wait behind other work before Ari says why. */
 const WAITING_NOTICE_MS = 8_000
 
@@ -162,6 +226,11 @@ interface Turn {
   interrupted: boolean
   /** Stop ended this reply only; its background agents and shells run on. */
   keptWorkers: boolean
+  steered: SteeredMessages
+  /** The end of a reply, kept back while a message Claude accepted is unread. */
+  heldEnd: { events: AgentEvent[]; timer: ReturnType<typeof setTimeout> | null } | null
+  /** Stop is still finding out what became of unread messages. */
+  stopping: boolean
 }
 
 const FAST_MODE_BLOCKED: Record<string, string> = {
@@ -219,11 +288,18 @@ function openClaudeSession(
   /** A stopped reply Ari already settled, whose own result is still to come. */
   let stoppedReplyOpen = false
   let closed = false
+  let conversationMissing = false
   let sessionRef: string | null = session.resumeOf
   let lastActivity = Date.now()
   let interruptFallback: ReturnType<typeof setTimeout> | null = null
   let waitingNotice: ReturnType<typeof setTimeout> | null = null
+  /** A run Claude started by itself is under way. */
   let autonomousRunning = false
+  /** The host was last told that such a run is under way. */
+  let autonomousTold = false
+  let planMode = false
+  /** Before the first prompt, a cold start says `init` without any run. */
+  let prompted = false
   let reportedBackgroundWork = false
   let streamIsAutonomous = false
   let backgroundHandler: ClaudeSessionProcess['onBackground'] = null
@@ -235,6 +311,11 @@ function openClaudeSession(
     if (turn) for (const event of events) turn.events.push(event)
     else if (backgroundHandler) backgroundHandler(events)
     else pendingBackground.push(...events)
+  }
+  const tellAutonomous = (working: boolean): void => {
+    if (working === autonomousTold) return
+    autonomousTold = working
+    emit([{ type: 'between-turns', working }], null)
   }
   const denyPending = (keepWorkers = false): void => {
     for (const pending of [...permissions.values()])
@@ -275,6 +356,8 @@ function openClaudeSession(
   const canUseTool: CanUseTool = (toolName, toolInput, callback) => {
     if (closed || callback.signal.aborted)
       return Promise.resolve({ behavior: 'deny', message: 'Claude session closed.' })
+    if (session.permissionMode === 'full' && !planMode && fullAccessAllows(toolName, callback))
+      return Promise.resolve({ behavior: 'allow', updatedInput: toolInput })
     const id = `claude-${randomUUID()}`
     return new Promise<PermissionResult>((resolve) => {
       const abort = (): void =>
@@ -328,7 +411,11 @@ function openClaudeSession(
             approvalId: id,
             toolName,
             summaryJson: JSON.stringify(toolInput),
-            options: [...CLAUDE_APPROVAL_OPTIONS],
+            // A choice the CLI would not keep is not offered.
+            options: CLAUDE_APPROVAL_OPTIONS.filter(
+              (option) =>
+                option.kind !== 'allow_always' || callback.suppressAlwaysAllowRule !== true,
+            ),
             ...(sessionRef ? { providerThreadId: sessionRef } : {}),
             providerItemId: callback.toolUseID,
             ...(taskId ? { taskId } : {}),
@@ -358,7 +445,10 @@ function openClaudeSession(
           { action: 'cancel' },
         )
       },
-      stderr: (text) => log.debug('claude stderr', { text: text.slice(0, 500) }),
+      stderr: (text) => {
+        if (session.resumeOf !== null && saysConversationMissing(text)) conversationMissing = true
+        log.debug('claude stderr', { text: text.slice(0, 500) })
+      },
       // Capture the actual CLI child. Windows kills must reach its tool/MCP descendants
       // before TerminateProcess loses the ancestry needed by taskkill /T.
       spawnClaudeCodeProcess: (spawnOptions) => {
@@ -412,6 +502,8 @@ function openClaudeSession(
           reportedBackgroundWork = native.tasks.length > 0
         if (native.type === 'system' && native.subtype === 'init')
           sessionRef = native.session_id ?? sessionRef
+        if (native.type === 'system' && native.permissionMode)
+          planMode = native.permissionMode === 'plan'
         const turn = active
         // Autonomous task notifications and stale results must not settle a newly submitted turn.
         const ids = [
@@ -426,10 +518,36 @@ function openClaudeSession(
         if (
           !target &&
           native.parent_tool_use_id == null &&
-          (native.type === 'assistant' || native.type === 'stream_event')
+          (native.type === 'assistant' ||
+            native.type === 'stream_event' ||
+            // Each run opens with this, well before its first words.
+            (native.type === 'system' &&
+              native.subtype === 'init' &&
+              prompted &&
+              !stoppedReplyOpen))
         )
           autonomousRunning = true
-        let events = [...tasks.observe(native), ...mapper.map(message)]
+        // The rest of a reply the user stopped is not new work.
+        if (autonomousRunning && !target && !stoppedReplyOpen) tellAutonomous(true)
+        const background = tasks.observe(native)
+        const mapped = mapper.map(message)
+        if (mapped.some((event) => event.type === 'error' && event.reason !== undefined))
+          conversationMissing = true
+        let events = [
+          // Claude read nothing in a conversation that is gone.
+          ...((conversationMissing
+            ? target?.steered.unsent(target.steered.unread)
+            : target?.steered.observe(native)) ?? []),
+          ...background,
+          ...mapped,
+        ]
+        // A message that kept this reply open has started another one.
+        if (
+          target?.heldEnd &&
+          (target.steered.unread.length === 0 ||
+            events.some((event) => event.type === 'message-read'))
+        )
+          releaseEnd(target)
         if (fastMode && target) events.unshift(...fastMode(native))
         if (target) {
           stoppedReplyOpen = false
@@ -476,14 +594,26 @@ function openClaudeSession(
             ],
           })
         }
-        emit(events, target)
-        if (native.type === 'result' && !target) autonomousRunning = false
-        if (native.type === 'result' && target) {
-          clearInterruptFallback()
-          target.completed = true
-          target.events.end()
-          active = null
+        const held = native.type === 'result' && target !== null && holdsEnd(target)
+        if (held) {
+          const end = events.filter((event) => event.type === 'done')
+          events = events.filter((event) => event.type !== 'done')
+          releaseEnd(target)
+          target.heldEnd = {
+            events: end,
+            timer: target.interrupted
+              ? null
+              : setTimeout(() => void giveUpUnread(target), LATE_READ_MS),
+          }
         }
+        emit(events, target)
+        // A result ends whichever run is under way: a message Claude reads in
+        // the middle of its own run is answered by that same run.
+        if (native.type === 'result' && native.parent_tool_use_id == null) {
+          autonomousRunning = false
+          tellAutonomous(false)
+        }
+        if (native.type === 'result' && target && !held) finish(target)
       }
       if (!closed && active)
         emit([
@@ -498,6 +628,7 @@ function openClaudeSession(
         ])
     } finally {
       clearInterruptFallback()
+      tellAutonomous(false)
       closed = true
       input.end()
       denyPending()
@@ -506,6 +637,47 @@ function openClaudeSession(
       void shutdown()
       endedHandler?.()
     }
+  }
+  /** Whether a result is not the end yet: Claude still has a message to start on, or to give back. */
+  const holdsEnd = (turn: Turn): boolean =>
+    turn.steered.unread.length > 0 && (turn.interrupted ? turn.stopping : true)
+  const releaseEnd = (turn: Turn): AgentEvent[] => {
+    const events = turn.heldEnd?.events ?? []
+    if (turn.heldEnd?.timer) clearTimeout(turn.heldEnd.timer)
+    turn.heldEnd = null
+    return events
+  }
+  const finish = (turn: Turn, events: AgentEvent[] = []): void => {
+    if (turn.completed) return
+    clearInterruptFallback()
+    clearWaitingNotice()
+    emit(events, turn)
+    turn.completed = true
+    turn.events.end()
+    if (active === turn) active = null
+  }
+  /** Ends a reply that was held open, once nothing is left to wait for. */
+  const finishHeld = (turn: Turn): void => {
+    if (turn.heldEnd && !holdsEnd(turn)) finish(turn, releaseEnd(turn))
+  }
+  /** Takes back messages Claude has not read; whether each was taken back. */
+  const cancel = async (turn: Turn, uuids: readonly string[]): Promise<boolean[]> => {
+    const cancelled = await Promise.all(
+      uuids.map((uuid) =>
+        (runtime.cancelAsyncMessage?.(uuid) ?? Promise.resolve(false)).catch((error: unknown) => {
+          log.warn('Claude queued input could not be cancelled', { error: String(error) })
+          return false
+        }),
+      ),
+    )
+    emit(turn.steered.unsent(uuids.filter((_, index) => cancelled[index])), turn)
+    return cancelled
+  }
+  /** Claude accepted a message and then never started on it. */
+  const giveUpUnread = async (turn: Turn): Promise<void> => {
+    await cancel(turn, turn.steered.unread)
+    // Still held: it did not start meanwhile. What could not be taken back has no known fate.
+    if (turn.heldEnd) finish(turn, releaseEnd(turn))
   }
   const hasWorkers = (): boolean => tasks.running().length > 0 || reportedBackgroundWork
   /** Ends a stopped reply now and leaves the query to the workers it started. */
@@ -518,6 +690,7 @@ function openClaudeSession(
     turn.events.end()
     active = null
     stoppedReplyOpen = resultOwed
+    tellAutonomous(false)
     // Its late output must not be taken for the next message's answer.
     streamIsAutonomous = true
     if (resultOwed) autonomousRunning = true
@@ -530,6 +703,7 @@ function openClaudeSession(
     clearWaitingNotice()
     input.end()
     denyPending()
+    if (active) releaseEnd(active)
     active?.events.end()
     active = null
     try {
@@ -665,12 +839,18 @@ function openClaudeSession(
     .catch((error: unknown) =>
       log.debug('Claude command list unavailable', { error: String(error) }),
     )
-  void pump().catch((error: unknown) =>
+  const ended = pump().catch((error: unknown) =>
     log.warn('claude query cleanup failed', { error: String(error) }),
   )
   return {
     transport: 'sdk',
     ready,
+    lostConversation: async () => {
+      // The CLI says why on its way out, just behind the handshake it broke off.
+      if (!conversationMissing)
+        await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 1_000))])
+      return conversationMissing
+    },
     ...controls,
     get closed() {
       return closed
@@ -728,11 +908,16 @@ function openClaudeSession(
         completed: false,
         interrupted: false,
         keptWorkers: false,
+        steered: new SteeredMessages(),
+        heldEnd: null,
+        stopping: false,
       }
       active = turn
+      prompted = true
       stoppingSubagents = null
       streamIsAutonomous = autonomousRunning
-      backgroundHandler = null
+      // The background handler stays: what Claude was already doing goes on
+      // beside this turn, and must be seen while it does.
       endedHandler = null
       for (const task of tasks.running()) turn.events.push(task)
       for (const event of startupEvents.splice(0)) turn.events.push(event)
@@ -779,19 +964,29 @@ function openClaudeSession(
         continuesBackgroundWork: () => continuing,
         keepsBackgroundWork: () => parked,
         keptWorkersOnStop: () => turn.keptWorkers,
-        steer: async (text, attachments = []) => {
+        steer: async (text, attachments = [], messageId) => {
           if (active !== turn || turn.interrupted || (!text && attachments.length === 0))
             return false
           const { loaded, missing } = await loadImageData([...attachments])
-          return (
-            active === turn &&
-            !turn.interrupted &&
-            submit(buildClaudeUserMessage(text + missingImagesNote(missing), loaded))
-          )
+          if (active !== turn || turn.interrupted) return false
+          const message = buildClaudeUserMessage(text + missingImagesNote(missing), loaded)
+          if (!submit(message)) return false
+          turn.steered.add(message.uuid!, messageId)
+          return messageId === undefined ? true : 'pending'
+        },
+        withdraw: async (messageId) => {
+          const uuid = turn.steered.uuidOf(messageId)
+          if (uuid === undefined || closed) return false
+          const cancelled = (await runtime.cancelAsyncMessage?.(uuid)) === true
+          if (cancelled) turn.steered.unsent([uuid])
+          finishHeld(turn)
+          return cancelled
         },
         interrupt: (stop) => {
           if (active !== turn || turn.interrupted) return
           turn.interrupted = true
+          turn.stopping = true
+          if (turn.heldEnd?.timer) clearTimeout(turn.heldEnd.timer)
           clearWaitingNotice()
           // A second Stop while the last one is still unanswered means the CLI
           // hangs; closing it is then the only way to give the chat back.
@@ -834,22 +1029,28 @@ function openClaudeSession(
             .interrupt()
             .then(async (receipt) => {
               const queued = receipt?.still_queued.filter((id) => turn.uuids.has(id))
-              if (!(queued ? queued.length > 0 : turn.uuids.size > 1)) return
-              if (keepWorkers && hasWorkers() && queued && runtime.cancelAsyncMessage) {
-                try {
-                  const cancelled = await Promise.all(
-                    queued.map((id) => runtime.cancelAsyncMessage!(id)),
-                  )
+              // One sent just before Stop can reach Claude just after it, too
+              // late for the receipt to name, and would start a reply of its own.
+              const left = [...new Set([...(queued ?? []), ...turn.steered.unread])]
+              if (!(queued ? left.length > 0 : turn.uuids.size > 1)) {
+                turn.stopping = false
+                finishHeld(turn)
+                return
+              }
+              if (queued && runtime.cancelAsyncMessage) {
+                const cancelled = await cancel(turn, left)
+                if (keepWorkers && (cancelled.every(Boolean) || hasWorkers())) {
+                  turn.stopping = false
                   // The prompt never started, so no result will answer for it.
-                  const prompt = queued.indexOf([...turn.uuids][0]!)
+                  const prompt = left.indexOf([...turn.uuids][0]!)
                   if (cancelled[prompt]) settleStopped(turn, autonomousRunning)
+                  else finishHeld(turn)
                   return
-                } catch (error) {
-                  log.warn('Claude queued input could not be cancelled', { error: String(error) })
                 }
               }
               // Closing this query is the only other way to keep input it
               // already accepted from running after Stop.
+              emit(turn.steered.unsent(queued ?? []), turn)
               emit([{ type: 'done', stopReason: 'interrupted' }], turn)
               turn.events.end()
               void shutdown()
@@ -885,6 +1086,7 @@ function openClaudeSession(
 export class ClaudeDriver implements Driver {
   readonly kind = 'claude' as const
   readonly systemInstructions = true
+  readonly toolGuard = 'enforced' as const
   constructor(
     private readonly binaryPath: string,
     private readonly options: ClaudeDriverOptions = {},
@@ -904,6 +1106,8 @@ export class ClaudeDriver implements Driver {
     )
   }
   async create(session: AdapterSession): Promise<ProviderAdapter> {
+    // The compatibility transports cannot ask about a call before it runs.
+    if (session.toolGuard) return this.createSdk(session)
     if (
       !this.hasLiveSession(session.sessionId) &&
       this.options.fallback?.hasLiveSession?.(session.sessionId)
@@ -914,6 +1118,7 @@ export class ClaudeDriver implements Driver {
     } catch (error) {
       if (
         !this.options.fallback ||
+        error instanceof ConversationMissingError ||
         /authentication|log.?in|sign.?in|credential|token.*expired/i.test(String(error))
       )
         throw error
@@ -958,6 +1163,7 @@ export class ClaudeDriver implements Driver {
       session.instructions ?? null,
       session.runtimeEnv ?? null,
       mcpServers ?? null,
+      session.toolGuard !== undefined,
     ])
     const reused = pool?.take(session.sessionId, key, session.resumeOf) ?? null
     const { loaded, missing } = await loadImageData(stagedImagesOf(session))
@@ -983,7 +1189,10 @@ export class ClaudeDriver implements Driver {
         reused !== null,
       )
     } catch (error) {
+      const missing =
+        session.resumeOf !== null && reused === null && (await process.lostConversation?.())
       await process.shutdown()
+      if (missing) throw new ConversationMissingError(session.resumeOf!)
       throw error
     }
   }

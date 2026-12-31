@@ -330,6 +330,7 @@ function line(entry: Omit<HelmSessionRow, 'preview'>, titles: ReadonlyMap<string
 const MAX_ACTIVE = 25
 const MAX_FINISHED = 8
 const MAX_BOTS = 12
+const MAX_CHIEFS = 25
 const DAY_MS = 24 * 3_600_000
 
 function compact(text: string, max: number): string {
@@ -384,6 +385,43 @@ export function helmBotsBlock(
   })
   const more = bots.length > MAX_BOTS ? `\n(${bots.length - MAX_BOTS} more; use ari bot list.)` : ''
   return `Bots (message one with \`ari bot ask <botId> "<message>"\`):\n${lines.join('\n')}${more}`
+}
+
+/** The group chats of those bots, one line each with every member; null when there are none. */
+export function helmBotTeamsBlock(
+  teams: readonly {
+    teamId: string
+    name: string
+    members: readonly { name: string; lead: boolean; working: boolean }[]
+  }[],
+): string | null {
+  if (teams.length === 0) return null
+  const lines = teams.slice(0, MAX_BOTS).map((team) => {
+    const members = team.members.map(({ name, lead, working }) => {
+      const notes = [...(lead ? ['lead'] : []), ...(working ? ['answering'] : [])]
+      return `${compact(name, 40)}${notes.length > 0 ? ` (${notes.join(', ')})` : ''}`
+    })
+    return `- ${compact(team.name, 40)} (${team.teamId}): ${members.join(', ')}`
+  })
+  const more =
+    teams.length > MAX_BOTS ? `\n(${teams.length - MAX_BOTS} more; use ari bot team list.)` : ''
+  return `Bot teams (group chats of these bots, not teams of people; message one with \`ari bot team ask <teamId> "<message>"\`):\n${lines.join('\n')}${more}`
+}
+
+/** The projects' Chiefs for Aria's snapshot, one short line each; null when there are none. */
+export function helmChiefsBlock(
+  chiefs: readonly { chiefId: string; name: string; project: string; status: string }[],
+): string | null {
+  if (chiefs.length === 0) return null
+  const lines = chiefs
+    .slice(0, MAX_CHIEFS)
+    .map(
+      (chief) =>
+        `- ${compact(chief.name, 40)} (${chief.chiefId}) leads ${compact(chief.project, 80)}: ${chief.status}`,
+    )
+  const more =
+    chiefs.length > MAX_CHIEFS ? `\n(${chiefs.length - MAX_CHIEFS} more; use ari chief list.)` : ''
+  return `Chiefs (work for these projects goes to \`ari chief ask <chiefId> "<message>"\`):\n${lines.join('\n')}${more}`
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import type { PermissionMode } from '@ari/contracts/common'
-import type { AdapterApprovalDecision } from '@ari/providers/driver'
+import type { AdapterApprovalDecision, ToolGuard } from '@ari/providers/driver'
 import { newId } from '@ari/shared/ids'
 import type { ChatImage, ChatMessage } from './protocols/openai-chat'
 import type { AllowRule } from './allowlist'
@@ -16,6 +16,19 @@ import {
   type ToolImage,
   type ToolOutput,
 } from './tools'
+
+/** Why the host refuses this call, or null. Arguments it cannot read are refused. */
+function guardCall(guard: ToolGuard, tool: string, argsJson: string): string | null {
+  try {
+    return guard({
+      tool,
+      input: JSON.parse(argsJson || '{}'),
+      shell: process.platform === 'win32' ? 'cmd' : 'posix',
+    })
+  } catch {
+    return 'Ari could not check this tool call.'
+  }
+}
 
 export interface AgentLoopOptions {
   /** Streams one model round: given messages, yields normalized events. */
@@ -53,11 +66,6 @@ export interface AgentLoopOptions {
   takeSteering?: () => string[]
   /** True while a steer is waiting; lets the loop skip tools that have not started. */
   hasSteering?: () => boolean
-  /**
-   * Fresh abort signal for this round's tools. The host aborts it when a steer
-   * arrives so a running command does not block the new instruction.
-   */
-  renewToolSignal?: () => AbortSignal
   /** Refuse further steering. Called synchronously before the loop finishes. */
   closeSteering?: () => void
   /** Re-open steering after a boundary consumed a message and the loop continues. */
@@ -74,6 +82,8 @@ export interface AgentLoopOptions {
    * writes are gated by it; an absent mode is treated as `ask` (fail-closed).
    */
   permissionMode?: PermissionMode
+  /** Asked before any tool runs, in every mode; a string refuses the call. */
+  toolGuard?: ToolGuard
   /**
    * Permission rules enforced inside the tool context. Rules intersect with
    * the mode: a call must pass both to run.
@@ -353,7 +363,6 @@ export async function* runAgentLoop(
   }
 
   rounds: for (let current = 0; maxRounds === undefined || current < maxRounds; current++) {
-    const toolSignal = options.renewToolSignal?.()
     if (signal?.aborted) {
       closeSteering()
       yield { type: 'error', message: 'aborted', rawJson: null }
@@ -556,14 +565,20 @@ export async function* runAgentLoop(
     // one file must not race. Results are still yielded in call order, so the
     // transcript and the message list are identical either way.
     const inFlight = new Map<string, Promise<ToolOutcome>>()
-    const steeredDuringRound = options.hasSteering?.() === true || toolSignal?.aborted === true
+    const refused = new Map<string, string>()
+    if (options.toolGuard)
+      for (const call of pending) {
+        const reason = guardCall(options.toolGuard, call.name, call.argsJson)
+        if (reason !== null) refused.set(call.callId, reason)
+      }
+    const steeredDuringRound = options.hasSteering?.() === true || signal?.aborted === true
     if (loopRedirect === null && !steeredDuringRound) {
       for (const call of pending) {
         const tool = toolset.get(call.name)
-        if (tool && isConcurrencySafe(tool)) {
+        if (tool && isConcurrencySafe(tool) && !refused.has(call.callId)) {
           inFlight.set(
             call.callId,
-            executeTool(tool, call.argsJson, { ...ctx, signal: toolSignal }),
+            executeTool(tool, call.argsJson, { ...ctx, ...(signal ? { signal } : {}) }),
           )
         }
       }
@@ -578,13 +593,16 @@ export async function* runAgentLoop(
       const concurrent = inFlight.get(call.callId)
       const steeredBeforeStart =
         concurrent === undefined &&
-        (loopRedirect !== null || options.hasSteering?.() === true || toolSignal?.aborted === true)
+        (loopRedirect !== null || options.hasSteering?.() === true || signal?.aborted === true)
       if (loopRedirect !== null) {
         isError = true
         resultJson = JSON.stringify(loopRedirect)
       } else if (steeredBeforeStart) {
         isError = true
         resultJson = JSON.stringify(steerSkipText)
+      } else if (refused.has(call.callId)) {
+        isError = true
+        resultJson = JSON.stringify(refused.get(call.callId))
       } else if (concurrent) {
         const outcome = await concurrent
         resultJson = outcome.resultJson
@@ -670,7 +688,7 @@ export async function* runAgentLoop(
               }
             }
           }
-          const output = await tool.execute(args, { ...execCtx, signal: toolSignal })
+          const output = await tool.execute(args, { ...execCtx, ...(signal ? { signal } : {}) })
           resultJson = encodeToolResult(output)
           outputText = typeof output === 'string' ? output : output.text
           const images = outputImages(output)

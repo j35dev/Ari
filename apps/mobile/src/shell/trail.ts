@@ -14,6 +14,7 @@ export function sameRoute(a: MobileRoute, b: MobileRoute): boolean {
     a.destination === b.destination &&
     a.sessionId === b.sessionId &&
     (a.botId ?? null) === (b.botId ?? null) &&
+    (a.chiefId ?? null) === (b.chiefId ?? null) &&
     a.file?.path === b.file?.path
   )
 }

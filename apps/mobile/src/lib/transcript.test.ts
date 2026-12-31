@@ -319,4 +319,39 @@ describe('the phone transcript', () => {
     ])
     expect(silent.transcript.queued).toBeNull()
   })
+
+  it('follows a message from sending to read, or to not sent when the turn stops', () => {
+    const sent = (delivery: string) => ({
+      id: 'msg_1',
+      text: 'Also this',
+      attachments: [],
+      delivery,
+    })
+    const start = applyEvents(fromSnapshot(snapshot({ queuedMessages: [] }), null), [
+      event(11, { type: 'message.enqueued', ...sent('sending') }),
+    ]).transcript
+    expect(start.queued).toMatchObject([{ id: 'msg_1', delivery: 'sending' }])
+
+    const read = applyEvents(start, [
+      event(12, {
+        type: 'user.message.added',
+        message: {
+          id: 'msg_1',
+          sessionId: 'session-1',
+          turnId: 'turn-1',
+          role: 'user',
+          createdAt: 12,
+          parts: [{ type: 'text', text: 'Also this' }],
+        },
+      }),
+    ]).transcript
+    expect(read.queued).toEqual([])
+    expect(read.messages.at(-1)?.id).toBe('msg_1')
+
+    const stopped = applyEvents(start, [
+      event(12, { type: 'message.dequeued', ...sent('stopped') }),
+    ]).transcript
+    expect(stopped.queued).toEqual([])
+    expect(stopped.unsent).toMatchObject([{ id: 'msg_1', delivery: 'stopped' }])
+  })
 })

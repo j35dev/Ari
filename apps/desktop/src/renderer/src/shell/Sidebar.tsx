@@ -30,6 +30,7 @@ import { AriaMark } from '@ari/ui/aria-mark'
 import { visibleProjects, visibleSessions } from '../features/aria/visibility'
 import { transitions } from '@ari/ui/motion'
 import { projectLabel, type ProjectStatus } from '@ari/contracts/project'
+import type { ChiefView } from '@ari/contracts/chiefs'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import { SessionActivityMark, useTickingText } from '../features/moment'
 import {
@@ -74,6 +75,7 @@ import {
 } from '../features/cowork/cowork-store'
 import { resolveChord } from '../lib/chord'
 import { setBotsRoute } from '../features/bots/bots-store'
+import { ChiefsSection } from '../features/chiefs/ChiefsSection'
 import {
   archiveTargetIds,
   childIndex,
@@ -1753,6 +1755,8 @@ type SessionsUnderProjectsProps = SessionRowHandlers &
     /** Controlled search query; owned by the shell so it survives this list unmounting. */
     searchQuery?: string
     onSearchQueryChange?: (query: string) => void
+    /** Opens a Chief's chat. Absent where Chiefs are not offered. */
+    onOpenChief?: (view: ChiefView) => void
   }
 
 /**
@@ -1792,6 +1796,7 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
   searchInputRef,
   searchQuery,
   onSearchQueryChange,
+  onOpenChief,
   knownProjectNames,
   ...actions
 }: SessionsUnderProjectsProps) {
@@ -2329,9 +2334,12 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
               <span className="min-w-0 flex-1 truncate">Team</span>
             </button>
           </div>
+          {onOpenChief ? (
+            <ChiefsSection activeSessionId={activeSessionId} query={trimmed} onOpen={onOpenChief} />
+          ) : null}
           {/* The list's shape and the one way to grow it. The switch steps aside
               while a search flattens the list; Bots has no project to add. */}
-          <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1 pt-4">
+          <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1.5 pt-3.5">
             {trimmed === '' ? (
               <SidebarViewSwitch view={view} onChange={setView} needsYou={needsYou} />
             ) : (
@@ -2466,8 +2474,8 @@ function BotsHubIcon({ className }: { className?: string }) {
 }
 
 /**
- * Projects / Sessions: the list's own heading, as two words. The current one is
- * in full ink. Neither is pressed while the Bots row is.
+ * Projects / Sessions: two equal halves of one shaded bar, the current one raised.
+ * Neither is pressed while the Bots row is.
  */
 function SidebarViewSwitch({
   view,
@@ -2493,15 +2501,15 @@ function SidebarViewSwitch({
         }
         onClick={() => onChange(id)}
         className={cx(
-          `min-w-0 truncate rounded-md px-2.5 text-[12.5px] leading-7 transition-colors ${FOCUS_RING}`,
-          selected ? 'font-medium text-fg' : 'text-fg-subtle hover:text-fg-muted',
+          `sidebar-switch-half min-w-0 truncate rounded-[6.5px] px-2 text-[12.5px] transition-colors ${FOCUS_RING}`,
+          selected ? 'font-medium text-fg' : 'text-fg-muted hover:text-fg',
         )}
       >
         {label}
         {id === 'sessions' && needsYou > 0 && !selected ? (
           <span
             title={`${needsYou} waiting for you`}
-            className="ms-1.5 text-[11.5px] font-medium tabular-nums text-warning"
+            className="ms-1.5 text-[11px] font-semibold tabular-nums text-warning"
           >
             {needsYou}
           </span>
@@ -2510,7 +2518,11 @@ function SidebarViewSwitch({
     )
   }
   return (
-    <div role="group" aria-label="Sidebar view" className="flex h-7 min-w-0 flex-1 items-center">
+    <div
+      role="group"
+      aria-label="Sidebar view"
+      className="grid h-8 min-w-0 flex-1 grid-cols-2 gap-0.5 rounded-[9px] bg-fg/[0.065] p-[3px]"
+    >
       {tab('projects', 'Projects')}
       {tab('sessions', 'Sessions')}
     </div>

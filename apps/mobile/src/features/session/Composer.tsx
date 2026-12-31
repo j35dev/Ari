@@ -36,7 +36,6 @@ export const Composer = memo(function Composer({
   onError,
   outbox,
   before,
-  above,
 }: {
   sessionId: string
   status: string
@@ -44,15 +43,16 @@ export const Composer = memo(function Composer({
   controls: ReactNode
   disabled: boolean
   placeholder?: string
-  /** Words to put in the field for the user to send; a new `nonce` applies them again. */
-  prefill?: { text: string; nonce: number }
+  /**
+   * Words to put in the field for the user to send; a new `nonce` applies them
+   * again. `add` keeps what is already typed, below them.
+   */
+  prefill?: { text: string; nonce: number; add?: boolean }
   onSent: () => Promise<void>
   onError: (error: string) => void
   outbox: Outbox
   /** What the chat holds as a message leaves. */
   before: () => Before
-  /** Drawn on the card, over the field. */
-  above?: ReactNode
 }): ReactNode {
   const app = useApp()
   const deviceId = app.session?.deviceId ?? null
@@ -66,7 +66,8 @@ export const Composer = memo(function Composer({
   const area = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (prefill === undefined) return
-    setText(prefill.text)
+    const { text: words, add } = prefill
+    setText((typed) => (add && typed.trim() ? `${words}\n${typed}` : words))
     area.current?.focus()
   }, [prefill])
   const alive = useRef(true)
@@ -80,10 +81,14 @@ export const Composer = memo(function Composer({
   useEffect(() => {
     writeDraft(app.origin, sessionId, text, deviceId)
   }, [app.origin, deviceId, sessionId, text])
-  async function submit(mode: 'send' | 'queue' | 'steer'): Promise<void> {
+  async function submit(): Promise<void> {
     const { session } = app
     if (session === null || !canSend) return
-    const letter = { text: text.trim(), mode, attachmentIds: attachments.map((item) => item.id) }
+    const letter = {
+      text: text.trim(),
+      mode: running ? ('queue' as const) : ('send' as const),
+      attachmentIds: attachments.map((item) => item.id),
+    }
     const kept = { text, attachments }
     dictation.finish()
     // The words move into the conversation now, not after the round trip.
@@ -144,11 +149,8 @@ export const Composer = memo(function Composer({
     !uploading &&
     !travelling &&
     (text.trim().length > 0 || attachments.length > 0)
-  const stopInstead =
-    running &&
-    !text.trim() &&
-    attachments.length === 0 &&
-    app.session?.supports('session.interrupt') === true
+  const canStop = running && app.session?.supports('session.interrupt') === true
+  const drafted = text.trim() !== '' || attachments.length > 0
   function stop(): void {
     setBusy(true)
     void app.session
@@ -166,10 +168,9 @@ export const Composer = memo(function Composer({
         onSubmit={(event) => {
           event.preventDefault()
           tapFeedback()
-          void submit(running ? 'queue' : 'send')
+          void submit()
         }}
       >
-        {above}
         <AttachedPictures
           items={attachments.map(({ id, name }) => ({ key: id, name, file: pickedPicture(id) }))}
           onRemove={(id) => setAttachments((current) => current.filter((item) => item.id !== id))}
@@ -191,18 +192,8 @@ export const Composer = memo(function Composer({
             />
           )}
           <div className="flex min-w-0 flex-1">{controls}</div>
-          {running && text.trim() !== '' && app.session?.supports('session.steer') && (
-            <button
-              type="button"
-              className="relative h-9 shrink-0 px-2 max-[359px]:px-1 text-[14px] font-medium text-fg-muted after:absolute after:-inset-y-1 after:inset-x-0 disabled:opacity-40"
-              disabled={!canSend || attachments.length > 0}
-              onClick={() => void submit('steer')}
-            >
-              Steer
-            </button>
-          )}
-          {/* Beside Steer there is no room left, and the words are already typed. */}
-          {dictation.supported && (listening || !running || text.trim() === '') && (
+          {/* Beside Stop and Send there is no room left, and the words are already typed. */}
+          {dictation.supported && (listening || !running || !drafted) && (
             <button
               type="button"
               className={`composer-button ${listening ? 'text-accent' : 'text-fg-muted'}`}
@@ -214,21 +205,31 @@ export const Composer = memo(function Composer({
               <Mic size={19} strokeWidth={1.9} className={listening ? 'status-pulse' : ''} />
             </button>
           )}
-          <button
-            type={stopInstead ? 'button' : 'submit'}
-            className={`composer-button composer-send ${stopInstead ? 'composer-stop' : ''}`}
-            disabled={stopInstead ? disabled || busy || uploading : !canSend}
-            onClick={stopInstead ? stop : undefined}
-            aria-label={stopInstead ? 'Stop' : running ? 'Queue message' : 'Send message'}
-          >
-            {busy ? (
-              <LoaderCircle size={18} className="animate-spin" />
-            ) : stopInstead ? (
-              <Square size={13} fill="currentColor" />
-            ) : (
+          {canStop && (
+            <button
+              type="button"
+              className={`composer-button composer-stop ${drafted ? '' : 'composer-send'}`}
+              disabled={disabled || busy || uploading}
+              onClick={stop}
+              aria-label="Stop"
+            >
+              {busy ? (
+                <LoaderCircle size={18} className="animate-spin" />
+              ) : (
+                <Square size={13} fill="currentColor" />
+              )}
+            </button>
+          )}
+          {(!canStop || drafted) && (
+            <button
+              type="submit"
+              className="composer-button composer-send"
+              disabled={!canSend}
+              aria-label="Send message"
+            >
               <ArrowUp size={20} strokeWidth={2.3} />
-            )}
-          </button>
+            </button>
+          )}
         </div>
       </form>
     </div>

@@ -52,6 +52,7 @@ import {
   registerTeamsRpc,
   TeamService,
 } from './bots'
+import { ChiefService, registerChiefsRpc } from './chiefs'
 import {
   startWebMcpServer,
   webSessionServer,
@@ -114,7 +115,8 @@ import { RunningTurnCounter } from './running-turns'
 import { SessionNotifier } from './session-notifier'
 import { ResumeSchedule, routineHost } from './resume-schedule'
 import { controlCliApproval } from '@ari/engine/control-cli'
-import { helmBotsBlock, helmSnapshot } from '@ari/engine/helm'
+import { sentByPerson } from '@ari/engine/dispatcher'
+import { helmBotsBlock, helmBotTeamsBlock, helmChiefsBlock, helmSnapshot } from '@ari/engine/helm'
 import { initialReadModel } from '@ari/engine/projection'
 import { modelTitleStrategy } from '@ari/engine/title'
 import type { SessionListEntry } from '@ari/engine/session-store'
@@ -124,6 +126,7 @@ import { isChatProjectId } from '@ari/contracts/loose'
 import type { HelmProject } from '@ari/contracts/agent-control'
 import { RpcRegistry } from './rpc-registry'
 import { AppNavigation } from './app-navigation'
+import { newestFirst } from './newest-first'
 import { streamSessionReplay } from './session-replay'
 import { fetchAllowanceReading, ProviderAllowanceReader } from './provider-allowance'
 import { resetCreditId, resetCreditService } from './reset-credits'
@@ -132,6 +135,8 @@ import { SourceControlHost } from './source-control-host'
 import { SourceControlLive } from './source-control-live'
 import { listScripts } from './scripts-list'
 import { registerMusicEngine } from './music-engine'
+import { CcusageReports } from './ccusage/reports'
+import { CcusageTool } from './ccusage/tool'
 import { VoiceService } from './speech/voice-service'
 import { VoiceTurn } from './speech/voice-turn'
 import { GroqKeyStore } from './speech/groq-key'
@@ -233,7 +238,7 @@ import { createUpdateChecker } from '@ari/providers/updates'
 import { missingPrerequisite, planFor } from '@ari/providers/package-manager'
 import { ProviderProbes, ProviderUpdates } from './provider-updates'
 import { providerUpdateSessions } from './provider-update-sessions'
-import { programOnPath, runInstall } from '@ari/providers/install'
+import { programOnPath } from '@ari/providers/install'
 import { checkNativeLatest, nativeCheckCommand } from './provider-update-checks'
 import {
   AcpDriver,
@@ -1035,6 +1040,7 @@ let appUpdaterRef: UpdateController | null = null
 let agentRuntimeStarted = false
 /** Set once the bot service exists; event publication starts before it does. */
 let botsRef: BotService | null = null
+let chiefsRef: ChiefService | null = null
 let teamsRef: TeamService | null = null
 let remoteRef: RemoteService | null = null
 /** Web Push to paired phones; outlives a window, as the gateway does. */
@@ -1293,7 +1299,7 @@ function hydrateDrivers(registry: DriverRegistry, only?: readonly DriverKind[]):
   // A full round reads the shared detection round that providers.detect and
   // the catalog wait on too, rather than spawning every CLI a second time.
   const shared = only === undefined ? rawDetections() : null
-  void resolveDetectionEnvironment().then((env) =>
+  const found = resolveDetectionEnvironment().then((env) =>
     Promise.all(
       rounds.map(async ({ candidate, generation }) => {
         try {
@@ -1435,6 +1441,10 @@ function hydrateDrivers(registry: DriverRegistry, only?: readonly DriverKind[]):
       }),
     ),
   )
+  // Whether a Chief can be held to its rule depends on the drivers just found.
+  void found
+    .then(() => chiefsRef?.announce())
+    .catch((error: unknown) => log.warn('chiefs not announced', { error: String(error) }))
 }
 
 /**
@@ -1860,6 +1870,13 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     // A phone that asked to be told; it decides for itself what is worth sending.
     void remotePushRef?.observe(sessionId, event)
   }
+  const publishBetweenTurns = (sessionId: string, working: boolean): void => {
+    const payload: SessionEventFrame = { sessionId, betweenTurns: working }
+    rpcRegistry.publish('session.events', payload, (params) => {
+      const wanted = params['sessionId']
+      return typeof wanted !== 'string' || wanted === sessionId
+    })
+  }
   // Composer image staging: pasted/dropped bytes land here keyed by id; only
   // refs cross IPC and journals, so history replay never replays megabytes.
   const attachmentStore = new AttachmentStore(join(app.getPath('userData'), 'attachments'))
@@ -1953,6 +1970,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     store: getSessionStore(),
     registry: driverRegistry,
     publish: publishSessionEvent,
+    publishBetweenTurns,
     titleStrategy: modelTitleStrategy(askHaiku),
     releaseProviderConnection: releaseProviderConnections,
     backgroundAdapter: (sessionId) =>
@@ -1985,6 +2003,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       }
     },
     botPersona: async (session) => (await botsRef?.persona(session)) ?? null,
+    chief: async (session) => (await chiefsRef?.persona(session.id)) ?? null,
     sessionMcpServers: async (session) => {
       if (!isBotSession(session)) return marketplace.sessionServers(session)
       // Every chat of a bot drives that bot's own browser tab.
@@ -2021,9 +2040,33 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const roster = helmBotsBlock(
         bots.map(({ bot, status }) => ({ botId: bot.id, name: bot.name, role: bot.role, status })),
       )
+      const teams = await (teamsRef?.list() ?? Promise.resolve([])).catch(() => [])
+      const botNames = new Map(bots.map(({ bot }) => [bot.id, bot.name]))
+      const teamRoster = helmBotTeamsBlock(
+        teams.map(({ team, workingBotIds }) => ({
+          teamId: team.id,
+          name: team.name,
+          members: team.botIds.map((id) => ({
+            name: botNames.get(id) ?? id,
+            lead: id === team.leadBotId,
+            working: workingBotIds.includes(id),
+          })),
+        })),
+      )
+      const chiefs = await (chiefsRef?.list() ?? Promise.resolve([])).catch(() => [])
+      const leads = helmChiefsBlock(
+        chiefs
+          .filter((view) => view.projectAvailable)
+          .map(({ chief, projectName, status }) => ({
+            chiefId: chief.id,
+            name: chief.name,
+            project: projectName ?? chief.projectId,
+            status,
+          })),
+      )
       const name = (await profileRef?.name().catch(() => '')) ?? ''
-      const who = name ? `\n\nThe user's name is ${name}.` : ''
-      return roster === null ? `${snapshot}${who}` : `${snapshot}\n\n${roster}${who}`
+      const who = name ? `The user's name is ${name}.` : null
+      return [snapshot, leads, roster, teamRoster, who].filter((part) => part !== null).join('\n\n')
     },
     deliversResults: () => {
       const { enabled, autoDeliverResults } = getSettingsStore().current.delegation
@@ -2182,6 +2225,39 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     if (botsRef === bots) botsRef = null
     if (teamsRef === teams) teamsRef = null
   })
+  // Chiefs: one named lead per project, each an ordinary session there.
+  const chiefs = new ChiefService({
+    path: join(app.getPath('userData'), 'chiefs.json'),
+    store: getSessionStore(),
+    project: async (projectId) => {
+      await getProjectStore().load()
+      const project = getProjectStore().get(projectId)
+      return project ? { name: project.name, available: project.status === 'ok' } : null
+    },
+    createSession: (input) =>
+      createSession(sessionDeps, { ...input, lead: true, workspaceMode: 'shared' }),
+    defaultPermissionMode: () => getSettingsStore().current.sessions.defaultPermissionMode,
+    dispatch: (command) => engine.dispatch(command),
+    rule: (kind) => {
+      const driver = driverRegistry.get(kind)
+      return driver && (driver.toolGuard ?? 'instructions')
+    },
+    // Before the runtime is up nothing runs; its start announces every Chief again.
+    tasks: async (sessionId) =>
+      runtime
+        ? (await runtime.orchestration.invoke(sessionId, 'orchestration.view', { sessionId }, true))
+            .tasks
+        : [],
+    publish: (frame) => rpcRegistry.publish('chiefs.changed', frame),
+    onRoom: (sessionId) => {
+      engine.retryQueued()
+      void runtime?.orchestration.schedule(sessionId).catch(() => undefined)
+    },
+  })
+  chiefsRef = chiefs
+  shutdownTasks.push(() => {
+    if (chiefsRef === chiefs) chiefsRef = null
+  })
   // An archive follows a session's delegated children, and archived runs lose
   // their control grants.
   const cascadeArchive = async (sessionId: string, archived: boolean): Promise<void> => {
@@ -2279,6 +2355,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         projects: helmProjects,
         themes: themeLibrary,
         bots: (callerId, method, params) => bots.agentControl(callerId, method, params),
+        botTeams: (callerId, method, params) => teams.agentControl(callerId, method, params),
+        chiefs: chiefs.control(),
+        chiefMaxAgents: (sessionId) => chiefs.maxAgents(sessionId),
         widgets: widgetLibrary,
         ...(options.frontends ? { frontends: options.frontends } : {}),
         openApp: (callerId, target, requestId, signal) =>
@@ -2829,6 +2908,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           newChat: () => ariaThread().newChat(),
         },
         bots: () => botsRef ?? null,
+        chiefs: () => chiefsRef,
         push: remotePush,
         chats: getChatFolders(),
         mintSessionId: () =>
@@ -2934,6 +3014,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     )
   remoteRef = remote
   registerBotsRpc(r, bots, marketplace)
+  registerChiefsRpc(r, chiefs)
   registerTeamsRpc(r, teams)
   registerMarketplaceRpc(r, marketplace)
   registerComputerRpc(r, computers)
@@ -3476,7 +3557,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('session.tasks', async ({ sessionId }) =>
     (await controlReady).service.tasks(sessionId),
   )
-  const stopOrchestrationRefresh = registerOrchestrationRpc(r, controlReady)
+  const stopOrchestrationRefresh = registerOrchestrationRpc(r, controlReady, {
+    onReady: () => chiefs.announce(),
+    onChanged: (sessionId) => chiefs.activity(sessionId),
+  })
   shutdownTasks.push(stopOrchestrationRefresh)
   contents.once('destroyed', stopOrchestrationRefresh)
 
@@ -3638,47 +3722,13 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     redeemReset(kind, { creditId }),
   )
 
-  // Run ccusage on demand. Reuse the daily report and share work if the dialog
-  // is closed and reopened before a scan finishes.
-  let ccusageCache: { at: number; result: RpcResults['usage.ccusage'] } | null = null
-  let dailyUsageRequest: Promise<RpcResults['usage.ccusage']> | null = null
-  const CCUSAGE_CACHE_TTL_MS = 10 * 60 * 1000
-  const runCcusage = (
-    sub: 'daily' | 'monthly' | 'blocks',
-  ): Promise<RpcResults['usage.ccusage']> => {
-    const stdout: string[] = []
-    let error: string | null = null
-    const handle = runInstall(
-      ['npx', '--prefer-offline', '-y', 'ccusage@latest', sub, '--json'],
-      (event) => {
-        if (event.type === 'progress' && event.line.stream === 'stdout') {
-          stdout.push(event.line.text)
-        } else if (event.type === 'failed') {
-          log.warn('could not start ccusage', event.reason)
-          error = 'Could not start the usage analyzer.'
-        } else if (event.type === 'exit' && event.code !== 0) {
-          log.warn('ccusage exited unsuccessfully', { code: event.code, timedOut: event.timedOut })
-          error = event.timedOut ? 'Loading usage timed out.' : 'Could not read local usage.'
-        }
-      },
-      { timeoutMs: 90_000, outputTailBytes: 64 * 1024 },
-    )
-    return handle.done.then(() => ({ ok: error === null, output: stdout.join('\n'), error }))
-  }
-  r.register('usage.ccusage', ({ subcommand = 'daily' }) => {
-    if (subcommand !== 'daily') return runCcusage(subcommand)
-    if (ccusageCache !== null && Date.now() - ccusageCache.at < CCUSAGE_CACHE_TTL_MS) {
-      return Promise.resolve(ccusageCache.result)
-    }
-    dailyUsageRequest ??= runCcusage('daily')
-      .then((result) => {
-        if (result.ok) ccusageCache = { at: Date.now(), result }
-        return result
-      })
-      .finally(() => {
-        dailyUsageRequest = null
-      })
-    return dailyUsageRequest
+  const ccusage = new CcusageReports({
+    file: join(app.getPath('userData'), 'ccusage', 'daily.json'),
+    tool: new CcusageTool({ dir: join(app.getPath('userData'), 'ccusage', 'tool') }),
+  })
+  r.register('usage.ccusage', async ({ subcommand = 'daily', saved }) => {
+    if (saved) return (await ccusage.saved()) ?? { ok: false, output: '', error: null, at: null }
+    return subcommand === 'daily' ? ccusage.daily() : ccusage.scan(subcommand)
   })
 
   // Focus music engine: resolver helper plus saved playlists. Every failure
@@ -3691,10 +3741,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   })
 
   r.register('command.dispatch', async (params) => {
-    const command = params.command
+    const command = sentByPerson(params.command)
     const result = await engine.dispatch(command)
-    if (result.accepted && (command.type === 'turn.start' || command.type === 'message.enqueue'))
-      void activityRef?.bump('prompts')
+    if (result.accepted && command.type === 'message.enqueue') void activityRef?.bump('prompts')
     if (result.accepted && command.type === 'session.create') void activityRef?.bump('sessions')
     if (result.accepted && command.type === 'session.update' && command.archived !== undefined) {
       await cascadeArchive(command.sessionId, command.archived)
@@ -4655,15 +4704,17 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
                     error: String(error),
                   }),
                 )
+        const send = (frame: SessionEventFrame): void => rpcRegistry.sendTo(params.id, frame)
         void streamSessionReplay(
           sessionId,
           async (sendChunk, sendSnapshot) => {
             await settled
             await engine.openSession(sessionId, sendChunk, sendSnapshot)
           },
-          (frame) => rpcRegistry.sendTo(params.id, frame),
+          params.params['newestFirst'] === true ? newestFirst(send) : send,
           (error) => log.warn('journal replay failed', { sessionId, error: String(error) }),
           () => engine.liveTurnId(sessionId),
+          () => engine.worksBetweenTurns(sessionId),
         )
       }
     }

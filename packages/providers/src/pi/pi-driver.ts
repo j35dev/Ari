@@ -7,6 +7,7 @@ import { slashCommandSchema } from '@ari/contracts/slash-commands'
 import { formatUnknownError } from '@ari/shared/result'
 import type { AdapterSession, Driver, ProviderAdapter } from '../driver'
 import { ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
+import { saysConversationMissing } from '../missing-conversation'
 import { loadImageData, missingImagesNote, stagedImagesOf } from '../attachments'
 import { AsyncQueue } from '../claude/async-queue'
 import { ACP_PROVIDER_DEFAULT_EFFORT } from '../acp/thought'
@@ -59,6 +60,7 @@ function piCommands(data: unknown) {
 export class PiDriver implements Driver {
   readonly kind = 'pi' as const
   readonly systemInstructions = true
+  readonly toolGuard = 'enforced' as const
   constructor(
     private readonly binaryPath: string,
     private readonly options: PiDriverOptions = {},
@@ -86,6 +88,7 @@ export class PiDriver implements Driver {
         env: {
           ...(session.runtimeEnv ?? process.env),
           ARI_PI_PERMISSION_MODE: session.permissionMode,
+          ARI_PI_GUARDED: session.toolGuard ? '1' : '0',
           ARI_PI_MCP_SERVERS: JSON.stringify(this.options.mcpServers?.(session) ?? {}),
         },
       })
@@ -112,6 +115,26 @@ function createPiAdapter(
   let running = false
   let ended = false
   let interrupted = false
+  /** Pi shows the prompt as the turn's first user message; later ones are steered. */
+  let promptShown = false
+  /** Messages Pi queued, oldest first. It shows each one as it reads it. */
+  const steered: (string | undefined)[] = []
+  const unsent = (): AgentEvent[] =>
+    steered
+      .splice(0)
+      .flatMap((messageId) =>
+        messageId === undefined ? [] : [{ type: 'message-dropped', messageId, outcome: 'unsent' }],
+      )
+  const observeUserMessage = (record: PiRecord): AgentEvent[] => {
+    const message = record.message as { role?: string } | undefined
+    if (record.type !== 'message_start' || message?.role !== 'user') return []
+    if (!promptShown) {
+      promptShown = true
+      return []
+    }
+    const messageId = steered.shift()
+    return messageId === undefined ? [] : [{ type: 'message-read', messageId }]
+  }
 
   const publish = (events: AgentEvent[]) => {
     if (ended) return
@@ -131,8 +154,16 @@ function createPiAdapter(
   }
   const fail = (error: unknown) => {
     if (interrupted) return
+    const message = formatUnknownError(error)
     publish([
-      { type: 'error', message: formatUnknownError(error), rawJson: null },
+      {
+        type: 'error',
+        message,
+        rawJson: null,
+        ...(!submitted && session.resumeOf !== null && saysConversationMissing(message)
+          ? { reason: 'conversation-missing' }
+          : {}),
+      },
       { type: 'done', stopReason: 'error' },
     ])
   }
@@ -152,6 +183,18 @@ function createPiAdapter(
     dialogs.set(id, method)
     if (ended || interrupted) {
       answer(id, { cancelled: true })
+      return
+    }
+    const guardPrefix = 'ARI_PI_GUARD:'
+    if (session.toolGuard && typeof title === 'string' && title.startsWith(guardPrefix)) {
+      let verdict: string
+      try {
+        const call = JSON.parse(title.slice(guardPrefix.length)) as { tool: string; input: unknown }
+        verdict = session.toolGuard(call) ?? 'allow'
+      } catch {
+        verdict = 'Ari could not check this tool call.'
+      }
+      answer(id, { value: verdict })
       return
     }
     const approvalPrefix = 'ARI_PI_APPROVAL:'
@@ -205,7 +248,18 @@ function createPiAdapter(
     else if (submitted && !ended) {
       if (record.type === 'agent_start') running = true
       // An abort acknowledgement means Pi is idle. It can trail agent_settled.
-      if (!(interrupted && record.type === 'agent_settled')) publish(mapper.map(record))
+      if (interrupted && record.type === 'agent_settled') return
+      const events = [...observeUserMessage(record), ...mapper.map(record)]
+      if (steered.length === 0 || interrupted || !events.some((event) => event.type === 'done')) {
+        publish(events)
+        return
+      }
+      // Pi would keep a message it did not get to until the next prompt. Taken
+      // back here, it runs as the next turn.
+      void wire
+        .request('clear_queue', {}, 2_000)
+        .then(unsent, () => [])
+        .then((dropped) => publish([...dropped, ...events]))
     }
   }, fail)
 
@@ -253,6 +307,7 @@ function createPiAdapter(
     try {
       if (submitted) {
         await wire.request('clear_queue', {}, 2_000)
+        publish(unsent())
         const abort = wire.request('abort', {}, 3_000)
         for (const id of dialogs.keys()) answer(id, { cancelled: true })
         await abort
@@ -278,7 +333,7 @@ function createPiAdapter(
       interrupted = true
       void cancel()
     },
-    steer: async (text, attachments = []) => {
+    steer: async (text, attachments = [], messageId) => {
       if (!running || ended || interrupted || wire.closed) return false
       const { loaded, missing } = await loadImageData([...attachments])
       if (ended || interrupted || wire.closed) return false
@@ -287,15 +342,19 @@ function createPiAdapter(
         data: image.dataBase64,
         mimeType: image.mimeType,
       }))
+      // Pi can show the message before it answers the request.
+      steered.push(messageId)
       try {
         await wire.request('steer', {
           message: text + missingImagesNote(missing),
           ...(images.length ? { images } : {}),
         })
-        return true
+        return messageId === undefined ? true : 'pending'
       } catch (error) {
-        if (error instanceof PiCommandError) return false
-        throw error
+        if (!(error instanceof PiCommandError)) throw error
+        const at = steered.lastIndexOf(messageId)
+        if (at >= 0) steered.splice(at, 1)
+        return false
       }
     },
     respondApproval: (id, decision) => {

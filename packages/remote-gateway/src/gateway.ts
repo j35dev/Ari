@@ -20,6 +20,7 @@ import {
   requiresAuthentication,
   REMOTE_BOT_COMMANDS,
   remoteBotOperationSchema,
+  remoteChiefOperationSchema,
   remoteSharedFileOperationSchema,
   remoteArchiveOperationSchema,
   remoteTranscriptOperationSchema,
@@ -176,6 +177,9 @@ function scopeOf(command: RemoteCommand): Omit<RecordedOutcome, 'reply'> {
   if (command.op === 'aria.open' || command.op === 'aria.newChat') return { account: true }
   // Bots, like Aria, belong to the computer; the host decides who may use them.
   if (isBotCommand(command)) return { account: true }
+  // Making a Chief is filed under its project; a removed one has nothing left to be visible.
+  if (command.op === 'chiefs.create') return { projectId: command.projectId }
+  if (command.op === 'chiefs.open' || command.op === 'chiefs.update' || command.op === 'chiefs.remove') return { account: true }
   // A push subscription is the calling device's own, and so is its receipt.
   if (command.op === 'push.subscribe' || command.op === 'push.unsubscribe') return { account: true }
   // A deleted session is no longer there to be visible; the device that deleted it reads the outcome.
@@ -704,6 +708,10 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       const parsed = remoteBotOperationSchema.safeParse(operation)
       return parsed.success ? [parsed.data] : []
     })
+    const chiefOperations = host.capabilities().flatMap((operation) => {
+      const parsed = remoteChiefOperationSchema.safeParse(operation)
+      return parsed.success ? [parsed.data] : []
+    })
     const fileOperations = host.capabilities().flatMap((operation) => {
       const parsed = remoteSharedFileOperationSchema.safeParse(operation)
       return parsed.success ? [parsed.data] : []
@@ -726,6 +734,9 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
         .flatMap((operation) => { const parsed = remoteOperationSchema.safeParse(operation); return parsed.success ? [parsed.data] : [] }),
       ...(operations.length ? { machinesExtensions: { version: 1 as const, operations } } : {}),
       ...(botOperations.length ? { botsExtension: { version: 1 as const, operations: botOperations } } : {}),
+      ...(chiefOperations.length
+        ? { chiefsExtension: { version: 1 as const, operations: chiefOperations } }
+        : {}),
       ...(fileOperations.length
         ? { sharedFilesExtension: { version: 1 as const, operations: fileOperations } }
         : {}),

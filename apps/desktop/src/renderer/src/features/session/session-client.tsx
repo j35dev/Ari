@@ -50,7 +50,8 @@ const OPERATIONS: Partial<Record<RpcMethod, string>> = {
   'scm.diff': 'scm.desktop.diff',
 }
 const COMMAND_OPERATIONS: Record<string, string> = {
-  'turn.start': 'session.prompt', 'message.enqueue': 'session.queue', 'message.steer': 'session.steer',
+  // Not the plain steer: that one sends the words again when the message is already gone.
+  'turn.start': 'session.prompt', 'message.enqueue': 'session.queue', 'message.steer': 'session.steer.attachments',
   'message.dequeue': 'session.dequeue', 'turn.interrupt': 'session.interrupt',
   'session.update': 'session.update', 'session.provider.switch': 'session.provider.switch',
   'approval.respond': 'approval.respond', 'input.respond': 'input.respond',
@@ -114,9 +115,7 @@ export function createSessionClient(requested: SessionScope): SessionClient {
         if (command.type === 'turn.start' || command.type === 'message.enqueue' || command.type === 'message.dequeue' || command.type === 'message.steer') {
           if (command.type === 'message.enqueue' && (command.hold || (command.priority && command.priority !== 'human')))
             throw new Error('Remote delegated queue policy is unavailable.')
-          action = command.type === 'message.steer' && attachmentIds?.length === 0
-            ? { op: 'session.steer', sessionId, text: command.text }
-            : { op: command.type === 'message.steer' ? 'session.steer.attachments' : op, sessionId, text: command.text, attachmentIds }
+          action = { op, sessionId, text: command.text, attachmentIds }
         } else {
           if (command.type === 'session.update' && (command.driverKind !== undefined || command.archived !== undefined))
             throw new Error('Use the supported provider switch; remote session administration is unavailable.')

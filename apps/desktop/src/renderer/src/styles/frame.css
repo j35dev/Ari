@@ -216,3 +216,11 @@
   animation: none;
   transform: rotate(40deg);
 }
+
+/* The sidebar's Projects / Sessions switch: the chosen half stands up from the bar. */
+.sidebar-switch-half[aria-pressed='true'] {
+  background: light-dark(var(--ari-bg), var(--ari-surface-3));
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 13%),
+    0 0 0 0.5px var(--ari-border-strong);
+}

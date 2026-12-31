@@ -334,6 +334,55 @@ describe('Qoder SDK driver', () => {
       updatedInput: { answers: { 'Which fixture?': 'A' } },
     })
   })
+  it('reports a steer as Qoder reads it, and prompts with one that missed the reply', async () => {
+    const pool = new ClaudeSessionPool()
+    pools.push(pool)
+    const cancelled: string[] = []
+    const result = {
+      type: 'result',
+      subtype: 'success',
+      session_id: 'native',
+      is_error: false,
+      result: 'ok',
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }
+    let replies: AsyncQueue<SDKMessage>
+    let native!: ReturnType<typeof fake>
+    const driver = new QoderDriver('/qodercli', {
+      pool,
+      query: ({ options, prompt }) => {
+        native = fake(options, prompt, async (_options, queue, message) => {
+          replies = queue
+          if (message.uuid && native.received.length !== 3)
+            queue.push(packet({ ...message, isReplay: true, session_id: 'native' }))
+          if (native.received.length === 4) queue.push(packet({ ...result, uuid: 'end' }))
+        })
+        return Object.assign(native.runtime, {
+          cancelAsyncMessage: async (uuid: string) => {
+            cancelled.push(uuid)
+            return true
+          },
+        })
+      },
+    })
+    const adapter = await driver.create(session)
+    const reading = collect(adapter.start())
+    await vi.waitFor(() => expect(native.received).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(await adapter.steer!('first', [], 'msg_1')).toBe('pending')
+    expect(await adapter.steer!('second', [], 'msg_2')).toBe('pending')
+    await vi.waitFor(() => expect(native.received).toHaveLength(3))
+    replies!.push(packet({ ...result, uuid: 'first-end' }))
+    const events = await reading
+    expect(cancelled).toHaveLength(1)
+    expect(JSON.stringify(native.received[3]?.message)).toContain('second')
+    expect(events.filter(({ type }) => type.startsWith('message-'))).toEqual([
+      { type: 'message-read', messageId: 'msg_1' },
+      { type: 'message-read', messageId: 'msg_2' },
+    ])
+    expect(events.filter(({ type }) => type === 'done')).toHaveLength(1)
+    await adapter.dispose()
+  })
   it('Stop releases an unfinished turn and closes its SDK process', async () => {
     let native!: ReturnType<typeof fake>
     const driver = new QoderDriver('/qodercli', {

@@ -122,6 +122,41 @@ describe('session controls in the composer', () => {
   })
 })
 
+describe('Send on a message nothing will send by itself', () => {
+  const ops = () =>
+    app.session.send.mock.calls.map(([command]) => {
+      const { op, text } = command as { op: string; text?: string }
+      return [op, text]
+    })
+  const left = (extra: object) =>
+    app.session.query.mockResolvedValue({
+      ...snapshot,
+      ...extra,
+    })
+
+  it('sends it anew on an older desktop, which cannot start what it queued', async () => {
+    left({ queuedMessages: [{ text: 'left over', attachments: [] }] })
+    render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(ops()).toEqual([
+        ['session.dequeue', 'left over'],
+        ['session.prompt', 'left over'],
+      ]),
+    )
+  })
+
+  it('leaves it to a desktop that knows it was not sent', async () => {
+    left({
+      queuedMessages: [],
+      unsentMessages: [{ id: 'msg_1', text: 'unread', attachments: [], delivery: 'stopped' }],
+    })
+    render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(ops()).toEqual([['session.steer.attachments', 'unread']]))
+  })
+})
+
 describe('when the agent is waiting on the user', () => {
   const approval = {
     approvalId: 'ap_1',
@@ -224,6 +259,75 @@ describe('the session header', () => {
     expect(list.hasAttribute('inert')).toBe(true)
     scrollTo(500)
     expect(container.querySelector('.is-reading')).toBeNull()
+  })
+
+  it('leaves the page to a finger while a reply is written, until the end is reached again', async () => {
+    let resized = (): void => undefined
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(told: () => void) {
+          resized = told
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    )
+    render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
+    const scroller = (await view('Chat')).closest('nav')!.nextElementSibling as HTMLElement
+    await screen.findByRole('heading', { name: 'What should we work on?' })
+    let height = 4000
+    Object.defineProperties(scroller, {
+      scrollHeight: { get: () => height },
+      clientHeight: { value: 600 },
+    })
+    const grow = (): void => {
+      height += 80
+      act(() => resized())
+    }
+    const dragTo = (top: number): void => {
+      fireEvent.touchMove(scroller, { changedTouches: [{ identifier: 1 }] })
+      scroller.scrollTop = top
+      fireEvent.scroll(scroller)
+    }
+    grow()
+    expect(scroller.scrollTop).toBe(height)
+    scroller.scrollTop = height - 600
+    fireEvent.scroll(scroller)
+    const start = scroller.scrollTop
+    fireEvent.touchStart(scroller, {
+      touches: [{ identifier: 1 }],
+      changedTouches: [{ identifier: 1 }],
+    })
+    // Slowly: never far from the end in one step, which is what used to pull the page back.
+    for (let step = 1; step <= 5; step++) {
+      dragTo(start - step * 8)
+      grow()
+      expect(scroller.scrollTop).toBe(start - step * 8)
+    }
+    fireEvent.touchEnd(scroller, { changedTouches: [{ identifier: 1 }] })
+    expect(screen.getByRole('button', { name: 'Jump to latest messages' })).toBeTruthy()
+    dragTo(height - 600)
+    expect(screen.queryByRole('button', { name: 'Jump to latest messages' })).toBeNull()
+    vi.unstubAllGlobals()
+  })
+
+  it('returns to where the chat was being read after a look at the changes', async () => {
+    render(<SessionScreen sessionId="sess_1" onBack={vi.fn()} onForked={vi.fn()} />)
+    const scroller = (await view('Chat')).closest('nav')!.nextElementSibling as HTMLElement
+    await screen.findByRole('heading', { name: 'What should we work on?' })
+    Object.defineProperties(scroller, {
+      scrollHeight: { value: 4000 },
+      clientHeight: { value: 600 },
+    })
+    for (const top of [3400, 1200]) {
+      scroller.scrollTop = top
+      fireEvent.scroll(scroller)
+    }
+    fireEvent.click(await view('Changes'))
+    expect(scroller.scrollTop).toBe(0)
+    fireEvent.click(await view('Chat'))
+    expect(scroller.scrollTop).toBe(1200)
   })
 
   it('leaves the session from the chat', async () => {

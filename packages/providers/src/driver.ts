@@ -77,6 +77,23 @@ export type SessionMcpServer =
   | { kind: 'stdio'; name: string; command: string; args: string[]; env: Record<string, string> }
   | { kind: 'http'; name: string; url: string; headers: Record<string, string> }
 
+/** A tool an agent is about to use, by the provider's own name for it. */
+export interface ToolGuardCall {
+  tool: string
+  input: unknown
+  /**
+   * What will read the command, when the tool's name does not say so. The same
+   * text can be harmless in one shell and not in another; `unknown` asks for a
+   * command that is safe in all of them.
+   */
+  shell?: 'posix' | 'powershell' | 'cmd' | 'unknown'
+}
+/**
+ * Decides a tool call before it runs: null lets it go on to the provider's
+ * usual permission flow, a string blocks it and is the reason the agent reads.
+ */
+export type ToolGuard = (call: ToolGuardCall) => string | null
+
 /** One turn of work handed to a provider adapter. */
 export interface AdapterSession {
   /** Ari-side session id (journal owner). */
@@ -124,6 +141,12 @@ export interface AdapterSession {
    * shape that transport takes; a transport with no MCP channel ignores them.
    */
   mcpServers?: SessionMcpServer[]
+  /**
+   * Asked about every tool call, whatever the permission mode. A driver that
+   * declares {@link Driver.toolGuard} must fail the turn rather than run it on a
+   * transport that cannot ask.
+   */
+  toolGuard?: ToolGuard
 }
 
 /** Where a driver looks for a session's slash commands before a turn has run. */
@@ -132,6 +155,9 @@ export interface CommandListRequest {
   workspacePath: string
   runtimeEnv?: Record<string, string | undefined>
 }
+
+/** What became of a steering message; see {@link ProviderAdapter.steer}. */
+export type SteerOutcome = boolean | 'pending'
 
 export interface ProviderAdapter {
   capabilities?(): Readonly<ProviderCapabilities>
@@ -167,10 +193,24 @@ export interface ProviderAdapter {
    * is unavailable. Preserve that uncertain outcome; do not automatically
    * resubmit it or turn a steering error into a terminal stream error.
    *
+   * With a `messageId` an adapter that can see when the agent reads the message
+   * answers `pending` instead of true, and then reports `message-read` or
+   * `message-dropped` in its stream before `done`. Messages must reach the
+   * agent in the order of the calls.
+   *
    * `attachments` are the message's staged images. A transport with an image
    * channel sends the bytes; the others name the staged files in the text.
    */
-  steer?(text: string, attachments?: readonly SessionAttachment[]): boolean | Promise<boolean>
+  steer?(
+    text: string,
+    attachments?: readonly SessionAttachment[],
+    messageId?: string,
+  ): SteerOutcome | Promise<SteerOutcome>
+  /**
+   * Takes back a `pending` message. Resolves true only when the agent will
+   * never read it; nothing more is then reported about it.
+   */
+  withdraw?(messageId: string): Promise<boolean>
   /**
    * Answers a pending `input-requested` question. Optional: one-shot CLIs
    * without an input channel cannot act on the answer.
@@ -197,6 +237,12 @@ export interface Driver {
   capabilities?(): Readonly<ProviderCapabilities>
   /** True when {@link AdapterSession.instructions} reaches the provider's system prompt. */
   systemInstructions?: boolean
+  /**
+   * How far this driver honours {@link AdapterSession.toolGuard}. `enforced`
+   * means no call runs without it; `partial` means the provider can still run
+   * some calls without asking. Absent when it cannot ask at all.
+   */
+  toolGuard?: 'enforced' | 'partial'
   create(session: AdapterSession): Promise<ProviderAdapter>
   /**
    * The provider's slash commands without starting a model turn. Adapters

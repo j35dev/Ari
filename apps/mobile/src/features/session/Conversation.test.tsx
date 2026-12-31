@@ -288,3 +288,34 @@ it('leaves an ari-card fence as code outside a bot’s chat', () => {
   show([message('assistant', [text('```ari-card\n{"type":"text","text":"Hi"}\n```')])])
   expect(screen.queryByRole('article')).toBeNull()
 })
+
+it('shows messages the agent has not read, with only the choices each one leaves', () => {
+  const onSend = vi.fn()
+  const onRemove = vi.fn()
+  const waiting = (id: string, delivery: 'sending' | 'waiting' | 'stopped' | 'uncertain') => ({
+    id,
+    text: id,
+    attachments: [],
+    delivery,
+  })
+  const view = (running: boolean, pending: ReturnType<typeof waiting>[]) => (
+    <Conversation
+      messages={[message('user', [text('Go')])]}
+      sessionId="session-1"
+      running={running}
+      pending={pending}
+      onPending={{ onSend, onEdit: vi.fn(), onRemove }}
+    />
+  )
+  const { rerender } = render(view(true, [waiting('one', 'sending'), waiting('two', 'waiting')]))
+  expect(screen.getByText('Sending')).toBeTruthy()
+  expect(screen.getByText('Will run next')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+
+  rerender(view(false, [waiting('one', 'stopped'), waiting('two', 'uncertain')]))
+  expect(screen.getByText('Not sent')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Send again' }))
+  expect(onSend).toHaveBeenCalledWith(waiting('two', 'uncertain'))
+  fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]!)
+  expect(onRemove).toHaveBeenCalledWith(waiting('one', 'stopped'))
+})

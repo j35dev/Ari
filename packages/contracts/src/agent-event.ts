@@ -157,7 +157,23 @@ export const agentEventSchema = z.discriminatedUnion('type', [
     detail: z.string().nullable().optional(),
     ...subagentFields,
   }),
+  /**
+   * The agent started or finished a run nobody prompted: a finished sub-agent
+   * or shell woke it between turns. Live state only, never journaled.
+   */
+  z.object({ type: z.literal('between-turns'), working: z.boolean() }),
   z.object({ type: z.literal('status'), status: sessionStatusSchema }),
+  /** The agent read a steered message, at this point of its reply. */
+  z.object({ type: z.literal('message-read'), messageId: z.string() }),
+  /**
+   * A steered message left the transport. `unsent`: the agent never read it and
+   * no longer can. `unknown`: whether it was read cannot be told.
+   */
+  z.object({
+    type: z.literal('message-dropped'),
+    messageId: z.string(),
+    outcome: z.enum(['unsent', 'unknown']),
+  }),
   /**
    * The slash commands the provider offers this session now, replacing any
    * list it reported before (ACP `available_commands_update`, Claude's
@@ -172,7 +188,13 @@ export const agentEventSchema = z.discriminatedUnion('type', [
    * a turn that ran on the wrong model still ran.
    */
   z.object({ type: z.literal('notice'), message: z.string() }),
-  z.object({ type: z.literal('error'), message: z.string(), rawJson: z.string().nullable() }),
+  z.object({
+    type: z.literal('error'),
+    message: z.string(),
+    rawJson: z.string().nullable(),
+    /** The provider no longer has the conversation this turn asked it to resume. */
+    reason: z.literal('conversation-missing').optional(),
+  }),
   z.object({
     type: z.literal('done'),
     stopReason: z.enum(['completed', 'interrupted', 'error']).optional(),

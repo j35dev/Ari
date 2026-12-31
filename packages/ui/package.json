@@ -31,6 +31,8 @@
     "./motion": "./src/motion/index.ts",
     "./motion-provider": "./src/motion/MotionProvider.tsx",
     "./bot-avatar": "./src/bots/BotAvatar.tsx",
+    "./chief-avatar": "./src/bots/ChiefAvatar.tsx",
+    "./chief-status": "./src/bots/chief-status.ts",
     "./bot-look": "./src/bots/bot-look.ts",
     "./button": "./src/components/Button.tsx",
     "./icon-button": "./src/components/IconButton.tsx",

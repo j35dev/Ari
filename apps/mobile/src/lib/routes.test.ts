@@ -42,4 +42,11 @@ describe('workspace routes', () => {
       sessionId: null,
     })
   })
+  it('opens a Chief by its id, and Home when the address names none', () => {
+    const route = { destination: 'chief', sessionId: null, chiefId: 'chief_atlas1' } as const
+    const url = routeUrl(route, 'https://c/')
+    expect(url).toBe('/?view=chief&chief=chief_atlas1')
+    expect(readRoute(`https://c${url}`)).toEqual(route)
+    expect(readRoute('https://c/?view=chief')).toEqual({ destination: 'home', sessionId: null })
+  })
 })

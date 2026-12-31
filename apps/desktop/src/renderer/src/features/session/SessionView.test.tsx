@@ -1465,7 +1465,7 @@ describe('SessionView replay/live dedupe (M23.12)', () => {
   })
 })
 
-describe('SessionView queued messages', () => {
+describe('SessionView messages sent while a turn runs', () => {
   beforeEach(() => {
     // Composer drafts persist to localStorage; start from a clean slate.
     localStorage.clear()
@@ -1508,68 +1508,118 @@ describe('SessionView queued messages', () => {
     })
   }
 
-  it('mirrors the queue from enqueued/dequeued events and never self-dispatches', async () => {
-    const user = userEvent.setup()
-    renderView()
-    await screen.findByLabelText('Message')
-    startTurn()
-
-    await user.type(screen.getByLabelText('Message'), 'second prompt{Enter}')
-    expect(invokeMock).toHaveBeenCalledWith('command.dispatch', {
-      command: {
-        type: 'message.enqueue',
-        sessionId: 'sess_1',
-        text: 'second prompt',
-        attachments: [],
-      },
-    })
-
+  function sentMidTurn(delivery: string, attachments: unknown[] = []): void {
     emitSessionEvent({
       seq: 2,
       at: 2,
       sessionId: 'sess_1',
       type: 'message.enqueued',
-      text: 'second prompt',
+      id: 'msg_1',
+      text: 'focus on the parser',
+      attachments,
+      delivery,
     })
-    expect(await screen.findByText(/1 queued message/)).toBeInTheDocument()
+  }
 
-    // Settle must NOT dispatch a follow-up turn � the engine owns continuation.
+  const named = {
+    sessionId: 'sess_1',
+    messageId: 'msg_1',
+    text: 'focus on the parser',
+    attachments: [],
+  }
+
+  it('shows a message as a bubble until the agent reads it, and never delivers it itself', async () => {
+    const user = userEvent.setup()
+    renderView()
+    await screen.findByLabelText('Message')
+    startTurn()
+
+    await user.type(screen.getByLabelText('Message'), 'focus on the parser{Enter}')
+    expect(invokeMock).toHaveBeenCalledWith('command.dispatch', {
+      command: {
+        type: 'message.enqueue',
+        sessionId: 'sess_1',
+        text: 'focus on the parser',
+        attachments: [],
+      },
+    })
     invokeMock.mockClear()
+
+    sentMidTurn('sending')
+    expect(await screen.findByText('Sending')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /queue|steer/i })).toBeNull()
+
     emitSessionEvent({
       seq: 3,
       at: 3,
       sessionId: 'sess_1',
-      type: 'usage.recorded',
-      inputTokens: 1,
-      outputTokens: 1,
+      type: 'user.message.added',
+      message: {
+        id: 'msg_1',
+        role: 'user',
+        sessionId: 'sess_1',
+        turnId: 'turn_1',
+        createdAt: 3,
+        parts: [{ type: 'text', text: 'focus on the parser' }],
+      },
+    })
+    await waitFor(() => expect(screen.queryByText('Sending')).toBeNull())
+    await waitFor(() => expect(screen.getAllByText('focus on the parser')).toHaveLength(1))
+    expect(invokeMock.mock.calls.some(([method]) => method === 'command.dispatch')).toBe(false)
+  })
+
+  it('says a message runs next when the agent cannot take it mid-turn', async () => {
+    const user = userEvent.setup()
+    renderView()
+    await screen.findByLabelText('Message')
+    startTurn()
+    sentMidTurn('waiting')
+    expect(await screen.findByText('Will run next')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Remove unread message' }))
+    expect(invokeMock).toHaveBeenCalledWith('command.dispatch', {
+      command: { type: 'message.dequeue', ...named },
+    })
+  })
+
+  it.each([
+    ['stopped', 'Not sent', 'Send'],
+    ['uncertain', 'May not have arrived', 'Send again'],
+  ])('offers to send a message left %s by the end of its turn', async (delivery, label, action) => {
+    const user = userEvent.setup()
+    renderView()
+    await screen.findByLabelText('Message')
+    startTurn()
+    sentMidTurn('sending')
+    emitSessionEvent({
+      seq: 3,
+      at: 3,
+      sessionId: 'sess_1',
+      type: 'turn.settled',
+      turnId: 'turn_1',
+      stopReason: 'interrupted',
+      errorMessage: null,
     })
     emitSessionEvent({
       seq: 4,
       at: 4,
       sessionId: 'sess_1',
-      type: 'turn.settled',
-      turnId: 'turn_1',
-      stopReason: 'completed',
-      errorMessage: null,
-    })
-    await waitFor(() => {
-      expect(invokeMock.mock.calls.some(([method]) => method === 'command.dispatch')).toBe(false)
-    })
-
-    // Engine dequeues the next message; a fresh turn begins.
-    emitSessionEvent({
-      seq: 5,
-      at: 5,
-      sessionId: 'sess_1',
       type: 'message.dequeued',
-      text: 'second prompt',
+      id: 'msg_1',
+      text: 'focus on the parser',
+      attachments: [],
+      delivery,
     })
-    await waitFor(() => {
-      expect(screen.queryByText(/queued message/)).not.toBeInTheDocument()
+    expect(await screen.findByText(label)).toBeInTheDocument()
+    const row = screen.getByText(label).closest('li')!
+    await user.click(within(row).getByRole('button', { name: action }))
+    expect(invokeMock).toHaveBeenCalledWith('command.dispatch', {
+      command: { type: 'message.steer', ...named },
     })
   })
 
-  it('steers and removes a queued message from the composer', async () => {
+  it('edits an unread message back into the composer', async () => {
     const user = userEvent.setup()
     renderView()
     await screen.findByLabelText('Message')
@@ -1580,49 +1630,13 @@ describe('SessionView queued messages', () => {
       at: 2,
       sessionId: 'sess_1',
       type: 'message.enqueued',
+      delivery: 'sending',
       text: 'focus on the parser',
       attachments: [],
     })
-    expect(await screen.findByText(/1 queued message/)).toBeInTheDocument()
+    expect(await screen.findByText('Sending')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /steer queued message 1/i }))
-    expect(invokeMock).toHaveBeenCalledWith('command.dispatch', {
-      command: {
-        type: 'message.steer',
-        sessionId: 'sess_1',
-        text: 'focus on the parser',
-        attachments: [],
-      },
-    })
-
-    await user.click(screen.getByRole('button', { name: /remove queued message 1/i }))
-    expect(invokeMock).toHaveBeenCalledWith('command.dispatch', {
-      command: {
-        type: 'message.dequeue',
-        sessionId: 'sess_1',
-        text: 'focus on the parser',
-        attachments: [],
-      },
-    })
-  })
-
-  it('edits a queued text message back into the composer', async () => {
-    const user = userEvent.setup()
-    renderView()
-    await screen.findByLabelText('Message')
-    startTurn()
-
-    emitSessionEvent({
-      seq: 2,
-      at: 2,
-      sessionId: 'sess_1',
-      type: 'message.enqueued',
-      text: 'focus on the parser',
-      attachments: [],
-    })
-    expect(await screen.findByText(/1 queued message/)).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /edit queued message 1/i }))
+    await user.click(screen.getByRole('button', { name: 'Edit unread message' }))
     expect(invokeMock).toHaveBeenCalledWith('command.dispatch', {
       command: {
         type: 'message.dequeue',
@@ -1634,7 +1648,7 @@ describe('SessionView queued messages', () => {
     await waitFor(() => expect(screen.getByLabelText('Message')).toHaveValue('focus on the parser'))
   })
 
-  it('keeps the current draft when a queued edit is refused', async () => {
+  it('keeps the current draft when an edit is refused', async () => {
     const user = userEvent.setup()
     renderView()
     await screen.findByLabelText('Message')
@@ -1646,10 +1660,11 @@ describe('SessionView queued messages', () => {
       at: 2,
       sessionId: 'sess_1',
       type: 'message.enqueued',
+      delivery: 'sending',
       text: 'focus on the parser',
       attachments: [],
     })
-    expect(await screen.findByText(/1 queued message/)).toBeInTheDocument()
+    expect(await screen.findByText('Sending')).toBeInTheDocument()
 
     invokeMock.mockImplementation(async (method) => {
       if (method === 'command.dispatch') return { accepted: false, reason: 'already sent' }
@@ -1664,12 +1679,12 @@ describe('SessionView queued messages', () => {
       throw new Error(`unexpected method: ${String(method)}`)
     })
 
-    await user.click(screen.getByRole('button', { name: /edit queued message 1/i }))
+    await user.click(screen.getByRole('button', { name: 'Edit unread message' }))
     expect(await screen.findByText('already sent')).toBeInTheDocument()
     expect(screen.getByLabelText('Message')).toHaveValue('keep me')
   })
 
-  it('keeps a new draft when a queued edit finishes late', async () => {
+  it('keeps a new draft when an edit finishes late', async () => {
     const user = userEvent.setup()
     let finish!: (result: unknown) => void
     const pending = new Promise((resolve) => {
@@ -1688,10 +1703,11 @@ describe('SessionView queued messages', () => {
       at: 2,
       sessionId: 'sess_1',
       type: 'message.enqueued',
-      text: 'queued prompt',
+      delivery: 'sending',
+      text: 'sent prompt',
       attachments: [],
     })
-    await user.click(screen.getByRole('button', { name: 'Edit queued message 1' }))
+    await user.click(screen.getByRole('button', { name: 'Edit unread message' }))
     await user.type(input, 'new draft')
 
     await act(async () => finish({ accepted: true }))
@@ -1700,20 +1716,20 @@ describe('SessionView queued messages', () => {
       at: 3,
       sessionId: 'sess_1',
       type: 'message.dequeued',
-      text: 'queued prompt',
+      text: 'sent prompt',
       attachments: [],
     })
 
     expect(input).toHaveValue('new draft')
     await user.click(screen.getByRole('button', { name: /prompt stash/i }))
     await user.click(screen.getByRole('menuitem', { name: 'Restore unsent message 1' }))
-    await waitFor(() => expect(input).toHaveValue('queued prompt'))
+    await waitFor(() => expect(input).toHaveValue('sent prompt'))
     expect(invokeMock.mock.calls.filter(([method]) => method === 'command.dispatch')).toHaveLength(
       1,
     )
   })
 
-  it('does not offer edit for a queued message carrying images', async () => {
+  it('does not offer edit for an unread message carrying images', async () => {
     renderView()
     await screen.findByLabelText('Message')
     startTurn()
@@ -1723,12 +1739,13 @@ describe('SessionView queued messages', () => {
       at: 2,
       sessionId: 'sess_1',
       type: 'message.enqueued',
+      delivery: 'sending',
       text: 'see this',
       attachments: [{ id: 'att_1', name: 'a.png', mimeType: 'image/png', size: 4 }],
     })
-    expect(await screen.findByText(/1 queued message/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /edit queued message/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /remove queued message 1/i })).toBeInTheDocument()
+    expect(await screen.findByText('Sending')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit unread message' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove unread message' })).toBeInTheDocument()
   })
 
   it('surfaces a refused command and puts the rejected message back in the draft', async () => {
@@ -3724,7 +3741,7 @@ describe('SessionView delegated work', () => {
     expect(screen.queryByRole('button', { name: 'Open Parser worker: Result ready' })).toBeNull()
   })
 
-  it('dequeues the right sender when a human and agent queued the same text', async () => {
+  it('tells a person’s unread message from an agent’s with the same text', async () => {
     renderView()
     await screen.findByLabelText('Message')
     replayDelegatingTurn()
@@ -3736,16 +3753,15 @@ describe('SessionView delegated work', () => {
     })
     replay(8, { type: 'message.enqueued', text: 'Same input', attachments: [] })
     emitReplayDone()
-    expect(screen.getByText('Agent message')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Edit queued message 1' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Edit queued message 2' })).toBeInTheDocument()
+    expect(screen.getByText(/^Agent message/)).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Edit unread message' })).toHaveLength(1)
     replay(9, {
       type: 'message.dequeued',
       text: 'Same input',
       attachments: [],
       origin: { kind: 'session', sessionId: 'child_1' },
     })
-    expect(screen.queryByText('Agent message')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Edit queued message 1' })).toBeInTheDocument()
+    expect(screen.queryByText(/^Agent message/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Edit unread message' })).toBeInTheDocument()
   })
 })

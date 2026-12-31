@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Command } from '@ari/contracts/commands'
+import type { MessageOrigin } from '@ari/contracts/message'
 import type { Session } from '@ari/contracts/session'
-import { decideCommand, previewDispatch, type DispatchIds } from './dispatcher'
+import { decideCommand, previewDispatch, sentByPerson, type DispatchIds } from './dispatcher'
 import { applyEvent, initialReadModel } from './projection'
 
 const session: Session = {
@@ -95,6 +96,43 @@ describe('decideCommand', () => {
       expect(next.providerHandoffPending).toBe(true)
     },
   )
+
+  it('restarts the conversation on the same settings, but only between turns', () => {
+    const restart = { type: 'session.provider.restart', sessionId: session.id } as const
+    let model = modelWithSession()
+    expect(decideCommand(model, restart, ids).events).toEqual([])
+
+    model.session = { ...session, modelId: 'model', effort: 'high', speed: 'fast' }
+    model = previewDispatch(model, {
+      accepted: true,
+      events: [{ type: 'turn.started', turnId: 'running' }],
+    })
+    expect(decideCommand(model, restart, ids).accepted).toBe(false)
+
+    model = previewDispatch(model, {
+      accepted: true,
+      events: [
+        { type: 'session.ref.observed', ref: 'gone' },
+        {
+          type: 'turn.settled',
+          turnId: 'running',
+          stopReason: 'error',
+          errorMessage: 'missing',
+        },
+      ],
+    })
+    expect(model.providerSessionId).toBe('gone')
+    const next = previewDispatch(model, decideCommand(model, restart, ids))
+    expect(next.providerSessionId).toBeNull()
+    expect(next.providerHandoffPending).toBe(true)
+    expect(next.session).toMatchObject({
+      driverKind: 'claude',
+      modelId: 'model',
+      effort: 'high',
+      speed: 'fast',
+      permissionMode: 'ask',
+    })
+  })
 
   it('keeps a chosen speed on its provider and drops it with the provider', () => {
     const update = (model: ReturnType<typeof modelWithSession>, change: object) =>
@@ -352,6 +390,31 @@ describe('decideCommand', () => {
     expect(result.events.some((e) => e.type === 'session.updated')).toBe(false)
   })
 
+  it('never names Aria’s or a bot’s chat after a prompt, and refuses to rename Aria’s', () => {
+    for (const projectId of ['helm', 'bot_scout01']) {
+      const chat = applyEvent(initialReadModel(), {
+        type: 'session.created',
+        seq: 0,
+        at: 1000,
+        sessionId: session.id,
+        session: { ...session, projectId, title: 'New session' },
+      })
+      const sent = decideCommand(
+        chat,
+        { type: 'turn.start', sessionId: 'sess_1', text: 'fix the parser', attachments: [] },
+        ids,
+      )
+      expect(sent.accepted).toBe(true)
+      expect(sent.events.some((event) => event.type === 'session.updated')).toBe(false)
+      const renamed = decideCommand(
+        chat,
+        { type: 'session.update', sessionId: 'sess_1', title: 'Parser work' },
+        ids,
+      )
+      expect(renamed.accepted).toBe(projectId !== 'helm')
+    }
+  })
+
   it('names an untitled root from its first prompt and leaves a child title alone', () => {
     const root = applyEvent(initialReadModel(), {
       type: 'session.created',
@@ -426,7 +489,7 @@ describe('decideCommand', () => {
     ])
   })
 
-  it('steers a queued message into the active turn', () => {
+  it('steers an older queued message into the active turn, under a name of its own', () => {
     const running = previewDispatch(modelWithSession(), {
       accepted: true,
       events: [
@@ -439,10 +502,71 @@ describe('decideCommand', () => {
       { type: 'message.steer', sessionId: 'sess_1', text: 'focus on the parser', attachments: [] },
       ids,
     )
-    // Delivery is only knowable at execution time, so the decider gates
-    // preconditions and leaves the events to the engine.
+    // Whether the agent takes it is only known later; until then it is on its way.
     expect(result.accepted).toBe(true)
-    expect(result.events).toEqual([])
+    expect(previewDispatch(running, result).queuedMessages).toEqual([
+      { text: 'focus on the parser', attachments: [], id: 'msg_1', delivery: 'waiting' },
+    ])
+  })
+
+  it('takes every send of a person as one that joins the running turn', () => {
+    const message = { sessionId: 'sess_1', text: 'hi', attachments: [] }
+    const live = { type: 'message.enqueue', live: true, ...message }
+    expect(sentByPerson({ type: 'turn.start', ...message })).toEqual(live)
+    expect(sentByPerson({ type: 'message.enqueue', ...message })).toEqual(live)
+    const held: Command = { type: 'message.enqueue', hold: true, ...message }
+    expect(sentByPerson(held)).toBe(held)
+
+    const idle = decideCommand(modelWithSession(), sentByPerson(held), ids)
+    expect(idle.startsTurn).toBeUndefined()
+    expect(decideCommand(modelWithSession(), live as Command, ids).startsTurn).toBe(true)
+  })
+
+  it('lets only a person steer; work Ari hands over keeps a turn of its own', () => {
+    const running = previewDispatch(modelWithSession(), {
+      accepted: true,
+      events: [{ type: 'turn.started', turnId: 'turn_1' }],
+    })
+    const command: Command = {
+      type: 'message.enqueue',
+      live: true,
+      sessionId: 'sess_1',
+      text: 'do this',
+      attachments: [],
+    }
+    const deliveryFrom = (origin?: MessageOrigin) =>
+      previewDispatch(
+        running,
+        decideCommand(running, command, { ...ids, delivery: 'sending' }, origin),
+      ).queuedMessages[0]?.delivery
+    expect(deliveryFrom()).toBe('sending')
+    expect(deliveryFrom({ kind: 'human' })).toBe('sending')
+    expect(deliveryFrom({ kind: 'session', sessionId: 'lead' })).toBeUndefined()
+    expect(deliveryFrom({ kind: 'routine', routineId: 'r' })).toBeUndefined()
+  })
+
+  it('keeps an unsent message until it is sent or removed', () => {
+    const message = { id: 'msg_0', text: 'left over', attachments: [] }
+    const stopped = previewDispatch(modelWithSession(), {
+      accepted: true,
+      events: [
+        { type: 'message.enqueued', ...message, delivery: 'sending' },
+        { type: 'message.dequeued', ...message, delivery: 'stopped' },
+      ],
+    })
+    expect(stopped.queuedMessages).toEqual([])
+    expect(stopped.unsentMessages).toEqual([{ ...message, delivery: 'stopped' }])
+
+    const wanted = { sessionId: 'sess_1', messageId: 'msg_0', text: 'left over' }
+    const sent = decideCommand(stopped, { type: 'message.steer', attachments: [], ...wanted }, ids)
+    expect(sent.startsTurn).toBe(true)
+    expect(previewDispatch(stopped, sent)).toMatchObject({ unsentMessages: [] })
+    const removed = decideCommand(
+      stopped,
+      { type: 'message.dequeue', attachments: [], ...wanted },
+      ids,
+    )
+    expect(previewDispatch(stopped, removed)).toMatchObject({ messages: [], unsentMessages: [] })
   })
 
   it('refuses to steer a message that is not queued or has no turn, and accepts one with images', () => {
@@ -539,7 +663,7 @@ describe('decideCommand', () => {
     )
     expect(result.accepted).toBe(true)
     expect(previewDispatch(running, result).queuedMessages).toEqual([
-      { text: '', attachments: [ref] },
+      { id: 'msg_1', text: '', attachments: [ref] },
     ])
   })
 

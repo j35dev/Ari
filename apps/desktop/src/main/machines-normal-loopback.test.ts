@@ -484,7 +484,9 @@ it('keeps normal session history and execution on the signed host across fallbac
   await vi.waitFor(() => expect(history.controls().model.session?.title).toBe('B after move-back'))
   expect(transcript.getSnapshot()).toHaveLength(2406)
   expect(new Set(received.map((event) => event.seq)).size).toBe(received.length)
-  expect(dispatchB.mock.calls.filter(([command]) => command.type === 'turn.start')).toHaveLength(1)
+  expect(
+    dispatchB.mock.calls.filter(([command]) => command.type === 'message.enqueue'),
+  ).toHaveLength(1)
   expect(dispatchA).not.toHaveBeenCalled()
   expect((await a.store.load(wireId)).session?.title).toBe('A')
   expect(clientB.scope).toEqual({ kind: 'remote', machineId: savedB.id, sessionId: wireId })
@@ -582,7 +584,9 @@ it('keeps normal session history and execution on the signed host across fallbac
     liveTurnId: liveTurn,
   })
   expect(transcript.getSnapshot()).toHaveLength(2406)
-  expect(dispatchB.mock.calls.filter(([command]) => command.type === 'turn.start')).toHaveLength(1)
+  expect(
+    dispatchB.mock.calls.filter(([command]) => command.type === 'message.enqueue'),
+  ).toHaveLength(1)
   expect(dispatchA).not.toHaveBeenCalled()
   b.pairing.revoke(b.pairing.devices()[0]!.deviceId)
   await machines.connect(savedB.id)

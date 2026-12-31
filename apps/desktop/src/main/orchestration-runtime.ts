@@ -99,6 +99,7 @@ export function createOrchestrationRuntime(
 export function registerOrchestrationRpc(
   registry: RpcRegistry,
   ready: Promise<{ orchestration: OrchestrationService }>,
+  observer?: { onReady(): Promise<void>; onChanged(sessionId: string): Promise<void> },
 ) {
   let closed = false
   let unsubscribe: (() => void) | null = null
@@ -111,7 +112,9 @@ export function registerOrchestrationRpc(
           frame,
           (params) => params['sessionId'] === frame.sessionId,
         )
+        void observer?.onChanged(frame.sessionId).catch(() => undefined)
       })
+      return observer?.onReady()
     })
     .catch(() => undefined)
   const register = <M extends OrchestrationMethod>(method: M) =>

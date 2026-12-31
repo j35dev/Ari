@@ -51,6 +51,17 @@ it('takes one send at a time, and offers Stop only while a turn is running', asy
   })
   view.rerender(<Composer {...props} status="running" />)
   expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy()
+  // A draft adds Send beside Stop; it never replaces it, and there is one way to send.
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message the agent' }), {
+    target: { value: 'And test it' },
+  })
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /queue|steer/i })).toBeNull()
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    accepted?.()
+  })
+  expect(app.session.send).toHaveBeenCalledTimes(2)
   view.rerender(<Composer {...props} status="idle" />)
   expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
 })

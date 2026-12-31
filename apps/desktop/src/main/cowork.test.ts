@@ -254,6 +254,47 @@ describe('CoworkService', () => {
     cowork.dispose()
   })
 
+  it('keeps an unreachable server offline while retrying and times out stuck dials', async () => {
+    vi.useFakeTimers()
+    const { cowork, socket } = await joined()
+    socket.drop(1006)
+    updates.length = 0
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    const retry = sockets.at(-1)
+    expect(retry).not.toBe(socket)
+    expect(cowork.list()[0]).toMatchObject({ status: 'offline', error: null })
+
+    // The socket opens but never sends the first snapshot.
+    retry?.open()
+    expect(retry?.sent[0]).toMatchObject({ type: 'hello' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(retry?.readyState).toBe(3)
+    expect(cowork.list()[0]).toMatchObject({
+      status: 'offline',
+      error: 'The team server could not be reached.',
+    })
+    // Retrying never flipped the connection back to "connecting".
+    expect(
+      updates.some(
+        (update) => update.kind === 'connections' && update.connections[0]?.status === 'connecting',
+      ),
+    ).toBe(false)
+    cowork.dispose()
+  })
+
+  it('reads the cached snapshot without bypassing the retry backoff', async () => {
+    vi.useFakeTimers()
+    const { cowork, socket } = await joined()
+    socket.drop(1006)
+    const opened = sockets.length
+    await expect(cowork.snapshot('team-1')).resolves.toMatchObject({ me: 'member-jay' })
+    expect(sockets).toHaveLength(opened)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(sockets).toHaveLength(opened + 1)
+    cowork.dispose()
+  })
+
   it('leaves a team: the server forgets the member and so does this Ari', async () => {
     const { cowork, socket } = await joined()
     const asked = socket.request()

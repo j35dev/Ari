@@ -60,6 +60,7 @@ import type { RepositoryGroup } from './features/machines/repository-groups'
 import { SessionKeepAlive } from './features/session/SessionKeepAlive'
 import { loadLastPick, saveLastPick } from './features/composer/last-pick'
 import type { LastPick } from './features/composer/last-pick'
+import { readProjectModels } from './features/composer/project-models'
 import { keepAliveActions } from './features/session/session-keep-alive'
 import {
   UNFILED_GROUP_ID,
@@ -105,6 +106,18 @@ import { UsageDialog } from './features/usage'
 import { ProviderUsagePill } from './features/usage/ProviderUsagePill'
 import { FileExplorer } from './features/files/FileExplorer'
 import { CommandPalette } from './features/palette/CommandPalette'
+import type { ChiefView } from '@ari/contracts/chiefs'
+import { ChiefForm, type ChiefProject } from './features/chiefs/ChiefForm'
+import { ChiefPanel } from './features/chiefs/ChiefPanel'
+import { chiefOf } from '@ari/ui/chief-status'
+import {
+  closeChiefsPage,
+  openChiefsPage,
+  setChiefBoardOpen,
+  upsertChief,
+  useChiefChats,
+  useChiefs,
+} from './features/chiefs/chiefs-store'
 import { TriageStart } from './features/triage/TriageStart'
 import { TRIAGE_GROUP_ID } from './features/triage/triage-group'
 import { projectAgentSchema, type ProjectAgent } from '@ari/contracts/project'
@@ -208,6 +221,7 @@ import './features/transcript/transcript.css'
 type InspectorId =
   | Exclude<SidebarNavId, 'session' | 'settings' | 'usage' | 'github' | 'source-control'>
   | 'overview'
+  | 'chief'
   | 'preview'
 
 /** Rail headings, and the accessible name of the rail itself. */
@@ -217,17 +231,22 @@ const INSPECTOR_TITLES: Record<InspectorId, string> = {
   changes: 'Changes',
   files: 'Files',
   overview: 'Overview',
+  chief: 'Board',
   preview: 'Preview',
 }
 
 /** Aria's own tab: the sessions she is leading. Offered only beside her chat. */
 const OVERVIEW_TAB: PanelTab<InspectorId> = { id: 'overview', label: 'Overview' }
 
+/** A Chief's own tab: the work it handed out. Offered only beside its chat. */
+const CHIEF_TAB: PanelTab<InspectorId> = { id: 'chief', label: 'Board' }
+
 /** A file an agent shared in chat; offered while one is open. */
 const PREVIEW_TAB: PanelTab<InspectorId> = { id: 'preview', label: 'Preview' }
 
 /** The overview is a list, not a terminal: it never needs the dock's full width. */
 const OVERVIEW_MAX_WIDTH = 400
+const CHIEF_MAX_WIDTH = 364
 
 /** Frames setup waits for the start page before it goes away on its own. */
 const LANDING_FRAMES = 180
@@ -322,12 +341,20 @@ function Shell({
   const [projects, setProjects] = useState<ProjectRow[]>([])
   const [projectsLoaded, setProjectsLoaded] = useState(false)
   const navigation = useMachineProjects(projects, sessions)
+  const { chiefs, page: chiefsPage, boardOpen: chiefBoardOpen } = useChiefs()
+  const chiefChats = useChiefChats(chiefs)
+  /** What the sidebar lists. A Chief's chat is its tile, so only its agents are rows. */
+  const listedBesideChiefs = useMemo(() => {
+    return chiefChats.size === 0
+      ? navigation.sessions
+      : navigation.sessions.filter(({ id }) => !chiefChats.has(id))
+  }, [navigation.sessions, chiefChats])
   const [pendingDeletions, setPendingDeletions] = useState<readonly ReadonlySet<string>[]>([])
   const sidebarSessions = useMemo(() => {
-    if (pendingDeletions.length === 0) return navigation.sessions
+    if (pendingDeletions.length === 0) return listedBesideChiefs
     const pending = new Set(pendingDeletions.flatMap((ids) => [...ids]))
-    return navigation.sessions.filter(({ id }) => !pending.has(id))
-  }, [navigation.sessions, pendingDeletions])
+    return listedBesideChiefs.filter(({ id }) => !pending.has(id))
+  }, [listedBesideChiefs, pendingDeletions])
   const [draftRegistry] = useState(() => {
     try {
       return { entries: readProjectDrafts(), error: null }
@@ -379,6 +406,7 @@ function Shell({
       })
       leaveBotsView()
       leaveCoworkStage()
+      closeChiefsPage()
       setFullPage(null)
       setWorkspaceDialog(null)
       setHubOpen(false)
@@ -387,6 +415,16 @@ function Shell({
     window.addEventListener(TRIAGE_EVENT, open)
     return () => window.removeEventListener(TRIAGE_EVENT, open)
   }, [])
+  useEffect(() => {
+    if (chiefsPage === null) return
+    leaveBotsView()
+    leaveCoworkStage()
+    setTriageRequest(null)
+    setFullPage(null)
+    setWorkspaceDialog(null)
+    setHubOpen(false)
+    setPaletteOpen(false)
+  }, [chiefsPage])
   const spaceStore = useSpaces()
   const activeSessionId = activeSessionOf(layout)
   const activeSessionScope = activeSessionId ? parseSessionViewKey(activeSessionId) : null
@@ -654,7 +692,10 @@ function Shell({
   // Switching chats must not kill a running shell; every other rail still
   // yields to the session view the way it always has.
   const clearTransientInspector = useCallback(() => {
-    setInspector((prev) => (prev === 'terminal' || prev === 'browser' ? prev : null))
+    // A Chief's board stays for its own chat, and leaves by itself with it.
+    setInspector((prev) =>
+      prev === 'terminal' || prev === 'browser' || prev === 'chief' ? prev : null,
+    )
   }, [])
 
   // Visiting a session lands on it and clears its settled badge — done/error
@@ -676,6 +717,7 @@ function Shell({
       leaveBotsView()
       leaveCoworkStage()
       setTriageRequest(null)
+      closeChiefsPage()
       clearTransientInspector()
       leaveWorkspaceTool()
       setFullPage(null)
@@ -940,6 +982,7 @@ function Shell({
   // Late-bound so the global key handler (registered before the session
   // starters exist) can still open the new-session rail.
   const newSessionRef = useRef<(() => void) | null>(null)
+  const togglePanelRef = useRef<(() => void) | undefined>(undefined)
   /** Opens a composer that belongs to no project; the same indirection. */
   const startChatRef = useRef<() => void>(() => undefined)
 
@@ -1153,21 +1196,26 @@ function Shell({
     setWorkspaceDialog('usage')
   }, [remoteActive, toast])
 
-  const paletteSessions = useMemo(
-    () =>
-      navigation.sessions
-        .filter((session) => !session.archived && session.id !== activeSessionId)
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map((session) => ({
-          id: session.id,
-          title: session.title,
-          project:
-            navigation.sidebarProjects.find((project) => project.id === session.projectId)?.name ??
-            null,
-          open: () => selectSessionRef.current(session.id),
-        })),
-    [navigation.sessions, navigation.sidebarProjects, activeSessionId],
-  )
+  const paletteSessions = useMemo(() => {
+    const aria = navigation.sessions
+      .filter((session) => isHelmSession(session) && !session.archived)
+      .reduce((latest, session) => Math.max(latest, session.updatedAt), 0)
+    return navigation.sessions
+      .filter((session) => !session.archived && session.id !== activeSessionId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((session) => ({
+        id: session.id,
+        // Every Aria chat has one name, so an older one says when it was last used.
+        title:
+          isHelmSession(session) && session.updatedAt < aria
+            ? `${session.title}, ${new Date(session.updatedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}`
+            : session.title,
+        project:
+          navigation.sidebarProjects.find((project) => project.id === session.projectId)?.name ??
+          null,
+        open: () => selectSessionRef.current(session.id),
+      }))
+  }, [navigation.sessions, navigation.sidebarProjects, activeSessionId])
 
   const commands = useCommands({
     sessions: paletteSessions,
@@ -1275,20 +1323,25 @@ function Shell({
   const activeSessionThread = useSessionThread(activeSessionId ?? '')
   /** A place (Bots, Team or a new triage) has the stage instead of the session spaces. */
   const triageShown = triageRequest !== null && !botsShown && !teamShown && fullPage === null
-  const placeShown = botsShown || teamShown || triageShown
+  const chiefShown =
+    chiefsPage !== null && !botsShown && !teamShown && !triageShown && fullPage === null
+  const placeShown = botsShown || teamShown || triageShown || chiefShown
   // Where the sidebar covers the stage, it steps aside for what was just opened there.
   useEffect(tuckSidebar, [
     activeSessionId,
     botsShown,
     teamShown,
     triageShown,
+    chiefShown,
     fullPage,
     projectDrafts.length,
     tuckSidebar,
   ])
-  // Going to Bots or Team leaves the triage page; coming back is a fresh ask.
+  // Going to Bots or Team leaves the triage or Chief page; coming back is a fresh ask.
   useEffect(() => {
-    if (botsShown || teamShown) setTriageRequest(null)
+    if (!botsShown && !teamShown) return
+    setTriageRequest(null)
+    closeChiefsPage()
   }, [botsShown, teamShown])
   const fullLists = useFullLists()
   const today = useToday()
@@ -1304,9 +1357,9 @@ function Shell({
   const navOrder = useMemo(
     () =>
       sidebarView === 'sessions'
-        ? sessionsViewOrder(navigation.sessions, sidebarLook)
-        : sidebarOrder(navigation.sessions, navigation.sidebarProjects, sidebarLook),
-    [navigation.sessions, navigation.sidebarProjects, sidebarView, collapsedChildren, sidebarLook],
+        ? sessionsViewOrder(listedBesideChiefs, sidebarLook)
+        : sidebarOrder(listedBesideChiefs, navigation.sidebarProjects, sidebarLook),
+    [listedBesideChiefs, navigation.sidebarProjects, sidebarView, collapsedChildren, sidebarLook],
   )
 
   const refreshProjects = useCallback((): void => {
@@ -1487,6 +1540,12 @@ function Shell({
         if (tabsVisible && !paletteOpen && !searchOpen) {
           e.preventDefault()
           createSpace()
+        }
+      }
+      if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && altLetter('b')) {
+        if (togglePanelRef.current && !paletteOpen && !searchOpen && !settingsOpen) {
+          e.preventDefault()
+          togglePanelRef.current()
         }
       }
       if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && altLetter('w')) {
@@ -1680,6 +1739,7 @@ function Shell({
         leaveBotsView()
         leaveCoworkStage()
         setTriageRequest(null)
+        closeChiefsPage()
         splitLayoutActions.clear(paneId)
         setNewSessionRequest(null)
         leaveWorkspaceTool()
@@ -1993,6 +2053,98 @@ function Shell({
     if (!ariaActive) setInspector((current) => (current === 'overview' ? null : current))
   }, [ariaActive])
   const ariaNote = ariaActive ? ariaSummary(ariaStatus) : null
+  /** Whose chat has the stage, when it is a Chief's. */
+  const activeChief =
+    chiefs?.find(({ chief }) => chief.sessionId !== null && chief.sessionId === activeSessionId) ??
+    null
+  const activeChiefId = activeChief?.chief.id ?? null
+  // A Chief's board comes and goes with its chat, unless the user put it away.
+  useEffect(() => {
+    if (activeChiefId === null) setInspector((current) => (current === 'chief' ? null : current))
+    else if (chiefBoardOpen) setInspector((current) => current ?? 'chief')
+  }, [activeChiefId, chiefBoardOpen])
+  const openChief = (view: ChiefView): void => {
+    const { id, name, sessionId } = view.chief
+    if (sessionId && sessions.some((session) => session.id === sessionId && !session.archived)) {
+      selectSession(sessionId)
+      return
+    }
+    if (!view.projectAvailable) {
+      toast({
+        tone: 'warning',
+        title: `${name}’s project folder is missing`,
+        description: 'Its chat can open again once the folder is back.',
+      })
+      openChiefsPage({ kind: 'edit', chiefId: id })
+      return
+    }
+    // The chat was archived or deleted; asking for the Chief opens it again.
+    void rpc
+      .invoke('chiefs.get', { chiefId: id })
+      .then((next) => {
+        upsertChief(next)
+        if (next.chief.sessionId) openStartedSession(next.chief.sessionId)
+      })
+      .catch((error: unknown) => {
+        log.warn('chief chat could not be opened', error)
+        toast({ tone: 'danger', title: `Couldn’t open ${name}’s chat` })
+      })
+  }
+  /** The projects a Chief can be put on, each with what the user already chose for it. */
+  const chiefProjects = useMemo<ChiefProject[]>(() => {
+    if (chiefsPage === null) return []
+    return openProjects
+      .filter((project) => project.status === 'ok')
+      .map((project) => {
+        const group = navigation.groups.find((entry) =>
+          entry.checkouts.some((checkout) => checkout.local && checkout.projectId === project.id),
+        )
+        const used = group ? readProjectModels(group.id) : null
+        const last = used?.models[used.driverKind]
+        const saved =
+          used && last
+            ? { driverKind: used.driverKind, modelId: last.modelId, effort: last.effort }
+            : (project.defaultAgent ?? remembered)
+        return {
+          id: project.id,
+          name: project.name,
+          saved: saved && {
+            driverKind: saved.driverKind,
+            modelId: saved.modelId,
+            effort: saved.effort,
+          },
+          leads: sessions
+            .filter(
+              (session) =>
+                session.projectId === project.id &&
+                session.lead === true &&
+                !session.parentSessionId &&
+                !session.archived,
+            )
+            .flatMap(({ id, title, driverKind, modelId, effort }) =>
+              driverKind
+                ? [
+                    {
+                      id,
+                      title,
+                      brain: { driverKind, modelId: modelId ?? null, effort: effort ?? null },
+                    },
+                  ]
+                : [],
+            ),
+        }
+      })
+  }, [chiefsPage, openProjects, navigation.groups, sessions, remembered])
+  const chiefProjectId = ((): string | null => {
+    const near =
+      (chiefsPage?.kind === 'new' ? chiefsPage.projectId : undefined) ?? activeSession?.projectId
+    if (chiefProjects.some((project) => project.id === near)) return near ?? null
+    return chiefProjects.length === 1 ? chiefProjects[0]!.id : null
+  })()
+  const editedChief =
+    chiefsPage?.kind === 'edit'
+      ? (chiefs?.find(({ chief }) => chief.id === chiefsPage.chiefId) ?? null)
+      : null
   const ariaDesk = useMemo(() => {
     const items = ariaDeskItems(sessions, activityOf, attentionCountOf)
     const finished = items.filter((item) => item.state === 'done').length
@@ -2362,7 +2514,46 @@ function Shell({
       ? coworkChrome.route.kind === 'thread'
       : botsShown
         ? botsChrome.route.kind === 'chat' || botsChrome.route.kind === 'team'
-        : !triageShown
+        : !triageShown && !chiefShown
+  const togglePanel = !panelAvailable
+    ? undefined
+    : () => {
+        // In a team thread the toggle is for the thread's own panel.
+        if (teamShown) {
+          toggleCoworkPanel()
+          return
+        }
+        // In a bot's or a team's chat the toggle is for that chat's own panel.
+        if (botsShown) {
+          toggleBotsPanel()
+          return
+        }
+        if (inspector !== null) {
+          if (inspector === 'browser') setBrowserAutoReveal(false)
+          if (inspector === 'chief') setChiefBoardOpen(false)
+          setInspector(null)
+          return
+        }
+        const last = lastPanelRef.current
+        const next: InspectorId = activeChief
+          ? 'chief'
+          : last === 'overview'
+            ? ariaActive
+              ? 'overview'
+              : 'changes'
+            : last === 'chief' ||
+                (last === 'browser' && remoteActive) ||
+                (last === 'preview' && !sharedFile)
+              ? 'changes'
+              : last
+        if (next === 'chief') setChiefBoardOpen(true)
+        leaveWorkspaceTool()
+        setFullPage(null)
+        if (next === 'changes') setSourceControlTab('changes')
+        if (next === 'browser') setBrowserAutoReveal(true)
+        setInspector(next)
+      }
+  togglePanelRef.current = togglePanel
   /** An unnamed space is called after what it holds: its session, or its draft's project. */
   const spaceTitle = (space: (typeof spaceStore.spaces)[number]): string => {
     if (!/^Space \d+$/.test(space.name)) return space.name
@@ -2383,6 +2574,7 @@ function Shell({
           // The space strip under the titlebar already names it.
           spaceStripShown ||
           ariaActive ||
+          activeChief !== null ||
           workspaceToolOpen ||
           placeShown ||
           activeSessionId === null
@@ -2408,9 +2600,13 @@ function Shell({
                 ? coworkCrumbs(coworkChrome)
                 : triageShown
                   ? ['Ari Triage']
-                  : ariaActive
-                    ? ['Aria']
-                    : undefined
+                  : chiefShown
+                    ? [editedChief ? `Edit ${editedChief.chief.name}` : 'New Chief']
+                    : ariaActive
+                      ? ['Aria']
+                      : activeChief
+                        ? [activeChief.chief.name]
+                        : undefined
         }
         placeNote={
           ariaNote !== null && !workspaceToolOpen && !placeShown
@@ -2419,46 +2615,22 @@ function Shell({
                 attention: ariaStatus.attention > 0,
                 onOpen: () => setInspector('overview'),
               }
-            : undefined
+            : activeChief !== null && !workspaceToolOpen && !placeShown
+              ? {
+                  text: chiefOf(activeChief.projectName),
+                  attention: false,
+                  onOpen: () => {
+                    setChiefBoardOpen(true)
+                    setInspector('chief')
+                  },
+                }
+              : undefined
         }
         panelOpen={
           botsShown ? botsChrome.panelOpen : teamShown ? coworkChrome.panelOpen : inspector !== null
         }
-        onTogglePanel={
-          !panelAvailable
-            ? undefined
-            : () => {
-                // In a team thread the toggle is for the thread's own panel.
-                if (teamShown) {
-                  toggleCoworkPanel()
-                  return
-                }
-                // In a bot's or a team's chat the toggle is for that chat's own panel.
-                if (botsShown) {
-                  toggleBotsPanel()
-                  return
-                }
-                if (inspector !== null) {
-                  if (inspector === 'browser') setBrowserAutoReveal(false)
-                  setInspector(null)
-                  return
-                }
-                const last = lastPanelRef.current
-                const next: InspectorId =
-                  last === 'overview'
-                    ? ariaActive
-                      ? 'overview'
-                      : 'changes'
-                    : (last === 'browser' && remoteActive) || (last === 'preview' && !sharedFile)
-                      ? 'changes'
-                      : last
-                leaveWorkspaceTool()
-                setFullPage(null)
-                if (next === 'changes') setSourceControlTab('changes')
-                if (next === 'browser') setBrowserAutoReveal(true)
-                setInspector(next)
-              }
-        }
+        openPanelHint={botsShown || teamShown ? 'Open panel' : undefined}
+        onTogglePanel={togglePanel}
         leading={
           // The hub brings a list of its own where the sidebar was.
           workspaceToolOpen ? (
@@ -2491,8 +2663,8 @@ function Shell({
             : undefined
         }
         projectLabel={
-          // Aria's page names her itself; a workspace tool fills the window.
-          ariaActive || workspaceToolOpen || placeShown
+          // Aria's page names her itself, and so does a Chief's; a workspace tool fills the window.
+          ariaActive || activeChief !== null || workspaceToolOpen || placeShown
             ? undefined
             : (navigation.sidebarProjects.find(
                 (group) =>
@@ -2634,7 +2806,11 @@ function Shell({
                   const id = localProjectIdFor(groupId)
                   if (id) locateProject(id)
                 }}
-                activeSessionId={teamShown || triageShown ? null : activeSessionId}
+                onOpenChief={(view) => {
+                  openChief(view)
+                  tuckSidebar()
+                }}
+                activeSessionId={teamShown || triageShown || chiefShown ? null : activeSessionId}
                 startedByAria={wasStartedByAria}
                 activityOf={activityOf}
                 hostOf={hostOf}
@@ -2848,6 +3024,32 @@ function Shell({
               />
             </ErrorBoundary>
           ) : null}
+          {chiefShown && chiefs !== null && projectsLoaded ? (
+            <ErrorBoundary label="Chiefs">
+              <ChiefForm
+                key={editedChief?.chief.id ?? 'new'}
+                chiefs={chiefs}
+                view={editedChief}
+                projects={chiefProjects}
+                initialProjectId={chiefProjectId}
+                onOpenProject={() => setNewProject({})}
+                onOpenChief={openChief}
+                onSaved={(saved) => {
+                  if (editedChief) openChief(saved)
+                  else if (saved.chief.sessionId) openStartedSession(saved.chief.sessionId)
+                  if (editedChief) closeChiefsPage()
+                }}
+                onRemoved={(removed, sessionId) => {
+                  closeChiefsPage()
+                  toast({
+                    title: `${removed.chief.name} removed`,
+                    ...(sessionId ? { description: 'The chat is still in your sessions.' } : {}),
+                  })
+                }}
+                onCancel={closeChiefsPage}
+              />
+            </ErrorBoundary>
+          ) : null}
           <div
             className={`${fullPage === null && !placeShown ? 'flex' : 'hidden'} ari-dock-row min-h-0 flex-1`}
             hidden={fullPage !== null || placeShown}
@@ -3004,6 +3206,7 @@ function Shell({
                                       startedByAria={ariaStartedIds.has(sessionId)}
                                       ariaStatus={ariaStatus}
                                       ariaDesk={ariaDesk}
+                                      chief={chiefChats.get(sessionId)}
                                       hidden={hidden}
                                       onComposerReady={
                                         composerFocusRequest?.sessionId === sessionId &&
@@ -3105,12 +3308,15 @@ function Shell({
                     width:
                       inspector === 'overview'
                         ? Math.min(dock.width, OVERVIEW_MAX_WIDTH)
-                        : dock.width,
+                        : inspector === 'chief'
+                          ? Math.min(dock.width, CHIEF_MAX_WIDTH)
+                          : dock.width,
                   }}
                 >
                   <PanelTabs
                     tabs={[
                       ...(ariaActive ? [OVERVIEW_TAB] : []),
+                      ...(activeChief ? [CHIEF_TAB] : []),
                       ...(sharedFile ? [PREVIEW_TAB] : []),
                       ...PANEL_TABS,
                     ]}
@@ -3124,6 +3330,7 @@ function Shell({
                     onClose={() => {
                       if (inspector === 'browser') setBrowserAutoReveal(false)
                       if (inspector === 'preview') closeSharedFile()
+                      if (inspector === 'chief') setChiefBoardOpen(false)
                       setInspector(null)
                     }}
                   />
@@ -3137,6 +3344,22 @@ function Shell({
                             Files an agent shares in chat open here.
                           </div>
                         )}
+                      </ErrorBoundary>
+                    </div>
+                  ) : inspector === 'chief' ? (
+                    <div className="min-h-0 flex-1">
+                      <ErrorBoundary label="Board">
+                        {activeChief ? (
+                          <ChiefPanel
+                            key={activeChief.chief.id}
+                            view={activeChief}
+                            onOpen={(id) =>
+                              sessions.some((session) => session.id === id)
+                                ? selectSession(id)
+                                : openStartedSession(id)
+                            }
+                          />
+                        ) : null}
                       </ErrorBoundary>
                     </div>
                   ) : inspector === 'overview' ? (

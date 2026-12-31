@@ -3,9 +3,12 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { BotTeamTranscript } from '@ari/contracts/agent-control'
 import type { AttachmentRef } from '@ari/contracts/attachments'
 import { botsRpcParams, TEAM_MAX_HOPS, type Bot, type Team } from '@ari/contracts/bots'
 import type { JournalEvent } from '@ari/contracts/events'
+import type { MessageOrigin } from '@ari/contracts/message'
+import type { Session } from '@ari/contracts/session'
 import type { BotTurnResult } from './service'
 import { isPass, TeamService, teamPrompt, type TeamBots, type TeamNotice } from './teams'
 
@@ -29,6 +32,18 @@ function bot(id: string, name: string, role: string): Bot {
   }
 }
 
+const aria: Session = {
+  id: 'sess_aria',
+  projectId: 'helm',
+  title: 'Aria',
+  driverKind: 'claude',
+  modelId: null,
+  permissionMode: 'allow-edits',
+  status: 'idle',
+  createdAt: 1,
+  updatedAt: 1,
+}
+
 /** The seam teams run on: bots whose turns are answered by a script, or held open by the test. */
 class FakeBots implements TeamBots {
   readonly bots = new Map<string, Bot>()
@@ -40,6 +55,7 @@ class FakeBots implements TeamBots {
     sessionId: string
     prompt: string
     attachments: AttachmentRef[]
+    origin: MessageOrigin | undefined
   }[] = []
   /** Per bot name: what it says each time it is asked. Unscripted turns stay open. */
   script: Record<string, (prompt: string, nth: number) => Reply> = {}
@@ -53,6 +69,9 @@ class FakeBots implements TeamBots {
   getBot = async (id: string): Promise<Bot | null> => this.bots.get(id) ?? null
   listBots = async (): Promise<Bot[]> => [...this.bots.values()]
 
+  aria: Session = aria
+  controlCaller = async () => ({ aria: this.aria, own: null })
+
   createThreadSession = async (botId: string): Promise<string> => {
     const id = `sess_thread_${String(++this.#made)}`
     this.sessions.set(id, botId)
@@ -62,7 +81,7 @@ class FakeBots implements TeamBots {
   runThreadTurn = async (
     sessionId: string,
     prompt: string,
-    options?: { attachments?: AttachmentRef[] },
+    options?: { attachments?: AttachmentRef[]; origin?: MessageOrigin },
   ): Promise<BotTurnResult> => {
     const owner = this.bots.get(this.sessions.get(sessionId) ?? '')
     if (!owner) throw new Error('That is not a bot session.')
@@ -71,6 +90,7 @@ class FakeBots implements TeamBots {
       sessionId,
       prompt,
       attachments: options?.attachments ?? [],
+      origin: options?.origin,
     })
     const nth = this.turns.filter((turn) => turn.name === owner.name).length
     const reply = this.script[owner.name]?.(prompt, nth)
@@ -567,4 +587,70 @@ it('writes a prompt that names the sender of every line', () => {
   expect(prompt).toContain('User: Go\nForge: @Scout take it\nNote: Forge asked Scout')
   expect(prompt).toContain('(for example @Forge)')
   expect(prompt).not.toContain('Lead:')
+})
+
+it('keeps what Aria asked for reporting to Aria, whoever else asks meanwhile', async () => {
+  const teamId = await launch()
+  const asks = (): unknown[] => fake.turns.map(({ name, origin }) => [name, origin])
+  const toAria = { kind: 'session', sessionId: aria.id }
+  await teams.send(teamId, '@Scout first')
+  await answering('Scout')
+  fake.aria = { ...aria, permissionMode: 'full' }
+  await teams.send(teamId, '@Scout from Aria', {}, fake.aria)
+  await teams.send(teamId, '@Scout one more')
+  fake.script = { Scout: (_, nth) => (nth === 2 ? '@Quill take it' : '[pass]'), Quill: () => 'Ok.' }
+  fake.say('Scout', 'Done.')
+  await teams.whenIdle(teamId)
+  expect(asks()).toEqual([
+    ['Scout', undefined],
+    ['Scout', toAria],
+    ['Quill', toAria],
+  ])
+  expect((await teams.thread(teamId)).messages[1]?.from).toEqual({ kind: 'user', via: 'aria' })
+  await teams.send(teamId, '@Quill and you?')
+  await teams.whenIdle(teamId)
+  expect(asks().at(-1)).toEqual(['Quill', undefined])
+})
+
+it('does not hand Aria’s work to a member raised above it while the team was answering', async () => {
+  for (const member of [forge, scout, quill]) fake.add({ ...member, permissionMode: 'allow-edits' })
+  const teamId = await launch()
+  await teams.agentControl(aria.id, 'bot.team.ask', { teamId, text: 'Go', idempotencyKey: 'a' })
+  await answering('Forge')
+  fake.add({ ...scout, permissionMode: 'full' })
+  fake.say('Forge', '@Scout take it')
+  await teams.whenIdle(teamId)
+  expect(fake.turns.map(({ name }) => name)).toEqual(['Forge'])
+  expect((await lines(teamId)).at(-1)).toContain('Scout did not answer: it has higher permissions')
+})
+
+it('stops handing Aria’s work on once the user lowers what Aria may do', async () => {
+  for (const member of [forge, scout, quill]) fake.add({ ...member, permissionMode: 'allow-edits' })
+  const teamId = await launch()
+  await teams.agentControl(aria.id, 'bot.team.ask', { teamId, text: 'Go', idempotencyKey: 'a' })
+  await answering('Forge')
+  fake.aria = { ...aria, permissionMode: 'ask' }
+  fake.say('Forge', '@Scout take it')
+  await teams.whenIdle(teamId)
+  expect(fake.turns.map(({ name }) => name)).toEqual(['Forge'])
+})
+
+it('shows the CLI the newest messages that fit', async () => {
+  const teamId = await launch()
+  fake.script = { Forge: () => '[pass]' }
+  for (const text of ['one', 'two', 'three']) {
+    await teams.send(teamId, text)
+    await teams.whenIdle(teamId)
+  }
+  const show = async (tailMessages: number, maxChars: number): Promise<unknown> => {
+    const shown = (await teams.agentControl(aria.id, 'bot.team.show', {
+      teamId,
+      tailMessages,
+      maxChars,
+    })) as BotTeamTranscript
+    return [shown.messages.map(({ text }) => text), shown.truncated]
+  }
+  expect(await show(20, 1_000)).toEqual([['one', 'two', 'three'], false])
+  expect(await show(2, 1_000)).toEqual([['two', 'three'], true])
+  expect(await show(20, 7)).toEqual([['tw', 'three'], true])
 })

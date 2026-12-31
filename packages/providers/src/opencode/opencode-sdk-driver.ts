@@ -1,5 +1,4 @@
 import type { AgentEvent } from '@ari/contracts/agent-event'
-import type { PermissionMode } from '@ari/contracts/common'
 import type { SlashCommand } from '@ari/contracts/slash-commands'
 import { createLogger } from '@ari/shared/logger'
 import type { QuestionItem } from '../acp/client-requests'
@@ -13,15 +12,17 @@ import type {
   ProviderAdapter,
   ProviderCapabilities,
   SessionAttachment,
+  ToolGuardCall,
 } from '../driver'
 import { ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
+import { ConversationMissingError } from '../missing-conversation'
 import { OcHttpError } from './http'
 import { OpencodeTurnMapper } from './sdk-mapper'
 import { OpencodeServerPool } from './server'
 import type { OpencodeServer } from './server'
 import type { OpencodeGeneration } from './version'
 import type { OcPermissionReply, OcPromptInput, OcQuestionShape } from './wire'
-import { splitModelId } from './wire'
+import { asRecord, splitModelId } from './wire'
 
 const log = createLogger('providers:opencode-sdk')
 
@@ -158,8 +159,14 @@ export class OpencodeSdkDriver implements Driver {
   readonly kind = 'opencode' as const
   readonly #pool: OpencodeServerPool
   readonly #capabilities: ProviderCapabilities
-  /** Permission mode last written to each native session, so unchanged turns skip the call. */
-  readonly #modes = new Map<string, PermissionMode>()
+  /**
+   * Classic OpenCode asks Ari before a guarded session's shell commands, but an
+   * "always allow" the user saved in the project answers for Ari, and a bare
+   * redirect is not a command to it. OpenCode 2 has no such rules yet.
+   */
+  readonly toolGuard?: 'partial'
+  /** Rules last written to each native session, so unchanged turns skip the call. */
+  readonly #modes = new Map<string, string>()
   /** Servers that accept sessions but not their permission rules (OpenCode 2 previews). */
   readonly #withoutRules = new WeakSet<OpencodeServer>()
 
@@ -169,6 +176,7 @@ export class OpencodeSdkDriver implements Driver {
   ) {
     this.#pool = options.pool ?? opencodeServerPool
     this.#capabilities = opencodeCapabilities(options.generation)
+    if (options.generation === 'v1') this.toolGuard = 'partial'
   }
 
   get generation(): OpencodeGeneration {
@@ -212,38 +220,46 @@ export class OpencodeSdkDriver implements Driver {
   }
 
   async create(session: AdapterSession): Promise<ProviderAdapter> {
-    const fallback = this.options.fallback
+    const guarded = session.toolGuard !== undefined && this.toolGuard !== undefined
+    // The other transport cannot ask Ari about a call, so a guarded session never uses it.
+    const fallback = guarded ? undefined : this.options.fallback
     // A session still parked on ACP keeps that transport until it is released.
     if (fallback?.hasLiveSession?.(session.sessionId)) return fallback.create(session)
     let server: OpencodeServer | null = null
     let nativeId: string
     let input: OcPromptInput
+    let shell: ToolGuardCall['shell'] = 'unknown'
     const notices: string[] = []
     try {
       server = await this.#pool.acquire(this.#spec(session.runtimeEnv))
       const wire = server.wire
       const directory = session.workspacePath
       const mode = session.permissionMode
+      const rules = guarded ? `${mode} guarded` : mode
+      if (guarded && wire.shell)
+        shell = await wire.shell(directory, session.runtimeEnv ?? process.env)
       // Without session rules the agent's defaults decide, and OpenCode's
       // build agent runs edits and shell unasked: only Full access is honest there.
       if (mode !== 'full' && this.#withoutRules.has(server)) throw new RulesUnsupportedError()
       const resumed =
         session.resumeOf !== null && (await wire.sessionExists(session.resumeOf, directory))
+      if (session.resumeOf !== null && !resumed)
+        throw new ConversationMissingError(session.resumeOf)
       if (resumed) {
         nativeId = session.resumeOf!
-        if (this.#modes.get(nativeId) !== mode)
-          await wire.setPermissions(nativeId, directory, mode).catch((error: unknown) => {
+        if (this.#modes.get(nativeId) !== rules)
+          await wire.setPermissions(nativeId, directory, mode, guarded).catch((error: unknown) => {
             log.warn('OpenCode session permissions not updated', { error: String(error) })
             if (error instanceof OcHttpError && error.status === 404)
               this.#withoutRules.add(server!)
             // Rules that stay stricter than asked are safe to run under.
-            if (mode !== 'full') throw new RulesUnsupportedError()
+            if (mode !== 'full' || guarded) throw new RulesUnsupportedError()
             notices.push(
               'OpenCode could not change this session’s permission rules; it keeps the ones it started with.',
             )
           })
       } else {
-        const created = await wire.createSession(directory, mode)
+        const created = await wire.createSession(directory, mode, guarded)
         nativeId = created.id
         if (!created.rulesApplied) {
           this.#withoutRules.add(server)
@@ -253,12 +269,13 @@ export class OpencodeSdkDriver implements Driver {
           }
         }
       }
-      this.#modes.set(nativeId, session.permissionMode)
+      this.#modes.set(nativeId, rules)
       if (wire.setEnvironment && session.runtimeEnv)
         await wire.setEnvironment(nativeId, directory, stringEnv(session.runtimeEnv))
       input = await promptInput(session, session.prompt, session.attachments ?? [])
     } catch (error) {
       if (server) this.#pool.release(server)
+      if (error instanceof ConversationMissingError) throw error
       // Nothing was prompted yet, so a fallback cannot run the turn twice.
       log.warn(
         error instanceof RulesUnsupportedError
@@ -269,7 +286,15 @@ export class OpencodeSdkDriver implements Driver {
       if (fallback) return fallback.create(session)
       throw error
     }
-    return this.#turn(session, server, nativeId, input, notices)
+    const guard = guarded ? session.toolGuard : undefined
+    return this.#turn(
+      session,
+      server,
+      nativeId,
+      input,
+      notices,
+      guard && ((command) => guard({ tool: 'bash', input: { command }, shell })),
+    )
   }
 
   #turn(
@@ -278,6 +303,8 @@ export class OpencodeSdkDriver implements Driver {
     nativeId: string,
     input: OcPromptInput,
     notices: string[],
+    /** For a guarded session: why a shell command may not run, or null. */
+    refuse?: (command: unknown) => string | null,
   ): ProviderAdapter {
     const wire = server.wire
     const directory = session.workspacePath
@@ -331,6 +358,29 @@ export class OpencodeSdkDriver implements Driver {
           // error, with no idle after it.
           if (event.type === 'error' && !errorTimer)
             errorTimer = setTimeout(() => finish('error'), errorSettleMs)
+        }
+        if (
+          refuse &&
+          event.type === 'permission' &&
+          event.action === 'bash' &&
+          mapper.owns(event.sessionID)
+        ) {
+          // The whole line where the server sends it, else the commands it found in it.
+          const reason = refuse(
+            asRecord(event.metadata)?.['command'] ?? event.resources.join(' && '),
+          )
+          if (reason !== null || session.permissionMode === 'full') {
+            void wire
+              .replyPermission(
+                event.sessionID,
+                event.id,
+                directory,
+                reason === null ? 'once' : 'reject',
+                reason ?? undefined,
+              )
+              .catch((error: unknown) => fail(`OpenCode permission reply failed: ${String(error)}`))
+            return
+          }
         }
         if (event.type === 'permission' && mapper.owns(event.sessionID))
           approvals.set(event.id, event.sessionID)
@@ -413,13 +463,16 @@ export class OpencodeSdkDriver implements Driver {
               if (finished || interrupted) return false
               try {
                 await wire.steer(nativeId, directory, message)
-                return true
               } catch (error) {
                 // A refusal is certain; anything else may have been delivered.
                 if (error instanceof OcHttpError && error.status >= 400 && error.status < 500)
                   return false
                 throw error
               }
+              // The run ended before the server answered, so nobody can say
+              // whether that run read the message.
+              if (finished) throw new Error('OpenCode finished before it confirmed the message')
+              return true
             },
           }
         : {}),

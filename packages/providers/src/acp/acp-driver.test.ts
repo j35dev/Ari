@@ -23,7 +23,7 @@ import { AcpAuthRequiredError, AcpConnectionError } from './connection'
 import type { AcpConnection, AcpLaunch } from './connection'
 import type { AdapterSession, ProviderAdapter } from '../driver'
 import { getProviderCapabilities } from '../driver'
-import { AcpSessionPool } from './session-pool'
+import { acpSessionPool, AcpSessionPool } from './session-pool'
 
 const LAUNCH: AcpLaunch = { label: 'test-agent', command: 'fake', args: [] }
 
@@ -2350,6 +2350,24 @@ describe('AcpDriver', () => {
     expect(fallbackCreate).toHaveBeenCalledTimes(1)
     expect(typeof adapter.start).toBe('function')
   }, 20000)
+
+  it('runs a guarded session on the fallback that can hold it back', async () => {
+    const create = vi.fn(async (): Promise<ProviderAdapter> => ({
+      start: () => ({ [Symbol.asyncIterator]: () => emptyIterator() }),
+      interrupt: () => undefined,
+      dispose: async () => undefined,
+    }))
+    const acp = { label: 'Codex', command: 'ari-missing-codex-acp', args: [] }
+    const driver = new AcpDriver('codex', acp, { kind: 'codex', toolGuard: 'partial', create })
+    expect(driver.toolGuard).toBe('partial')
+    // Reached without trying ACP first, whose failure would have hidden the choice.
+    const spawn = vi.spyOn(acpSessionPool, 'release')
+    await driver.create({ ...SESSION, toolGuard: () => null })
+    expect(spawn).toHaveBeenCalledWith(SESSION.sessionId)
+    expect(create).toHaveBeenCalledTimes(1)
+    spawn.mockRestore()
+    expect(new AcpDriver('grok', acp, { kind: 'grok', create }).toolGuard).toBeUndefined()
+  })
 
   it('throws when neither transport exists', async () => {
     const driver = new AcpDriver('pi', null, null)

@@ -22,7 +22,7 @@ import {
   messageOriginSchema,
   wakePrioritySchema,
 } from './message'
-import { attachmentRefSchema, MAX_ATTACHMENTS } from './attachments'
+import { attachmentRefSchema, MAX_ATTACHMENTS, messageDeliverySchema } from './attachments'
 import { delegationRoleSchema, sessionSchema } from './session'
 import {
   backgroundTaskKindSchema,
@@ -214,6 +214,11 @@ export const journalEventSchema = z.discriminatedUnion('type', [
     effort: z.string().min(1).nullable(),
     afterTurnId: z.string().nullable(),
     afterMessageId: z.string().nullable(),
+    /**
+     * Present when the provider stayed the same and only its conversation
+     * started over: it was gone, or the user asked for a new one.
+     */
+    reason: z.enum(['conversation-missing', 'restarted']).optional(),
   }),
   eventBase.extend({
     type: z.literal('session.provider.context.started'),
@@ -255,6 +260,8 @@ export const journalEventSchema = z.discriminatedUnion('type', [
   }),
   eventBase.extend({
     type: z.literal('message.enqueued'),
+    id: z.string().optional(),
+    delivery: messageDeliverySchema.optional(),
     origin: messageOriginSchema.optional(),
     externalSource: externalSourceSchema.optional(),
     text: z.string(),
@@ -264,6 +271,13 @@ export const journalEventSchema = z.discriminatedUnion('type', [
   }),
   eventBase.extend({
     type: z.literal('message.dequeued'),
+    id: z.string().optional(),
+    /**
+     * Where the message went instead of out: `waiting` keeps its place in the
+     * queue, the others hold it for the person. An optional field rather than an
+     * event of its own, because older paired computers reject unknown events.
+     */
+    delivery: messageDeliverySchema.optional(),
     origin: messageOriginSchema.optional(),
     externalSource: externalSourceSchema.optional(),
     text: z.string(),

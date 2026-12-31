@@ -2,7 +2,15 @@
 import { expect, it } from 'vitest'
 import type { Bot, BotRoutine } from '@ari/contracts/bots'
 import type { SessionListEntry } from '@ari/engine/session-store'
-import { deriveBotView, launchedRoots, plainLine, subtreeIds, type ChatSnapshot } from './view'
+import { initialReadModel } from '@ari/engine/projection'
+import {
+  chatSnapshot,
+  deriveBotView,
+  launchedRoots,
+  plainLine,
+  subtreeIds,
+  type ChatSnapshot,
+} from './view'
 
 const bot: Bot = {
   id: 'bot_abcdef',
@@ -35,6 +43,19 @@ const work = {
   working: true,
   needsUser: false,
 }
+
+it('says why a chat could not continue without the provider’s raw conversation id', () => {
+  const lastTurn = {
+    turnId: 'turn_1',
+    stopReason: 'error' as const,
+    errorMessage:
+      'unknown: No conversation found with session ID: 11111111-2222-4333-8444-555555555555',
+    settledAt: 9,
+  }
+  expect(view(chatSnapshot({ ...initialReadModel(), lastTurn })).line).toMatch(
+    /^The provider’s saved conversation is missing\./,
+  )
+})
 
 it('orders status by urgency: needs you, then working, then error, then idle', () => {
   expect(view(null)).toMatchObject({ status: 'idle', line: null, lineAt: null })

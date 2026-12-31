@@ -28,9 +28,10 @@ import {
 } from './features/terminal/terminal-dock'
 import { localSnapshotFixture } from './features/machines/fixtures.test-support'
 import { botsState, resetBotsStore } from './features/bots/bots-store'
+import { resetChiefsStore } from './features/chiefs/chiefs-store'
+import { cardFixture, chiefViewFixture } from './features/chiefs/test-fixtures'
 import { viewFixture } from './features/bots/test-fixtures'
 import { sidebarView } from './shell/use-sidebar-view'
-
 
 describe('AppProviders', () => {
   beforeEach(() => {
@@ -328,7 +329,63 @@ describe('Shell session navigation keys', () => {
     expect(botsState().route).toEqual({ kind: 'chat', botId: 'bot_scout01' })
     // The bot's own session never lands in a pane, where a session view would open it.
     expect(JSON.stringify(splitLayoutSnapshot())).not.toContain('sess_scout')
+
+    // The panel beside the chat closes from its own header, and comes back from the title bar.
+    const panel = (): HTMLElement | null =>
+      screen.queryByRole('complementary', { name: 'Scout details' })
+    fireEvent.click(within(panel()!).getByRole('button', { name: 'Close details' }))
+    expect(panel()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open panel' }))
+    expect(panel()).toBeInTheDocument()
+    // The keyboard does the same, from the message box too.
+    const box = screen.getByRole('textbox', { name: /Message Scout/ })
+    fireEvent.keyDown(box, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })
+    expect(panel()).toBeNull()
+    fireEvent.keyDown(box, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })
+    expect(panel()).toBeInTheDocument()
     resetBotsStore()
+  })
+
+  it('gives a Chief’s chat a tile and a board instead of a row', async () => {
+    resetChiefsStore()
+    const base = invokeMock.getMockImplementation()!
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'chiefs.list')
+        return [chiefViewFixture({ status: 'working' }, { sessionId: 'sess_alpha' })]
+      if (method === 'chiefs.board')
+        return {
+          planned: [],
+          working: [cardFixture({ sessionId: 'sess_beta' })],
+          'needs-you': [],
+          done: [],
+        }
+      return base(method, params)
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    const tile = await screen.findByRole('button', { name: 'Rhea, Chief of Ari: Working' })
+    const list = screen.getByRole('navigation', { name: 'Sessions' })
+    expect(await within(list).findByText('Beta')).toBeInTheDocument()
+    expect(within(list).queryByText('Alpha')).toBeNull()
+
+    await user.click(tile)
+    const board = await screen.findByRole('complementary', { name: 'Board' })
+    expect(tile).toHaveAttribute('aria-current', 'page')
+    // Put away, it stays away when the chat is opened again.
+    await user.click(within(board).getByRole('button', { name: 'Close inspector' }))
+    await user.click(within(list).getByText('Beta'))
+    await user.click(tile)
+    expect(screen.queryByRole('complementary', { name: 'Board' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Chief of Ari' }))
+    const again = await screen.findByRole('complementary', { name: 'Board' })
+
+    // A job opens the agent doing it, and the board leaves with its Chief.
+    await user.click(await within(again).findByRole('button', { name: /Speed up search/ }))
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('complementary', { name: 'Board' })).toBeNull(),
+    )
+    expect(JSON.stringify(splitLayoutSnapshot())).toContain('sess_beta')
+    resetChiefsStore()
   })
 
   it('cleans durable draft entries only after confirmed session deletion', async () => {
@@ -565,6 +622,33 @@ describe('Shell session navigation keys', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Go to Browser' }))
     expect(await screen.findByRole('textbox', { name: 'Address' })).toBeInTheDocument()
     expect(localStorage.getItem('ari.browser.autoReveal')).toBe('1')
+  })
+
+  it('tells an older Aria chat apart by its date in the palette', async () => {
+    const base = invokeMock.getMockImplementation()!
+    const settings = settingsSchema.parse({ version: 1, experimental: { ariaEnabled: true } })
+    const chat = { projectId: HELM_PROJECT_ID, title: 'Aria', messageCount: 1 }
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'settings.get') return settings
+      if (method === 'session.list')
+        return [
+          ...((await base(method, params)) as object[]),
+          { ...chat, id: 'sess_aria', updatedAt: NOW },
+          { ...chat, id: 'sess_aria_old', updatedAt: new Date(2026, 2, 9, 12).getTime() },
+        ]
+      if (method === 'aria.status') return { state: 'idle' }
+      return base(method, params)
+    })
+    render(<App />)
+    await screen.findByText('Alpha', {}, { timeout: 10_000 })
+    // The palette leaves out the chat already on screen.
+    fireEvent.click(screen.getByText('Alpha'))
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Search commands' }), { target: { value: 'aria' } })
+    const names = (await screen.findAllByRole('option')).map((option) => option.textContent)
+    const date = new Date(2026, 2, 9).toLocaleDateString(undefined, { dateStyle: 'medium' })
+    expect(names).toContain('Aria')
+    expect(names).toContain(`Aria, ${date}`)
   })
 
   it('returns to a recent session without reloading or resubscribing it', async () => {

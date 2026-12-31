@@ -11,6 +11,7 @@ import type {
   ProviderAdapter,
 } from '../driver'
 import { getProviderCapabilities, UNKNOWN_PROVIDER_CAPABILITIES } from '../driver'
+import { ConversationMissingError, saysConversationMissing } from '../missing-conversation'
 import { AcpAuthRequiredError, AcpConnection, AcpConnectionError } from './connection'
 import { acpSessionPool, type AcpSessionPool } from './session-pool'
 import type { AcpChildProcess, AcpLaunch, AcpMcpServer } from './connection'
@@ -290,6 +291,7 @@ export async function createAcpAdapter(
    * leaving the user to guess at an expired session.
    */
   const setupFailure = (error: unknown): Error => {
+    if (error instanceof ConversationMissingError) return error
     if (error instanceof AcpAuthRequiredError) {
       onAuthRequired?.({ label: launch.label, logins: error.logins })
       return new AcpAuthRequiredError(formatAcpSetupError(error), error.logins)
@@ -350,7 +352,8 @@ export async function createAcpAdapter(
    * Resumes the agent's persisted session when possible so multi-turn context
    * survives Ari's spawn-per-turn model; otherwise opens a fresh one. Prefer
    * `session/resume` (no history replay) when advertised, then `session/load`.
-   * A failure degrades to a fresh session rather than failing the turn. The
+   * A conversation the agent no longer has fails the start, so the turn can run
+   * again with Ari's history; any other failure degrades to a fresh session. The
    * `resumed` flag tells {@link resolveSelectors} whether an absent mode/model
    * selector means "the agent has none" or "session/load answered with the
    * empty body the spec allows".
@@ -358,6 +361,7 @@ export async function createAcpAdapter(
   const openSession = async (): Promise<{ created: AcpNewSessionResult; resumed: boolean }> => {
     const resumeId = session.resumeOf
     if (typeof resumeId === 'string' && resumeId.length > 0) {
+      let missing = false
       if (sessionResumeSupported(connection.initialize)) {
         try {
           return {
@@ -365,6 +369,7 @@ export async function createAcpAdapter(
             resumed: true,
           }
         } catch (error) {
+          missing = isMissingSession(error)
           log.warn('acp: session/resume failed; trying session/load', {
             resumeId,
             error: String(error instanceof Error ? error.message : error),
@@ -378,12 +383,14 @@ export async function createAcpAdapter(
             resumed: true,
           }
         } catch (error) {
-          log.warn('acp: session/load failed; starting a fresh session', {
+          missing = isMissingSession(error)
+          log.warn('acp: session/load failed', {
             resumeId,
             error: String(error instanceof Error ? error.message : error),
           })
         }
       }
+      if (missing) throw new ConversationMissingError(resumeId)
     }
     return { created: await connection.newSession(session.workspacePath), resumed: false }
   }
@@ -1465,7 +1472,22 @@ export function launchForSession(launch: AcpLaunch, session: AdapterSession): Ac
  * whichever timeout the unauthenticated CLI happens to hit first.
  */
 export function shouldFallBack(error: unknown): boolean {
-  return !(error instanceof AcpAuthRequiredError)
+  return !(error instanceof AcpAuthRequiredError || error instanceof ConversationMissingError)
+}
+
+/** ACP's own "resource not found", which a load or resume can only mean of its session. */
+const RESOURCE_NOT_FOUND = -32002
+/** `data.code` of agents that answer with a general error code: Grok, Qoder. */
+const MISSING_SESSION_CODES = ['FS_NOT_FOUND', 'INVALID_SESSION_IDENTIFIER', 'NO_SESSIONS_FOUND']
+
+/** Whether a refused `session/load` or `session/resume` says the session is gone. */
+export function isMissingSession(error: unknown): boolean {
+  if (!(error instanceof AcpConnectionError) || error.requestOutcome !== 'refused') return false
+  if (error instanceof AcpAuthRequiredError) return false
+  if (error.code === RESOURCE_NOT_FOUND) return true
+  const data = error.data as { code?: unknown } | null | undefined
+  if (MISSING_SESSION_CODES.includes(String(data?.code))) return true
+  return saysConversationMissing(`${error.message} ${JSON.stringify(error.data ?? '')}`)
 }
 
 /**
@@ -1546,6 +1568,8 @@ export class AcpDriver implements Driver {
   }
   readonly kind: DriverKind
   readonly systemInstructions: boolean
+  /** ACP agents run most tools without asking, so only the fallback can hold them back. */
+  readonly toolGuard?: 'enforced' | 'partial'
 
   capabilities() {
     return this.launch === null && this.fallback
@@ -1562,6 +1586,7 @@ export class AcpDriver implements Driver {
     private readonly mcpServers: (session: AdapterSession) => AcpMcpServer[] = () => [],
   ) {
     this.kind = kind
+    if (fallback?.toolGuard) this.toolGuard = fallback.toolGuard
     // Every available path must take them, including an ACP-only provider.
     this.systemInstructions =
       systemInstructionsMeta(kind, 'probe') !== null &&
@@ -1583,8 +1608,9 @@ export class AcpDriver implements Driver {
     // A prior ACP fallback may still own live native agents. Reuse that
     // process rather than opening the same conversation in a second transport.
     if (this.fallback?.hasLiveSession?.(session.sessionId)) return this.fallback.create(session)
-    if (this.fallback && needsNativeTier(this.kind, session.speed)) {
-      // The app-server takes any tier; the parked adapter must let go of the thread first.
+    const guarded = session.toolGuard !== undefined && this.toolGuard !== undefined
+    if (this.fallback && (guarded || needsNativeTier(this.kind, session.speed))) {
+      // The parked adapter must let go of the thread first.
       await acpSessionPool.release(session.sessionId)
       return this.fallback.create(session)
     }

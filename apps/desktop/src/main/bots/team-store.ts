@@ -2,6 +2,7 @@ import { appendFile, mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   TEAM_ID_PREFIX,
+  TEAM_TEXT_MAX,
   teamIdSchema,
   teamMessageSchema,
   teamSchema,
@@ -46,8 +47,13 @@ export function teamLine(
   if (!message) return null
   const files = [...(message.attachments ?? []), ...(message.documents ?? [])]
   const text = oneLine(plainLine(message.text) || files.map((file) => file.name).join(', '), max)
-  if (message.from.kind !== 'bot') return text || null
-  const name = nameOf(message.from.botId)
+  if (message.from.kind === 'system') return text || null
+  const name =
+    message.from.kind === 'bot'
+      ? nameOf(message.from.botId)
+      : message.from.via === 'aria'
+        ? 'Aria'
+        : undefined
   return name ? `${name}: ${text}` : text || null
 }
 
@@ -242,7 +248,7 @@ export class TeamStore {
         // Never earlier than the message before it, so order and time agree.
         at: Math.max(this.#now(), last?.at ?? 0),
         from: message.from,
-        text: message.text.slice(0, 32_000),
+        text: message.text.slice(0, TEAM_TEXT_MAX),
         ...(message.attachments?.length ? { attachments: message.attachments } : {}),
         ...(message.documents?.length ? { documents: message.documents } : {}),
         mentions: message.mentions ?? [],

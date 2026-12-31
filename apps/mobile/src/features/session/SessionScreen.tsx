@@ -2,7 +2,6 @@ import {
   lazy,
   Suspense,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -27,6 +26,8 @@ import { DeleteChat } from '../archived/DeleteChat'
 import { isHelmSession } from '@ari/contracts/helm'
 import { AriaMark } from '@ari/ui/aria-mark'
 import { BotAvatar } from '@ari/ui/bot-avatar'
+import { ChiefAvatar } from '@ari/ui/chief-avatar'
+import { chiefState } from '@ari/ui/chief-status'
 import { FoldMark } from '@ari/ui/fold-mark'
 import { moodOf } from '@ari/contracts/bot-format'
 import type { PermissionMode } from '@ari/contracts/common'
@@ -37,8 +38,7 @@ import { useApp } from '../../lib/app-state'
 import { useTranscript } from '../../lib/use-transcript'
 import type { OutboxEntry } from '../../lib/outbox'
 import { useSeen } from '../../lib/finished'
-import { useOutbox } from '../../lib/use-outbox'
-import { QueueTray } from './QueueTray'
+import { unread, useOutbox } from '../../lib/use-outbox'
 import { ConnectionStrip } from '../../components/ConnectionStrip'
 import { agentState, agentsStatus, isLive } from '../../lib/delegation'
 import { Agents } from './Agents'
@@ -55,11 +55,14 @@ import { SheetRow } from '../../components/SheetRow'
 import { PlaceTag } from '../../components/PlaceTag'
 import { Unreachable } from '../../components/Unreachable'
 import { useReading } from '../../lib/use-reading'
+import { ChatScroll } from '../../lib/chat-scroll'
 import { placeOf } from '../../lib/places'
 import { Changes } from './Changes'
 import { AriaDesk } from '../aria/AriaDesk'
 import type { BotMode } from '../bots/BotScreen'
 import { botStatusText } from '../../lib/bots'
+import { ChiefBoard } from '../chiefs/ChiefBoard'
+import type { ChiefMode } from '../chiefs/ChiefScreen'
 // Drawing Markdown is most of this screen's code. The header and the composer do
 // not wait for it: only what is said arrives after them.
 const Conversation = lazy(async () => {
@@ -94,11 +97,16 @@ const Terminal = lazy(async () => {
 const NO_TASKS: ChildTask[] = []
 const NO_WORKERS: RemoteWorker[] = []
 const NO_QUEUE: QueuedMessage[] = []
-/** Messages for the queue wait beside it; one that got stuck needs its buttons in the chat. */
-const inTray = (entry: OutboxEntry): boolean =>
-  entry.mode === 'queue' && (entry.state === 'sending' || entry.state === 'accepted')
 type View =
-  'conversation' | 'changes' | 'files' | 'terminal' | 'desk' | 'inbox' | 'routines' | 'memory'
+  | 'conversation'
+  | 'changes'
+  | 'files'
+  | 'terminal'
+  | 'desk'
+  | 'inbox'
+  | 'routines'
+  | 'memory'
+  | 'board'
 const BOT_VIEWS = [
   { id: 'conversation', label: 'Chat' },
   { id: 'inbox', label: 'Inbox' },
@@ -116,8 +124,20 @@ const SESSION_VIEWS = [
   { id: 'files', label: 'Files', op: 'files.list' },
   { id: 'terminal', label: 'Terminal', op: 'terminal.create' },
 ] as const
+/** A Chief's is a project's session with its board beside the chat. */
+const CHIEF_VIEWS = [
+  SESSION_VIEWS[0],
+  { id: 'board', label: 'Board' },
+  ...SESSION_VIEWS.slice(1),
+] as const
 /** The views worth a tap while the row of words is away. */
-const SHORTCUTS = { changes: FileDiff, files: FolderOpen, desk: LayoutList, inbox: Inbox }
+const SHORTCUTS = {
+  changes: FileDiff,
+  files: FolderOpen,
+  desk: LayoutList,
+  board: LayoutList,
+  inbox: Inbox,
+}
 
 /** Things to ask Aria first; each fills the composer rather than sending itself. */
 const ARIA_STARTERS = [
@@ -137,6 +157,8 @@ interface SessionScreenProps {
   onAriaReplaced?: (sessionId: string) => void
   /** This is a bot's chat: its face and name, its Inbox, Routines and Memory. */
   bot?: BotMode
+  /** This is a Chief's chat: its face and name, and its board. */
+  chief?: ChiefMode
 }
 
 /** A phone-sized workspace with resumable activity, explicit approvals, and durable drafts. */
@@ -159,6 +181,7 @@ function SessionWorkspace({
   aria: openedAsAria = false,
   onAriaReplaced,
   bot,
+  chief,
 }: SessionScreenProps): ReactNode {
   const app = useApp()
   const {
@@ -178,7 +201,9 @@ function SessionWorkspace({
   const [newChatConfirm, setNewChatConfirm] = useState(false)
   const [replacing, setReplacing] = useState(false)
   const [botSettings, setBotSettings] = useState(false)
-  const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null)
+  const [prefill, setPrefill] = useState<{ text: string; nonce: number; add?: boolean } | null>(
+    null,
+  )
   // A notification or a link can land on Aria's chat by its id alone.
   const aria = openedAsAria || isHelmSession(snapshot?.session)
   const [terminalOpened, setTerminalOpened] = useState(false)
@@ -187,54 +212,40 @@ function SessionWorkspace({
   const [showJump, setShowJump] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
-  const follow = useRef(true)
-  const isFollowing = useCallback(() => follow.current, [])
-  const byHand = useRef(false)
-  /** Distance from the bottom before an older page was added above. */
-  const anchor = useRef<number | null>(null)
-  const firstMessageId = snapshot?.messages[0]?.id
-  // An older page is added above what the user is reading; keep their place.
-  useLayoutEffect(() => {
-    const element = scroll.current
-    if (element !== null && anchor.current !== null) {
-      element.scrollTop = element.scrollHeight - anchor.current
-      anchor.current = null
-    }
-  }, [firstMessageId])
   const { reading, onScrolled, placed, show } = useReading()
-  const stickToBottom = useCallback((): void => {
-    const element = scroll.current
-    if (element !== null && follow.current && view === 'conversation') {
-      element.scrollTop = element.scrollHeight
-      placed(element)
-    }
-  }, [view, placed])
+  const [chat] = useState(
+    () =>
+      new ChatScroll({
+        scrolled: onScrolled,
+        placed,
+        following: (following) => setShowJump(!following),
+      }),
+  )
+  const isFollowing = useCallback(() => chat.following, [chat])
   /** Where the conversation was left, to find it there again after a look at the files. */
   const leftAt = useRef<number | null>(null)
   useLayoutEffect(() => {
     const element = scroll.current
     if (element === null) return
     if (view !== 'conversation') element.scrollTop = 0
-    else if (leftAt.current !== null) element.scrollTop = leftAt.current
-    leftAt.current = null
+    else if (leftAt.current !== null) {
+      element.scrollTop = leftAt.current
+      leftAt.current = null
+    }
     placed(element)
   }, [view, placed])
   const hasTranscript = snapshot !== null
-  useEffect(() => {
-    // Content growing (a streamed reply, an image loading, the keyboard
-    // shrinking the viewport) keeps the newest line in view while following.
-    const element = scroll.current
-    const inner = content.current
-    if (element === null || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(stickToBottom)
-    observer.observe(element)
-    if (inner !== null) observer.observe(inner)
-    return () => observer.disconnect()
-  }, [stickToBottom, hasTranscript])
+  useLayoutEffect(() => {
+    if (view !== 'conversation' || scroll.current === null) return
+    return chat.attach(scroll.current)
+  }, [chat, view])
+  useLayoutEffect(() => {
+    if (view !== 'conversation' || content.current === null) return
+    return chat.watch(content.current)
+  }, [chat, view, hasTranscript])
   const { outbox, entries } = useOutbox(sessionId, snapshot)
   useSeen(app.origin, sessionId)
-  const outgoing = entries.filter((entry) => !inTray(entry))
-  useLayoutEffect(stickToBottom, [snapshot, entries, stickToBottom])
+  useLayoutEffect(() => chat.changed(), [chat, snapshot, entries])
   const waiting =
     snapshot !== null && snapshot.pendingApprovals.length + snapshot.pendingInputs.length > 0
   /** The journal says running, yet nothing executes on the desktop. */
@@ -242,7 +253,7 @@ function SessionWorkspace({
   // The turn began with the last message the user sent.
   const workingSince = snapshot?.messages.findLast((message) => message.role === 'user')?.createdAt
   const open = (next: View): void => {
-    if (view === 'conversation' && next !== 'conversation' && !follow.current)
+    if (view === 'conversation' && next !== 'conversation' && showJump)
       leftAt.current = scroll.current?.scrollTop ?? null
     setView(next)
     show()
@@ -311,11 +322,12 @@ function SessionWorkspace({
       })
       .catch((error: unknown) => setFailure(messageOf(error)))
   }
-  /** Sends a waiting message into the turn in progress, or takes it out of the queue. */
-  async function moveQueued(
+  /** Sends, or takes back, a message the agent has not read. False when that was refused. */
+  async function settlePending(
     op: 'session.steer.attachments' | 'session.dequeue',
     { text, attachments }: QueuedMessage,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    let done = true
     try {
       await app.session?.send({
         op,
@@ -324,28 +336,42 @@ function SessionWorkspace({
         ...(attachments.length === 0 ? {} : { attachmentIds: attachments.map((item) => item.id) }),
       })
     } catch (error) {
+      done = false
       setFailure(messageOf(error))
     }
-    // Whatever was answered, the queue itself says what is still in it.
+    // Whatever was answered, the chat itself says where the message is.
     await load()
+    return done
   }
   function sendAgain(entry: OutboxEntry): void {
+    outbox.remove(entry.key)
+    sendWords(entry)
+  }
+  function sendWords({ text, attachmentIds }: Pick<OutboxEntry, 'text' | 'attachmentIds'>): void {
     const { session } = app
     if (session === null) return
-    outbox.remove(entry.key)
-    const { text, attachmentIds } = entry
     const mode = snapshot?.session.status === 'running' && !stalled ? 'queue' : 'send'
     void outbox
       .send(
         session,
         { text, attachmentIds, mode },
-        { messages: snapshot?.messages ?? [], queued: snapshot?.queued ?? null },
+        { messages: snapshot?.messages ?? [], queued: unread(snapshot) },
       )
       .then((sent) => {
         if (sent.is === 'accepted') void load()
         if (sent.is !== 'refused') return
         setFailure(sent.reason)
-        setPrefill({ text, nonce: Date.now() })
+        setPrefill({ text, nonce: Date.now(), add: true })
+      })
+  }
+  /** An Ari before 0.6.0 cannot start a message left in its queue, so it goes out anew. */
+  function sendPending(message: QueuedMessage): void {
+    const left = message.delivery === undefined && snapshot?.session.status !== 'running'
+    if (!left || message.attachments.length > 0 || !can('session.dequeue'))
+      void settlePending('session.steer.attachments', message)
+    else
+      void settlePending('session.dequeue', message).then((taken) => {
+        if (taken) sendWords({ text: message.text, attachmentIds: [] })
       })
   }
   async function archive(): Promise<void> {
@@ -368,16 +394,16 @@ function SessionWorkspace({
       setRestoring(false)
     }
   }
-  const latest = useRef({ open, update, moveQueued, snapshot })
+  const latest = useRef({ open, update, settlePending, sendPending, snapshot })
   useLayoutEffect(() => {
-    latest.current = { open, update, moveQueued, snapshot }
+    latest.current = { open, update, settlePending, sendPending, snapshot }
   })
   const openChanges = useCallback(() => latest.current.open('changes'), [])
   // What the composer is given stays the same while a reply is written, so it is not redrawn.
   const before = useCallback(
     () => ({
       messages: latest.current.snapshot?.messages ?? [],
-      queued: latest.current.snapshot?.queued ?? null,
+      queued: unread(latest.current.snapshot),
     }),
     [],
   )
@@ -416,28 +442,32 @@ function SessionWorkspace({
       ),
     [driverKind, modelId, effort, speed, permissionMode, running, canUpdate, catalog, bot],
   )
-  const queued = snapshot?.queued ?? NO_QUEUE
-  const canSteer = running && can('session.steer.attachments')
+  const { queued, unsent } = snapshot ?? {}
+  const pending = useMemo(() => unread(snapshot) ?? NO_QUEUE, [queued, unsent])
+  const canSendPending = can('session.steer.attachments')
   const canDequeue = can('session.dequeue')
-  const tray = useMemo(
-    () => (
-      <QueueTray
-        queued={queued}
-        sending={entries.filter(inTray)}
-        titleOf={titleOf}
-        {...(canSteer
-          ? {
-              onSendNow: (message) =>
-                latest.current.moveQueued('session.steer.attachments', message),
-            }
-          : {})}
-        {...(canDequeue
-          ? { onRemove: (message) => latest.current.moveQueued('session.dequeue', message) }
-          : {})}
-      />
-    ),
-    [queued, entries, titleOf, canSteer, canDequeue],
+  const onPending = useMemo(
+    () => ({
+      ...(canSendPending
+        ? {
+            onSend: (message: QueuedMessage) => latest.current.sendPending(message),
+          }
+        : {}),
+      ...(canDequeue
+        ? {
+            onRemove: (message: QueuedMessage) =>
+              void latest.current.settlePending('session.dequeue', message),
+            onEdit: (message: QueuedMessage) =>
+              void latest.current.settlePending('session.dequeue', message).then((taken) => {
+                if (taken) setPrefill({ text: message.text, nonce: Date.now(), add: true })
+              }),
+          }
+        : {}),
+    }),
+    [canSendPending, canDequeue],
   )
+  /** One of a kind, with a face of its own: renaming, forking and archiving are not offered. */
+  const own = aria || bot !== undefined || chief !== undefined
   const place = snapshot === null ? null : placeOf(app.projects, snapshot.summary.projectId)
   // Aria's and a bot's old chats were replaced; only an ordinary one can come back.
   const archived = snapshot?.session.archived === true && !aria && bot === undefined
@@ -473,9 +503,15 @@ function SessionWorkspace({
         : snapshot?.session.status === 'error'
           ? 'bg-danger'
           : null
-  const views = (bot !== undefined ? BOT_VIEWS : aria ? ARIA_VIEWS : SESSION_VIEWS).filter(
-    (entry) => !('op' in entry) || app.session?.supports(entry.op) === true,
-  )
+  const views = (
+    bot !== undefined
+      ? BOT_VIEWS
+      : aria
+        ? ARIA_VIEWS
+        : chief !== undefined
+          ? CHIEF_VIEWS
+          : SESSION_VIEWS
+  ).filter((entry) => !('op' in entry) || app.session?.supports(entry.op) === true)
   // Her desk and a bot's panels are drawn from what the phone already read.
   const reachable = (entry: (typeof views)[number]): boolean => !('op' in entry) || !offline
   const title =
@@ -483,7 +519,7 @@ function SessionWorkspace({
       ? bot.bot.name
       : aria
         ? 'Aria'
-        : snapshot?.summary.title || titleOf(sessionId) || 'Session'
+        : chief?.chief.name || snapshot?.summary.title || titleOf(sessionId) || 'Session'
   const collapsed = reading && view === 'conversation'
   return (
     <div className={`mobile-shell relative ${collapsed ? 'is-reading' : ''}`}>
@@ -504,6 +540,14 @@ function SessionWorkspace({
             className="mr-2 shrink-0"
           />
         )}
+        {chief !== undefined && (
+          <ChiefAvatar
+            look={chief.chief.look}
+            size={28}
+            mood={chiefState(chief.chief).mood}
+            className="mr-2 shrink-0"
+          />
+        )}
         {aria && (
           <AriaMark
             size={22}
@@ -519,8 +563,8 @@ function SessionWorkspace({
         )}
         <h1 className="min-w-0 truncate text-[16px] font-semibold tracking-[-0.02em]">{title}</h1>
         {mark === 'working'
-          ? // Aria and the bots show it on their own faces.
-            !aria && bot === undefined && <FoldMark width={16} className="ml-2 shrink-0" />
+          ? // Aria, the bots and the Chiefs show it on their own faces.
+            !own && <FoldMark width={16} className="ml-2 shrink-0" />
           : mark !== null && (
               <span aria-hidden className={`ml-2 size-2 shrink-0 rounded-full ${mark}`} />
             )}
@@ -550,9 +594,8 @@ function SessionWorkspace({
             type="button"
             className="icon-button text-fg-muted"
             aria-label="More"
-            disabled={snapshot === null && !aria && bot === undefined}
-            // Forking, renaming and archiving do not apply to her one chat, nor a bot's.
-            onClick={() => (aria || bot !== undefined ? setToolsOpen(true) : setDetails(true))}
+            disabled={snapshot === null && !own}
+            onClick={() => (own ? setToolsOpen(true) : setDetails(true))}
           >
             <MoreHorizontal size={20} />
           </button>
@@ -586,7 +629,10 @@ function SessionWorkspace({
         </div>
       )}
       {toolsOpen && (
-        <BottomSheet title={bot?.bot.name ?? 'Aria'} onClose={() => setToolsOpen(false)}>
+        <BottomSheet
+          title={bot?.bot.name ?? chief?.chief.name ?? 'Aria'}
+          onClose={() => setToolsOpen(false)}
+        >
           <ul className="pb-2">
             {bot !== undefined && (
               <SheetRow
@@ -596,6 +642,17 @@ function SessionWorkspace({
                 onPress={() => {
                   setToolsOpen(false)
                   setBotSettings(true)
+                }}
+              />
+            )}
+            {chief !== undefined && (
+              <SheetRow
+                icon={PenLine}
+                label="Edit Chief"
+                disabled={chief.onEdit === null}
+                onPress={() => {
+                  setToolsOpen(false)
+                  chief.onEdit?.()
                 }}
               />
             )}
@@ -664,29 +721,13 @@ function SessionWorkspace({
               {aside !== null ? (
                 <span className="truncate">{aside}</span>
               ) : (
-                !aria && bot === undefined && place !== null && <PlaceTag place={place} />
+                !own && place !== null && <PlaceTag place={place} />
               )}
             </span>
           </div>
         </nav>
         <div
           ref={scroll}
-          onTouchMove={() => (byHand.current = true)}
-          onWheel={() => (byHand.current = true)}
-          onKeyDown={() => (byHand.current = true)}
-          onScroll={() => {
-            const element = scroll.current
-            if (element !== null) {
-              if (view === 'conversation') onScrolled(element)
-              // Only a hand on the chat stops following: a picture that arrives
-              // moves it too, without anyone having scrolled.
-              if (element.scrollHeight - element.scrollTop - element.clientHeight < 120) {
-                follow.current = true
-                byHand.current = false
-              } else if (byHand.current) follow.current = false
-              if (showJump === follow.current) setShowJump(!follow.current)
-            }
-          }}
           className={`min-h-0 flex-1 overscroll-contain px-4 pb-6 pt-14 [overflow-anchor:none] ${view === 'terminal' ? 'overflow-hidden' : 'overflow-y-auto'}`}
         >
           {snapshot === null && app.connection !== 'connected' ? (
@@ -704,7 +745,7 @@ function SessionWorkspace({
             )
           )}
           {view === 'conversation' && snapshot !== null && (
-            <div ref={content}>
+            <div ref={content} className="flow-root">
               {parent !== null && (
                 <button
                   type="button"
@@ -721,18 +762,14 @@ function SessionWorkspace({
                   type="button"
                   className="mx-auto mb-4 flex min-h-9 items-center px-3 text-xs text-fg-subtle"
                   disabled={loadingEarlier}
-                  onClick={() => {
-                    const element = scroll.current
-                    if (element !== null) anchor.current = element.scrollHeight - element.scrollTop
-                    void loadEarlier()
-                  }}
+                  onClick={() => void loadEarlier()}
                 >
                   {loadingEarlier
                     ? 'Loading earlier messages…'
                     : `Show ${snapshot.earlier} earlier messages`}
                 </button>
               )}
-              {bot !== undefined && snapshot.messages.length === 0 && outgoing.length === 0 ? (
+              {bot !== undefined && snapshot.messages.length === 0 && entries.length === 0 ? (
                 <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
                   <BotAvatar look={bot.bot.look} size={56} mood="idle" />
                   <h2 className="mt-5 text-[22px] font-semibold tracking-tight">{bot.bot.name}</h2>
@@ -742,7 +779,18 @@ function SessionWorkspace({
                     </p>
                   )}
                 </div>
-              ) : aria && snapshot.messages.length === 0 && outgoing.length === 0 ? (
+              ) : chief !== undefined && snapshot.messages.length === 0 && entries.length === 0 ? (
+                <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
+                  <ChiefAvatar look={chief.chief.look} size={84} />
+                  <h2 className="mt-5 max-w-full break-words text-[22px] font-semibold tracking-tight">
+                    {chief.chief.name}
+                  </h2>
+                  <p className="mt-2 max-w-72 text-sm leading-relaxed text-fg-muted">
+                    Say what you want done in {chief.chief.projectName ?? 'this project'}. It hands
+                    out the work, checks it and reports to you.
+                  </p>
+                </div>
+              ) : aria && snapshot.messages.length === 0 && entries.length === 0 ? (
                 <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
                   <AriaMark size={48} />
                   <h2 className="mt-5 text-[22px] font-semibold tracking-tight">Ask Aria</h2>
@@ -776,7 +824,9 @@ function SessionWorkspace({
                       : {})}
                     titleOf={titleOf}
                     onOpenSession={onOpenSession}
-                    outgoing={outgoing}
+                    pending={pending}
+                    onPending={onPending}
+                    outgoing={entries}
                     {...(can('session.prompt') ? { onSendAgain: sendAgain } : {})}
                     onRemoveOutgoing={(entry) => outbox.remove(entry.key)}
                     following={isFollowing}
@@ -786,6 +836,15 @@ function SessionWorkspace({
             </div>
           )}
           {view === 'desk' && <AriaDesk onOpen={onOpenSession} />}
+          {view === 'board' && chief !== undefined && (
+            <ChiefBoard
+              chief={chief.chief}
+              board={chief.board}
+              failed={chief.failed}
+              onOpen={onOpenSession}
+              onAnswer={() => open('conversation')}
+            />
+          )}
           {bot !== undefined && (
             <Suspense fallback={null}>
               {view === 'inbox' && (
@@ -844,11 +903,7 @@ function SessionWorkspace({
             type="button"
             aria-label="Jump to latest messages"
             className="jump-in absolute -top-14 right-3 flex size-11 items-center justify-center rounded-full border border-border bg-surface-1 shadow-[var(--ari-shadow-2)]"
-            onClick={() => {
-              follow.current = true
-              setShowJump(false)
-              scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' })
-            }}
+            onClick={() => chat.toLatest()}
           >
             <ArrowDown size={19} strokeWidth={1.9} />
           </button>
@@ -905,7 +960,13 @@ function SessionWorkspace({
           status={stalled ? 'idle' : (snapshot?.session.status ?? 'idle')}
           disabled={!can('session.prompt') || snapshot === null}
           placeholder={
-            bot !== undefined ? `Message ${bot.bot.name}` : aria ? 'Ask Aria' : 'Message'
+            bot !== undefined
+              ? `Message ${bot.bot.name}`
+              : chief !== undefined
+                ? `Message ${chief.chief.name}`
+                : aria
+                  ? 'Ask Aria'
+                  : 'Message'
           }
           {...(prefill === null ? {} : { prefill })}
           controls={controls}
@@ -913,7 +974,6 @@ function SessionWorkspace({
           onError={setFailure}
           outbox={outbox}
           before={before}
-          above={tray}
         />
       )}
       {usage && (

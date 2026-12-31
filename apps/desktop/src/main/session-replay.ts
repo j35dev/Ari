@@ -11,6 +11,7 @@ export async function streamSessionReplay(
   send: (frame: SessionEventFrame) => void,
   warn: (error: unknown) => void,
   liveTurnId?: () => string | null,
+  betweenTurns?: () => boolean,
 ): Promise<void> {
   let replayOutcome: NonNullable<SessionEventFrame['replayOutcome']> = 'complete'
   try {
@@ -27,6 +28,7 @@ export async function streamSessionReplay(
       replayDone: true,
       replayOutcome,
       ...(liveTurnId ? { liveTurnId: liveTurnId() } : {}),
+      ...(betweenTurns ? { betweenTurns: betweenTurns() } : {}),
     })
   }
 }

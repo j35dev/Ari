@@ -1,6 +1,7 @@
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { AdapterSession, Driver, ProviderAdapter } from '../driver'
+import type { AdapterSession, Driver, ProviderAdapter, SteerOutcome } from '../driver'
+import { ConversationMissingError } from '../missing-conversation'
 import { fakeHttp } from './__fixtures__/fake-http'
 import {
   OpencodeSdkDriver,
@@ -220,16 +221,14 @@ describe('classic OpenCode turn', () => {
     expect(requests.some((r) => r.method === 'POST' && r.path === '/session')).toBe(false)
   })
 
-  it('starts fresh when the session to resume is gone', async () => {
-    const { driver, server, requests } = setup('v1', {
+  it('reports a session that is gone instead of opening an empty one', async () => {
+    const { driver, requests } = setup('v1', {
       'GET /session/ses_gone': new Response('', { status: 404 }),
     })
-    const adapter = await driver.create({ ...base, resumeOf: 'ses_gone' })
-    const events = await run(adapter, () =>
-      server.emit(v1('session.idle', { sessionID: 'ses_new' })),
+    await expect(driver.create({ ...base, resumeOf: 'ses_gone' })).rejects.toBeInstanceOf(
+      ConversationMissingError,
     )
-    expect(events[0]).toEqual({ type: 'session-ref', ref: 'ses_new' })
-    expect(requests.some((r) => r.path === '/session/ses_gone/prompt_async')).toBe(false)
+    expect(requests.some((r) => r.method === 'POST')).toBe(false)
   })
 
   it('round-trips a permission and a question to their endpoints', async () => {
@@ -445,7 +444,7 @@ describe('OpenCode 2 turn', () => {
       'POST /api/session/ses_new/prompt': { data: {} },
     })
     const adapter = await driver.create(base)
-    let accepted: boolean | undefined
+    let accepted: SteerOutcome | undefined
     const events = await run(adapter, async () => {
       accepted = await adapter.steer!('also this')
       server.emit(v2('session.execution.interrupted', { sessionID: 'ses_new', reason: 'user' }))
@@ -454,6 +453,24 @@ describe('OpenCode 2 turn', () => {
     expect(requests.at(-1)?.body).toEqual({ text: 'also this', delivery: 'steer' })
     expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'interrupted' })
     expect(await adapter.steer!('too late')).toBe(false)
+  })
+
+  it('cannot say whether a steer the server took after the run ended was read', async () => {
+    let answer!: () => void
+    const { driver, server } = setup('v2', {
+      'POST /api/session/ses_new/prompt': (n: number) =>
+        n === 1 ? { data: {} } : new Promise((resolve) => (answer = () => resolve({ data: {} }))),
+    })
+    const adapter = await driver.create(base)
+    let steer!: Promise<unknown>
+    await run(adapter, async () => {
+      steer = Promise.resolve(adapter.steer!('just late'))
+      steer.catch(() => undefined)
+      await vi.waitFor(() => expect(answer).toBeDefined())
+      server.emit(v2('session.execution.succeeded', { sessionID: 'ses_new' }))
+    })
+    answer()
+    await expect(steer).rejects.toThrow()
   })
 
   it('reports a steer the server refused as not delivered', async () => {
@@ -535,5 +552,68 @@ describe('OpenCode 2 turn', () => {
       const { driver } = setup('v2', { 'POST /api/session': { data: { id: 'ses_new' } } })
       await expect(driver.create(base)).rejects.toThrow(/cannot apply per-session permission rules/)
     })
+  })
+})
+
+describe('a guarded session', () => {
+  const guarded: AdapterSession = {
+    ...base,
+    permissionMode: 'full',
+    toolGuard: ({ input }) =>
+      (input as { command: string }).command === 'git status' ? null : 'Chiefs do not write.',
+  }
+
+  it('denies edits up front and answers shell requests itself', async () => {
+    const { driver, server, requests } = setup('v1', { 'GET /config': {} })
+    const adapter = await driver.create(guarded)
+    const created = requests.find((r) => r.method === 'POST' && r.path === '/session')
+    const rules = (created?.body as { permission: { permission: string; action: string }[] })
+      .permission
+    // Later rules win, so the catch-all comes first and nothing allows an edit after it.
+    expect(rules[0]).toMatchObject({ permission: '*', action: 'deny' })
+    expect(rules.find((rule) => rule.permission === 'edit')).toBeUndefined()
+    expect(rules.at(-1)).toMatchObject({ permission: 'bash', action: 'ask' })
+
+    const events = await run(adapter, async () => {
+      const ask = (id: string, patterns: string[], metadata?: unknown) =>
+        server.emit(
+          v1('permission.asked', {
+            id,
+            sessionID: 'ses_new',
+            permission: 'bash',
+            patterns,
+            metadata,
+          }),
+        )
+      ask('per_1', ['git status'], { command: 'git status' })
+      // The whole line decides, not the harmless part OpenCode picked out of it.
+      ask('per_2', ['git status'], { command: 'git status > x' })
+      ask('per_3', ['git status', 'rm x'])
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      server.emit(v1('session.idle', { sessionID: 'ses_new' }))
+    })
+    expect(events.filter((event) => event.type === 'approval-requested')).toEqual([])
+    const refusal = { reply: 'reject', message: 'Chiefs do not write.' }
+    expect(
+      requests.filter((r) => r.path.startsWith('/permission/')).map((r) => [r.path, r.body]),
+    ).toEqual([
+      ['/permission/per_1/reply', { reply: 'once' }],
+      ['/permission/per_2/reply', refusal],
+      ['/permission/per_3/reply', refusal],
+    ])
+  })
+
+  it('fails instead of moving to ACP, which cannot ask', async () => {
+    const create = vi.fn()
+    const fallback: Driver = { kind: 'opencode', create, hasLiveSession: () => true }
+    const { driver, pool } = setup('v1', {}, undefined, fallback)
+    pool.acquire.mockRejectedValue(new Error('spawn ENOENT'))
+    await expect(driver.create(guarded)).rejects.toThrow('ENOENT')
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('does not claim to guard OpenCode 2', () => {
+    expect(setup('v1').driver.toolGuard).toBe('partial')
+    expect(setup('v2').driver.toolGuard).toBeUndefined()
   })
 })

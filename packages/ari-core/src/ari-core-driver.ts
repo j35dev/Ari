@@ -352,6 +352,7 @@ function ollamaRequest(
  */
 export class AriCoreDriver implements Driver {
   readonly kind = 'ari-core' as const
+  readonly toolGuard = 'enforced' as const
 
   capabilities(): Readonly<ProviderCapabilities> {
     return ARI_CORE_CAPABILITIES
@@ -431,22 +432,19 @@ export class AriCoreDriver implements Driver {
     const pendingInputs = new Map<string, (value: string) => void>()
     // Texts `steer` accepted. The loop pulls them as soon as the in-flight
     // model call stops, which `steer` forces by aborting that call.
-    const steeredTexts: string[] = []
+    const steered: { text: string; messageId: string | undefined }[] = []
+    const reports: AgentEvent[] = []
+    /** What became of steered messages since the last event, in the order it happened. */
+    const steeringReports = (ended: boolean): AgentEvent[] => {
+      if (ended)
+        for (const { messageId } of steered.splice(0))
+          if (messageId !== undefined)
+            reports.push({ type: 'message-dropped', messageId, outcome: 'unsent' })
+      return reports.splice(0)
+    }
     let acceptingSteer = true
     /** Model-call signal for the current round; a steer aborts only this call. */
     let roundAbort = new AbortController()
-    /** Tool-batch signal; bash stops its child, other tools ignore it. */
-    let toolAbort = new AbortController()
-    const abortTools = (): void => {
-      toolAbort.abort()
-    }
-    if (abort.signal.aborted) abortTools()
-    else abort.signal.addEventListener('abort', abortTools, { once: true })
-    const renewToolSignal = (): AbortSignal => {
-      toolAbort = new AbortController()
-      if (abort.signal.aborted) toolAbort.abort()
-      return toolAbort.signal
-    }
     const roundSignal = (parent?: AbortSignal): AbortSignal => {
       const local = new AbortController()
       roundAbort = local
@@ -646,7 +644,7 @@ export class AriCoreDriver implements Driver {
       }
 
       try {
-        yield* runAgentLoop({
+        for await (const event of runAgentLoop({
           round,
           systemPrompt:
             (await buildSystemPrompt({ workspacePath: session.workspacePath })) + skillPlan.suffix,
@@ -656,13 +654,17 @@ export class AriCoreDriver implements Driver {
           ...(session.runtimeEnv ? { runtimeEnv: session.runtimeEnv } : {}),
           sessionId: session.sessionId,
           permissionMode: session.permissionMode,
+          ...(session.toolGuard ? { toolGuard: session.toolGuard } : {}),
           history,
           onTranscript: (messages) => {
             latest = messages
           },
-          takeSteering: () => steeredTexts.splice(0),
-          hasSteering: () => steeredTexts.length > 0,
-          renewToolSignal,
+          takeSteering: () =>
+            steered.splice(0).map(({ text, messageId }) => {
+              if (messageId !== undefined) reports.push({ type: 'message-read', messageId })
+              return text
+            }),
+          hasSteering: () => steered.length > 0,
           closeSteering: () => {
             acceptingSteer = false
           },
@@ -675,7 +677,10 @@ export class AriCoreDriver implements Driver {
           ...(allowlist ? { allowlist } : {}),
           ...(extraTools.length > 0 ? { extraTools } : {}),
           signal: abort.signal,
-        })
+        })) {
+          yield* steeringReports(event.type === 'done')
+          yield event
+        }
       } finally {
         // Persist whatever the turn produced, including a partial transcript
         // after an interrupt — the next turn should see what already happened.
@@ -701,15 +706,20 @@ export class AriCoreDriver implements Driver {
         pendingInputs.delete(inputId)
         resolve(value)
       },
-      steer: (message, attachments = []) => {
+      steer: (message, attachments = [], messageId) => {
         const text = textWithAttachments(message, attachments)
         if (!acceptingSteer || text.length === 0) return false
-        steeredTexts.push(text)
-        // Drop the in-flight model call and any command still running so the
-        // loop sends this text on the next request instead of after the turn.
+        steered.push({ text, messageId })
+        // Drop the in-flight model call so the loop sends this text on the next
+        // request. A command already running finishes first: the user added
+        // something, they did not ask to stop it.
         roundAbort.abort()
-        toolAbort.abort()
-        return true
+        return messageId === undefined ? true : 'pending'
+      },
+      withdraw: (messageId) => {
+        const at = steered.findIndex((entry) => entry.messageId === messageId)
+        if (at >= 0) steered.splice(at, 1)
+        return Promise.resolve(at >= 0)
       },
       interrupt: () => abort.abort(),
       dispose: () => {

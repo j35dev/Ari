@@ -11,6 +11,8 @@ const app = vi.hoisted(() => ({
   sessions: [],
   bots: [],
   botsOffered: true,
+  chiefs: [],
+  chiefsOffered: false,
   session: {
     deviceId: 'phone',
     usable: true,

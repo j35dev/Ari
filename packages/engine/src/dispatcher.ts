@@ -2,7 +2,8 @@ import type { Command } from '@ari/contracts/commands'
 import type { ExternalSource } from '@ari/contracts/external'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { MessagePart, MessageOrigin } from '@ari/contracts/message'
-import type { AttachmentRef, QueuedMessage } from '@ari/contracts/attachments'
+import type { AttachmentRef, MessageDelivery, QueuedMessage } from '@ari/contracts/attachments'
+import { findPending } from '@ari/contracts/pending-messages'
 import type { Session } from '@ari/contracts/session'
 import {
   applyEvent,
@@ -11,7 +12,7 @@ import {
   type SessionReadModel,
 } from './projection'
 import { deriveSliceTitle, isThinPrompt } from './title'
-import { canSwitchProvider } from '@ari/contracts/helm'
+import { canSwitchProvider, isCoordinatorSession, isHelmSession } from '@ari/contracts/helm'
 import { hasProviderContext } from '@ari/contracts/session'
 
 export type UnstampedJournalEvent = DistributiveOmit<JournalEvent, 'seq' | 'at' | 'sessionId'>
@@ -32,6 +33,19 @@ export interface DispatchDecision {
 export interface DispatchIds {
   turnId: string
   messageId: string
+  /** Whether the running turn can take a live message now; it waits its turn otherwise. */
+  delivery?: 'sending' | 'waiting'
+}
+
+/**
+ * What a person sends joins the running turn when the agent can take it, and
+ * starts one when nothing runs. Every client means the same by its older
+ * send and queue commands, so the choice is made here, once.
+ */
+export function sentByPerson(command: Command): Command {
+  if (command.type === 'turn.start') return { ...command, type: 'message.enqueue', live: true }
+  if (command.type === 'message.enqueue' && command.hold !== true) return { ...command, live: true }
+  return command
 }
 
 /**
@@ -76,6 +90,7 @@ export function decideCommand(
         return accept([
           {
             type: 'message.enqueued',
+            id: ids.messageId,
             text: command.text,
             attachments: command.attachments ?? [],
             ...(origin ? { origin } : {}),
@@ -99,10 +114,17 @@ export function decideCommand(
           command.externalSource,
         )
       }
+      // Only a person steers. Work Ari itself hands over keeps a turn of its own.
+      const live =
+        command.live === true &&
+        !command.externalSource &&
+        (origin === undefined || origin.kind === 'human')
       return accept([
         ...restoreEvents(model.session, origin, command.priority),
         {
           type: 'message.enqueued',
+          id: ids.messageId,
+          ...(live ? { delivery: ids.delivery ?? 'waiting' } : {}),
           text: command.text,
           attachments: command.attachments ?? [],
           ...(origin ? { origin } : {}),
@@ -114,30 +136,39 @@ export function decideCommand(
 
     case 'message.steer': {
       if (command.sessionId !== model.session.id) return reject('session id mismatch')
-      if (!model.activeTurnId) return reject('no active turn to steer into')
-      if (findQueued(model, command.text, command.attachments ?? []) === undefined) {
-        return reject('message is no longer queued')
+      const pending = findPending(pendingOf(model), command)
+      if (pending === undefined) return reject('message is no longer pending')
+      if (!model.activeTurnId) {
+        const turn = startTurn(
+          model,
+          pending.text,
+          pending.attachments,
+          ids,
+          pending.origin,
+          pending.priority,
+          pending.externalSource,
+        )
+        return { ...turn, events: [...turn.events, dequeued(pending)] }
       }
-      // Whether the adapter takes the text is only known at execution time, so
-      // the engine appends the dequeue — the decider gates preconditions only.
-      return accept([])
+      // Already on its way into the turn.
+      if (pending.delivery === 'sending' || pending.delivery === 'waiting') return accept([])
+      // Sent again as a message of its own: a provider may still know the old id.
+      return accept([
+        {
+          type: 'message.enqueued',
+          ...pending,
+          id: ids.messageId,
+          delivery: ids.delivery ?? 'waiting',
+        },
+        dequeued(pending),
+      ])
     }
 
     case 'message.dequeue': {
       if (command.sessionId !== model.session.id) return reject('session id mismatch')
-      const queued = findQueued(model, command.text, command.attachments ?? [])
-      if (queued === undefined) return reject('message is no longer queued')
-      // Echo the stored message rather than the command so the projection's
-      // origin-aware match always lands (commands from the UI carry none).
-      return accept([
-        {
-          type: 'message.dequeued',
-          text: queued.text,
-          attachments: queued.attachments,
-          ...(queued.origin ? { origin: queued.origin } : {}),
-          ...(queued.externalSource ? { externalSource: queued.externalSource } : {}),
-        },
-      ])
+      const pending = findPending(pendingOf(model), command)
+      if (pending === undefined) return reject('message is no longer pending')
+      return accept([dequeued(pending)])
     }
 
     case 'turn.interrupt': {
@@ -218,8 +249,17 @@ export function decideCommand(
       return accept(providerSwitch(model, command))
     }
 
+    case 'session.provider.restart': {
+      if (command.sessionId !== model.session.id) return reject('session id mismatch')
+      if (model.activeTurnId !== null) return reject('wait for the current turn to finish')
+      if (!sessionHasContext(model)) return accept([])
+      return accept([restartedConversation(model, 'restarted')])
+    }
+
     case 'session.update': {
       if (command.sessionId !== model.session.id) return reject('session id mismatch')
+      if (command.title !== undefined && isHelmSession(model.session))
+        return reject('Aria’s chat is always called Aria')
       const switched =
         command.driverKind !== undefined && command.driverKind !== model.session.driverKind
       if (switched && sessionHasContext(model)) {
@@ -277,20 +317,40 @@ function providerSwitch(
       },
     ]
   return [
-    {
-      type: 'session.provider.switched',
-      driverKind,
-      modelId,
-      effort,
-      afterTurnId: model.activeTurnId ?? model.lastTurn?.turnId ?? null,
-      afterMessageId:
-        model.messages.findLast(
-          (message) =>
-            !message.origin ||
-            !['completion', 'question', 'coordination'].includes(message.origin.kind),
-        )?.id ?? null,
-    },
+    { type: 'session.provider.switched', driverKind, modelId, effort, ...switchPosition(model) },
   ]
+}
+
+function switchPosition(model: SessionReadModel): {
+  afterTurnId: string | null
+  afterMessageId: string | null
+} {
+  return {
+    afterTurnId: model.activeTurnId ?? model.lastTurn?.turnId ?? null,
+    afterMessageId:
+      model.messages.findLast(
+        (message) =>
+          !message.origin ||
+          !['completion', 'question', 'coordination'].includes(message.origin.kind),
+      )?.id ?? null,
+  }
+}
+
+/** The same provider and settings with a new conversation, which Ari's history is handed to. */
+export function restartedConversation(
+  model: SessionReadModel,
+  reason: 'conversation-missing' | 'restarted',
+): Extract<UnstampedJournalEvent, { type: 'session.provider.switched' }> {
+  const session = model.session
+  if (!session) throw new Error('a session is required to restart its conversation')
+  return {
+    type: 'session.provider.switched',
+    driverKind: session.driverKind,
+    modelId: session.modelId,
+    effort: session.effort ?? null,
+    ...switchPosition(model),
+    reason,
+  }
 }
 
 function sessionHasContext(model: SessionReadModel): boolean {
@@ -351,8 +411,14 @@ function startTurn(
   // Auto-title: the first prompt that asks for something names an untouched
   // session; a greeting or "continue" leaves it unnamed for the next one.
   // A spawned child already has the title its parent chose. Replacing it with
-  // the prompt would throw away the only name a person sees.
-  if (!session.parentSessionId && session.title === 'New session' && !isThinPrompt(text)) {
+  // the prompt would throw away the only name a person sees. Aria's and a bot's
+  // chats go by their own names.
+  if (
+    !session.parentSessionId &&
+    !isCoordinatorSession(session) &&
+    session.title === 'New session' &&
+    !isThinPrompt(text)
+  ) {
     events.push({
       type: 'session.updated',
       title: deriveSliceTitle(text),
@@ -373,20 +439,25 @@ function restoreEvents(
     : []
 }
 
-/**
- * Matches a queued message by text and image set — the projection's own rule.
- * The origin is deliberately not part of the match: commands from the UI carry
- * none, so requiring it would make an origin-bearing row unreachable. Callers
- * that journal a dequeue must echo the returned entry's origin instead.
- */
-export function findQueued(
-  model: SessionReadModel,
-  text: string,
-  attachments: readonly AttachmentRef[],
-): QueuedMessage | undefined {
-  const idsOf = (ids: readonly AttachmentRef[]): string => ids.map((a) => a.id).join(',')
-  const want = idsOf(attachments)
-  return model.queuedMessages.find((m) => m.text === text && idsOf(m.attachments) === want)
+export function pendingOf(model: Pick<SessionReadModel, 'queuedMessages' | 'unsentMessages'>) {
+  return { queued: model.queuedMessages, unsent: model.unsentMessages ?? [] }
+}
+
+/** The event that takes a pending message out of the queue, or moves it within `delivery`. */
+export function dequeued(
+  message: QueuedMessage,
+  delivery?: MessageDelivery,
+): Extract<UnstampedJournalEvent, { type: 'message.dequeued' }> {
+  return {
+    type: 'message.dequeued',
+    ...(message.id ? { id: message.id } : {}),
+    ...(delivery ? { delivery } : {}),
+    // The stored message, not a command's: matches without an id need its sender.
+    text: message.text,
+    attachments: message.attachments,
+    ...(message.origin ? { origin: message.origin } : {}),
+    ...(message.externalSource ? { externalSource: message.externalSource } : {}),
+  }
 }
 
 function accept(events: DispatchDecision['events'], startsTurn = false): DispatchDecision {

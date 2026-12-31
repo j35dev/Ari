@@ -38,7 +38,7 @@ export class RemoteAttachments {
       if (image?.type === 'image')
         return { id, name: image.name, mimeType: image.mimeType, size: image.size }
     }
-    return model.queuedMessages
+    return [...model.queuedMessages, ...(model.unsentMessages ?? [])]
       .flatMap((message) => message.attachments)
       .find((ref) => ref.id === id)
   }

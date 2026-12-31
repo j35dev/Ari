@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentEvent } from '@ari/contracts/agent-event'
@@ -867,6 +867,68 @@ describe('ari core mid-turn steering', () => {
         (message) => message.role === 'user' && message.content === 'focus on the parser',
       )
       expect(followUp).toBeDefined()
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
+  })
+
+  it('lets a running command finish, says when the model got the steer, and gives back an unread one', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ari-steer-tool-'))
+    try {
+      const endpoints = new EndpointStore({ dir })
+      await endpoints.upsert({
+        id: 'ep',
+        name: 'Router',
+        baseUrl: 'https://oai.test/v1',
+        flavor: 'openai-chat',
+        model: 'gpt-test',
+        headers: {},
+      })
+      const requests: ChatRequest[] = []
+      const script =
+        "setTimeout(() => require('node:fs').writeFileSync('finished.txt', 'yes'), 300)"
+      await writeFile(join(dir, 'slow.cjs'), script, 'utf8')
+      const driver = new AriCoreDriver(endpoints, {
+        clients: {
+          openai: async function* (request) {
+            requests.push(request)
+            if (requests.length === 1)
+              yield {
+                type: 'tool-started',
+                callId: 'c1',
+                name: 'bash',
+                argsJson: JSON.stringify({ command: 'node slow.cjs' }),
+              }
+            else yield { type: 'text-delta', text: 'ok' }
+            yield { type: 'usage', inputTokens: 1, outputTokens: 1, costUsd: null }
+            yield { type: 'done' }
+          },
+        },
+      })
+      const adapter = await driver.create({
+        ...makeSession(dir, 'run it', 'ep'),
+        permissionMode: 'full',
+      })
+      const events: AgentEvent[] = []
+      let sent: Promise<unknown[]> | undefined
+      for await (const event of adapter.start()) {
+        events.push(event)
+        // While the command runs; one that had not started yet would be skipped.
+        if (event.type === 'tool-started')
+          sent = new Promise((resolve) => setTimeout(resolve, 150)).then(async () => [
+            adapter.steer?.('never mind', [], 'msg_1'),
+            await adapter.withdraw?.('msg_1'),
+            adapter.steer?.('then the parser', [], 'msg_2'),
+          ])
+      }
+      expect(await sent).toEqual(['pending', true, 'pending'])
+      expect(await readFile(join(dir, 'finished.txt'), 'utf8')).toBe('yes')
+      const asked = JSON.stringify(requests[1]?.messages)
+      expect(asked).toContain('then the parser')
+      expect(asked).not.toContain('never mind')
+      expect(events.filter(({ type }) => type.startsWith('message-'))).toEqual([
+        { type: 'message-read', messageId: 'msg_2' },
+      ])
     } finally {
       await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     }

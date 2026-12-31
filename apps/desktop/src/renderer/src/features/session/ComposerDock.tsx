@@ -73,6 +73,7 @@ export const ComposerDock = memo(function ComposerDock({
   aria = false,
   ariaState = 'idle',
   desk,
+  mark,
   children,
 }: {
   centered: boolean
@@ -93,6 +94,8 @@ export const ComposerDock = memo(function ComposerDock({
   ariaState?: ComponentProps<typeof AriaMark>['state']
   /** The sessions on Aria's desk; her first prompts stand in when there are none. */
   desk?: ReactNode
+  /** Leads the heading instead of Ari's fold, for a chat that is someone's. */
+  mark?: ReactNode
   children: ReactNode
 }) {
   const dockRef = useRef<HTMLDivElement>(null)
@@ -153,7 +156,8 @@ export const ComposerDock = memo(function ComposerDock({
       >
         {/* The title bar says where this is, so the mark itself stays unannounced. */}
         <span aria-hidden="true" className="mb-4 flex">
-          {aria ? <AriaMark size={56} state={ariaState} /> : <FoldMark width={38} pace="once" />}
+          {mark ??
+            (aria ? <AriaMark size={56} state={ariaState} /> : <FoldMark width={38} pace="once" />)}
         </span>
         <h2 className="ari-session-heading text-fg">{heading}</h2>
       </motion.div>

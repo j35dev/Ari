@@ -233,7 +233,7 @@ describe('archived session reprompts', () => {
       pinned: true,
       title: 'Keep this title',
     })
-    expect(queued.queuedMessages).toEqual([{ text: 'Follow-up', attachments: [] }])
+    expect(queued.queuedMessages).toMatchObject([{ text: 'Follow-up', attachments: [] }])
     await expect
       .poll(
         async () => (await store.load('target')).messages.filter((m) => m.role === 'user').length,

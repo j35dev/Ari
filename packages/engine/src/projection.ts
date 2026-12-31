@@ -6,8 +6,10 @@ import type {
   OrchestrationTaskRecord,
 } from '@ari/contracts/orchestration'
 import type { ApprovalOption } from '@ari/contracts/common'
+import { sessionName } from '@ari/contracts/helm'
 import { pushMessageParts, type Message, type MessagePart } from '@ari/contracts/message'
 import type { QueuedMessage } from '@ari/contracts/attachments'
+import { foldPending } from '@ari/contracts/pending-messages'
 import type { Session, SessionStatus } from '@ari/contracts/session'
 import {
   foldBackgroundTask,
@@ -69,6 +71,8 @@ export interface SessionReadModel {
   pendingInputs: { inputId: string; prompt: string; choicesJson: string | null }[]
   /** User messages queued behind the active turn (survives reload via replay). */
   queuedMessages: QueuedMessage[]
+  /** Messages that did not reach the agent and stay out of its queue until the person decides. */
+  unsentMessages?: QueuedMessage[]
   checkpoints: { turnId: string; gitRef: string; endRef?: string; endError?: string }[]
   sessionBaselineRef?: string
   /** Provider-native session/thread id to resume, when one was observed. */
@@ -190,6 +194,7 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
       // concrete booleans even when folding pre-M18.2 journals.
       next.session = {
         ...event.session,
+        title: sessionName(event.session),
         archived: event.session.archived ?? false,
         pinned: event.session.pinned ?? false,
       }
@@ -204,6 +209,7 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
     case 'user.message.added':
       next.messages = [...next.messages, event.message]
       next.streamingMessageId = null
+      trackPending(next, event)
       // A session's age and its place in the lists follow its latest prompt,
       // not the moment it was created.
       if (next.session && event.at > next.session.updatedAt)
@@ -302,40 +308,9 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
       break
 
     case 'message.enqueued':
-      next.queuedMessages = [
-        ...next.queuedMessages,
-        // Pre-attachment journals carry no attachments field.
-        {
-          text: event.text,
-          attachments: event.attachments ?? [],
-          ...(event.origin ? { origin: event.origin } : {}),
-          ...(event.externalSource ? { externalSource: event.externalSource } : {}),
-          ...(event.held === true ? { held: true } : {}),
-          ...(event.priority ? { priority: event.priority } : {}),
-        },
-      ]
+    case 'message.dequeued':
+      trackPending(next, event)
       break
-
-    case 'message.dequeued': {
-      // Matches the oldest entry with the same text and image set; legacy
-      // dequeues (text only) match the first same-text entry.
-      const idsOf = (ids: readonly { id: string }[]): string => ids.map((a) => a.id).join(',')
-      const want = idsOf(event.attachments ?? [])
-      const idx = next.queuedMessages.findIndex(
-        (m) =>
-          m.text === event.text &&
-          JSON.stringify(m.origin) === JSON.stringify(event.origin) &&
-          (event.externalSource === undefined ||
-            m.externalSource?.requestId === event.externalSource.requestId) &&
-          (event.attachments === undefined || idsOf(m.attachments) === want),
-      )
-      if (idx === -1) break
-      next.queuedMessages = [
-        ...next.queuedMessages.slice(0, idx),
-        ...next.queuedMessages.slice(idx + 1),
-      ]
-      break
-    }
 
     case 'checkpoint.captured':
       if (event.baselineRef && !next.sessionBaselineRef) next.sessionBaselineRef = event.baselineRef
@@ -382,7 +357,7 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
         driverKind: event.driverKind,
         modelId: event.modelId,
         effort: event.effort,
-        ...(next.session.speed ? { speed: null } : {}),
+        ...(next.session.speed && !event.reason ? { speed: null } : {}),
       }
       next.providerSessionId = null
       next.providerContextSeq = event.seq
@@ -415,7 +390,9 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
         ...(event.permissionMode !== undefined ? { permissionMode: event.permissionMode } : {}),
         ...(event.effort !== undefined ? { effort: event.effort } : {}),
         ...(event.speed !== undefined ? { speed: event.speed } : {}),
-        ...(event.title !== undefined ? { title: event.title } : {}),
+        ...(event.title !== undefined
+          ? { title: sessionName({ projectId: next.session.projectId, title: event.title }) }
+          : {}),
         ...(event.archived !== undefined ? { archived: event.archived } : {}),
         ...(event.pinned !== undefined ? { pinned: event.pinned } : {}),
       }
@@ -497,6 +474,7 @@ export function applyEventToDraft(draft: SessionReadModel, event: JournalEvent):
       draft.lastSeq = Math.max(draft.lastSeq, event.seq)
       draft.messages.push({ ...event.message, parts: [...event.message.parts] })
       draft.streamingMessageId = null
+      trackPending(draft, event)
       // Same as applyEvent: the latest prompt dates the session.
       if (draft.session && event.at > draft.session.updatedAt)
         draft.session = { ...draft.session, updatedAt: event.at }
@@ -526,6 +504,14 @@ export function applyEventToDraft(draft: SessionReadModel, event: JournalEvent):
     default:
       return applyEvent(draft, event)
   }
+}
+
+function trackPending(model: SessionReadModel, event: Parameters<typeof foldPending>[1]): void {
+  const pending = { queued: model.queuedMessages, unsent: model.unsentMessages ?? [] }
+  const next = foldPending(pending, event)
+  if (next === pending) return
+  model.queuedMessages = [...next.queued]
+  if (next.unsent !== pending.unsent) model.unsentMessages = [...next.unsent]
 }
 
 /** Folds a full event list into a read model (boot replay path). */

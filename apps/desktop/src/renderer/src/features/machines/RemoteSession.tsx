@@ -125,13 +125,9 @@ export function RemoteSession({
     return () => clearInterval(timer)
   }, [load])
   const finish = (action: RemoteAction, result: unknown) => {
-    if (
-      action.op === 'session.prompt' ||
-      action.op === 'session.queue' ||
-      action.op === 'session.steer'
-    ) {
+    if (action.op === 'session.prompt') {
       const draft = readRemoteDraft(machine.id, sessionId)
-      const sentIds = action.op === 'session.steer' ? [] : (action.attachmentIds ?? [])
+      const sentIds = action.attachmentIds ?? []
       if (
         draft.text === action.text &&
         JSON.stringify(draft.attachments.map((item) => item.id)) === JSON.stringify(sentIds)
@@ -588,13 +584,14 @@ function RemoteComposer({
       setError('Could not preserve this draft. Free browser storage before sending.')
     }
   }
-  const send = (op: 'session.prompt' | 'session.queue' | 'session.steer') => {
-    if ((!draft.text.trim() && draft.attachments.length === 0) || error || !can(op)) return
+  const send = () => {
+    if ((!draft.text.trim() && draft.attachments.length === 0) || error || !can('session.prompt'))
+      return
     void onSend({
-      op,
+      op: 'session.prompt',
       sessionId,
       text: draft.text,
-      ...(op === 'session.steer' || draft.attachments.length === 0
+      ...(draft.attachments.length === 0
         ? {}
         : { attachmentIds: draft.attachments.map((item) => item.id) }),
     }).catch(() => undefined)
@@ -633,7 +630,7 @@ function RemoteComposer({
       className="shrink-0 border-t border-border px-6 py-4"
       onSubmit={(event) => {
         event.preventDefault()
-        send('session.prompt')
+        send()
       }}
     >
       <div className="mx-auto max-w-3xl">
@@ -693,29 +690,6 @@ function RemoteComposer({
               }}
             />
           </div>
-          <Button
-            size="sm"
-            disabled={
-              !can('session.steer') ||
-              !draft.text.trim() ||
-              draft.attachments.length > 0 ||
-              error !== null
-            }
-            onClick={() => send('session.steer')}
-          >
-            Steer
-          </Button>
-          <Button
-            size="sm"
-            disabled={
-              !can('session.queue') ||
-              (!draft.text.trim() && !draft.attachments.length) ||
-              error !== null
-            }
-            onClick={() => send('session.queue')}
-          >
-            Queue
-          </Button>
           <Button
             size="sm"
             type="submit"

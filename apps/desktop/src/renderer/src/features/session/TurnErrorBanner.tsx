@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ChevronRight, X } from 'lucide-react'
+import { needsFreshConversation, readableFailure } from '@ari/contracts/missing-conversation'
 import { cx, iconButton, outlineButton } from '../../lib/recipes'
 import { friendlyErrorText } from '../moment'
 import { classifyTurnError, UNCLASSIFIED_TITLE } from './turnError'
@@ -42,6 +43,7 @@ export function TurnErrorBanner({
   retryDisabled,
   onRetry,
   onDismiss,
+  onStartFresh,
   resume,
 }: {
   /** Raw error text as it came off the turn settle event. */
@@ -50,6 +52,8 @@ export function TurnErrorBanner({
   retryDisabled: boolean
   onRetry: () => void
   onDismiss: () => void
+  /** Starts the provider's conversation over; absent where Ari cannot. */
+  onStartFresh?: () => void
   /** Offered when a usage limit stopped the turn and the provider says when it resets. */
   resume?: TurnResume
 }) {
@@ -58,7 +62,7 @@ export function TurnErrorBanner({
   // Old journals can contain adapter labels and stderr timing dumps. A
   // timeout's short hint is sufficient; keep its raw text in Details only.
   const timeout = title === 'Agent timed out'
-  const friendly = timeout ? hint : friendlyErrorText(message)
+  const friendly = timeout ? hint : friendlyErrorText(readableFailure(message))
   // An unclassified failure has no family to name, so the headline stays bare
   // rather than repeating itself before the raw message.
   const headline = title === UNCLASSIFIED_TITLE ? 'Turn failed —' : `Turn failed — ${title}.`
@@ -122,7 +126,17 @@ export function TurnErrorBanner({
             </div>
           ) : null}
         </div>
-        {canRetry ? (
+        {onStartFresh && needsFreshConversation(message) ? (
+          <button
+            type="button"
+            onClick={onStartFresh}
+            disabled={retryDisabled}
+            title="Your messages stay here"
+            className={cx(outlineButton, 'shrink-0')}
+          >
+            Start fresh conversation
+          </button>
+        ) : canRetry ? (
           <button
             type="button"
             onClick={onRetry}

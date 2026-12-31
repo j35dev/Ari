@@ -108,6 +108,7 @@ export function TextPicker({
   mark,
   placeholder = 'Choose',
   menuClassName,
+  side = 'top',
 }: {
   /** The trigger's accessible name, and the menu's. */
   label: string
@@ -120,6 +121,8 @@ export function TextPicker({
   mark?: ReactNode
   placeholder?: string
   menuClassName?: string
+  /** Where the menu opens while there is room: up from a composer, down from a form. */
+  side?: 'top' | 'bottom'
 }) {
   const [open, setOpen] = useState(false)
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null)
@@ -152,7 +155,7 @@ export function TextPicker({
       </button>
       <Popover open={open && !disabled} onOpenChange={setOpen} anchor={anchor}>
         <Popover.Content
-          side="top"
+          side={side}
           align="start"
           role="listbox"
           aria-label={label}

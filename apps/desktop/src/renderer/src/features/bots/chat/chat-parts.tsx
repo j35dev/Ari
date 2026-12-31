@@ -144,18 +144,22 @@ export function ChatTime({ at }: { at: number }) {
 export function ChatNotice({
   tone,
   alert,
+  action,
   children,
 }: {
   tone: 'error' | 'notice' | 'stopped'
   alert?: boolean
+  /** The way out, beside the words. */
+  action?: ReactNode
   children: ReactNode
 }) {
   const Icon = tone === 'error' ? CircleAlert : tone === 'stopped' ? Square : Info
   return (
-    <p className="bot-chat-notice" data-tone={tone} role={alert ? 'alert' : undefined}>
+    <div className="bot-chat-notice" data-tone={tone} role={alert ? 'alert' : undefined}>
       <Icon size={14} strokeWidth={1.7} aria-hidden />
       <span>{children}</span>
-    </p>
+      {action}
+    </div>
   )
 }
 
@@ -170,11 +174,14 @@ export function ChatRequestHeading({ children }: { children: ReactNode }) {
 
 export function ChatComposerAction({
   stopping,
+  secondary = false,
   ready,
   onSend,
   onStop,
 }: {
   stopping: boolean
+  /** Beside a filled button, so not filled itself. */
+  secondary?: boolean
   ready: boolean
   onSend: () => void
   onStop: () => void
@@ -186,7 +193,7 @@ export function ChatComposerAction({
       title={stopping ? 'Stop' : 'Send'}
       disabled={!stopping && !ready}
       onClick={stopping ? onStop : onSend}
-      className={roundButton(stopping || ready ? 'ink' : 'idle')}
+      className={roundButton(secondary ? 'wash' : stopping || ready ? 'ink' : 'idle')}
     >
       {stopping ? (
         <Square size={10} fill="currentColor" strokeWidth={0} aria-hidden />

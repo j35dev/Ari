@@ -12,6 +12,8 @@ import { providerTurnContext } from './provider-context'
 import {
   findSessions,
   helmBotsBlock,
+  helmBotTeamsBlock,
+  helmChiefsBlock,
   helmRow,
   helmSnapshot,
   helmReportRecipient,
@@ -1435,6 +1437,26 @@ it('lists the user’s bots in one short line each, and nothing when there are n
   expect(text).toContain('(2 more; use ari bot list.)')
 })
 
+it('lists bot teams with their members, apart from teams of people', () => {
+  expect(helmBotTeamsBlock([])).toBeNull()
+  const team = {
+    teamId: 'team_abc123',
+    name: 'Launch',
+    members: [
+      { name: 'Scout', lead: true, working: true },
+      { name: 'Quill', lead: false, working: false },
+    ],
+  }
+  const text = helmBotTeamsBlock([
+    team,
+    ...Array.from({ length: 12 }, (_, i) => ({ ...team, teamId: `team_more${i}` })),
+  ])
+  expect(text).toContain('not teams of people')
+  expect(text).toContain('ari bot team ask <teamId> "<message>"')
+  expect(text).toContain('- Launch (team_abc123): Scout (lead, answering), Quill')
+  expect(text).toContain('(1 more; use ari bot team list.)')
+})
+
 it('uses the saved project model rather than Aria current model or recent project sessions', async () => {
   await store.append('helm1', {
     type: 'session.updated',
@@ -2083,4 +2105,13 @@ it('reports a session a bot started back to that bot, and never reroutes a bot�
   expect(await helmReportRecipient(reads(null), work, 't1')).toBe('aria-now')
   const retired = { ...reads(null), isRetiredCoordinator: (id: string) => id === 'chat' }
   expect(await helmReportRecipient(retired, work, 't1')).toBeNull()
+})
+
+it('lists each project’s Chief for Aria, and says how many it left out', () => {
+  expect(helmChiefsBlock([])).toBeNull()
+  const row = { chiefId: 'chief_abc123', name: 'Morgan', project: 'Garden', status: 'working' }
+  const block = helmChiefsBlock([row])
+  expect(block).toContain('- Morgan (chief_abc123) leads Garden: working')
+  expect(block).toContain('ari chief ask')
+  expect(helmChiefsBlock(Array.from({ length: 27 }, () => row))).toContain('(2 more;')
 })

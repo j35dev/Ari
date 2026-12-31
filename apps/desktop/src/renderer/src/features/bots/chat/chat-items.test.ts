@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Message, MessagePart } from '@ari/contracts/message'
-import { chatItems, splitBubbles, type BotGroup } from './chat-items'
+import { chatItems, splitBubbles, type BotGroup, type KeptRows } from './chat-items'
 
 let clock = 0
 function message(
@@ -324,11 +324,27 @@ describe('chatItems', () => {
   it('shows a message sent while the bot works, below the turn still running', () => {
     const items = chatItems(
       [message('user', 't1', [text('Go')]), message('assistant', 't1', [text('On it')])],
-      { ...context, running: true, queued: ['Also check 610'] },
+      {
+        ...context,
+        running: true,
+        pending: [
+          {
+            id: 'msg_1',
+            text: 'Also check 610',
+            attachments: [{ id: 'att_1', name: 'a.png', mimeType: 'image/png', size: 4 }],
+            delivery: 'sending',
+          },
+        ],
+      },
     )
     expect(items.map((item) => item.kind)).toEqual(['me', 'bot', 'me'])
     expect(items[1]).toMatchObject({ live: true })
-    expect(items[2]).toMatchObject({ text: 'Also check 610', images: [] })
+    expect(items[2]).toMatchObject({
+      key: 'pending:msg_1',
+      text: 'Also check 610',
+      images: [{ attachmentId: 'att_1' }],
+      pending: { delivery: 'sending' },
+    })
   })
 
   it('keeps reasoning out of the conversation', () => {
@@ -337,6 +353,38 @@ describe('chatItems', () => {
       context,
     )
     expect((items[0] as BotGroup).pieces).toHaveLength(1)
+  })
+})
+
+describe('chatItems, worked out again', () => {
+  const page = JSON.stringify({ url: 'https://example.com/a', title: 'A page' })
+  const messages = (): Message[] => [
+    {
+      ...message('assistant', 't1', [
+        { ...(call('c1', 'WebFetch') as object), argsJson: page } as MessagePart,
+        { ...(result('c1') as object), resultJson: page } as MessagePart,
+        text('```ari-card\n{"type":"text","text":"A draft"}\n```\n\nhttps://example.com/a'),
+      ]),
+      id: 'm-fixed',
+      createdAt: 1000,
+    },
+  ]
+
+  it('gives the same thread, and reads no tool result a second time', () => {
+    const kept: KeptRows = { blocks: [], rows: [] }
+    const first = chatItems(messages(), context, kept)
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      // A replay brings equal messages as new objects.
+      const again = chatItems(messages(), context, kept)
+      expect(parse).not.toHaveBeenCalled()
+      expect(again).toEqual(first)
+      expect((again[0] as BotGroup).sources).toEqual([
+        { url: 'https://example.com/a', title: 'A page', site: 'example.com' },
+      ])
+    } finally {
+      parse.mockRestore()
+    }
   })
 })
 
@@ -383,5 +431,45 @@ describe('splitBubbles', () => {
       }
       previous = next
     }
+  })
+
+  it.each([
+    ['routine', { origin: { kind: 'routine' as const, routineId: 'rt_1' } }, 'event'],
+    ['message', {}, 'me'],
+  ])('shows why a %s failed before the bot wrote anything', (_name, extra, kind) => {
+    const asked = message('user', 't1', [text('Daily check')], extra)
+    const turns = new Map([['t1', { startedAt: 1, endedAt: 2, error: 'spawn failed' }]])
+    const items = chatItems([asked, message('user', 't2', [text('Next')])], { ...context, turns })
+    expect(items.map((item) => item.kind)).toEqual([kind, 'bot', 'me'])
+    expect((items[1] as BotGroup).pieces).toEqual([
+      { kind: 'note', key: 'failed:t1', tone: 'error', text: 'spawn failed' },
+    ])
+  })
+
+  it('says a failure once when the bot’s own message already has it', () => {
+    const turns = new Map([['t1', { startedAt: 1, endedAt: 2, error: 'Not logged in' }]])
+    const items = chatItems(
+      [
+        message('user', 't1', [text('Hi')]),
+        message('assistant', 't1', [text('\n\n⚠ Not logged in')]),
+      ],
+      { ...context, turns },
+    )
+    expect((items[1] as BotGroup).pieces).toHaveLength(1)
+  })
+
+  it('offers a fresh conversation instead of showing the provider’s raw id', () => {
+    const items = chatItems(
+      [
+        message('user', 't1', [text('Hi')]),
+        message('assistant', 't1', [
+          text('\n\n⚠ No conversation found with session ID: 11111111-2222'),
+        ]),
+      ],
+      context,
+    )
+    const [note] = (items[1] as BotGroup).pieces
+    expect(note).toMatchObject({ kind: 'note', tone: 'error', startFresh: true })
+    expect(note).toHaveProperty('text', expect.not.stringContaining('11111111'))
   })
 })

@@ -5,6 +5,7 @@ import {
   type MessagePart,
 } from '@ari/contracts/message'
 import type { QueuedMessage } from '@ari/contracts/attachments'
+import { foldPending } from '@ari/contracts/pending-messages'
 import type { ChildTask } from '@ari/contracts/agent-control'
 import type { ApprovalOption, PermissionMode } from '@ari/contracts/common'
 import type {
@@ -40,7 +41,9 @@ export interface Transcript {
   pendingApprovals: RemoteApproval[]
   pendingInputs: RemoteInput[]
   /** Messages waiting for the turn in progress; null from desktops that do not say. */
-  queued: QueuedMessage[] | null
+  queued: readonly QueuedMessage[] | null
+  /** Messages the agent never read, waiting for the user to decide. */
+  unsent: readonly QueuedMessage[]
   tasks: ChildTask[]
   /** The agent's own sub-agents still at work, which may outlive its reply. */
   workers: RemoteWorker[]
@@ -59,6 +62,8 @@ export interface TranscriptSnapshot {
   pendingInputs: RemoteInput[]
   /** Absent from desktops that do not send the queue. */
   queuedMessages?: QueuedMessage[]
+  /** Absent from desktops that do not say what was left unsent. */
+  unsentMessages?: QueuedMessage[]
   /** Absent from desktops that do not say; replies they stream stay without a turn until a read. */
   activeTurnId?: string | null
   tasks?: ChildTask[]
@@ -164,6 +169,7 @@ export function fromSnapshot(
     pendingApprovals: snapshot.pendingApprovals,
     pendingInputs: snapshot.pendingInputs,
     queued: snapshot.queuedMessages ?? null,
+    unsent: snapshot.unsentMessages ?? [],
     tasks: snapshot.tasks ?? previous?.tasks ?? [],
     workers: snapshot.workers ?? previous?.workers ?? [],
     parent: snapshot.parent ?? null,
@@ -221,7 +227,13 @@ function applyOne(state: Transcript, raw: unknown): Fold {
       const message = event['message'] as Message
       if (state.messages.some((entry) => entry.id === message.id))
         return { transcript: state, reconcile }
-      return { transcript: { ...state, messages: [...state.messages, message] }, reconcile }
+      return {
+        transcript: {
+          ...foldWaiting(state, raw as PendingEvent),
+          messages: [...state.messages, message],
+        },
+        reconcile,
+      }
     }
     case 'assistant.parts.appended': {
       // A replayed range rewrites earlier prose; only a read can show the result.
@@ -346,35 +358,17 @@ function applyOne(state: Transcript, raw: unknown): Fold {
           : state.workers.map((worker) => (worker === held ? { id, label } : worker))
       return { transcript: { ...state, workers }, reconcile: 'soon' }
     }
-    case 'message.enqueued': {
-      if (state.queued === null) return { transcript: state, reconcile }
-      const queued = {
-        text: String(event['text']),
-        attachments: (event['attachments'] as QueuedMessage['attachments'] | undefined) ?? [],
-        ...(event['origin'] ? { origin: event['origin'] as QueuedMessage['origin'] } : {}),
-        ...(event['externalSource']
-          ? { externalSource: event['externalSource'] as QueuedMessage['externalSource'] }
-          : {}),
-        ...(event['held'] === true ? { held: true } : {}),
-      }
-      return { transcript: { ...state, queued: [...state.queued, queued] }, reconcile }
-    }
+    case 'message.enqueued':
     case 'message.dequeued': {
-      if (state.queued === null) return { transcript: state, reconcile }
-      // The oldest with the same words, images and sender, as the desktop's projection takes it.
-      const images = event['attachments'] as QueuedMessage['attachments'] | undefined
-      const ids = (list: QueuedMessage['attachments']): string => list.map(({ id }) => id).join()
-      const source = event['externalSource'] as QueuedMessage['externalSource']
-      const at = state.queued.findIndex(
-        (entry) =>
-          entry.text === event['text'] &&
-          JSON.stringify(entry.origin) === JSON.stringify(event['origin']) &&
-          (source === undefined || entry.externalSource?.requestId === source.requestId) &&
-          (images === undefined || ids(entry.attachments) === ids(images)),
-      )
-      // Something it does not hold left the queue: only a read can say what is there.
-      if (at < 0) return { transcript: state, reconcile: 'soon' }
-      return { transcript: { ...state, queued: state.queued.toSpliced(at, 1) }, reconcile }
+      const next = foldWaiting(state, raw as PendingEvent)
+      // Something it does not hold left the queue: only a read can say what is
+      // there. One named by its id has already joined the chat.
+      const lost =
+        next === state &&
+        state.queued !== null &&
+        event.type === 'message.dequeued' &&
+        event['id'] === undefined
+      return { transcript: next, reconcile: lost ? 'soon' : reconcile }
     }
     case 'session.updated': {
       const changes: Partial<Session> = {}
@@ -399,6 +393,16 @@ function applyOne(state: Transcript, raw: unknown): Fold {
     default:
       return { transcript: state, reconcile }
   }
+}
+
+type PendingEvent = Parameters<typeof foldPending>[1]
+
+/** The messages the agent has not read, after one event; the same object when nothing changed. */
+function foldWaiting(state: Transcript, event: PendingEvent): Transcript {
+  if (state.queued === null) return state
+  const held = { queued: state.queued, unsent: state.unsent }
+  const next = foldPending(held, event)
+  return next === held ? state : { ...state, ...next }
 }
 
 function sameMessage(a: Message, b: Message): boolean {

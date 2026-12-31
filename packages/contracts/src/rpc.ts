@@ -6,6 +6,7 @@ import { machinesRpcParams, type MachinesRpcResults } from './machines'
 import { coworkRpcParams, type CoworkRpcResults } from './cowork'
 import { profileRpcParams, type ProfileRpcResults } from './profile'
 import { botIdSchema, botsRpcParams, teamIdSchema, type BotsRpcResults } from './bots'
+import { chiefsRpcParams, type ChiefsRpcResults } from './chiefs'
 import { botComputerRpcParams, type BotComputerRpcResults } from './bot-computer'
 import { orchestrationParams, type OrchestrationResults } from './orchestration'
 import { commandSchema } from './commands'
@@ -383,6 +384,7 @@ export const streamNames = [
   'slack.updates',
   'cowork.updates',
   'profile.updates',
+  'chiefs.changed',
 ] as const
 export type StreamName = (typeof streamNames)[number]
 
@@ -553,7 +555,10 @@ export interface SessionEventFrame {
     messages: string[]
     controls: { json: string; anchor: string | null }[]
   }
-  /** With a paired computer's `snapshot`: it holds the newest messages, `earlier` follows. */
+  /**
+   * With a `snapshot`: it holds the newest messages only. `earlier` follows from a
+   * paired computer, `earlierSaved` from this one when `newestFirst` was asked for.
+   */
   earlierFollows?: boolean
   /**
    * The messages before a paired computer's `snapshot`, oldest first. Each page
@@ -561,7 +566,9 @@ export interface SessionEventFrame {
    * Null when they could not be read.
    */
   earlier?: { seq: number; messages: Message[] }[] | null
-  /** True on the frame carrying `events`, `snapshot` or `earlier`. */
+  /** The messages before this computer's `snapshot`, oldest first and as of its `seq`. */
+  earlierSaved?: string[]
+  /** True on the frame carrying `events`, `snapshot`, `earlier` or `earlierSaved`. */
   replay?: boolean
   /** Sentinel: the replay attempt ended; this alone does not imply success. */
   replayDone?: boolean
@@ -569,6 +576,12 @@ export interface SessionEventFrame {
   replayOutcome?: 'complete' | 'incomplete'
   /** Runtime-owned turn at the terminal boundary; journal execution is not live. */
   liveTurnId?: string | null
+  /**
+   * The agent started (true) or finished (false) working with no turn, woken by
+   * a sub-agent or shell of its own. Alone on a live frame, and restated beside
+   * `replayDone`. Never journaled: no such work survives a restart.
+   */
+  betweenTurns?: boolean
 }
 
 /** Payload delivered on the terminal.data stream. */
@@ -974,7 +987,11 @@ export const rpcParams = {
       .regex(/^[a-z0-9_-]{1,40}$/)
       .optional(),
   }),
-  'usage.ccusage': z.object({ subcommand: z.enum(['daily', 'monthly', 'blocks']).optional() }),
+  'usage.ccusage': z.object({
+    subcommand: z.enum(['daily', 'monthly', 'blocks']).optional(),
+    /** Only the last daily report Ari kept, at once and however old; never starts a scan. */
+    saved: z.boolean().optional(),
+  }),
   'focus.music.search': z.object({ query: z.string().min(1).max(200) }),
   'focus.music.browse': z.undefined(),
   'focus.music.resolve': z.object({ url: z.string().min(8).max(2048) }),
@@ -1393,6 +1410,7 @@ export const rpcParams = {
   ...coworkRpcParams,
   ...profileRpcParams,
   ...botsRpcParams,
+  ...chiefsRpcParams,
   ...botComputerRpcParams,
   'remote.status': z.undefined(),
   /**
@@ -1491,6 +1509,7 @@ export interface RpcResults
     CoworkRpcResults,
     ProfileRpcResults,
     BotsRpcResults,
+    ChiefsRpcResults,
     BotComputerRpcResults,
     TriageRpcResults {
   'slack.get': SlackSnapshot
@@ -1560,11 +1579,11 @@ export interface RpcResults
     | { ok: true; outcome: ResetCreditOutcome; allowance: ProviderAllowance }
     | { ok: false; error: string }
   /**
-   * Output of `npx ccusage` (the community Claude Code usage analyzer) run
-   * out-of-process. `ok` false carries the failure reason; `output` holds the
-   * tail-capped report text.
+   * A report from ccusage, the community usage analyzer, run out-of-process.
+   * `ok` false carries the failure reason, or no reason when `saved` found
+   * nothing. `at` is when the scan behind the report began.
    */
-  'usage.ccusage': { ok: boolean; output: string; error: string | null }
+  'usage.ccusage': { ok: boolean; output: string; error: string | null; at: number | null }
   /** Focus music engine (local playback); control failures arrive as data, never throws. */
   'focus.music.search': { tracks: FocusTrack[]; error?: string; code?: MusicErrorCode }
   'focus.music.browse': { tracks: FocusTrack[]; error?: string }

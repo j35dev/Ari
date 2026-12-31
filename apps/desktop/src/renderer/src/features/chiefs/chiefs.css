@@ -1,0 +1,83 @@
+/* The face rises a little when its tile is pointed at or open. */
+.chief-tile-face {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.chief-tile:hover .chief-tile-face,
+.chief-tile[aria-current] .chief-tile-face {
+  transform: translateY(-2px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chief-tile-face {
+    transition: none;
+  }
+}
+
+.chief-deck {
+  container: chief-deck / inline-size;
+}
+/* Three of a narrower sidebar's tiles would leave no room for a name. */
+@container chief-deck (max-width: 190px) {
+  .chief-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* A composer picker wearing a form field's box. The menu is portaled, so only the trigger matches. */
+.chief-field > div {
+  width: 100%;
+}
+.chief-field button[aria-haspopup] {
+  width: 100%;
+  max-width: none;
+  height: 36px;
+  padding-inline: 11px;
+  border: 1px solid var(--ari-border-strong);
+  border-radius: 9px;
+  font-size: 13.5px;
+  color: var(--ari-fg);
+  text-align: start;
+}
+[data-unchosen] .chief-field button[aria-haspopup] {
+  color: var(--ari-fg-subtle);
+}
+.chief-field button[aria-haspopup] > :last-child {
+  margin-inline-start: auto;
+}
+/* Beside the chevron, so the field stays one width with or without it. */
+.chief-field .chief-field-clear {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 30px;
+}
+.chief-field:has(.chief-field-clear) button[aria-haspopup] > :nth-last-child(2) {
+  margin-inline-end: 30px;
+}
+
+.chief-form {
+  container: chief-form / inline-size;
+}
+.chief-form-body {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 500px);
+  justify-content: center;
+  align-items: start;
+  gap: 56px;
+  padding: 26px 40px 40px;
+}
+.chief-form-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+@container chief-form (max-width: 820px) {
+  .chief-form-body {
+    grid-template-columns: minmax(0, 500px);
+    gap: 28px;
+    padding-inline: 24px;
+  }
+}
+@container chief-form (max-width: 460px) {
+  .chief-form-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

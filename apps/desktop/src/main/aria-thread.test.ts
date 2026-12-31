@@ -109,7 +109,7 @@ describe('AriaThread', () => {
     expect(deps.createSession).toHaveBeenCalledOnce()
     expect(rows[0]).toMatchObject({
       projectId: 'helm',
-      title: 'New session',
+      title: 'Aria',
       driverKind: 'codex',
       modelId: 'gpt-6',
       effort: 'high',

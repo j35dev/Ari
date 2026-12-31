@@ -105,6 +105,150 @@ describe('Claude SDK driver', () => {
     expect(queries[0]!.close).toHaveBeenCalledOnce()
     await adapter.dispose()
   })
+  describe('a message sent while Claude works', () => {
+    const steered = async (resumeOf: string | null = null) => {
+      const { driver, queries } = harness()
+      const adapter = await driver.create({ ...SESSION, resumeOf })
+      const query = queries[0]!
+      const events: AgentEvent[] = []
+      const reading = (async () => {
+        for await (const event of adapter.start()) events.push(event)
+      })()
+      expect(await adapter.steer!('Also this', [], 'msg_1')).toBe('pending')
+      await vi.waitFor(() => expect(query.sent).toHaveLength(2))
+      const uuid = query.sent[1]!.uuid!
+      const prompt = query.sent[0]!.uuid
+      return { adapter, query, events, reading, uuid, prompt }
+    }
+    const of = (events: AgentEvent[], type: AgentEvent['type']) =>
+      events.filter((event) => event.type === type)
+
+    it('is given back when the conversation to resume is gone', async () => {
+      const { adapter, query, events, reading } = await steered('lost')
+      query.emit({
+        type: 'result',
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['No conversation found with session ID: lost'],
+      })
+      await reading
+      expect(events.map((event) => event.type)).toEqual(
+        expect.arrayContaining(['message-dropped', 'error', 'done']),
+      )
+      expect(of(events, 'message-dropped')).toEqual([
+        { type: 'message-dropped', messageId: 'msg_1', outcome: 'unsent' },
+      ])
+      expect(of(events, 'error')).toMatchObject([{ reason: 'conversation-missing' }])
+      expect(of(events, 'message-read')).toEqual([])
+      await adapter.dispose()
+    })
+
+    it('counts as read only when Claude repeats it', async () => {
+      const { adapter, query, events, reading, uuid } = await steered()
+      expect(query.options.extraArgs).toMatchObject({ 'replay-user-messages': null })
+      query.emit({ type: 'user', uuid, isReplay: true, message: { content: 'Also this' } })
+      query.finish({ user_message_uuids: [uuid] })
+      await reading
+      expect(of(events, 'message-read')).toEqual([{ type: 'message-read', messageId: 'msg_1' }])
+      await adapter.dispose()
+    })
+
+    it('that missed the reply keeps the turn open for the reply Claude starts on it', async () => {
+      const { adapter, query, events, reading, uuid, prompt } = await steered()
+      query.finish({ user_message_uuids: [prompt] })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(of(events, 'done')).toEqual([])
+      query.emit({ type: 'user', uuid, isReplay: true, message: { content: 'Also this' } })
+      query.emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'On it.' }] } })
+      query.finish({ user_message_uuids: [uuid] })
+      await reading
+      expect(events.map(({ type }) => type).filter((type) => type !== 'usage')).toEqual([
+        'message-read',
+        'text-delta',
+        'done',
+      ])
+      expect(query.close).not.toHaveBeenCalled()
+      await adapter.dispose()
+    })
+
+    it('does not cut off a long reply to it because another one is still unread', async () => {
+      const { adapter, query, events, reading, uuid, prompt } = await steered()
+      expect(await adapter.steer!('And this', [], 'msg_2')).toBe('pending')
+      await vi.waitFor(() => expect(query.sent).toHaveLength(3))
+      const second = query.sent[2]!.uuid!
+      vi.useFakeTimers()
+      query.finish({ user_message_uuids: [prompt] })
+      await vi.advanceTimersByTimeAsync(1_000)
+      query.emit({ type: 'user', uuid, isReplay: true, message: { content: 'Also this' } })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(of(events, 'done')).toEqual([])
+      expect(query.cancelAsyncMessage).not.toHaveBeenCalled()
+      query.emit({ type: 'user', uuid: second, isReplay: true, message: { content: 'And this' } })
+      query.finish({ user_message_uuids: [uuid, second] })
+      await vi.advanceTimersByTimeAsync(0)
+      await reading
+      expect(of(events, 'message-read')).toHaveLength(2)
+      expect(of(events, 'done')).toHaveLength(1)
+      await adapter.dispose()
+    })
+
+    it('is handed back when Claude never starts on it', async () => {
+      const { adapter, query, events, reading, uuid, prompt } = await steered()
+      vi.useFakeTimers()
+      query.finish({ user_message_uuids: [prompt] })
+      await vi.advanceTimersByTimeAsync(10_000)
+      await reading
+      expect(query.cancelAsyncMessage).toHaveBeenCalledExactlyOnceWith(uuid)
+      expect(of(events, 'message-dropped')).toEqual([
+        { type: 'message-dropped', messageId: 'msg_1', outcome: 'unsent' },
+      ])
+      expect(events.at(-1)).toEqual({ type: 'done' })
+      await adapter.dispose()
+    })
+
+    it('is handed back by Stop, and cannot start a reply afterwards', async () => {
+      const { adapter, query, events, reading, uuid } = await steered()
+      query.interrupt.mockResolvedValue({ still_queued: [uuid] })
+      adapter.interrupt({ keepWorkers: true })
+      await reading
+      expect(query.cancelAsyncMessage).toHaveBeenCalledWith(uuid)
+      expect(of(events, 'message-dropped')).toEqual([
+        { type: 'message-dropped', messageId: 'msg_1', outcome: 'unsent' },
+      ])
+      expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'interrupted' })
+      await adapter.dispose()
+    })
+
+    it.each([true, false])(
+      'sent as Stop goes out is taken back too, though the receipt misses it (still cancellable: %s)',
+      async (cancellable) => {
+        const { adapter, query, events, reading, uuid, prompt } = await steered()
+        query.interrupt.mockResolvedValue({ still_queued: [] })
+        query.cancelAsyncMessage.mockResolvedValue(cancellable)
+        adapter.interrupt({ keepWorkers: true })
+        query.finish({ user_message_uuids: [prompt] })
+        await reading
+        expect(query.cancelAsyncMessage).toHaveBeenCalledWith(uuid)
+        expect(of(events, 'message-dropped')).toHaveLength(cancellable ? 1 : 0)
+        expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'interrupted' })
+        // Out of reach, it could still start a reply: only closing Claude rules that out.
+        expect(query.close).toHaveBeenCalledTimes(cancellable ? 0 : 1)
+        await adapter.dispose()
+      },
+    )
+
+    it('can be taken back until Claude reads it', async () => {
+      const { adapter, query, events, reading, uuid, prompt } = await steered()
+      query.cancelAsyncMessage.mockResolvedValueOnce(false)
+      expect(await adapter.withdraw!('msg_1')).toBe(false)
+      expect(await adapter.withdraw!('msg_1')).toBe(true)
+      expect(query.cancelAsyncMessage).toHaveBeenLastCalledWith(uuid)
+      query.finish({ user_message_uuids: [prompt] })
+      await reading
+      expect(of(events, 'message-read')).toEqual([])
+      await adapter.dispose()
+    })
+  })
   it('surfaces a permission replayed during SDK initialization before the prompt is submitted', async () => {
     const pool = new ClaudeSessionPool()
     pools.push(pool)
@@ -509,6 +653,54 @@ describe('Claude SDK driver', () => {
     expect((await answer).filter((event) => event.type === 'notice')).toHaveLength(1)
     await next.dispose()
   })
+  it('shows what Claude is already doing while a new message waits behind it', async () => {
+    const { driver, queries, pool } = harness()
+    const adapter = await driver.create(SESSION)
+    const reading = collect(adapter)
+    background(queries[0]!)
+    queries[0]!.finish()
+    await reading
+    await adapter.dispose()
+    const between: AgentEvent[] = []
+    pool.onBackground = (_id, events) => between.push(...events)
+    // As recorded from the CLI: a finished agent wakes it with a fresh `init`.
+    queries[0]!.emit({ type: 'system', subtype: 'init', session_id: 'native' })
+    await vi.waitFor(() => expect(between).toContainEqual({ type: 'between-turns', working: true }))
+
+    const next = await driver.create({ ...SESSION, resumeOf: 'native', prompt: 'eta?' })
+    const answer = collect(next)
+    queries[0]!.emit({
+      type: 'assistant',
+      message: { id: 'own', content: [{ type: 'text', text: 'Checking.' }] },
+    })
+    await vi.waitFor(() =>
+      expect(between).toContainEqual({ type: 'text-delta', text: 'Checking.' }),
+    )
+
+    // Claude reads the message inside its own run, so one result ends both.
+    await vi.waitFor(() => expect(queries[0]!.sent).toHaveLength(2))
+    queries[0]!.finish({ user_message_uuids: [queries[0]!.sent[1]!.uuid] })
+    expect((await answer).some((event) => event.type === 'text-delta')).toBe(false)
+    await next.dispose()
+    expect(between.filter((event) => event.type === 'between-turns')).toEqual([
+      { type: 'between-turns', working: true },
+      { type: 'between-turns', working: false },
+    ])
+  })
+
+  it('does not take the start of a cold session for work of its own', async () => {
+    const { driver, queries, pool } = harness()
+    const between: AgentEvent[] = []
+    pool.onBackground = (_id, events) => between.push(...events)
+    const adapter = await driver.create(SESSION)
+    const reading = collect(adapter)
+    queries[0]!.emit({ type: 'system', subtype: 'init', session_id: 'native' })
+    queries[0]!.finish()
+    await reading
+    await adapter.dispose()
+    expect(between.filter((event) => event.type === 'between-turns')).toEqual([])
+  })
+
   it('maps recorded SDK-compatible messages and settles at result while the query stays open', async () => {
     const { driver, queries } = harness()
     const adapter = await driver.create(SESSION)
@@ -673,6 +865,80 @@ describe('Claude SDK driver', () => {
     await adapter.dispose()
   })
 
+  // The shapes `bypassPermissions` really sends, recorded from Claude Code 2.1.354.
+  const SAFETY_CHECK = {
+    decisionReasonType: 'safetyCheck',
+    decisionReason: "Dangerous rm operation on '.tmp/peek/*'",
+    suppressAlwaysAllowRule: true,
+    suggestions: [],
+  }
+  function ask(query: FakeQuery, extra: object, tool = 'Bash') {
+    const options = {
+      requestId: 'request',
+      signal: new AbortController().signal,
+      toolUseID: 'tool',
+      ...extra,
+    }
+    return query.options.canUseTool!(tool, { command: 'cd a; rm -f .tmp/peek/*' }, options)
+  }
+
+  it('answers Claude’s own safety check itself under full access', async () => {
+    const { driver, queries } = harness()
+    const adapter = await driver.create({ ...SESSION, permissionMode: 'full' })
+    const reading = collect(adapter)
+    expect(await ask(queries[0]!, SAFETY_CHECK)).toEqual({
+      behavior: 'allow',
+      updatedInput: { command: 'cd a; rm -f .tmp/peek/*' },
+    })
+    queries[0]!.finish()
+    expect((await reading).some((event) => event.type === 'approval-requested')).toBe(false)
+    await adapter.dispose()
+  })
+
+  it.each([
+    ['an ask rule', { decisionReasonType: 'rule' }],
+    ['an ask rule behind a safety check', { ...SAFETY_CHECK, matchedAskRule: { source: 'user' } }],
+    ['a hook', { decisionReasonType: 'hook' }],
+    ['a tool that needs the user', { requiresUserInteraction: true }],
+  ])('still asks for %s under full access', async (_name, extra) => {
+    const { driver, queries } = harness()
+    const adapter = await driver.create({ ...SESSION, permissionMode: 'full' })
+    const reading = collect(adapter)
+    void ask(queries[0]!, extra)
+    queries[0]!.finish()
+    expect((await reading).some((event) => event.type === 'approval-requested')).toBe(true)
+    await adapter.dispose()
+  })
+
+  it('still asks while Claude is only planning', async () => {
+    const { driver, queries } = harness()
+    const adapter = await driver.create({ ...SESSION, permissionMode: 'full' })
+    const events: AgentEvent[] = []
+    const reading = (async () => {
+      for await (const event of adapter.start()) events.push(event)
+    })()
+    queries[0]!.emit({ type: 'system', subtype: 'status', permissionMode: 'plan' })
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'notice')).toBe(true))
+    void ask(queries[0]!, SAFETY_CHECK)
+    queries[0]!.finish()
+    await reading
+    expect(events.some((event) => event.type === 'approval-requested')).toBe(true)
+    await adapter.dispose()
+  })
+
+  it('offers no lasting grant where Claude would not keep one', async () => {
+    const { driver, queries } = harness()
+    const adapter = await driver.create(SESSION)
+    const reading = collect(adapter)
+    void ask(queries[0]!, SAFETY_CHECK)
+    queries[0]!.finish()
+    const approval = (await reading).find((event) => event.type === 'approval-requested')
+    expect(
+      approval?.type === 'approval-requested' && approval.options.map((option) => option.kind),
+    ).toEqual(['allow_once', 'reject_once'])
+    await adapter.dispose()
+  })
+
   it('supports plan exit approval and AskUserQuestion through the existing UI events', async () => {
     const { driver, queries } = harness()
     const adapter = await driver.create(SESSION)
@@ -788,5 +1054,51 @@ describe('Claude SDK driver', () => {
     await reading
     expect(await adapter.steer!('too late')).toBe(false)
     await adapter.dispose()
+  })
+})
+
+describe('a guarded session', () => {
+  const guarded: AdapterSession = {
+    ...SESSION,
+    permissionMode: 'full',
+    toolGuard: ({ tool }) => (tool === 'Read' ? null : 'Chiefs do not write.'),
+  }
+
+  it('denies through a hook that also blocks when it breaks', async () => {
+    expect(buildClaudeOptions(SESSION, 'claude').hooks).toBeUndefined()
+    const [matcher] = buildClaudeOptions(guarded, 'claude').hooks!.PreToolUse!
+    expect(matcher).toMatchObject({ onFailure: 'block' })
+    // Without a `matcher` every tool is asked about, whatever its name.
+    expect(matcher).not.toHaveProperty('matcher')
+    const ask = (tool_name: string) =>
+      matcher!.hooks[0]!(
+        { hook_event_name: 'PreToolUse', tool_name, tool_input: {} } as never,
+        undefined,
+        { signal: new AbortController().signal },
+      )
+    expect(await ask('Read')).toEqual({})
+    expect(await ask('Write')).toEqual({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: 'Chiefs do not write.',
+      },
+    })
+  })
+
+  it('never moves to a transport that cannot ask', async () => {
+    const pool = new ClaudeSessionPool(100, 1)
+    pools.push(pool)
+    const create = vi.fn()
+    const driver = new ClaudeDriver('claude', {
+      pool,
+      query: () => {
+        throw new Error('this Claude Code is too old')
+      },
+      fallback: { kind: 'claude', create, hasLiveSession: () => true },
+    })
+    const outcome = await driver.create(guarded).then(collect, (error: unknown) => String(error))
+    expect(JSON.stringify(outcome)).toContain('too old')
+    expect(create).not.toHaveBeenCalled()
   })
 })

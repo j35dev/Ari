@@ -22,7 +22,8 @@ export function botTint(colour: number): CSSProperties {
   return { '--bot-h': botHue(colour) } as CSSProperties
 }
 
-function Eye({ mark }: { mark: EyeMark }) {
+/** One eye of a face, bot or Chief. */
+export function Eye({ mark }: { mark: EyeMark }) {
   if (mark.kind === 'circle')
     return <circle className="bot-eye" cx={mark.cx} cy={mark.cy} r={mark.r} />
   if (mark.kind === 'arc')

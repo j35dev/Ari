@@ -25,8 +25,11 @@ import type {
   Driver,
   ProviderAdapter,
   SessionAttachment,
+  SteerOutcome,
+  ToolGuard,
 } from '../driver'
 import { UNKNOWN_PROVIDER_CAPABILITIES, ONE_SHOT_PROVIDER_CAPABILITIES } from '../driver'
+import { ConversationMissingError, saysConversationMissing } from '../missing-conversation'
 import { promptWithAttachments, textWithAttachments } from '../attachments'
 import { streamProcessEvents } from '../process-stream'
 import { spawnCli, writeCliPrompt } from '../spawn-cli'
@@ -139,6 +142,11 @@ export interface LegacyChildProcess {
 
 export class CodexDriver implements Driver {
   readonly kind = 'codex' as const
+  /**
+   * Codex runs a command its own `.rules` files allow without asking anyone,
+   * and the app-server has no switch to ignore those files.
+   */
+  readonly toolGuard = 'partial' as const
 
   capabilities() {
     return this.options.probe === null
@@ -206,11 +214,16 @@ export class CodexDriver implements Driver {
           return adapter
         }
       } catch (error) {
+        if (error instanceof ConversationMissingError) throw error
+        if (session.toolGuard) throw error
         log.warn('codex app-server failed; falling back to exec --json', {
           error: formatUnknownError(error),
         })
       }
     }
+    // `exec` cannot ask before a command runs.
+    if (session.toolGuard)
+      throw new Error('This session needs Codex’s app-server, which this Codex does not have.')
     return this.createLegacy(session)
   }
 
@@ -231,6 +244,7 @@ export class CodexDriver implements Driver {
 
     const iterator = streamProcessEvents(child, mapCodexLine, {
       label: 'codex',
+      resuming: session.resumeOf !== null,
       stderrLog: (text) => log.debug('codex stderr', { text: text.slice(0, 500) }),
     })[Symbol.asyncIterator]()
 
@@ -259,10 +273,103 @@ export function threadOptions(mode: PermissionMode): {
   }
 }
 
+/** Codex features that act outside the approval requests Ari answers. */
+const UNGUARDED_FEATURES = [
+  'apps',
+  'plugins',
+  'remote_plugin',
+  'computer_use',
+  'browser_use',
+  'browser_use_external',
+  'in_app_browser',
+  'in_app_local_automation',
+  'multi_agent',
+  'multi_agent_v2',
+]
+
+/**
+ * A guarded thread's settings: every patch, and every command Codex does not know
+ * to be read-only, asks first, and the guard answers. The sandbox stays off because
+ * it would also cut `ari` off from Ari's control pipe.
+ */
+async function guardedThreadOptions(
+  connection: Pick<AppServerConnection, 'request'>,
+  cwd: string,
+): Promise<Record<string, unknown>> {
+  // A user's MCP server can write files without asking Codex or Ari.
+  const read = (await connection.request('config/read', { cwd }, 15_000)) as {
+    config?: { mcp_servers?: Record<string, unknown> | null }
+  } | null
+  return {
+    sandbox: 'danger-full-access',
+    approvalPolicy: 'untrusted',
+    config: {
+      features: Object.fromEntries(UNGUARDED_FEATURES.map((name) => [name, false])),
+      mcp_servers: Object.fromEntries(
+        Object.keys(read?.config?.mcp_servers ?? {}).map((name) => [name, { enabled: false }]),
+      ),
+    },
+  }
+}
+
+/**
+ * The command inside the shell Codex wraps it in, and which shell that is. Null
+ * for anything else, which the guard then refuses.
+ */
+export function unwrapCodexCommand(
+  command: string,
+): { script: string; shell: 'posix' | 'powershell' | 'cmd' } | null {
+  const wrapped =
+    /^(?:"([^"]+)"|'([^']+)'|(\S+)) (?:-NoProfile |-NoLogo )*(-lc|-c|-Command|\/c) ([\s\S]+)$/i.exec(
+      command,
+    )
+  if (!wrapped) return null
+  const program = (wrapped[1] ?? wrapped[2] ?? wrapped[3] ?? '').split(/[\\/]/).at(-1) ?? ''
+  const name = program.toLowerCase().replace(/\.exe$/, '')
+  const shell = ['bash', 'zsh', 'sh'].includes(name)
+    ? 'posix'
+    : ['powershell', 'pwsh'].includes(name)
+      ? 'powershell'
+      : name === 'cmd'
+        ? 'cmd'
+        : null
+  if (shell === null) return null
+  const script = unquoteWord(wrapped[5] as string)
+  return script === null ? null : { script, shell }
+}
+
+/** Codex prints its argv quoted for a POSIX shell. One whole quoted word, or null. */
+function unquoteWord(word: string): string | null {
+  if (/^[\w./:=@,+%-]+$/.test(word)) return word
+  if (/^'(?:[^']|'\\''|'"'"')*'$/.test(word)) return word.slice(1, -1).replace(/'\\''|'"'"'/g, "'")
+  if (/^"(?:[^"\\$`]|\\["\\$`])*"$/.test(word)) return word.slice(1, -1).replace(/\\(.)/g, '$1')
+  return null
+}
+
+/** Why a guarded session may not do what this approval request asks, or null. */
+function guardRefusal(guard: ToolGuard, method: string, params: Record<string, unknown>) {
+  if (method !== 'item/commandExecution/requestApproval')
+    return guard({ tool: 'file-change', input: params })
+  // Typing into a running program, or opening the network, is not a command to read.
+  if (params['kind'] !== undefined && params['kind'] !== 'command')
+    return guard({ tool: 'command-approval', input: params })
+  const command = typeof params['command'] === 'string' ? params['command'] : ''
+  const inner = unwrapCodexCommand(command)
+  return guard({
+    tool: 'bash',
+    input: { command: inner?.script ?? command },
+    shell: inner?.shell ?? 'unknown',
+  })
+}
+
 export interface CodexAppServerAdapter extends ProviderAdapter {
   respondApproval(approvalId: string, decision: AdapterApprovalDecision): void
   /** False when there is no live turn or the server refused the steer. */
-  steer(text: string, attachments?: readonly SessionAttachment[]): Promise<boolean>
+  steer(
+    text: string,
+    attachments?: readonly SessionAttachment[],
+    messageId?: string,
+  ): Promise<SteerOutcome>
   /** Bounded, transient wire evidence; child output never becomes root prose. */
   diagnostics(): CodexFrameDiagnostic[]
 }
@@ -292,6 +399,9 @@ function serverDecision(decision: AdapterApprovalDecision): string {
   // including for decisions `APPROVAL_DECISIONS` has no name for, like cancel.
   return typeof decision === 'string' ? APPROVAL_DECISIONS[decision] : decision.optionId
 }
+
+/** How long the end of a turn waits to hear whether a message sent meanwhile was refused. */
+const STEER_ANSWER_MS = 2_000
 
 /**
  * Live adapter over one `codex app-server` process for a single turn:
@@ -389,6 +499,32 @@ export async function createCodexAppServerAdapter(
   let disposed = false
   const beforeThread: string[] = []
   const beforeTurn: string[] = []
+  /** Steered messages Codex has not shown in the turn, which is when the model gets them. */
+  const steered = new Set<string>()
+  /** Steers Codex has not answered yet. */
+  const asking = new Set<Promise<unknown>>()
+  /** The turn is over and its end waits for those answers. */
+  let endHeld = false
+  /** Whether this Codex names the message it shows; null until it shows one. */
+  let showsSteered: boolean | null = null
+  const settleSteered = (stopped: boolean): AgentEvent[] => {
+    const left = [...steered]
+    steered.clear()
+    // Codex drops what a stopped turn has not read.
+    return left.map((messageId) =>
+      showsSteered === false
+        ? { type: 'message-read', messageId }
+        : { type: 'message-dropped', messageId, outcome: stopped ? 'unsent' : 'unknown' },
+    )
+  }
+  const observeUserMessage = (item: unknown): AgentEvent[] => {
+    const shown = item as { type?: string; clientId?: string | null } | undefined
+    if (shown?.type !== 'userMessage') return []
+    showsSteered ??= 'clientId' in shown
+    if (!showsSteered) return settleSteered(false)
+    const messageId = shown.clientId ?? ''
+    return steered.delete(messageId) ? [{ type: 'message-read', messageId }] : []
+  }
   /** `/goal` set the goal active: Ari stays on while Codex works toward it. */
   let goalPursuit = false
   let goalActive = false
@@ -488,6 +624,7 @@ export async function createCodexAppServerAdapter(
       clearServerTurnTimer()
     }
     if (isRoot && (method === 'item/started' || method === 'item/completed')) {
+      push(observeUserMessage(params['item']))
       if ((params['item'] as { type?: string } | undefined)?.type === 'collabAgentToolCall') {
         diagnose(line, method, 'native-collaboration')
       }
@@ -506,6 +643,14 @@ export async function createCodexAppServerAdapter(
           },
         ])
         return
+      }
+      if (session.toolGuard) {
+        const refused = guardRefusal(session.toolGuard, method, params) !== null
+        // Every command asks here, so under full access the guard's yes is the answer.
+        if (refused || session.permissionMode === 'full') {
+          connection.respond(inbound.requestId, { decision: refused ? 'decline' : 'accept' })
+          return
+        }
       }
       // Include the wire request as well as its full ownership. Two threads
       // may reuse item ids, and a later request may revisit the same item.
@@ -555,26 +700,45 @@ export async function createCodexAppServerAdapter(
       clearServerTurnTimer()
       activeTurnId = null
       const status = (params['turn'] as { status?: string } | undefined)?.status
-      push(children.end())
-      push(
-        inbound.events.map((event) =>
-          event.type === 'done'
-            ? {
-                ...event,
-                ...(['completed', 'interrupted', 'failed'].includes(status ?? '')
-                  ? {
-                      stopReason:
-                        status === 'interrupted'
-                          ? 'interrupted'
-                          : status === 'failed'
-                            ? 'error'
-                            : 'completed',
-                    }
-                  : {}),
-              }
-            : event,
-        ),
-      )
+      const end = (): void => {
+        endHeld = false
+        push(settleSteered(status === 'interrupted'))
+        push(children.end())
+        push(
+          inbound.events.map((event) =>
+            event.type === 'done'
+              ? {
+                  ...event,
+                  ...(['completed', 'interrupted', 'failed'].includes(status ?? '')
+                    ? {
+                        stopReason:
+                          status === 'interrupted'
+                            ? 'interrupted'
+                            : status === 'failed'
+                              ? 'error'
+                              : 'completed',
+                      }
+                    : {}),
+                }
+              : event,
+          ),
+        )
+      }
+      if (asking.size === 0) {
+        end()
+        return
+      }
+      // A message sent just now: its answer says whether it was refused, and so
+      // can run next, or was taken by a turn that no longer reads.
+      endHeld = true
+      let timer: NodeJS.Timeout | undefined
+      void Promise.race([
+        Promise.allSettled([...asking]),
+        new Promise((resolve) => (timer = setTimeout(resolve, STEER_ANSWER_MS))),
+      ]).then(() => {
+        clearTimeout(timer)
+        end()
+      })
       return
     }
     push(inbound.events)
@@ -602,6 +766,14 @@ export async function createCodexAppServerAdapter(
     cwd: session.workspacePath,
     approvalPolicy: options.approvalPolicy,
     ...(options.sandbox !== null ? { sandbox: options.sandbox } : {}),
+    ...(session.toolGuard
+      ? await guardedThreadOptions(connection, session.workspacePath).catch(
+          async (error: unknown) => {
+            await connection.kill()
+            throw error
+          },
+        )
+      : {}),
     ...(session.modelId !== null && session.modelId !== 'default'
       ? { model: session.modelId }
       : {}),
@@ -612,7 +784,16 @@ export async function createCodexAppServerAdapter(
       ? { ...baseThreadParams, threadId: session.resumeOf }
       : baseThreadParams,
     30_000,
-  )) as { thread?: { id?: string }; threadId?: string } | null
+  ).catch((error: unknown) => {
+    if (
+      session.resumeOf !== null &&
+      error instanceof AppServerRequestError &&
+      error.requestOutcome === 'refused' &&
+      saysConversationMissing(error.message)
+    )
+      throw new ConversationMissingError(session.resumeOf)
+    throw error
+  })) as { thread?: { id?: string }; threadId?: string } | null
   const threadId =
     typeof threadResult?.thread?.id === 'string'
       ? threadResult.thread.id
@@ -864,7 +1045,7 @@ export async function createCodexAppServerAdapter(
           return
         }
       }
-      if (connection.closed && queue.length === 0) {
+      if (connection.closed && !endHeld && queue.length === 0) {
         push(children.end())
         if (interrupted) {
           const done: AgentEvent & { stopReason: 'interrupted' } = {
@@ -887,7 +1068,7 @@ export async function createCodexAppServerAdapter(
       await new Promise<void>((resolve) => {
         notify = resolve
         // Re-check after subscribing to avoid missed-notification races.
-        if (queue.length > 0 || connection.closed) resolve()
+        if (queue.length > 0 || (connection.closed && !endHeld)) resolve()
       })
     }
   })()
@@ -937,31 +1118,40 @@ export async function createCodexAppServerAdapter(
       pendingApprovals.delete(approvalId)
       connection.respond(pending.requestId, { decision: serverDecision(decision) })
     },
-    steer: async (message, attachments = []) => {
+    steer: async (message, attachments = [], messageId) => {
       // Same image path as the turn's prompt: the staged files, named in text.
       const text = textWithAttachments(message, attachments)
       if (activeTurnId === null || terminal || disposed || connection.closed) {
         log.debug('codex steer ignored: no active turn')
         return false
       }
+      // The turn may show the message before the request is answered.
+      if (messageId !== undefined && showsSteered !== false) steered.add(messageId)
+      const asked = connection.request(
+        'turn/steer',
+        {
+          threadId,
+          expectedTurnId: activeTurnId,
+          input: [{ type: 'text', text }],
+          ...(messageId !== undefined ? { clientUserMessageId: messageId } : {}),
+        },
+        10_000,
+      )
+      asking.add(asked)
       try {
-        await connection.request(
-          'turn/steer',
-          {
-            threadId,
-            expectedTurnId: activeTurnId,
-            input: [{ type: 'text', text }],
-          },
-          10_000,
-        )
-        return true
+        await asked
+        return messageId === undefined || showsSteered === false ? true : 'pending'
       } catch (error: unknown) {
         log.debug('codex steer failed', { error: formatUnknownError(error) })
         // A refusal is safe to queue. A lost reply may follow accepted input,
         // so preserve uncertainty without failing the active turn's stream.
-        if (error instanceof AppServerRequestError && error.requestOutcome !== 'uncertain')
+        if (error instanceof AppServerRequestError && error.requestOutcome !== 'uncertain') {
+          if (messageId !== undefined) steered.delete(messageId)
           return false
+        }
         throw error
+      } finally {
+        asking.delete(asked)
       }
     },
     dispose: async () => {

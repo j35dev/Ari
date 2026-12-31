@@ -32,10 +32,13 @@ import type { ChildTask } from '@ari/contracts/agent-control'
 import { ChevronDown, X } from 'lucide-react'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { AttachmentRef } from '@ari/contracts/attachments'
+import { foldPending, type PendingMessages as Pending } from '@ari/contracts/pending-messages'
 import type { Message } from '@ari/contracts/message'
 import type { Session } from '@ari/contracts/session'
 import { hasProviderContext } from '@ari/contracts/session'
+import type { Chief } from '@ari/contracts/chiefs'
 import { canSwitchProvider, isHelmSession } from '@ari/contracts/helm'
+import { ChiefAvatar } from '@ari/ui/chief-avatar'
 import type { ProviderSwitch, TurnTimes } from '../transcript/types'
 import type {
   CatalogModelInfo,
@@ -61,12 +64,12 @@ import { AriaMark } from '@ari/ui/aria-mark'
 import { chip, cx, outlineButton } from '../../lib/recipes'
 import type { ariaActivity } from '../aria/aria-activity'
 import { TranscriptView } from '../transcript'
+import { PendingMessages, type PendingMessage } from '../transcript/PendingMessages'
 import {
   Composer,
   type ComposerDraft,
   type ComposerRecovery,
   type ComposerSeed,
-  type QueuedMessageView,
 } from '../composer/Composer'
 import { readSessionDraftText } from '../composer/use-drafts'
 import {
@@ -251,7 +254,13 @@ function StoreTranscript({
   )
 }
 
-const EMPTY_BACKGROUND = { tasks: [] as BackgroundTask[], reporting: false, since: null }
+const NO_PENDING: Pending = { queued: [], unsent: [] }
+const EMPTY_BACKGROUND = {
+  tasks: [] as BackgroundTask[],
+  reporting: false,
+  workingSince: null,
+  since: null,
+}
 
 /** Who an approval is from when a Claude sub-agent asked, for its card. */
 function subagentRequester(task: BackgroundTask | undefined, providerLabel: string): string {
@@ -361,6 +370,7 @@ function SessionViewContent({
   onOpenAria,
   ariaStatus,
   ariaDesk,
+  chief,
   hidden = false,
   onComposerReady,
 }: {
@@ -385,6 +395,8 @@ function SessionViewContent({
   ariaStatus?: ReturnType<typeof ariaActivity>
   /** Aria's empty chat: how things stand, and the work under the composer. */
   ariaDesk?: { heading: string; list?: ReactNode }
+  /** Whose chat this is, when it is a Chief's. */
+  chief?: Pick<Chief, 'name' | 'look'> | undefined
   /**
    * Kept mounted behind the pane's current session. The journal subscription
    * stays live so the view is current when it returns, but its subtree's
@@ -466,7 +478,7 @@ function SessionViewContent({
   const [providerSwitches, setProviderSwitches] = useState<ProviderSwitch[]>([])
   const [providerContext, setProviderContext] = useState(EMPTY_PROVIDER_CONTEXT)
   const providerLocked = !providerSwitchable && hasProviderContext(providerContext)
-  const [queued, setQueued] = useState<QueuedMessageView[]>([])
+  const [pending, setPending] = useState<Pending>(NO_PENDING)
   const [approvals, setApprovals] = useState<PendingApproval[]>([])
   const [pendingQuestion, setPendingQuestion] = useState<PendingQuestion | null>(null)
   const [turnError, setTurnError] = useState<string | null>(null)
@@ -525,6 +537,8 @@ function SessionViewContent({
   const [background, setBackground] = useState<{
     tasks: BackgroundTask[]
     reporting: boolean
+    /** When the agent began the run it is on with no turn, if it is on one. */
+    workingSince: number | null
     since: number | null
   }>(EMPTY_BACKGROUND)
   const reportingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -665,7 +679,7 @@ function SessionViewContent({
       },
     }
     chosenModelRef.current = null
-    setQueued([])
+    setPending(NO_PENDING)
     setApprovals([])
     setPendingQuestion(null)
     setTurnError(null)
@@ -767,6 +781,15 @@ function SessionViewContent({
           (retiring?.attempt !== attempt || frame.replay === true || frame.replayDone === true)
         )
           return
+        if (typeof frame.betweenTurns === 'boolean') {
+          const working = frame.betweenTurns
+          setBackground((prev) =>
+            (prev.workingSince !== null) === working
+              ? prev
+              : { ...prev, workingSince: working ? Date.now() : null },
+          )
+          if (frame.replayDone !== true) return
+        }
         if (frame.replayStart === true) {
           if (!replayDoneRef.current) return
           continuedReplay = true
@@ -822,7 +845,7 @@ function SessionViewContent({
           setApprovals(model.pendingApprovals)
           setPendingQuestion(model.pendingInputs.at(-1) ?? null)
           if (attempt > 1 || continuedReplay) {
-            setQueued(model.queuedMessages)
+            setPending({ queued: model.queuedMessages, unsent: model.unsentMessages ?? [] })
             setBackground((prev) => ({ ...prev, tasks: model.backgroundTasks ?? [] }))
           }
           // All buffered events predate this runtime boundary. Journaled starts
@@ -988,8 +1011,10 @@ function SessionViewContent({
         setHelm(isHelmSession(event.session))
         break
       case 'session.provider.switched':
+        // The note in the chat already says that Ari continued by itself.
+        if (event.reason === 'conversation-missing') break
         setProviderSwitches((prev) => [...prev, event])
-        if (live)
+        if (live && event.reason === undefined)
           onDefaultsChangeRef.current({
             ...defaultsRef.current,
             driverKind: event.driverKind,
@@ -1035,6 +1060,7 @@ function SessionViewContent({
         refreshTasksRef.current()
         break
       case 'user.message.added':
+        setPending((previous) => foldPending(previous, event))
         setProviderContext((previous) =>
           previous.hasMessages ? previous : { ...previous, hasMessages: true },
         )
@@ -1136,34 +1162,11 @@ function SessionViewContent({
         if (live && settleSoundRef.current && !hiddenRef.current) {
           playSettleSound(event.stopReason === 'error' ? 'error' : 'complete')
         }
-        // Queue continuation is the engine's job now: after a clean settle
-        // it dequeues the oldest message and runs it as the next turn.
-        // Steered follow-ups dequeue immediately and arrive as
-        // user.message.added so they stay visible in the transcript.
         break
       }
       case 'message.enqueued':
-        setQueued((prev) => [
-          ...prev,
-          {
-            text: event.text,
-            attachments: event.attachments ?? [],
-            ...(event.origin ? { origin: event.origin } : {}),
-          },
-        ])
-        break
       case 'message.dequeued':
-        setQueued((prev) => {
-          const want = (event.attachments ?? []).map((a) => a.id).join(',')
-          const idx = prev.findIndex(
-            (q) =>
-              q.text === event.text &&
-              JSON.stringify(q.origin ?? null) === JSON.stringify(event.origin ?? null) &&
-              (event.attachments === undefined ||
-                q.attachments.map((a) => a.id).join(',') === want),
-          )
-          return idx < 0 ? prev : [...prev.slice(0, idx), ...prev.slice(idx + 1)]
-        })
+        setPending((previous) => foldPending(previous, event))
         break
       case 'approval.requested':
         // Replayed requests wait for the runtime boundary before becoming
@@ -1534,7 +1537,7 @@ function SessionViewContent({
                 text: outgoing,
                 attachments: refs,
               },
-              running ? 'Couldn’t queue message' : 'Couldn’t send message',
+              'Couldn’t send message',
               restoreDraft,
             ).then((accepted) => {
               if (accepted) {
@@ -1626,57 +1629,36 @@ function SessionViewContent({
     )
   }, [sessionId, dispatch])
 
-  // Queue management. Steering is best-effort by nature — the engine reports a
-  // provider that cannot take a mid-turn message, and the message stays queued.
-  const handleSteerQueued = useCallback(
-    (message: QueuedMessageView) => {
+  const handleSendPending = useCallback(
+    ({ id, text, attachments }: PendingMessage) => {
       void dispatch(
-        {
-          type: 'message.steer',
-          sessionId,
-          text: message.text,
-          attachments: message.attachments,
-        },
-        'Couldn’t steer message',
+        { type: 'message.steer', sessionId, ...(id ? { messageId: id } : {}), text, attachments },
+        'Couldn’t send message',
       )
     },
     [sessionId, dispatch],
   )
 
-  const handleRemoveQueued = useCallback(
-    (message: QueuedMessageView) => {
+  const handleRemovePending = useCallback(
+    ({ id, text, attachments }: PendingMessage) => {
       void dispatch(
-        {
-          type: 'message.dequeue',
-          sessionId,
-          text: message.text,
-          attachments: message.attachments,
-        },
-        'Couldn’t remove queued message',
+        { type: 'message.dequeue', sessionId, ...(id ? { messageId: id } : {}), text, attachments },
+        'Couldn’t remove message',
       )
     },
     [sessionId, dispatch],
   )
 
-  // Edit is a text-only draft. An imaged message has nowhere to carry its
-  // attachments, so it stays queued instead of dropping them on the way back.
-  const handleEditQueued = useCallback(
-    (message: QueuedMessageView) => {
-      if (message.attachments.length > 0) return
+  const handleEditPending = useCallback(
+    ({ id, text, attachments }: PendingMessage) => {
       if (readSessionDraftIntent(viewKey).recoveries.length >= MAX_RECOVERIES) return
-      // The draft changes only after the engine accepts the dequeue. Applying
-      // it first wipes an in-progress draft when the row was already sent.
+      // The draft changes only after the engine accepts: the agent may have
+      // read the message by now, and a draft in progress must survive that.
       void dispatch(
-        {
-          type: 'message.dequeue',
-          sessionId,
-          text: message.text,
-          attachments: message.attachments,
-        },
-        'Couldn’t edit queued message',
+        { type: 'message.dequeue', sessionId, ...(id ? { messageId: id } : {}), text, attachments },
+        'Couldn’t edit message',
       ).then((accepted) => {
-        if (!accepted) return
-        rememberUnsent({ sessionId, text: message.text, files: [], notes: [], picks: [] })
+        if (accepted) rememberUnsent({ sessionId, text, files: [], notes: [], picks: [] })
       })
     },
     [sessionId, dispatch, rememberUnsent],
@@ -1735,6 +1717,17 @@ function SessionViewContent({
     // No composer Files to restore: the resend does not come from the draft.
     dispatchSend(lastUserMessage.text, lastUserMessage.attachments, [], false)
   }, [running, lastUserMessage, dispatchSend])
+
+  const startFreshConversation = useCallback(() => {
+    void dispatch(
+      { type: 'session.provider.restart', sessionId },
+      'Could not start a fresh conversation',
+    ).then((started) => {
+      if (!started) return
+      dismissedErrorTurnIdRef.current = errorTurnIdRef.current
+      setTurnError(null)
+    })
+  }, [dispatch, sessionId])
 
   const respondApproval = useCallback(
     (approvalId: string, answer: ApprovalAnswer) => {
@@ -2121,16 +2114,21 @@ function SessionViewContent({
     pendingPlan === null &&
     turnError === null
 
-  const backgroundShown = backgroundSummary(shellTasks, background.reporting) !== null
+  // At work with no turn, as when a sub-agent's result woke it: the chat shows
+  // that like any reply. Only the turn's own controls stay tied to `running`.
+  const workingAlone = !running && background.workingSince !== null
+  const reporting = background.reporting && !workingAlone
+  const backgroundShown = backgroundSummary(shellTasks, reporting) !== null
   const childrenShown = childSessions.length > 0 || subagents.length > 0
   const [triageCase, setTriageCase] = useTriageCase(
     projectId === TRIAGE_GROUP_ID ? sessionId : null,
   )
   // Something waiting on an answer comes before what to do with the result.
   const triageShown = triageCase !== null && !composerAttentionRequired
-  const queuedForComposer = useMemo(
+  const pendingMessages = useMemo<PendingMessage[]>(
     () =>
-      queued.map((message) => ({
+      // What needs a decision was sent first.
+      [...pending.unsent, ...pending.queued].map((message) => ({
         ...message,
         ...(message.origin && message.origin.kind !== 'human'
           ? {
@@ -2143,7 +2141,27 @@ function SessionViewContent({
             }
           : {}),
       })),
-    [queued, sessionTitle],
+    [pending, sessionTitle],
+  )
+  const lastPending = pendingMessages.findLast(
+    (message) => !message.senderLabel && message.attachments.length === 0,
+  )
+  const editLastPending = useMemo(
+    () => (lastPending ? () => handleEditPending(lastPending) : undefined),
+    [lastPending, handleEditPending],
+  )
+  const pendingBubbles = useMemo(
+    () =>
+      pendingMessages.length > 0 ? (
+        <PendingMessages
+          messages={pendingMessages}
+          running={running}
+          onSend={handleSendPending}
+          onEdit={handleEditPending}
+          onRemove={handleRemovePending}
+        />
+      ) : null,
+    [pendingMessages, running, handleSendPending, handleEditPending, handleRemovePending],
   )
 
   const status = useMemo<SessionStatus>(
@@ -2174,6 +2192,11 @@ function SessionViewContent({
     ],
   )
 
+  const chiefMark = useMemo(
+    () => (chief ? <ChiefAvatar look={chief.look} size={64} /> : undefined),
+    [chief],
+  )
+
   // The composer is built only when something it shows changes: a session
   // view re-render (telemetry, child snapshots) must not re-render the editor
   // and its chips, nor re-measure the dock's layout animation around it.
@@ -2181,7 +2204,13 @@ function SessionViewContent({
     () => (
       <Composer
         centered={centered}
-        placeholder={helm ? 'Ask Aria to start, check or finish work in any project…' : undefined}
+        placeholder={
+          helm
+            ? 'Ask Aria to start, check or finish work in any project…'
+            : chief
+              ? `Message ${chief.name}`
+              : undefined
+        }
         onReady={
           !hidden && centered && metadataReadySession === sessionId ? onComposerReady : undefined
         }
@@ -2193,10 +2222,7 @@ function SessionViewContent({
         onRecover={recoverMessage}
         onStop={handleStop}
         running={running}
-        queued={queuedForComposer}
-        onSteerQueued={handleSteerQueued}
-        onRemoveQueued={handleRemoveQueued}
-        onEditQueued={handleEditQueued}
+        onEditPending={editLastPending}
         seed={composerSeed ?? undefined}
         suggestions={fileSuggestions.length > 0 ? fileSuggestions : undefined}
         {...(slashCommands ? { commands: slashCommands.commands } : {})}
@@ -2311,7 +2337,7 @@ function SessionViewContent({
                   <BackgroundWork
                     providerLabel={nativeProviderLabel}
                     tasks={shellTasks}
-                    reporting={background.reporting}
+                    reporting={reporting}
                     since={background.since}
                   />
                 </>
@@ -2380,6 +2406,7 @@ function SessionViewContent({
     [
       centered,
       viewKey,
+      chief,
       remote,
       hostCatalog,
       hostBlocked,
@@ -2397,10 +2424,7 @@ function SessionViewContent({
       recoverMessage,
       handleStop,
       running,
-      queuedForComposer,
-      handleSteerQueued,
-      handleRemoveQueued,
-      handleEditQueued,
+      editLastPending,
       composerSeed,
       fileSuggestions,
       composerAttentionRequired,
@@ -2459,8 +2483,7 @@ function SessionViewContent({
     ? (
         [
           ['files.index', 'File suggestions'],
-          ['message.dequeue', 'Queue editing'],
-          ['message.steer', 'Steering'],
+          ['message.dequeue', 'Editing unread messages'],
           ['session.stopChildren', 'Stopping child sessions'],
           ['approval.respond', 'Approvals'],
           ['input.respond', 'Answers'],
@@ -2585,20 +2608,21 @@ function SessionViewContent({
               onQuoteAssistant={handleQuoteAssistant}
               onRegenerate={lastUserMessage !== null ? resendLastPrompt : undefined}
               regenerateDisabled={running || sendPending}
-              running={running}
+              running={running || workingAlone}
               chatStyle={engineSettings?.appearance.chatStyle ?? 'conversation'}
               chatSteps={engineSettings?.appearance.chatSteps ?? 'clean'}
               turnTimes={turnTimes}
               header={<PlanPanel sessionId={sessionId} refreshNonce={planNonce} />}
               onDiffComment={handleDiffComment}
               working={
-                running ? (
+                running || workingAlone ? (
                   <WorkingGlyph
-                    startedAt={telemetry.startedAt}
+                    startedAt={running ? telemetry.startedAt : background.workingSince}
                     waiting={approvals.length > 0 || pendingQuestion !== null}
                   />
                 ) : null
               }
+              pending={pendingBubbles}
               delegations={delegations}
               providerSwitches={providerSwitches}
               modelLabel={modelLabel}
@@ -2649,6 +2673,7 @@ function SessionViewContent({
               dismissedErrorTurnIdRef.current = errorTurnIdRef.current
               setTurnError(null)
             }}
+            {...(remote ? {} : { onStartFresh: startFreshConversation })}
             resume={turnResume}
           />
         ) : null}
@@ -2694,7 +2719,10 @@ function SessionViewContent({
           aria={helm}
           ariaState={ariaStatus?.state}
           desk={helm ? ariaDesk?.list : undefined}
-          heading={helm ? ariaDesk?.heading : undefined}
+          heading={
+            helm ? ariaDesk?.heading : chief ? `What should ${chief.name} take care of?` : undefined
+          }
+          mark={chiefMark}
         >
           <SessionStatusContext.Provider value={status}>{composer}</SessionStatusContext.Provider>
         </ComposerDock>
@@ -2873,7 +2901,8 @@ export function SessionModelPicker({
     onChange: onEffortChange,
     disabledReason,
   })
-  return <ModelSelector {...model} effort={control} />
+  // Effort belongs to a model, so it waits until one is picked.
+  return <ModelSelector {...model} effort={model.unchosen === undefined ? control : null} />
 }
 
 /** Permission-mode chip in the composer foot. */

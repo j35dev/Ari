@@ -360,12 +360,21 @@ const allowances: Record<string, RemoteAllowance> = {
     updatedAt: Date.now(),
   },
 }
-/** What waits behind the turn in progress. */
+/** What the agent has not read: on its way, waiting for the turn to end, or never sent. */
 const waiting = [
   { text: 'Then check the same screens in light mode', attachments: [] },
   { text: 'Write down what changed in the README', attachments: [] },
-  { text: 'And run the mobile tests before you stop', attachments: [] },
-].slice(0, view === 'queued-two' ? 2 : 3)
+]
+  .slice(0, 2)
+  .map((message, index) => ({
+    ...message,
+    delivery:
+      view === 'unsent'
+        ? (['uncertain', 'stopped'] as const)[index]
+        : view === 'queued'
+          ? ('waiting' as const)
+          : ('sending' as const),
+  }))
 const capabilities = [
   'session.restore',
   'session.destroy',
@@ -452,6 +461,8 @@ let app = {
   aria: view === 'aria-empty' ? { ...ariaSummary, status: 'idle' } : ariaSummary,
   bots: view === 'bots-empty' ? [] : bots,
   botsOffered: view !== 'home-plain',
+  chiefs: [],
+  chiefsOffered: false,
   wake: 0,
   openAria: async () => 'review-aria',
   newAriaChat: async () => 'review-aria',
@@ -761,6 +772,7 @@ let app = {
               }
             : {}),
           ...(view.startsWith('queued') ? { queuedMessages: [...waiting] } : {}),
+          ...(view === 'unsent' ? { queuedMessages: [], unsentMessages: [...waiting] } : {}),
           pendingApprovals:
             attention.find((item) => item.sessionId === args.sessionId)?.pendingApprovals ?? [],
           pendingInputs:

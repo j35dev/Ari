@@ -188,6 +188,20 @@ it('creates a bot with a permanent chat in its own hidden project', async () => 
   expect((await bots.getBot(bot.id))?.name).toBe('Scout')
 })
 
+it('gives a chat an earlier version retitled its bot’s name back when it starts', async () => {
+  const { bot } = await bots.create(input)
+  const other = await bots.create({ ...input, name: 'Quill' })
+  const chat = engine.models.get(bot.sessionId!)!
+  chat.session = { ...chat.session!, title: 'Check the build' }
+  engine.commands.length = 0
+  await bots.start()
+  expect(chat.session.title).toBe('Scout')
+  expect(engine.commands).toEqual([
+    { type: 'session.update', sessionId: bot.sessionId, title: 'Scout' },
+  ])
+  expect(engine.models.get(other.bot.sessionId!)!.session!.title).toBe('Quill')
+})
+
 it('removes the record when the chat cannot be created', async () => {
   engine.createSession = async () => {
     throw new Error('no provider')

@@ -68,10 +68,11 @@ describe('claude stdin control frames', () => {
     void adapter.steer('focus on the parser module now')
 
     expect(child.lines).toHaveLength(1)
-    expect(JSON.parse(child.lines.join(''))).toEqual(
-      buildUserFrame('focus on the parser module now'),
-    )
-    expect(child.lines.join('')).toMatchSnapshot()
+    // Claude names the message by this id when it reads it.
+    const { uuid, ...frame } = JSON.parse(child.lines.join('')) as Record<string, unknown>
+    expect(uuid).toMatch(/^[0-9a-f-]{36}$/)
+    expect(frame).toEqual(buildUserFrame('focus on the parser module now'))
+    expect(`${JSON.stringify(frame)}\n`).toMatchSnapshot()
   })
 
   it('reports a steer as undelivered when stdin is gone', () => {
@@ -89,6 +90,47 @@ describe('claude stdin control frames', () => {
 
     expect(adapter.steer('focus on the parser')).toBe(true)
     expect(child.lines).toHaveLength(1)
+  })
+
+  it('counts a steer as read when Claude repeats it, and waits for the reply to one it missed', async () => {
+    const { child, adapter } = harness()
+    const events: { type: string }[] = []
+    const reading = (async () => {
+      for await (const event of adapter.start()) events.push(event)
+    })()
+    const uuidOf = (index: number): string =>
+      (JSON.parse(child.lines[index]!) as { uuid: string }).uuid
+    const result = (uuids: string[]) => ({
+      type: 'result',
+      subtype: 'success',
+      user_message_uuids: uuids,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    })
+    expect(adapter.steer('one', [], 'msg_1')).toBe('pending')
+    expect(adapter.steer('two', [], 'msg_2')).toBe('pending')
+    emitStdout(child, {
+      type: 'user',
+      uuid: uuidOf(0),
+      isReplay: true,
+      message: { content: 'one' },
+    })
+    emitStdout(child, result([uuidOf(0)]))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(events).toContainEqual({ type: 'message-read', messageId: 'msg_1' })
+    expect(events.some(({ type }) => type === 'done')).toBe(false)
+    emitStdout(child, {
+      type: 'user',
+      uuid: uuidOf(1),
+      isReplay: true,
+      message: { content: 'two' },
+    })
+    emitStdout(child, result([uuidOf(1)]))
+    await vi.waitFor(() => expect(events.some(({ type }) => type === 'done')).toBe(true))
+    expect(events).toContainEqual({ type: 'message-read', messageId: 'msg_2' })
+    expect(events.filter(({ type }) => type === 'done')).toHaveLength(1)
+    child.emit('close', 0, null)
+    ;(child.stdout as PassThrough).end()
+    await reading
   })
 
   it('steers with images as image blocks, naming any file it could not read', async () => {

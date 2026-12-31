@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { AttachmentRef } from '@ari/contracts/attachments'
+import { flushSync } from 'react-dom'
+import type { AttachmentRef, QueuedMessage } from '@ari/contracts/attachments'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { Message } from '@ari/contracts/message'
 import type { SessionEventFrame } from '@ari/contracts/rpc'
@@ -7,7 +8,11 @@ import { rpc } from '../../../lib/rpc'
 import type { ApprovalAnswer } from '../../approvals/ApprovalCard'
 import { historyJournal } from '../../session/history-journal'
 import { stageImages } from '../../composer/stage-images'
-import { transcriptStore, useTranscriptMessages } from '../../session/transcript-store'
+import {
+  transcriptStore,
+  useTranscriptMessages,
+  type TranscriptStore,
+} from '../../session/transcript-store'
 import type { ChatSpawn, ChatTurn } from './chat-items'
 
 type Controls = ReturnType<ReturnType<typeof historyJournal>['controls']>['model']
@@ -21,36 +26,56 @@ export interface BotSession {
   running: boolean
   turns: ReadonlyMap<string, ChatTurn>
   spawns: readonly ChatSpawn[]
-  /** Messages the user sent that wait for the running turn to end. */
-  queued: readonly string[]
+  /** The newest messages are here and older ones are on their way. */
+  earlierPending: boolean
+  /** Messages the user sent that the bot has not read yet. */
+  pending: readonly QueuedMessage[]
   approvals: PendingApproval[]
   question: PendingQuestion | null
   /** The last thing that went wrong: an unreadable chat or a rejected action. */
   error: string | null
   /** Sends a message, staging any images first. Resolves false when it was not sent. */
   send: (text: string, images?: File[]) => Promise<boolean>
+  /** Sends a message again that the bot never read. */
+  sendPending: (message: QueuedMessage) => void
+  /** Takes back a message the bot has not read; false when it already has. */
+  removePending: (message: QueuedMessage) => Promise<boolean>
   stop: () => void
   respondApproval: (approvalId: string, answer: ApprovalAnswer) => void
   answer: (value: string) => void
+  /** Starts the provider's conversation over from Ari's own history. */
+  startFresh: () => void
+  /** It was started over, and nothing has been sent since. */
+  startedFresh: boolean
 }
 
 interface Live {
+  startedFresh: boolean
   running: boolean
   turns: Map<string, ChatTurn>
   spawns: ChatSpawn[]
-  queued: string[]
+  earlierPending: boolean
+  pending: QueuedMessage[]
   approvals: PendingApproval[]
   question: PendingQuestion | null
 }
 
 const EMPTY: Live = {
+  startedFresh: false,
   running: false,
   turns: new Map(),
   spawns: [],
-  queued: [],
+  earlierPending: false,
+  pending: [],
   approvals: [],
   question: null,
 }
+
+/**
+ * What a chat showed when it was last left, kept as long as its transcript is.
+ * Only history: whether something runs or waits is always read again.
+ */
+const lastShown = new WeakMap<TranscriptStore, Live>()
 
 function failure(reason: unknown, fallback: string): string {
   return reason instanceof Error && reason.message ? reason.message : fallback
@@ -66,7 +91,7 @@ function failure(reason: unknown, fallback: string): string {
 export function useBotSession(sessionId: string): BotSession {
   const store = useMemo(() => transcriptStore(sessionId), [sessionId])
   const messages = useTranscriptMessages(store)
-  const [live, setLive] = useState<Live>(EMPTY)
+  const [live, setLive] = useState<Live>(() => lastShown.get(store) ?? EMPTY)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -74,7 +99,7 @@ export function useBotSession(sessionId: string): BotSession {
     let cancelled = false
     const history = historyJournal(store)
     history.begin()
-    setLive(EMPTY)
+    setLive(lastShown.get(store) ?? EMPTY)
     setReady(false)
     setError(null)
 
@@ -83,19 +108,24 @@ export function useBotSession(sessionId: string): BotSession {
     const turns = new Map<string, ChatTurn>()
     const spawns: ChatSpawn[] = []
     let replayDone = false
+    let snapshotSeq = 0
+    let earlierPending = false
     let running = false
+    let startedFresh = false
     let frame: number | null = null
 
     const sync = (): void => {
       const { model } = history.controls()
       setLive({
+        startedFresh,
         running,
         turns: new Map(turns),
         spawns: [...spawns],
+        earlierPending,
         // Only what the user typed: a routine or another session waiting is not theirs.
-        queued: model.queuedMessages
-          .filter((message) => message.origin === undefined || message.origin.kind === 'human')
-          .map((message) => message.text || 'Image'),
+        pending: [...(model.unsentMessages ?? []), ...model.queuedMessages].filter(
+          (message) => message.origin === undefined || message.origin.kind === 'human',
+        ),
         approvals: running ? model.pendingApprovals : [],
         question: running ? (model.pendingInputs.at(-1) ?? null) : null,
       })
@@ -110,12 +140,15 @@ export function useBotSession(sessionId: string): BotSession {
       }
       const event = history.add(raw)
       switch (event.type) {
-        case 'user.message.added':
         case 'assistant.parts.appended':
           return false
         case 'turn.started':
           turns.set(event.turnId, { startedAt: event.at, endedAt: null, startedLive: replayDone })
           if (replayDone) running = true
+          startedFresh = false
+          break
+        case 'session.provider.switched':
+          startedFresh = event.reason === 'restarted'
           break
         case 'turn.settled': {
           const turn = turns.get(event.turnId)
@@ -153,7 +186,8 @@ export function useBotSession(sessionId: string): BotSession {
       history.publish()
     }
 
-    const unsubscribe = rpc.subscribe('session.events', { sessionId }, (payload) => {
+    const wanted = { sessionId, newestFirst: true }
+    const unsubscribe = rpc.subscribe('session.events', wanted, (payload) => {
       if (cancelled) return
       const packet = payload as SessionEventFrame
       if (packet.sessionId !== sessionId) return
@@ -168,19 +202,39 @@ export function useBotSession(sessionId: string): BotSession {
             ? packet.liveTurnId !== null
             : history.controls().model.activeTurnId !== null
         if (packet.replayOutcome === 'incomplete') setError('Some of this chat could not be read.')
-        publish()
-        sync()
-        setReady(true)
+        // One pass: the messages and their turns would otherwise draw the chat twice.
+        flushSync(() => {
+          publish()
+          sync()
+          setReady(true)
+        })
         return
       }
       if (packet.snapshot) {
-        history.seed(
-          packet.snapshot.seq,
+        snapshotSeq = packet.snapshot.seq
+        const shown = history.seed(
+          snapshotSeq,
           packet.snapshot.messages.map((json) => JSON.parse(json) as Message),
+          packet.earlierFollows,
         )
+        earlierPending = packet.earlierFollows === true && !shown
         for (const row of packet.snapshot.controls)
           ingest(JSON.parse(row.json) as JournalEvent, row.anchor)
-        publish()
+        // The end of the replay is right behind it, and shows it.
+        return
+      }
+      if (packet.earlierSaved) {
+        earlierPending = false
+        history.prepend([
+          {
+            seq: snapshotSeq,
+            messages: packet.earlierSaved.map((json) => JSON.parse(json) as Message),
+          },
+        ])
+        flushSync(() => {
+          publish()
+          sync()
+        })
         return
       }
       if (packet.replay === true) {
@@ -207,6 +261,13 @@ export function useBotSession(sessionId: string): BotSession {
 
     return () => {
       cancelled = true
+      if (replayDone)
+        lastShown.set(store, {
+          ...EMPTY,
+          turns: new Map([...turns].map(([id, turn]) => [id, { ...turn, startedLive: false }])),
+          spawns: [...spawns],
+          earlierPending,
+        })
       if (frame !== null) cancelAnimationFrame(frame)
       unsubscribe()
     }
@@ -227,7 +288,6 @@ export function useBotSession(sessionId: string): BotSession {
     }
   }, [])
 
-  const running = live.running
   const send = useCallback(
     async (text: string, images: File[] = []): Promise<boolean> => {
       let attachments: AttachmentRef[] = []
@@ -239,24 +299,40 @@ export function useBotSession(sessionId: string): BotSession {
           return false
         }
       }
-      const message = { sessionId, text, attachments }
-      const sent = await dispatch(
-        { type: 'message.enqueue', ...message },
+      return dispatch(
+        { type: 'message.enqueue', sessionId, text, attachments },
         'Could not send the message.',
       )
-      if (sent && running) {
-        // The saved entry remains the follow-up if a live transport cannot take it.
-        void rpc
-          .invoke('command.dispatch', { command: { type: 'message.steer', ...message } })
-          .catch(() => undefined)
-      }
-      return sent
     },
-    [dispatch, running, sessionId],
+    [dispatch, sessionId],
+  )
+
+  const pendingAction = useCallback(
+    (type: 'message.steer' | 'message.dequeue', { id, text, attachments }: QueuedMessage) =>
+      dispatch(
+        { type, sessionId, ...(id ? { messageId: id } : {}), text, attachments },
+        type === 'message.steer' ? 'Could not send the message.' : 'Could not take it back.',
+      ),
+    [dispatch, sessionId],
+  )
+  const sendPending = useCallback(
+    (message: QueuedMessage) => void pendingAction('message.steer', message),
+    [pendingAction],
+  )
+  const removePending = useCallback(
+    (message: QueuedMessage) => pendingAction('message.dequeue', message),
+    [pendingAction],
   )
 
   const stop = useCallback(() => {
     void dispatch({ type: 'turn.interrupt', sessionId }, 'Could not stop the bot.')
+  }, [dispatch, sessionId])
+
+  const startFresh = useCallback(() => {
+    void dispatch(
+      { type: 'session.provider.restart', sessionId },
+      'Could not start a fresh conversation.',
+    )
   }, [dispatch, sessionId])
 
   const respondApproval = useCallback(
@@ -289,16 +365,21 @@ export function useBotSession(sessionId: string): BotSession {
   return {
     messages,
     ready,
-    running,
+    running: live.running,
     turns: live.turns,
     spawns: live.spawns,
-    queued: live.queued,
+    earlierPending: live.earlierPending,
+    pending: live.pending,
     approvals: live.approvals,
     question,
     error,
     send,
+    sendPending,
+    removePending,
     stop,
     respondApproval,
     answer,
+    startFresh,
+    startedFresh: live.startedFresh,
   }
 }

@@ -1,3 +1,4 @@
+import { saysConversationMissing } from '../missing-conversation'
 import type { AgentEvent, SubagentActivity } from '@ari/contracts/agent-event'
 import { formatUnknownError } from '@ari/shared/result'
 import { imageOutputEvents } from '../image-output'
@@ -66,6 +67,7 @@ export interface NativeLine {
   uuid?: string
   user_message_uuid?: string
   user_message_uuids?: string[]
+  isReplay?: boolean
   origin?: { kind?: string }
   message?: {
     id?: string
@@ -106,6 +108,8 @@ export interface NativeLine {
   patch?: Record<string, unknown>
   tasks?: NativeLine[]
   errors?: string[]
+  /** Why the CLI gave up before its first turn, e.g. `resume_target_not_found`. */
+  startup_failure_reason?: string
   terminal_reason?: string
   /** `local_command_output`: what a local slash command printed. */
   content?: unknown
@@ -115,6 +119,12 @@ export interface NativeLine {
   terminal_slash_commands?: string[]
   skills?: string[]
   num_turns?: number
+  /** `api_retry`: which attempt failed, and how long until the next one. */
+  attempt?: number
+  retry_delay_ms?: number
+  error_status?: number | null
+  /** `api_retry`: the server never answered; the wait was long already. */
+  no_response?: { waited_ms?: number }
   permissionMode?: string
   tool_name?: string
   elapsed_time_seconds?: number
@@ -206,7 +216,9 @@ export function mapClaudeMessage(parsed: NativeLine): AgentEvent[] {
   if (parsed.parent_tool_use_id != null && parsed.type !== 'control_request')
     return subagentEvents(parsed, parsed.parent_tool_use_id)
 
-  if (typeof parsed.error === 'string' && parsed.error.length > 0) {
+  // A `system` line's `error` names something Claude is already handling
+  // (`api_retry`), so it neither fails the turn nor reads as a failure.
+  if (parsed.type !== 'system' && typeof parsed.error === 'string' && parsed.error.length > 0) {
     events.push({
       type: 'error',
       message: `${parsed.error}: ${extractText(parsed)}`,
@@ -328,7 +340,16 @@ export function mapClaudeMessage(parsed: NativeLine): AgentEvent[] {
         (parsed.subtype === 'error_during_execution' &&
           /abort|interrupt|cancel/i.test(parsed.errors?.join(' ') ?? ''))
       if (!interrupted && (parsed.is_error === true || parsed.subtype?.startsWith('error_'))) {
-        events.push({ type: 'error', message: extractText(parsed), rawJson: null })
+        const message = extractText(parsed)
+        events.push({
+          type: 'error',
+          message,
+          rawJson: null,
+          ...(parsed.startup_failure_reason === 'resume_target_not_found' ||
+          (parsed.subtype === 'error_during_execution' && saysConversationMissing(message))
+            ? { reason: 'conversation-missing' }
+            : {}),
+        })
       }
       events.push(interrupted ? { type: 'done', stopReason: 'interrupted' } : { type: 'done' })
       break
@@ -382,6 +403,18 @@ function extractText(line: NativeLine): string {
     : line.errors?.join('\n') || 'unknown provider error'
 }
 
+/** A retry this far off, or this many in a row, is a pause worth explaining. */
+const LONG_RETRY_MS = 10_000
+const MANY_RETRIES = 3
+
+function retryNotice(line: NativeLine): string | null {
+  const long = line.no_response !== undefined || (line.retry_delay_ms ?? 0) >= LONG_RETRY_MS
+  if (!long && (line.attempt ?? 0) < MANY_RETRIES) return null
+  if (line.error === 'rate_limit') return 'Claude is limiting requests. Trying again by itself.'
+  if (line.error === 'overloaded') return 'Claude is overloaded. Trying again by itself.'
+  return "Claude's servers are not answering. Trying again by itself."
+}
+
 /** Maps a whole stream of lines in order. */
 export function mapClaudeStream(lines: Iterable<string>): AgentEvent[] {
   return Array.from(lines).flatMap((line) => mapClaudeLine(line))
@@ -399,6 +432,8 @@ export class ClaudeMessageMapper {
   #terminalCommands: string[] = []
   #skills: string[] = []
   #lastCommands: readonly ClaudeSdkCommand[] | null = null
+  /** One notice covers an outage, however many retries it takes. */
+  #retryTold = false
 
   /** Cold resume reports cumulative historical totals; establish the baseline before sending. */
   seedUsage(cost: number, models: NativeLine['modelUsage']): void {
@@ -427,6 +462,14 @@ export class ClaudeMessageMapper {
     }
     if (native.parent_tool_use_id != null) return mapClaudeMessage(native)
     const events = mapClaudeMessage(native)
+    if (native.type !== 'system') this.#retryTold = false
+    else if (native.subtype === 'api_retry' && !this.#retryTold) {
+      const message = retryNotice(native)
+      if (message !== null) {
+        this.#retryTold = true
+        events.push({ type: 'notice', message })
+      }
+    }
     if (native.type === 'stream_event') {
       if (native.event?.type === 'message_start') {
         this.#messageId = native.event.message?.id ?? 'current'

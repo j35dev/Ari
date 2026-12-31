@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises'
 import {
   MAX_ATTACHMENT_BYTES,
   type AttachmentRef,
+  type MessageDelivery,
   type QueuedMessage,
 } from '@ari/contracts/attachments'
 import { ControlFailure } from '@ari/contracts/agent-control'
@@ -14,25 +15,36 @@ import type { MessageOrigin, MessagePart } from '@ari/contracts/message'
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import { runningBackgroundTasks, type BackgroundTask } from '@ari/contracts/background-task'
 import type { ApprovalOption } from '@ari/contracts/common'
-import { decideCommand, findQueued, previewDispatch } from '@ari/engine/dispatcher'
+import {
+  decideCommand,
+  dequeued,
+  pendingOf,
+  previewDispatch,
+  restartedConversation,
+} from '@ari/engine/dispatcher'
+import { findPending } from '@ari/contracts/pending-messages'
 import type { DispatchIds } from '@ari/engine/dispatcher'
-import type { UnstampedEvent } from '@ari/engine/projection'
+import type { SessionReadModel, UnstampedEvent } from '@ari/engine/projection'
 import type { SessionStore } from '@ari/engine/session-store'
+import { chiefToolGuard } from '@ari/engine/chief-guard'
 import { resolveSessionWorkspace } from '@ari/engine/workspace'
 import {
   botSessionInstructions,
+  chiefReminder,
   controlPreamble,
   IMAGE_DISPLAY_GUIDANCE,
   SHARED_FILES_GUIDANCE,
   type BotPersona,
+  type ChiefPersona,
 } from '@ari/engine/control-preamble'
 import { isBotSession } from '@ari/contracts/bots'
 import { customizationPrompt } from '@ari/contracts/customize'
 import { helmReportRecipient } from '@ari/engine/helm'
 import { forEachOutline } from '@ari/engine/session-outline'
-import { isHelmSession } from '@ari/contracts/helm'
+import { isCoordinatorSession, isHelmSession } from '@ari/contracts/helm'
 import {
   coordinationContext,
+  freshTurnContext,
   providerTurnContext,
   type ProviderTurnContext,
 } from '@ari/engine/provider-context'
@@ -53,8 +65,15 @@ import {
   type SessionAttachment,
   type ProviderAdapter,
   type SessionMcpServer,
+  type SteerOutcome,
 } from '@ari/providers/driver'
+import { ConversationMissingError } from '@ari/providers/missing-conversation'
 import type { CoordinationMessage } from '@ari/contracts/coordination'
+import {
+  CONVERSATION_MISSING_FAILURE,
+  CONVERSATION_MISSING_NOTICE,
+  restartFailure,
+} from '@ari/contracts/missing-conversation'
 import type { SessionCommands, SessionEventFrame } from '@ari/contracts/rpc'
 import { ARI_SLASH_COMMANDS } from '@ari/contracts/slash-commands'
 import { loadChatImages } from './chat-images'
@@ -64,6 +83,14 @@ const log = createLogger('desktop:engine')
 
 /** Longest streamed text is held before it is journaled and published. */
 const TEXT_FLUSH_MS = 50
+/** Events that show the agent is at work on the turn, and so can be steered. */
+const AGENT_OUTPUT = new Set<AgentEvent['type']>([
+  'text-delta',
+  'thinking-delta',
+  'tool-started',
+  'approval-requested',
+  'input-requested',
+])
 /** Background output is not watched live; fewer, larger journal writes suit it. */
 const BACKGROUND_FLUSH_MS = 150
 
@@ -125,24 +152,39 @@ function subagentPartsAppended(
   return { type: 'background.task.parts.appended', taskId: event.taskId, parts: [part] }
 }
 
+/** A message handed to a running turn, kept in case its provider conversation is gone. */
+interface SteeredInput {
+  text: string
+  attachments: SessionAttachment[]
+}
+
+/** Whether an event shows the provider acted on the message, however little. */
+function isProviderWork(event: AgentEvent): boolean {
+  switch (event.type) {
+    case 'text-delta':
+    case 'thinking-delta':
+      return event.text.length > 0
+    case 'usage':
+      return event.inputTokens > 0 || event.outputTokens > 0
+    case 'session-ref':
+    case 'commands':
+    case 'status':
+    case 'context-usage':
+    case 'notice':
+    case 'error':
+    case 'message-read':
+    case 'message-dropped':
+    case 'done':
+      return false
+    default:
+      return true
+  }
+}
+
 function attributedInput(text: string, origin?: MessageOrigin): string {
   return origin?.kind === 'session'
     ? `[Ari message from session ${origin.sessionId}]\n\n${text}`
     : text
-}
-
-/**
- * The projection's queue-match key: text, origin and image set. Attachments
- * belong in it because the projection matches on them — a text-only key would
- * let a steered message suppress a queued same-text message that carries
- * images, which the projection would keep queued.
- */
-function inputKey(
-  text: string,
-  origin: MessageOrigin | undefined,
-  attachments: readonly AttachmentRef[] = [],
-): string {
-  return JSON.stringify([text, origin ?? null, attachments.map((a) => a.id)])
 }
 
 /**
@@ -197,6 +239,8 @@ export interface EngineDeps {
   registry: DriverRegistry
   /** Delivers a journal event to live subscribers of that session. */
   publish: (sessionId: string, event: JournalEvent) => void
+  /** The agent started or finished work of its own, outside any turn. */
+  publishBetweenTurns?: (sessionId: string, working: boolean) => void
   /** @deprecated Automatic Git checkpoints have been removed. */
   git?: CheckpointCapturer
   /** @deprecated Automatic Git checkpoints have been removed. */
@@ -228,6 +272,11 @@ export interface EngineDeps {
    * Ari's own preamble. Null for any other session.
    */
   botPersona?: (session: Session) => Promise<BotPersona | null>
+  /**
+   * The Chief whose chat this is. Asked for top-level lead sessions at every
+   * turn; a failure stops the turn, since it would run without the Chief's limits.
+   */
+  chief?: (session: Session) => Promise<ChiefPersona | null>
   /**
    * MCP servers this session gets besides Ari's own: a bot's connections, with
    * their secrets already in place. Empty for any other session. The result
@@ -279,14 +328,22 @@ interface ActiveTurn {
   respondApproval: (approvalId: string, decision: AdapterApprovalDecision) => void
   /** Forwards an answered agent question into the live adapter. */
   respondInput: (inputId: string, value: string) => void
-  /**
-   * Forwards mid-turn steering text into the live adapter (M17.1). Resolves
-   * true only when the adapter confirms the text is durably in the provider's
-   * hands — those messages must not re-run as a follow-up turn. False (no
-   * control channel, dead transport, provider refusal) keeps the message
-   * queued so it still runs. `attachments` are the message's staged images.
-   */
-  steer: (text: string, attachments?: SessionAttachment[]) => Promise<boolean>
+  /** Forwards a mid-turn message; see {@link ProviderAdapter.steer} for what each answer means. */
+  steer: (
+    text: string,
+    attachments?: SessionAttachment[],
+    messageId?: string,
+  ) => Promise<SteerOutcome>
+  /** Takes back a message the agent has not read; false when it can no longer be taken back. */
+  withdraw: (messageId: string) => Promise<boolean>
+  /** The agent has produced output, so a refusal no longer means "not ready yet". */
+  began: boolean
+  /** The adapter's stream is over: it can report nothing more. */
+  ended: boolean
+  /** The user stopped this turn; the next one may already be running. */
+  stopped: boolean
+  /** The message this turn refused. Later ones wait behind it, so none overtakes another. */
+  refused: string | null
   showImages: (images: AttachmentRef[], signal?: AbortSignal) => Promise<void>
   /**
    * Starts a fresh assistant message for whatever the adapter emits next. A
@@ -296,26 +353,6 @@ interface ActiveTurn {
    */
   splitMessage: () => Promise<void>
 }
-
-/**
- * A message the adapter confirmed as steering, held until the drain can see
- * the dequeue that removed it from the durable queue.
- *
- * `seq` is what makes this exact. A drain whose snapshot predates the dequeue
- * still finds the message queued, and must skip it; once the snapshot includes
- * the dequeue the entry is gone and the guard is spent. Keying on text and
- * origin alone cannot tell two identical queued messages apart, so steering
- * one of a pair used to suppress — and strand — the other.
- */
-interface SteeredMessage {
-  /** The projection's queue-match key: text, origin and image set. */
-  key: string
-  /** Seq of the dequeue event; {@link PENDING_SEQ} until that append returns. */
-  seq: number
-}
-
-/** Guard seq before the dequeue append resolves: always later than any snapshot. */
-const PENDING_SEQ = Number.MAX_SAFE_INTEGER
 
 /** What {@link untilAborted} yields when Stop arrived before the adapter existed. */
 const STARTUP_STOPPED: unique symbol = Symbol('startup stopped')
@@ -461,12 +498,13 @@ export class Engine {
   async deliverCoordination(message: CoordinationMessage): Promise<boolean> {
     const turn = this.#activeTurns.get(message.recipientSessionId)
     if (!turn?.capabilities.steer || turn.turnId !== message.turnId) return false
-    const delivered = await turn.steer(
+    const answer = await turn.steer(
       attributedInput(`[Coordination ${message.messageId}]\n${message.text}`, {
         kind: 'session',
         sessionId: message.senderSessionId,
       }),
     )
+    const delivered = answer !== false
     if (delivered) {
       // The inbox retains identity and delivery state. A transcript echo preserves origin without a queued assignment.
       const flushed = turn.splitMessage()
@@ -487,6 +525,20 @@ export class Engine {
       ])
     }
     return delivered
+  }
+
+  /** Sessions whose agent is at work on its own, outside any turn. */
+  readonly #betweenTurns = new Set<string>()
+
+  worksBetweenTurns(sessionId: string): boolean {
+    return this.#betweenTurns.has(sessionId)
+  }
+
+  #setBetweenTurns(sessionId: string, working: boolean): void {
+    if (this.#betweenTurns.has(sessionId) === working) return
+    if (working) this.#betweenTurns.add(sessionId)
+    else this.#betweenTurns.delete(sessionId)
+    this.#deps.publishBetweenTurns?.(sessionId, working)
   }
 
   /** Between-turn output buffered per session, flushed as one journal event. */
@@ -527,6 +579,10 @@ export class Engine {
     for (const event of events) {
       if (event.type === 'commands') {
         this.#slash.record(sessionId, null, null, event.commands)
+        continue
+      }
+      if (event.type === 'between-turns') {
+        this.#setBetweenTurns(sessionId, event.working)
         continue
       }
       if (event.type === 'approval-requested') {
@@ -645,7 +701,7 @@ export class Engine {
    */
   async releaseBackgroundTasks(sessionId: string, detail: string): Promise<void> {
     if (this.#turnTasks.has(sessionId)) return
-    await this.#endBackgroundTasks(sessionId, () => true, 'stopped', detail)
+    await this.#endAllBackgroundWork(sessionId, 'stopped', detail)
   }
 
   /**
@@ -698,12 +754,7 @@ export class Engine {
         await this.#deps.releaseProviderConnection?.(sessionId)
       } finally {
         if (endTasks || !this.#activeTurns.has(sessionId))
-          await this.#endBackgroundTasks(
-            sessionId,
-            () => true,
-            'stopped',
-            'Provider connection released',
-          )
+          await this.#endAllBackgroundWork(sessionId, 'stopped', 'Provider connection released')
       }
     })()
     this.#providerReleases.set(sessionId, release)
@@ -713,6 +764,16 @@ export class Engine {
       if (this.#providerReleases.get(sessionId) === release)
         this.#providerReleases.delete(sessionId)
     }
+  }
+
+  /** The process that did the work is gone, and its own runs with it. */
+  async #endAllBackgroundWork(
+    sessionId: string,
+    status: 'completed' | 'stopped',
+    detail: string,
+  ): Promise<void> {
+    this.#setBetweenTurns(sessionId, false)
+    await this.#endBackgroundTasks(sessionId, () => true, status, detail)
   }
 
   /** Journals an end for every running task `which` selects. */
@@ -735,12 +796,14 @@ export class Engine {
       })
     }
   }
+  /** Per session, the last pass of {@link #handOver}; the next one waits for it. */
+  readonly #handovers = new Map<string, Promise<void>>()
   /**
-   * One message the adapter took as mid-turn steering, per session. The drain
-   * consults these so a message whose dequeue its snapshot cannot see yet is
-   * never re-run as a follow-up turn.
+   * Messages a provider may already have, by session. `taken` ones were
+   * accepted and wait for the agent to read them. Until its fate is known such
+   * a message must neither run as a turn nor be handed over again.
    */
-  readonly #steeredMessages = new Map<string, SteeredMessage[]>()
+  readonly #inFlight = new Map<string, Map<string, 'handing' | 'taken'>>()
   /** Sessions whose first non-error settle already ran title generation. */
   readonly #titleSettled = new Set<string>()
 
@@ -769,11 +832,20 @@ export class Engine {
     origin?: MessageOrigin,
     admissionGuard?: (session: Session) => void,
   ): Promise<CommandReceipt> {
+    // Asked of the provider before the chain, which Stop and approvals share.
+    if (command.type === 'message.dequeue' && !(await this.#withdraw(command)))
+      return { accepted: false, reason: 'The agent already has this message.' }
     const target =
       'sessionId' in command ? (await this.#deps.store.load(command.sessionId)).session : null
     const id = target?.rootSessionId ?? ('sessionId' in command ? command.sessionId : '-')
     return this.#chain(id, () =>
-      ['turn.start', 'message.enqueue', 'approval.respond', 'input.respond'].includes(command.type)
+      [
+        'turn.start',
+        'message.enqueue',
+        'message.steer',
+        'approval.respond',
+        'input.respond',
+      ].includes(command.type)
         ? this.#admit(() => this.#dispatch(command, origin, admissionGuard))
         : this.#dispatch(command, origin, admissionGuard),
     )
@@ -849,22 +921,35 @@ export class Engine {
         accepted: false,
         reason: 'The provider approval callback is unavailable. Resume in a new turn.',
       }
+    /** The message a person sends: a new one, or one that was still pending. */
+    const sent =
+      command.type === 'message.steer'
+        ? findPending(pendingOf(model), command)
+        : command.type === 'message.enqueue' || command.type === 'turn.start'
+          ? command
+          : undefined
     const ids: DispatchIds = {
       turnId: newTypedId('turn'),
       messageId: newTypedId('msg'),
+      ...(sent && model.session && this.#canSteer(model, sent.text)
+        ? { delivery: 'sending' as const }
+        : {}),
     }
     const decision = decideCommand(model, command, ids, origin)
     if (!decision.accepted) {
       return { accepted: false, reason: decision.reason }
     }
     if (model.session) admissionGuard?.(model.session)
-    // A `message.enqueue` decided with no active turn is promoted to a turn
-    // start (see decideCommand), so the turn lifecycle keys off the decision
-    // and never off the command type.
+    // A message decided with no active turn is promoted to a turn start (see
+    // decideCommand), so the turn lifecycle keys off the decision and never
+    // off the command type.
     const startRequest =
-      decision.startsTurn === true &&
-      (command.type === 'turn.start' || command.type === 'message.enqueue')
-        ? { text: command.text, attachments: command.attachments ?? [] }
+      decision.startsTurn === true && sent
+        ? {
+            text: sent.text,
+            attachments: sent.attachments ?? [],
+            origin: origin ?? ('origin' in sent ? sent.origin : undefined),
+          }
         : null
     const turnSession = startRequest !== null ? previewDispatch(model, decision).session : null
     if (turnSession && this.#deps.authorizeTurn) {
@@ -886,10 +971,10 @@ export class Engine {
           persisted
             ? this.#runTurn(
                 turnSession,
-                attributedInput(startRequest.text, origin),
+                attributedInput(startRequest.text, startRequest.origin),
                 startRequest.attachments,
                 ids.turnId,
-                providerTurnContext(model),
+                model,
               )
             : undefined,
         )
@@ -931,6 +1016,7 @@ export class Engine {
       this.#activeTurns
         .get(command.sessionId)
         ?.interrupt(command.keepWorkers === true ? { keepWorkers: true } : undefined)
+      await this.#holdUnsent(command.sessionId)
       this.#onFirstSettle(command.sessionId, null)
     }
 
@@ -959,46 +1045,20 @@ export class Engine {
       responder?.respondInput?.(command.inputId, command.value)
     }
 
-    if (command.type === 'message.enqueue' && decision.startsTurn !== true) {
-      // A send during a live turn stays queued and runs after a clean settle,
-      // on every provider. Steering is the explicit `message.steer` command:
-      // auto-steering here dequeued the text before ACP, the harness, and
-      // one-shot CLIs could actually take it, so the queue looked empty and
-      // the follow-up never ran. If the turn settled between this dispatch's
-      // snapshot and now, the drain starts the message immediately.
-      this.#scheduleQueueDrain(command.sessionId, model.session?.rootSessionId ?? null)
+    if (command.type === 'message.dequeue') {
+      for (const event of decision.events)
+        if (event.type === 'message.dequeued' && event.id) this.#landed(command.sessionId, event.id)
     }
 
-    if (command.type === 'message.steer') {
-      if (!this.liveCapabilities(command.sessionId).steer)
-        return {
-          accepted: false,
-          reason: 'This transport supports follow-up messages only, not live steering.',
-        }
-      // Pushes an already-queued message into the running turn. The decider
-      // gated the preconditions; only the adapter can say whether it took the
-      // text, so a refusal is reported rather than journaled — the message
-      // stays queued and still runs as the follow-up turn.
-      //
-      // The stored entry is resolved rather than the command's fields: the
-      // renderer has no origin to send, and a child-originated row would never
-      // be dequeued (nor kept out of the drain) under a plain text key.
-      const queued = findQueued(model, command.text, command.attachments ?? [])
-      if (queued === undefined) return { accepted: false, reason: 'message is no longer queued' }
-      const images =
-        queued.attachments.length > 0 ? await this.#resolveAttachments(queued.attachments) : []
-      const steered =
-        (await this.#activeTurns
-          .get(command.sessionId)
-          ?.steer(attributedInput(queued.text, queued.origin), images)) ?? false
-      if (!steered) {
-        return {
-          accepted: false,
-          reason:
-            'this provider cannot take a mid-turn message; it will run after the current turn',
-        }
-      }
-      await this.#recordSteered(command.sessionId, model.activeTurnId, queued)
+    if (
+      (command.type === 'message.enqueue' || command.type === 'message.steer') &&
+      decision.startsTurn !== true
+    ) {
+      // Handed to the running turn when the agent can take it. If the turn
+      // settled between this dispatch's snapshot and now, the drain starts the
+      // message as the next one.
+      this.#deliver(command.sessionId)
+      this.#scheduleQueueDrain(command.sessionId, model.session?.rootSessionId ?? null)
     }
 
     return {
@@ -1014,50 +1074,127 @@ export class Engine {
   }
 
   /**
-   * Journals a message the adapter confirmed as steering: it leaves the queue
-   * and becomes a transcript row (a dequeue that left no row made the follow-up
-   * vanish), and is remembered so the drain can never re-run it as a turn.
-   *
-   * The guard is armed *before* the dequeue is appended: a drain that
-   * snapshotted the queue in between still sees the message queued and must
-   * skip it, and only the seq recorded afterwards can retire the guard.
+   * Whether a message can go into the running turn now. A turn still starting
+   * counts: its adapter takes the message as soon as it is ready.
    */
-  async #recordSteered(
-    sessionId: string,
-    turnId: string | null,
-    message: QueuedMessage,
-  ): Promise<void> {
-    const guard: SteeredMessage = {
-      key: inputKey(message.text, message.origin, message.attachments),
-      seq: PENDING_SEQ,
+  #canSteer(model: SessionReadModel, text: string): boolean {
+    const { session } = model
+    if (!session) return false
+    const turn = this.#activeTurns.get(session.id)
+    return (
+      turn?.capabilities.steer !== false &&
+      !model.queuedMessages.some((message) => message.delivery === 'waiting') &&
+      this.#isPrompt(session, text)
+    )
+  }
+
+  /** False for a slash command the provider or Ari runs itself: it needs a turn of its own. */
+  #isPrompt(session: Session, text: string): boolean {
+    return (
+      routeSlashCommand(text, session.driverKind, this.#slash.get(session.id, session.driverKind))
+        .kind === 'prompt'
+    )
+  }
+
+  /**
+   * Hands what a person sent to the running turn, one pass after another. It
+   * runs outside the command chain: a slow provider answer must never hold up
+   * Stop or an approval.
+   */
+  #deliver(sessionId: string): void {
+    const pass = (this.#handovers.get(sessionId) ?? Promise.resolve())
+      .then(() => this.#handOver(sessionId))
+      .catch((error: unknown) =>
+        log.error('message could not be handed over', { sessionId, error: String(error) }),
+      )
+    this.#handovers.set(sessionId, pass)
+    void pass.then(() => {
+      if (this.#handovers.get(sessionId) === pass) this.#handovers.delete(sessionId)
+    })
+  }
+
+  /**
+   * One message at a time, oldest first. The first one the turn cannot take
+   * ends the pass; it and those behind it run as turns of their own.
+   */
+  async #handOver(sessionId: string): Promise<void> {
+    for (;;) {
+      const model = await this.#deps.store.load(sessionId)
+      const turn = this.#activeTurns.get(sessionId)
+      const { session } = model
+      if (this.#closing || !session || !turn || model.activeTurnId !== turn.turnId) return
+      const inFlight = this.#inFlight.get(sessionId)
+      const next = model.queuedMessages.find(
+        (message) => message.delivery !== undefined && !inFlight?.has(message.id ?? ''),
+      )
+      const id = next?.id
+      if (!next || id === undefined || turn.refused === id) return
+      const steerable = turn.capabilities.steer && this.#isPrompt(session, next.text)
+      let outcome: SteerOutcome | 'unknown' = false
+      if (steerable) {
+        this.#inFlight.set(
+          sessionId,
+          (inFlight ?? new Map<string, 'handing' | 'taken'>()).set(id, 'handing'),
+        )
+        try {
+          outcome = await turn.steer(
+            customizationPrompt(attributedInput(next.text, next.origin)),
+            await this.#resolveAttachments(next.attachments),
+            id,
+          )
+        } catch {
+          // It may have arrived, so it is never sent again without being asked to.
+          outcome = 'unknown'
+        }
+      }
+      if (outcome === 'pending') {
+        const waiting = this.#inFlight.get(sessionId)
+        // Its fate may already have come through the turn's own stream.
+        if (!waiting?.has(id)) continue
+        if (!turn.ended) {
+          waiting.set(id, 'taken')
+          continue
+        }
+        outcome = 'unknown'
+      }
+      if (outcome === true) await this.#recordRead(sessionId, turn.turnId, id)
+      else if (outcome === 'unknown') await this.#moveQueued(sessionId, id, 'uncertain')
+      else if (turn.stopped) await this.#moveQueued(sessionId, id, 'stopped')
+      else {
+        turn.refused = id
+        // Before the first output a refusal only means the turn is not ready;
+        // it is offered again then.
+        if (next.delivery !== 'waiting' && (turn.began || !steerable))
+          await this.#moveQueued(sessionId, id, 'waiting')
+      }
+      this.#landed(sessionId, id)
+      if (outcome === false) {
+        await this.#holdUnsent(sessionId)
+        return
+      }
     }
-    const guards = this.#steeredMessages.get(sessionId) ?? []
-    guards.push(guard)
-    this.#steeredMessages.set(sessionId, guards)
-    try {
-      guard.seq = (
-        await this.#append(sessionId, {
-          type: 'message.dequeued',
-          text: message.text,
-          attachments: message.attachments,
-          ...(message.origin ? { origin: message.origin } : {}),
-          ...(message.externalSource ? { externalSource: message.externalSource } : {}),
-        })
-      ).seq
-    } catch (e) {
-      this.#dropSteered(sessionId, guard)
-      throw e
-    }
+  }
+
+  /**
+   * The agent read the message: it joins the chat here, below the text written
+   * before it. The chat message comes first and takes it out of the queue, so a
+   * crash in between can neither lose it nor run it again.
+   */
+  async #recordRead(sessionId: string, turnId: string, id: string): Promise<void> {
+    const pending = pendingOf(await this.#deps.store.load(sessionId))
+    // Also one already given up on: the agent showing it settles the question.
+    const message = [...pending.queued, ...pending.unsent].find((entry) => entry.id === id)
+    if (!message) return
     // Split and append in the same tick: the store sequences appends in call
-    // order, so the turn's buffered text lands above the user message and
-    // nothing of the running turn can land between the two.
-    const flushed = this.#activeTurns.get(sessionId)?.splitMessage()
+    // order, so nothing of the running turn can land between them.
+    const turn = this.#activeTurns.get(sessionId)
+    const flushed = turn?.turnId === turnId ? turn.splitMessage() : undefined
     await Promise.all([
       flushed,
       this.#append(sessionId, {
         type: 'user.message.added',
         message: {
-          id: newTypedId('msg'),
+          id,
           sessionId,
           turnId,
           role: 'user',
@@ -1077,25 +1214,47 @@ export class Engine {
           createdAt: Date.now(),
         },
       }),
+      // For clients that fold the queue without knowing about ids.
+      this.#append(sessionId, dequeued(message)),
     ])
   }
 
-  /** Retires guards a snapshot already reflects, returning those still pending. */
-  #pendingSteered(sessionId: string, lastSeq: number): SteeredMessage[] {
-    const guards = this.#steeredMessages.get(sessionId)
-    if (guards === undefined) return []
-    const pending = guards.filter((guard) => guard.seq > lastSeq)
-    if (pending.length === 0) this.#steeredMessages.delete(sessionId)
-    else if (pending.length !== guards.length) this.#steeredMessages.set(sessionId, pending)
-    return pending
+  async #moveQueued(sessionId: string, id: string, delivery: MessageDelivery): Promise<void> {
+    const { queuedMessages } = await this.#deps.store.load(sessionId)
+    const message = queuedMessages.find((queued) => queued.id === id)
+    if (message) await this.#append(sessionId, dequeued(message, delivery))
   }
 
-  #dropSteered(sessionId: string, guard: SteeredMessage): void {
-    const guards = this.#steeredMessages.get(sessionId)
-    if (guards === undefined) return
-    const next = guards.filter((candidate) => candidate !== guard)
-    if (next.length === 0) this.#steeredMessages.delete(sessionId)
-    else this.#steeredMessages.set(sessionId, next)
+  /** A provider no longer holds the message; whatever is still queued may run. */
+  #landed(sessionId: string, id: string): void {
+    const inFlight = this.#inFlight.get(sessionId)
+    if (!inFlight?.delete(id) || inFlight.size > 0) return
+    this.#inFlight.delete(sessionId)
+    void this.#deps.store
+      .load(sessionId)
+      .then(({ session }) => this.#scheduleQueueDrain(sessionId, session?.rootSessionId ?? null))
+      .catch((error: unknown) => log.warn('queue check failed', { error: String(error) }))
+  }
+
+  /**
+   * After a turn that was stopped or failed, what a person sent and the agent
+   * never got waits for them to decide. Nothing starts running by surprise.
+   */
+  async #holdUnsent(sessionId: string): Promise<void> {
+    const { activeTurnId, lastTurn, queuedMessages } = await this.#deps.store.load(sessionId)
+    if (activeTurnId !== null || !lastTurn || lastTurn.stopReason === 'completed') return
+    for (const message of queuedMessages)
+      if (message.delivery !== undefined && !this.#inFlight.get(sessionId)?.has(message.id ?? ''))
+        await this.#append(sessionId, dequeued(message, 'stopped'))
+  }
+
+  /** False when the message is with the agent and cannot be taken back. */
+  async #withdraw(command: Extract<Command, { type: 'message.dequeue' }>): Promise<boolean> {
+    const model = await this.#deps.store.load(command.sessionId)
+    const id = findPending(pendingOf(model), command)?.id
+    if (id === undefined || !this.#inFlight.get(command.sessionId)?.has(id)) return true
+    const taken = await this.#activeTurns.get(command.sessionId)?.withdraw(id)
+    return taken === true
   }
 
   async #append(sessionId: string, event: UnstampedEvent): Promise<JournalEvent> {
@@ -1204,18 +1363,77 @@ export class Engine {
   }
 
   /**
-   * Runs one provider turn: spawns the adapter, maps normalized agent events
-   * into journal parts (coalescing text), and settles the turn. Context is
-   * frozen when the turn starts: a provider switch affects the following
-   * turn even if this adapter is still starting or reporting its thread id.
+   * Runs one turn. `before` is the session as the turn found it, frozen so a
+   * provider switch affects the following turn even while this one starts.
+   *
+   * When the provider no longer has the conversation to resume, the same turn
+   * runs once more in a fresh one with Ari's own history. Only an attempt in
+   * which the provider did nothing ends that way, and the second one resumes
+   * nothing, so a message can neither run twice nor loop.
    */
   async #runTurn(
     session: Session,
     prompt: string,
     attachments: AttachmentRef[],
     turnId: string,
-    providerContext: ProviderTurnContext,
+    before: SessionReadModel,
   ): Promise<void> {
+    const context = providerTurnContext(before, !this.#isPrompt(session, prompt))
+    const steered: SteeredInput[] = []
+    const outcome = await this.#attemptTurn(session, prompt, attachments, turnId, context, {
+      steered,
+    })
+    if (outcome !== 'conversation-missing') return
+    const current = await this.#deps.store.load(session.id)
+    // Stopped meanwhile: that settled the turn, and the next one resumes nothing gone.
+    if (current.activeTurnId !== turnId) return
+    log.warn('provider conversation is missing; continuing from the saved history', {
+      sessionId: session.id,
+      driverKind: session.driverKind,
+    })
+    // A provider the user switched to meanwhile already starts from the history.
+    const contextSeq =
+      (current.providerContextSeq ?? 0) === context.contextSeq
+        ? (
+            await this.#append(
+              session.id,
+              // As it is now: a model picked while this turn failed stays picked.
+              restartedConversation(current, 'conversation-missing'),
+            )
+          ).seq
+        : context.contextSeq
+    // Its own message, so neither the reply nor a quiet routine carries it.
+    await this.#append(session.id, {
+      type: 'assistant.parts.appended',
+      messageId: newTypedId('msg'),
+      parts: [{ type: 'text', text: `\n\nℹ ${CONVERSATION_MISSING_NOTICE}` }],
+    })
+    await this.#attemptTurn(
+      session,
+      [prompt, ...steered.map((message) => message.text)].filter(Boolean).join('\n\n'),
+      attachments,
+      turnId,
+      freshTurnContext(before, contextSeq),
+      { steered, retry: true },
+    )
+  }
+
+  /**
+   * One launch of the provider for a turn: spawns the adapter, maps normalized
+   * agent events into journal parts (coalescing text), and settles the turn.
+   * Resolves 'conversation-missing', with the turn still open, when the first
+   * attempt found nothing to resume before the provider did any work.
+   */
+  async #attemptTurn(
+    session: Session,
+    prompt: string,
+    attachments: AttachmentRef[],
+    turnId: string,
+    providerContext: ProviderTurnContext,
+    /** `steered` collects what the first attempt reported as read, for the retry to carry. */
+    attempt: { steered: SteeredInput[]; retry?: boolean },
+  ): Promise<'conversation-missing' | undefined> {
+    const recoverable = providerContext.resumeOf !== null && attempt.retry !== true
     if (this.#closing || (isHelmSession(session) && this.#deps.ariaEnabled?.() === false)) {
       await this.#settle(session.id, turnId, 'interrupted', null)
       return
@@ -1289,6 +1507,8 @@ export class Engine {
     let adapter
     /** Whether this turn's process was given the `ari` control CLI. */
     let hasControl: boolean
+    /** Whether the prompt carried the handoff; a slash command goes out alone. */
+    let handoffSent: boolean
     let inboxMessageIds: string[] = []
     // Stop during startup must not wait out a slow or wedged provider launch:
     // the turn is already settled, and the next message queues behind this task.
@@ -1312,6 +1532,10 @@ export class Engine {
       // thread still holds the copy from its first turn.
       const viaSystem = driver.systemInstructions === true
       const fresh = viaSystem || resumeOf === null
+      const chief =
+        session.lead === true && !session.parentSessionId
+          ? ((await this.#deps.chief?.(session)) ?? null)
+          : null
       const controlNote =
         fresh && hasControl
           ? controlPreamble(
@@ -1319,6 +1543,7 @@ export class Engine {
               await this.#parentTitle(session),
               viaSystem ? 'system' : 'prompt',
               this.#deps.deliversResults?.() ?? true,
+              chief,
             )
           : null
       // A bot's identity, instructions and memory lead; Ari's own note follows.
@@ -1348,17 +1573,27 @@ export class Engine {
       // A provider only expands a slash command that opens the prompt, so a
       // command turn goes out exactly as typed, without history or context.
       const command = slash.kind === 'rpc' || slash.kind === 'verbatim' ? slash.invocation : null
+      handoffSent = command === null
       // Older resumed threads without a system channel never received this capability.
       const imageHint =
         hasControl && !fresh ? `[Ari: ${IMAGE_DISPLAY_GUIDANCE} ${SHARED_FILES_GUIDANCE}]` : null
       const body =
         command !== null
           ? prompt.trim()
-          : [handoff, imageHint, context, inbox?.text ?? null, customizationPrompt(prompt)]
+          : [
+              handoff,
+              imageHint,
+              chief && !(fresh && hasControl) ? chiefReminder(chief) : null,
+              context,
+              inbox?.text ?? null,
+              customizationPrompt(prompt),
+            ]
               .filter((part) => part !== null)
               .join('\n\n')
-      const resolvedAttachments =
-        attachments.length > 0 ? await this.#resolveAttachments(attachments) : []
+      const resolvedAttachments = [
+        ...(attachments.length > 0 ? await this.#resolveAttachments(attachments) : []),
+        ...(attempt.retry ? attempt.steered.flatMap((message) => message.attachments) : []),
+      ]
       // A turn still runs when the servers cannot be read; it only lacks them.
       const mcpServers = await (
         this.#deps.sessionMcpServers?.(session) ?? Promise.resolve([])
@@ -1384,6 +1619,7 @@ export class Engine {
         ...(resolvedAttachments.length > 0 ? { attachments: resolvedAttachments } : {}),
         ...(slash.kind === 'rpc' ? { command: slash.invocation } : {}),
         ...(mcpServers.length > 0 ? { mcpServers } : {}),
+        ...(chief ? { toolGuard: chiefToolGuard } : {}),
       })
       const created = await untilAborted(creating, startup.controller.signal)
       if (created === STARTUP_STOPPED) {
@@ -1407,6 +1643,10 @@ export class Engine {
           )
       }
     } catch (e) {
+      const missing = e instanceof ConversationMissingError
+      // Nothing reached the provider, so the inbox goes out with the retry.
+      if (missing && recoverable && !startup.controller.signal.aborted)
+        return 'conversation-missing'
       for (const id of inboxMessageIds) {
         const message = (await this.#deps.store.load(session.id)).inbox?.[id]
         if (message && (message.status === 'pending' || message.status === 'delivering'))
@@ -1419,18 +1659,19 @@ export class Engine {
       if (e instanceof StartupStopped) return
       // A failed reuse can have closed the process that owned earlier tasks.
       // There is no adapter stream left to publish their terminal state.
-      await this.#endBackgroundTasks(
-        session.id,
-        () => true,
-        'stopped',
-        'The agent could not continue',
-      ).catch((error: unknown) =>
-        log.warn('background tasks could not be closed', {
-          sessionId: session.id,
-          error: String(error),
-        }),
+      await this.#endAllBackgroundWork(session.id, 'stopped', 'The agent could not continue').catch(
+        (error: unknown) =>
+          log.warn('background tasks could not be closed', {
+            sessionId: session.id,
+            error: String(error),
+          }),
       )
-      await this.#settle(session.id, turnId, 'error', String(e))
+      const reason = missing
+        ? CONVERSATION_MISSING_FAILURE
+        : attempt.retry
+          ? restartFailure(e instanceof Error ? e.message : String(e))
+          : String(e)
+      await this.#settle(session.id, turnId, 'error', reason)
       return
     } finally {
       if (this.#startups.get(session.id) === startup) this.#startups.delete(session.id)
@@ -1439,9 +1680,8 @@ export class Engine {
     // A reused native process still owns its earlier tasks. Other transports
     // cannot attribute them across turns, so keep their existing cleanup.
     if (adapter.continuesBackgroundWork?.() !== true) {
-      await this.#endBackgroundTasks(
+      await this.#endAllBackgroundWork(
         session.id,
-        () => true,
         'completed',
         'No longer tracked after the next turn started',
       ).catch((error: unknown) =>
@@ -1466,6 +1706,17 @@ export class Engine {
 
     let interrupted = false
     let acceptingImages = true
+    /** The provider did something this turn, so running the message again could repeat it. */
+    let worked = false
+    let conversationMissing = false
+    /** Messages offered to the first attempt, by id, in case it turns out to have nothing to resume. */
+    const handed = new Map<string, SteeredInput>()
+    /** The chat shows it as read, so a fresh conversation must be given it with the prompt. */
+    const carryRead = (id: string): void => {
+      const message = handed.get(id)
+      if (message) attempt.steered.push(message)
+      handed.delete(id)
+    }
     let messageId = newTypedId('msg')
     // A result joins the message holding its call, even across a split.
     const callMessageIds = new Map<string, string>()
@@ -1475,7 +1726,7 @@ export class Engine {
       disposal ??= Promise.resolve().then(() => adapter.dispose())
       return disposal
     }
-    this.#activeTurns.set(session.id, {
+    const activeTurn: ActiveTurn = {
       capabilities: {
         approval:
           ['approvals', 'approvals-and-input'].includes(String(capabilities.liveResponses)) &&
@@ -1490,6 +1741,7 @@ export class Engine {
       interrupt: (stop) => {
         if (interrupted) return
         interrupted = true
+        activeTurn.stopped = true
         adapter.interrupt(stop)
       },
       dispose,
@@ -1499,15 +1751,34 @@ export class Engine {
       respondInput: (inputId, value) => {
         adapter.respondInput?.(inputId, value)
       },
-      steer: async (text, attachments) => {
-        if (adapter.steer === undefined) return false
+      steer: async (text, attachments, messageId) => {
+        if (adapter.steer === undefined || interrupted || conversationMissing) return false
+        if (recoverable && messageId !== undefined)
+          handed.set(messageId, { text, attachments: [...(attachments ?? [])] })
         try {
-          return await adapter.steer(text, attachments)
+          const outcome = await adapter.steer(text, attachments, messageId)
+          // Nothing was read in a conversation that is gone; the fresh one gets it.
+          if (conversationMissing) return false
+          if (outcome === true && messageId !== undefined) carryRead(messageId)
+          return outcome
         } catch (e) {
           log.debug('steer failed', { sessionId: session.id, error: String(e) })
+          if (conversationMissing) return false
           throw e
         }
       },
+      withdraw: async (messageId) => {
+        try {
+          return (await adapter.withdraw?.(messageId)) === true
+        } catch (error) {
+          log.debug('withdraw failed', { sessionId: session.id, error: String(error) })
+          return false
+        }
+      },
+      began: false,
+      ended: false,
+      stopped: false,
+      refused: null,
       showImages: async (images, signal) => {
         await flush()
         signal?.throwIfAborted()
@@ -1530,9 +1801,12 @@ export class Engine {
         messageId = newTypedId('msg')
         return flushed
       },
-    })
+    }
+    this.#activeTurns.set(session.id, activeTurn)
     queueMicrotask(() => {
       if (this.#activeTurns.get(session.id)?.turnId !== turnId) return
+      // What was sent while the agent was starting, or is left from the turn before.
+      this.#deliver(session.id)
       for (const listener of this.#liveTurnListeners) listener(session.id)
     })
 
@@ -1628,7 +1902,8 @@ export class Engine {
       }
     }
 
-    let handoffPending = providerContext.handoffPending
+    // A slash command goes out alone, so the history still waits for the next message.
+    let handoffPending = providerContext.handoffPending && handoffSent
     const acceptContext = async (): Promise<void> => {
       if (!handoffPending) return
       await append({ type: 'session.provider.context.started', contextSeq })
@@ -1639,9 +1914,24 @@ export class Engine {
     let errorMessage: string | null
     try {
       let firstErrorMessage: string | null = null
-      for await (const event of interrupted ? [] : adapter.start()) {
+      for await (const received of interrupted ? [] : adapter.start()) {
+        let event = received
         // A timed flush that could not journal fails the turn like any other.
         if (timedFlush.error !== null) throw timedFlush.error
+        if (event.type === 'error' && event.reason === 'conversation-missing') {
+          if (recoverable && !worked && !interrupted) {
+            conversationMissing = true
+            break
+          }
+          event = { ...event, message: CONVERSATION_MISSING_FAILURE }
+        } else if (event.type === 'error' && attempt.retry && !worked)
+          event = { ...event, message: restartFailure(event.message) }
+        worked ||= isProviderWork(event)
+        if (!activeTurn.began && AGENT_OUTPUT.has(event.type)) {
+          activeTurn.began = true
+          activeTurn.refused = null
+          this.#deliver(session.id)
+        }
         switch (event.type) {
           case 'text-delta':
           case 'thinking-delta': {
@@ -1822,6 +2112,22 @@ export class Engine {
               parts: [{ type: 'text', text: `\n\n⚠ ${event.message}` }],
             })
             break
+          case 'message-read':
+            carryRead(event.messageId)
+            await this.#recordRead(session.id, turnId, event.messageId)
+            this.#landed(session.id, event.messageId)
+            break
+          case 'message-dropped':
+            // Stopped with its turn, even if the user has started another since.
+            if (event.outcome === 'unknown' || interrupted)
+              await this.#moveQueued(
+                session.id,
+                event.messageId,
+                event.outcome === 'unknown' ? 'uncertain' : 'stopped',
+              )
+            this.#landed(session.id, event.messageId)
+            await this.#holdUnsent(session.id)
+            break
           case 'done':
             providerStopReason = event.stopReason ?? providerStopReason
             break
@@ -1846,6 +2152,33 @@ export class Engine {
     } finally {
       acceptingImages = false
       if (flushTimer !== null) clearTimeout(flushTimer)
+    }
+    if (conversationMissing) {
+      // Together: an adapter still holding a message answers once it is closed.
+      const [disposed] = await Promise.allSettled([dispose(), this.#handovers.get(session.id)])
+      if (disposed.status === 'rejected')
+        log.warn('provider disposal failed', {
+          sessionId: session.id,
+          error: String(disposed.reason),
+        })
+      this.#activeTurns.delete(session.id)
+      // What was not read waits again, for the fresh conversation to take.
+      for (const id of [...(this.#inFlight.get(session.id)?.keys() ?? [])]) {
+        if (interrupted) await this.#moveQueued(session.id, id, 'stopped')
+        this.#landed(session.id, id)
+      }
+      await this.#holdUnsent(session.id)
+      return 'conversation-missing'
+    }
+    // Nothing more can be heard about a message the provider took and never
+    // reported on. It must not run as a second copy.
+    activeTurn.ended = true
+    for (const [id, state] of [...(this.#inFlight.get(session.id) ?? [])]) {
+      if (state !== 'taken') continue
+      await this.#moveQueued(session.id, id, 'uncertain').catch((error: unknown) =>
+        log.error('message outcome could not be saved', { error: String(error) }),
+      )
+      this.#landed(session.id, id)
     }
     // The reply reads as done as soon as it ends; the next turn still waits
     // for provider teardown so an old process cannot mutate its new context.
@@ -1877,7 +2210,7 @@ export class Engine {
     // one. A full stop ends the turn's sub-agents with it; its shells run on.
     try {
       if (adapter.keepsBackgroundWork?.() !== true)
-        await this.#endBackgroundTasks(session.id, () => true, 'stopped', 'Ended with the turn')
+        await this.#endAllBackgroundWork(session.id, 'stopped', 'Ended with the turn')
       else if (interrupted && adapter.keptWorkersOnStop?.() !== true)
         await this.#endBackgroundTasks(
           session.id,
@@ -1891,6 +2224,7 @@ export class Engine {
         error: String(error),
       })
     }
+    return undefined
   }
 
   async #settle(
@@ -1918,6 +2252,7 @@ export class Engine {
       stopReason,
       errorMessage,
     })
+    await this.#holdUnsent(sessionId)
     if (stopReason !== 'error') {
       this.#onFirstSettle(sessionId, stopReason === 'completed' ? turnId : null)
     }
@@ -1952,8 +2287,17 @@ export class Engine {
       async (outline, row) => {
         // A turn this process is executing (a second runtime sharing the engine)
         // is not a leftover; only journal history with no live task is.
-        if (outline.activeTurnId === null || this.hasLiveTurn(row.id)) return
-        await this.dispatch({ type: 'turn.interrupt', sessionId: row.id })
+        if (this.hasLiveTurn(row.id)) return
+        // Ari went away while it held these. One on its way may have arrived;
+        // the others did not, and nothing starts just because Ari opened.
+        for (const message of outline.queuedMessages)
+          if (message.delivery !== undefined)
+            await this.#append(
+              row.id,
+              dequeued(message, message.delivery === 'sending' ? 'uncertain' : 'stopped'),
+            )
+        if (outline.activeTurnId !== null)
+          await this.dispatch({ type: 'turn.interrupt', sessionId: row.id })
       },
       () => this.#closing,
     )
@@ -1975,6 +2319,11 @@ export class Engine {
     )
   }
 
+  /** Lets waiting work try again after something outside a turn made room for it. */
+  retryQueued(): void {
+    this.#retryCapacityBlockedQueues()
+  }
+
   /** A released folder can unblock a different root's queue. */
   #retryCapacityBlockedQueues(): void {
     const waiting = [...this.#capacityBlockedQueues]
@@ -1985,7 +2334,7 @@ export class Engine {
 
   /**
    * Runs inside the per-root chain: reloads a fresh snapshot, and after a
-   * clean settle starts the oldest non-steered queued message as the next
+   * clean settle starts the oldest queued message as the next
    * turn — dequeue plus turn.started appends atomically in this slot, so no
    * concurrent enqueue can slip between the snapshot and the decision.
    */
@@ -1994,28 +2343,16 @@ export class Engine {
     const fresh = await this.#deps.store.load(sessionId)
     const session = fresh.session
     if (!session || session.archived || fresh.activeTurnId !== null) return
+    // The provider may still take an earlier message; the answer drains again.
+    if (this.#inFlight.has(sessionId)) return
     if (isHelmSession(session) && this.#deps.ariaEnabled?.() === false) return
     // A user's Stop holds the user's own queue, but delegated work is already
     // promised to a lead: after any settle it may take the next free slot.
     const heldOnly = fresh.lastTurn !== undefined && fresh.lastTurn.stopReason !== 'completed'
-    // A guard the snapshot already reflects is spent — its dequeue is applied,
-    // so the entry is gone and nothing needs skipping. Only a guard whose
-    // dequeue this snapshot predates still hides a queued entry.
-    const pending = this.#pendingSteered(sessionId, fresh.lastSeq)
-    const skip = new Map<string, number>()
-    for (const guard of pending) skip.set(guard.key, (skip.get(guard.key) ?? 0) + 1)
     let next: QueuedMessage | undefined
     let nextRank = Number.POSITIVE_INFINITY
     for (const queued of fresh.queuedMessages) {
       if (heldOnly && queued.held !== true) continue
-      const key = inputKey(queued.text, queued.origin, queued.attachments)
-      const remaining = skip.get(key) ?? 0
-      if (remaining > 0) {
-        // Consume one occurrence per guard: identical rows are indistinguishable,
-        // so the oldest matching one is the one the steer dequeued.
-        skip.set(key, remaining - 1)
-        continue
-      }
       const rank = wakeRank(queued.priority)
       // Strictly lower only, so equal priorities keep enqueue (FIFO) order.
       if (rank < nextRank) {
@@ -2036,7 +2373,10 @@ export class Engine {
     }
     this.#capacityBlockedQueues.get(session.rootSessionId ?? session.id)?.delete(sessionId)
     if (this.#closing || (isHelmSession(session) && this.#deps.ariaEnabled?.() === false)) return
-    const ids: DispatchIds = { turnId: newTypedId('turn'), messageId: newTypedId('msg') }
+    const ids: DispatchIds = {
+      turnId: newTypedId('turn'),
+      messageId: next.id ?? newTypedId('msg'),
+    }
     const decision = decideCommand(
       fresh,
       {
@@ -2065,7 +2405,7 @@ export class Engine {
               attributedInput(next.text, next.origin),
               next.attachments,
               ids.turnId,
-              providerTurnContext(fresh),
+              fresh,
             )
           : undefined,
       )
@@ -2081,24 +2421,17 @@ export class Engine {
     })
 
     try {
-      await this.#append(sessionId, {
-        type: 'message.dequeued',
-        text: next.text,
-        attachments: next.attachments,
-        ...(next.origin ? { origin: next.origin } : {}),
-        ...(next.externalSource ? { externalSource: next.externalSource } : {}),
-      })
-      for (const event of decision.events) {
-        await this.#append(sessionId, event)
-      }
+      // The chat message itself takes an entry with an id out of the queue, so
+      // a crash part way cannot lose it. Older entries have to leave first.
+      const events = next.id
+        ? [...decision.events, dequeued(next)]
+        : [dequeued(next), ...decision.events]
+      for (const event of events) await this.#append(sessionId, event)
     } catch (error) {
       releaseGate(false)
       throw error
     }
     releaseGate(true)
-    // Guards outlive this drain: the ones whose dequeue this snapshot predates
-    // still refer to entries the *next* drain would otherwise re-run. They
-    // retire themselves there once the snapshot includes their seq.
   }
 
   /**
@@ -2149,7 +2482,8 @@ export class Engine {
   async #generateTitle(sessionId: string, completedTurnId: string | null): Promise<boolean> {
     const model = await this.#deps.store.load(sessionId)
     const session = model.session
-    if (!session || session.parentSessionId) return true
+    // Aria's and a bot's chats keep their own names, so no model is asked for one.
+    if (!session || session.parentSessionId || isCoordinatorSession(session)) return true
     const prompts = model.messages
       .filter((m) => m.role === 'user')
       .map((m) => m.parts.find((p) => p.type === 'text')?.text ?? '')

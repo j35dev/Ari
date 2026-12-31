@@ -252,7 +252,10 @@ export const orchestrationParams = {
       limit: z.number().int().min(1).max(100).default(40),
     })
     .strict(),
-  'orchestration.launch': z.object(launch).strict(),
+  'orchestration.launch': z
+    // Only a Chief may leave the provider out: its agents have a default.
+    .object({ ...launch, driverKind: driverKindSchema.optional() })
+    .strict(),
   'orchestration.retry': z
     .object({
       ...mutation,

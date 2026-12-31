@@ -17,6 +17,7 @@ import {
   type TaskAttempt,
 } from '@ari/contracts/orchestration'
 import type { Session } from '@ari/contracts/session'
+import { withChiefAgent } from '@ari/contracts/chiefs'
 import { isHelmSession } from '@ari/contracts/helm'
 import type { ControlHost } from './agent-control'
 import { descendantIds, type AgentControlService } from './agent-control'
@@ -727,9 +728,14 @@ export class OrchestrationService {
 
   async #launch(
     parent: Session,
-    p: OrchestrationParams<'orchestration.launch'>,
+    requested: OrchestrationParams<'orchestration.launch'>,
     baseSnapshotCommit?: string,
   ): Promise<OrchestrationTaskRecord> {
+    const p = withChiefAgent(
+      requested,
+      (await this.options.host.chiefs?.find({ sessionId: parent.id })) ?? null,
+    )
+    if (!p.driverKind) throw new ControlFailure('invalid_request', 'Tasks require --agent.')
     const taskId = stableId('task', `${parent.id}:${p.idempotencyKey}`)
     const attemptId = stableId('attempt', taskId)
     if (

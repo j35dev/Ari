@@ -12,6 +12,7 @@ import type {
   RemoteApproval,
   RemoteAttention,
   RemoteBotCommand,
+  RemoteChiefCommand,
   RemoteChanges,
   RemoteCommand,
   RemoteEffortOption,
@@ -31,7 +32,7 @@ import { isChatProjectId, LOOSE_PROJECT_ID } from '@ari/contracts/loose'
 import { runningBackgroundTasks } from '@ari/contracts/background-task'
 import { withChatFolder, type ChatFolders } from './chat-folders'
 import { descendantIds } from './subtree-ids'
-import { REMOTE_BOT_OPERATIONS } from '@ari/contracts/remote'
+import { REMOTE_BOT_OPERATIONS, REMOTE_CHIEF_OPERATIONS } from '@ari/contracts/remote'
 import type { ResetChoice } from '@ari/contracts/usage-reset'
 import {
   executeRemoteBot,
@@ -39,6 +40,13 @@ import {
   queryRemoteBots,
   type RemoteBotsHost,
 } from './remote-bots'
+import {
+  executeRemoteChief,
+  isRemoteChiefCommand,
+  queryRemoteChiefs,
+  type ChiefAccess,
+  type RemoteChiefsHost,
+} from './remote-chiefs'
 import type {
   ProviderAccountsResult,
   ProviderAllowance,
@@ -49,6 +57,9 @@ import type { RemoteCaller, RemoteHost } from '@ari/remote-gateway/host'
 import type { PairingService } from '@ari/remote-gateway/pairing'
 import type { Engine } from './engine'
 import type { SessionStore } from '@ari/engine/session-store'
+import { pendingOf } from '@ari/engine/dispatcher'
+import type { SessionReadModel } from '@ari/engine/projection'
+import { findPending } from '@ari/contracts/pending-messages'
 import { queryRemoteFiles } from './remote-files'
 import { RemoteAttachments } from './remote-attachments'
 import { readSharedFile } from './remote-shared-files'
@@ -300,6 +311,8 @@ export interface RemoteHostDeps {
    * project, so only a device approved for all projects reaches them.
    */
   bots?: () => RemoteBotsHost | null
+  /** Chiefs. Each belongs to a project, and only a device granted that project reaches it. */
+  chiefs?: () => RemoteChiefsHost | null
   /**
    * Web Push to a phone that asked for it. The subscription is filed under the
    * calling device, with what that device could reach when it subscribed.
@@ -413,6 +426,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const {
       messages: _messages,
       queuedMessages: _queued,
+      unsentMessages: _unsent,
       activeTurnId: _turn,
       workers: _workers,
       ...metadata
@@ -678,6 +692,23 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     return live?.allProjects === true ? botsHost() : null
   }
 
+  /** What this caller may do with Chiefs, by the projects it was granted. */
+  function chiefAccess(caller: RemoteCaller): ChiefAccess {
+    return {
+      reaches: (projectId) => {
+        const live = currentCaller(caller)
+        return live !== undefined && granted(live, projectId)
+      },
+      hasProject: async (projectId) => deps.hasProject(projectId),
+      chatOpen: async (sessionId) => {
+        const { session } = await store.load(sessionId)
+        return session !== null && session.archived !== true
+      },
+      checkBrain: (brain) =>
+        validateCatalogSelection(brain.driverKind, brain.modelId, brain.effort),
+    }
+  }
+
   /**
    * The session as the caller is allowed to see it, or `undefined`. Returning
    * `undefined` for both "no such session" and "not yours" is deliberate: a
@@ -804,6 +835,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         pendingApprovals: RemoteApproval[]
         pendingInputs: RemoteInput[]
         queuedMessages: QueuedMessage[]
+        unsentMessages: QueuedMessage[]
         activeTurnId: string | null
         tasks: ChildTask[]
         workers: RemoteWorker[]
@@ -818,6 +850,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       pendingApprovals,
       pendingInputs,
       queuedMessages,
+      unsentMessages = [],
       activeTurnId,
       backgroundTasks,
     } = await store.load(sessionId)
@@ -845,6 +878,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       pendingApprovals,
       pendingInputs,
       queuedMessages,
+      unsentMessages,
       // A phone files the reply it folds from the stream under this turn.
       activeTurnId,
       tasks,
@@ -1016,6 +1050,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       ...(deps.accounts === undefined ? [] : (['accounts.list', 'accounts.activate'] as const)),
       ...(deps.aria?.enabled() === true ? (['aria.open', 'aria.newChat'] as const) : []),
       ...(deps.bots === undefined ? [] : REMOTE_BOT_OPERATIONS),
+      ...(deps.chiefs === undefined ? [] : REMOTE_CHIEF_OPERATIONS),
       ...(deps.push === undefined
         ? []
         : (['push.key', 'push.subscribe', 'push.unsubscribe'] as const)),
@@ -1052,6 +1087,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         const bots = botsOpenTo(caller)
         if (bots === null) return op === 'bots.list' ? [] : null
         return queryRemoteBots(bots, op, params)
+      }
+      if (op === 'chiefs.list' || op === 'chiefs.get') {
+        const chiefs = deps.chiefs?.() ?? null
+        if (chiefs === null) return op === 'chiefs.list' ? [] : null
+        return queryRemoteChiefs(chiefs, op, params, chiefAccess(caller))
       }
       if (op === 'session.desktop.get') return desktopQuery(caller, op, params)
       if (op in remoteDesktopQueryResultSchemas) {
@@ -1271,9 +1311,26 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         }
       }
     }
+    if (isRemoteChiefCommand(command)) {
+      const chiefs = deps.chiefs?.() ?? null
+      if (chiefs === null)
+        return { ok: false, code: 'unsupported_capability', message: 'Chiefs are not ready yet.' }
+      try {
+        return await executeRemoteChief(chiefs, command, chiefAccess(caller))
+      } catch (error) {
+        return {
+          ok: false,
+          code: 'conflict',
+          message: error instanceof Error ? error.message : 'The Chief could not do that.',
+        }
+      }
+    }
     return executeLegacy(
       caller,
-      command as Exclude<RemoteCommand, RemoteDesktopCommand | RemoteBotCommand>,
+      command as Exclude<
+        RemoteCommand,
+        RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand
+      >,
     )
   }
 
@@ -1365,12 +1422,20 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           : (attachments?.resolve(caller, session.id, ids, await store.load(session.id)) ?? null)
       if (refs === null) return refuse('not_found', 'An attachment is unavailable.')
       if (!(await visible(caller, session.id))) return refuse('not_found', 'no such session')
-      const result = await engine.dispatch({
-        type: command.op === 'session.dequeue' ? 'message.dequeue' : 'message.steer',
-        sessionId: session.id,
-        text: command.text,
-        attachments: refs,
-      })
+      const message = { sessionId: session.id, text: command.text, attachments: refs }
+      const result = await engine.dispatch(
+        command.op === 'session.dequeue'
+          ? { type: 'message.dequeue', ...message }
+          : // An older desktop also sends what was typed this way when it has images.
+            await steerOrSend(
+              message,
+              ({ messages }) =>
+                refs.length > 0 &&
+                !messages.some(({ parts }) =>
+                  parts.some((part) => part.type === 'image' && part.attachmentId === refs[0]?.id),
+                ),
+            ),
+      )
       return result.accepted
         ? { ok: true, result: { accepted: true } }
         : refuse('conflict', result.reason ?? 'The provider refused this action.')
@@ -1417,6 +1482,21 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       return { ok: true, result: await stageRemotePaste(workspace, command.text) }
     }
     return refuse('unsupported_capability', 'This desktop action is unavailable.')
+  }
+
+  /**
+   * Older clients steer both what they just typed and what they queued earlier.
+   * `typed` says it can be the former; otherwise a message that is gone was
+   * already sent, by a second tap or another device, and is not sent again.
+   */
+  async function steerOrSend(
+    message: { sessionId: string; text: string; attachments: AttachmentRef[] },
+    typed: (model: SessionReadModel) => boolean,
+  ): Promise<Command> {
+    const model = await store.load(message.sessionId)
+    return findPending(pendingOf(model), message) || !typed(model)
+      ? { type: 'message.steer', ...message }
+      : { type: 'message.enqueue', live: true, ...message }
   }
 
   async function validateCatalogSelection(
@@ -1512,7 +1592,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
 
   async function executeLegacy(
     caller: RemoteCaller,
-    command: Exclude<RemoteCommand, RemoteDesktopCommand | RemoteBotCommand>,
+    command: Exclude<RemoteCommand, RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand>,
   ): Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }> {
     if (command.op === 'session.create') return createSession(caller, command)
     if (command.op === 'session.emptyArchive') return emptyArchive(caller, command.sessionIds)
@@ -1721,6 +1801,13 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         return { ok: false, code: 'conflict', message: 'add a message or an image' }
       return dispatch(commandToEngine(command, refs))
     }
+    if (command.op === 'session.steer')
+      return dispatch(
+        await steerOrSend(
+          { sessionId: session.id, text: command.text, attachments: [] },
+          () => true,
+        ),
+      )
     if (command.op === 'session.update') {
       if (
         command.title === undefined &&
@@ -1889,7 +1976,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
  */
 function commandToEngine(
   command: Exclude<
-    Exclude<RemoteCommand, RemoteDesktopCommand | RemoteBotCommand>,
+    Exclude<RemoteCommand, RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand>,
     {
       op:
         | 'session.create'
@@ -1905,6 +1992,7 @@ function commandToEngine(
         | 'push.subscribe'
         | 'push.unsubscribe'
         | 'attachments.stage'
+        | 'session.steer'
         | `terminal.${string}`
     }
   >,
@@ -1912,25 +2000,13 @@ function commandToEngine(
 ): Command {
   switch (command.op) {
     case 'session.prompt':
-      return {
-        type: 'turn.start',
-        sessionId: command.sessionId,
-        text: command.text,
-        attachments,
-      }
     case 'session.queue':
       return {
         type: 'message.enqueue',
+        live: true,
         sessionId: command.sessionId,
         text: command.text,
         attachments,
-      }
-    case 'session.steer':
-      return {
-        type: 'message.steer',
-        sessionId: command.sessionId,
-        text: command.text,
-        attachments: [],
       }
     case 'session.interrupt':
       return { type: 'turn.interrupt', sessionId: command.sessionId, keepWorkers: true }

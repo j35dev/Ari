@@ -101,6 +101,21 @@ function renderView(kind: 'claude' | 'qoder' = 'claude'): void {
   )
 }
 
+function betweenTurns(working: boolean): void {
+  act(() => listener?.({ sessionId: 'sess_1', betweenTurns: working }))
+}
+
+it('shows the working line while the agent works between turns, and only then', async () => {
+  renderView()
+  parentTurnWithBackgroundSubagent()
+  expect(screen.queryByRole('img', { name: 'Agent working' })).toBeNull()
+  betweenTurns(true)
+  expect(await screen.findByRole('img', { name: 'Agent working' })).toBeTruthy()
+  // Nothing arrives during one long command; the chat must not look finished.
+  betweenTurns(false)
+  await waitFor(() => expect(screen.queryByRole('img', { name: 'Agent working' })).toBeNull())
+})
+
 /** The parent starts a background subagent and ends its own turn while it runs. */
 function parentTurnWithBackgroundSubagent(): void {
   emit({ type: 'turn.started', turnId: 'turn_1' })

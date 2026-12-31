@@ -11,6 +11,7 @@ import {
 import type {
   GatewayInfo,
   RemoteBot,
+  RemoteChief,
   RemoteModelCatalog,
   RemoteProject,
   RemoteSessionSummary,
@@ -64,6 +65,9 @@ export function retryDelay(failures: number): number {
   return Math.min(MAX_RETRY_DELAY_MS, RECONNECT_DELAY_MS * 2 ** Math.max(0, failures))
 }
 
+/** One list for every render while there are none to show. */
+const NO_CHIEFS: RemoteChief[] = []
+
 /** Keeps the previous value when a poll returns the same data, so nothing re-renders. */
 function same<T>(previous: T, next: T): T {
   return JSON.stringify(previous) === JSON.stringify(next) ? previous : next
@@ -106,6 +110,10 @@ export interface AppValue {
   bots: RemoteBot[]
   /** Whether this computer lets this phone reach its bots at all. */
   botsOffered: boolean
+  /** The Chiefs of the projects this phone may open. Each one's chat opens as the Chief. */
+  chiefs: RemoteChief[]
+  /** False until they were read, and for a computer from before Chiefs: nothing about them shows. */
+  chiefsOffered: boolean
   catalog: RemoteModelCatalog | null
   /**
    * Bumped each time the app returns to the foreground or the network comes
@@ -184,6 +192,8 @@ export function AppProvider({
   }, [sessions])
   const [aria, setAria] = useState<RemoteSessionSummary | null>(null)
   const [bots, setBots] = useState<RemoteBot[]>([])
+  /** Null until this computer's Chiefs were read. */
+  const [chiefs, setChiefs] = useState<RemoteChief[] | null>(null)
   const [wake, setWake] = useState(0)
   const [catalog, setCatalog] = useState<RemoteModelCatalog | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -232,9 +242,24 @@ export function AppProvider({
   useEffect(() => {
     originNow.current = origin
   }, [origin])
+  /** The newest read of the Chiefs, and how many were begun and shown. */
+  const chiefReads = useRef({ latest: Promise.resolve(), begun: 0, shown: 0 })
+  /**
+   * Reads the Chiefs apart from the other lists. Their boards take longer, and
+   * one that cannot be read must not hold back the chats: the last ones stay.
+   */
+  const readChiefs = useCallback(async (session: MobileSession): Promise<void> => {
+    const reads = chiefReads.current
+    const read = ++reads.begun
+    const next = await session.query<RemoteChief[]>('chiefs.list').catch(() => null)
+    if (next === null || read < reads.shown || live.current !== session || !session.usable) return
+    reads.shown = read
+    setChiefs((previous) => (previous === null ? next : same(previous, next)))
+  }, [])
   const refreshWith = useCallback(async (session: MobileSession): Promise<void> => {
     if (live.current !== session || !session.usable || refreshingSession.current === session) return
     refreshingSession.current = session
+    if (session.supports('chiefs.list')) chiefReads.current.latest = readChiefs(session)
     refreshedAt.current = Date.now()
     setRefreshing(true)
     try {
@@ -289,6 +314,7 @@ export function AppProvider({
     setSessions([])
     setAria(null)
     setBots([])
+    setChiefs(null)
     setCatalog(null)
     setLastSyncedAt(null)
     setPairingCode(null)
@@ -345,6 +371,7 @@ export function AppProvider({
           setSessions([])
           setAria(null)
           setBots([])
+          setChiefs(null)
           setCatalog(null)
           setLastSyncedAt(null)
           setError(null)
@@ -462,7 +489,9 @@ export function AppProvider({
     }
   }, [origin, keyring, refreshWith, managedComputerId])
   const refresh = useCallback(async (): Promise<void> => {
-    if (linked !== null) await refreshWith(linked)
+    if (linked === null) return
+    await refreshWith(linked)
+    await chiefReads.current.latest
   }, [linked, refreshWith])
   const noteSent = useCallback((sessionId: string, left: boolean): void => {
     const listed = sessionsNow.current
@@ -564,6 +593,7 @@ export function AppProvider({
       setSessions([])
       setAria(null)
       setBots([])
+      setChiefs(null)
       setCapabilities([])
       setCatalog(null)
       setPairingCode(null)
@@ -591,6 +621,7 @@ export function AppProvider({
     setSessions([])
     setAria(null)
     setBots([])
+    setChiefs(null)
     setCatalog(null)
     setCapabilities([])
     setError(null)
@@ -704,6 +735,8 @@ export function AppProvider({
         openAria,
         bots,
         botsOffered: capabilities.includes('bots.list'),
+        chiefs: chiefs ?? NO_CHIEFS,
+        chiefsOffered: chiefs !== null && capabilities.includes('chiefs.list'),
         newAriaChat,
         catalog,
         wake,

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { sessionName } from '@ari/contracts/helm'
 import { sessionSchema } from '@ari/contracts/session'
 import { messageSchema } from '@ari/contracts/message'
 import { queuedMessageSchema } from '@ari/contracts/attachments'
@@ -43,6 +44,7 @@ export const conversationStateSchema = z.object({
   ),
   pendingInputs: z.array(z.object({ inputId: id, prompt: id, choicesJson: id.nullable() })),
   queuedMessages: z.array(queuedMessageSchema),
+  unsentMessages: z.array(queuedMessageSchema).optional(),
   // Legacy values are read for migration only. New turns never create Git snapshots.
   checkpoints: z.array(
     z.object({ turnId: id, gitRef: id, endRef: id.optional(), endError: id.optional() }),
@@ -108,11 +110,17 @@ const outlineSchema = conversationStateSchema.omit({ messages: true }).extend({
   asks: z.array(messageSchema.pick({ turnId: true, origin: true })),
 })
 
+/** A state saved while Aria's chats were still named after their first prompt. */
+function named<T extends Pick<SessionReadModel, 'session'>>(state: T): T {
+  if (state.session) state.session = { ...state.session, title: sessionName(state.session) }
+  return state
+}
+
 /** The same checks for a session read without its transcript. */
 export function parseConversationOutline(value: unknown): SessionOutline {
-  return outlineSchema.parse(value) as SessionOutline
+  return named(outlineSchema.parse(value) as SessionOutline)
 }
 
 export function parseConversationState(value: unknown): SessionReadModel {
-  return conversationStateSchema.parse(value) as SessionReadModel
+  return named(conversationStateSchema.parse(value) as SessionReadModel)
 }

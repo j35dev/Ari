@@ -571,3 +571,159 @@ it('parses the Aria bot commands, naming a bot with --bot', () => {
   ])
     expect(() => cli.parse(bad)).toThrow()
 })
+
+it('parses the bot team commands', () => {
+  const parse = (...args: string[]) => {
+    const { method, params } = cli.parse(['bot', 'team', ...args])
+    return [method, params]
+  }
+  expect(parse('list')).toEqual(['bot.team.list', {}])
+  expect(parse('show', 'team_abc123', '--tail', '5')).toEqual([
+    'bot.team.show',
+    { teamId: 'team_abc123', tailMessages: 5 },
+  ])
+  expect(
+    parse('create', '--name', ' Launch ', '--bots', 'bot_a, bot_b', '--lead', 'bot_a', '--key', 'k'),
+  ).toEqual([
+    'bot.team.create',
+    { name: 'Launch', botIds: ['bot_a', 'bot_b'], leadBotId: 'bot_a', idempotencyKey: 'k' },
+  ])
+  expect(
+    parse('update', 'team_abc123', '--add', 'bot_c', '--remove', 'bot_a,bot_b', '--lead', 'none', '--key', 'k'),
+  ).toEqual([
+    'bot.team.update',
+    {
+      teamId: 'team_abc123',
+      addBotIds: ['bot_c'],
+      removeBotIds: ['bot_a', 'bot_b'],
+      leadBotId: null,
+      idempotencyKey: 'k',
+    },
+  ])
+  expect(parse('ask', 'team_abc123', '@Scout', 'go', '--wait', '--key', 'k')).toEqual([
+    'bot.team.ask',
+    { teamId: 'team_abc123', text: '@Scout go', idempotencyKey: 'k' },
+  ])
+  expect(parse('wait', 'team_abc123', '--timeout', '5')).toEqual([
+    'bot.team.wait',
+    { teamId: 'team_abc123', timeoutMs: 5_000 },
+  ])
+  expect(parse('stop', 'team_abc123', '--key', 'k')[0]).toBe('bot.team.stop')
+  expect(parse('delete', 'team_abc123', '--key', 'k')).toEqual([
+    'bot.team.delete',
+    { teamId: 'team_abc123', idempotencyKey: 'k' },
+  ])
+  for (const bad of [
+    [],
+    ['nuke', 'team_abc123'],
+    ['toString'],
+    ['list', 'team_abc123'],
+    ['show'],
+    ['show', 'team_abc123', '--tail', 'x'],
+    ['create', '--name', 'Launch'],
+    ['create', '--bots', 'bot_a,bot_b'],
+    ['create', '--name', 'Launch', '--bots', ','],
+    ['update', 'team_abc123'],
+    ['update', 'team_abc123', '--agent', 'claude'],
+    ['ask', 'team_abc123'],
+    ['delete', 'team_abc123', 'team_def456'],
+  ])
+    expect(() => parse(...bad)).toThrow()
+})
+
+it('parses the chief command group', () => {
+  expect(cli.parse(['chief', 'list', '--json'])).toMatchObject({ method: 'chief.list', params: {} })
+  expect(
+    cli.parse([
+      'chief',
+      'create',
+      '--project',
+      'proj_1',
+      '--name',
+      ' Morgan ',
+      '--agent',
+      'claude',
+      '--model',
+      'opus',
+      '--max-agents',
+      '5',
+      '--shape',
+      'gem',
+      '--colour',
+      'Red',
+      '--agents-agent',
+      'codex',
+      '--agents-model',
+      'gpt',
+      '--agents-effort',
+      'low',
+      '--adopt',
+      'sess_9',
+      '--key',
+      'c1',
+    ]),
+  ).toMatchObject({
+    method: 'chief.create',
+    params: {
+      projectId: 'proj_1',
+      name: 'Morgan',
+      driverKind: 'claude',
+      modelId: 'opus',
+      maxAgents: 5,
+      look: { shape: 'gem', colour: 7 },
+      agents: { driverKind: 'codex', modelId: 'gpt', effort: 'low' },
+      adoptSessionId: 'sess_9',
+      idempotencyKey: 'c1',
+    },
+  })
+  expect(
+    cli.parse(['chief', 'update', 'chief_abc123', '--agents-same', '--key', 'u1']).params,
+  ).toEqual({
+    chiefId: 'chief_abc123',
+    agents: null,
+    idempotencyKey: 'u1',
+  })
+  expect(
+    cli.parse(['chief', 'ask', 'chief_abc123', 'Fix', 'the login page.', '--wait', '--key', 'a1']),
+  ).toMatchObject({
+    method: 'chief.ask',
+    params: { chiefId: 'chief_abc123', text: 'Fix the login page.', idempotencyKey: 'a1' },
+    flags: { wait: true },
+  })
+  expect(cli.parse(['chief', 'remove', 'chief_abc123', '--key', 'r1'])).toMatchObject({
+    method: 'chief.remove',
+    params: { chiefId: 'chief_abc123', idempotencyKey: 'r1' },
+  })
+})
+
+it('refuses a chief command that leaves the choice of model to Ari, or is unclear', () => {
+  const create = ['chief', 'create', '--project', 'proj_1', '--name', 'Morgan']
+  expect(() => cli.parse([...create, '--agent', 'claude'])).toThrow(/Ask the user/)
+  expect(() => cli.parse(['chief', 'update', 'chief_abc123', '--model', 'opus'])).toThrow(
+    /Ask the user/,
+  )
+  for (const bad of [
+    ['chief'],
+    ['chief', 'nuke', 'chief_abc123'],
+    ['chief', 'create', '--name', 'Morgan', '--agent', 'claude', '--model', 'opus'],
+    [...create, '--agent', 'claude', '--model', 'opus', '--max-agents', 'many'],
+    [...create, '--agent', 'claude', '--model', 'opus', '--agents-agent', 'codex'],
+    ['chief', 'update', 'chief_abc123'],
+    ['chief', 'update', 'chief_abc123', '--colour', 'black'],
+    ['chief', 'update', 'chief_abc123', '--project', 'proj_2'],
+    [
+      'chief',
+      'update',
+      'chief_abc123',
+      '--agents-same',
+      '--agents-agent',
+      'codex',
+      '--agents-model',
+      'gpt',
+    ],
+    ['chief', 'ask', 'chief_abc123'],
+    ['chief', 'remove'],
+    ['chief', 'remove', 'chief_abc123', 'chief_def456'],
+  ])
+    expect(() => cli.parse(bad)).toThrow()
+})

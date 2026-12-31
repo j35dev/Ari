@@ -83,7 +83,7 @@ describe('normal session host boundary', () => {
       { type: 'session.provider.switch', driverKind: 'codex', modelId: 'gpt-6.1-sol', effort: 'high' },
     ]) await client.invoke('command.dispatch', { command: { ...command, sessionId: scope.sessionId } })
     expect(commands().map(([, params]) => params.command.op)).toEqual([
-      'session.prompt', 'session.dequeue', 'session.steer', 'session.steer.attachments',
+      'session.prompt', 'session.dequeue', 'session.steer.attachments', 'session.steer.attachments',
       'session.interrupt', 'approval.respond', 'input.respond', 'session.provider.switch',
     ])
     expect(commands().every(([, p]) => p.machineId === scope.machineId && p.command.sessionId === scope.sessionId)).toBe(true)

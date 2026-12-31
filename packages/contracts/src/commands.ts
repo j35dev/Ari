@@ -56,22 +56,29 @@ export const commandSchema = z.discriminatedUnion('type', [
       hold: z.boolean().optional(),
       /** Human by default; the other values are legacy. */
       priority: wakePrioritySchema.optional(),
+      /**
+       * A person wrote it for the running turn: it goes in as soon as the agent
+       * can take it. Absent, the message waits for a turn of its own.
+       */
+      live: z.boolean().optional(),
     })
     .superRefine(requiresTextOrAttachments),
   /**
-   * Pushes an already-queued message, with any images it carries, into the
-   * running turn.
+   * Sends a message that is still pending: into the running turn, or as the
+   * next one when the session is idle.
    */
   z.object({
     type: z.literal('message.steer'),
     sessionId: z.string(),
+    messageId: z.string().optional(),
     text: z.string(),
     attachments: z.array(attachmentRefSchema).max(MAX_ATTACHMENTS).default([]),
   }),
-  /** Drops one queued message without running it. */
+  /** Drops one pending message without running it. */
   z.object({
     type: z.literal('message.dequeue'),
     sessionId: z.string(),
+    messageId: z.string().optional(),
     text: z.string(),
     attachments: z.array(attachmentRefSchema).max(MAX_ATTACHMENTS).default([]),
   }),
@@ -120,6 +127,11 @@ export const commandSchema = z.discriminatedUnion('type', [
     driverKind: driverKindSchema,
     modelId: z.string().nullable(),
     effort: z.string().min(1).nullable(),
+  }),
+  z.object({
+    /** Starts the provider's conversation over from Ari's own history; the messages stay. */
+    type: z.literal('session.provider.restart'),
+    sessionId: z.string(),
   }),
   z.object({
     type: z.literal('session.update'),

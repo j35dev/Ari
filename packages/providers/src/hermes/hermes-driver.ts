@@ -64,6 +64,7 @@ export class HermesDriver implements Driver {
 
     const iterator = streamProcessEvents(child, mapHermesLine, {
       label: 'hermes',
+      resuming: session.resumeOf !== null,
       stderrLog: (text) => log.debug('hermes stderr', { text: text.slice(0, 500) }),
     })[Symbol.asyncIterator]()
 

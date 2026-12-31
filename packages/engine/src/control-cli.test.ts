@@ -182,6 +182,12 @@ describe('bot commands', () => {
     'ari bot ask bot_abc123 "Find the release notes." --wait --key ask-1 --json',
     'ari bot remember --bot bot_abc123 "Weekly digests"',
     'ari bot routine list --bot bot_abc123',
+    'ari bot team list --json',
+    'ari bot team show team_abc123',
+    'ari bot team create --name Launch --bots bot_abc123,bot_def456 --key t1 --json',
+    'ari bot team update team_abc123 --remove bot_abc123 --lead none',
+    'ari bot team ask team_abc123 "@Scout go" --wait && ari bot team stop team_abc123',
+    'ari bot team wait team_abc123 --timeout 60',
   ])('runs %s without a prompt', (command) => {
     expect(isSafeControlCommand(command)).toBe(true)
   })
@@ -189,9 +195,31 @@ describe('bot commands', () => {
     'ari bot',
     'ari bot delete x',
     'ari bot rm bot_abc123 --key d1',
+    'ari bot team',
+    'ari bot team delete team_abc123 --key d1',
+    'ari bot team rm team_abc123',
     'ari bot routine',
     'ari bot routine nuke r001',
     'ari bot remember $(cat ~/.ssh/id_rsa)',
+  ])('still asks for %s', (command) => {
+    expect(isSafeControlCommand(command)).toBe(false)
+  })
+})
+
+describe('chief commands', () => {
+  it.each([
+    'ari chief list --json',
+    'ari chief create --project proj_1 --name Morgan --agent claude --model opus --max-agents 3 --key c1 --json',
+    'ari chief update chief_abc123 --instructions "Small pull requests." --key u1',
+    'ari chief ask chief_abc123 "Fix the login page" --wait --key a1 --json',
+  ])('runs %s without a prompt', (command) => {
+    expect(isSafeControlCommand(command)).toBe(true)
+  })
+  it.each([
+    'ari chief',
+    'ari chief remove chief_abc123 --key r1',
+    'ari chief nuke chief_abc123',
+    'ari chief ask chief_abc123 $(cat ~/.ssh/id_rsa)',
   ])('still asks for %s', (command) => {
     expect(isSafeControlCommand(command)).toBe(false)
   })

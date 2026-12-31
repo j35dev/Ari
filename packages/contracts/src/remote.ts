@@ -31,6 +31,13 @@ import {
 } from './remote-bots'
 export * from './remote-bots'
 import {
+  remoteChiefCommandSchema,
+  remoteChiefOperationSchema,
+  remoteChiefQuerySchema,
+  type RemoteChiefOperation,
+} from './remote-chiefs'
+export * from './remote-chiefs'
+import {
   remoteSharedFileOperationSchema,
   remoteSharedFileQuerySchema,
   type RemoteSharedFileOperation,
@@ -156,6 +163,7 @@ export type RemoteOperation =
   | LegacyRemoteOperation
   | MachinesExtensionOperation
   | RemoteBotOperation
+  | RemoteChiefOperation
   | RemoteSharedFileOperation
   | RemoteArchiveOperation
   | RemoteTranscriptOperation
@@ -341,6 +349,7 @@ export type RemotePushPayload = z.infer<typeof remotePushPayloadSchema>
 export const remoteCommandEnvelopeSchema = z.discriminatedUnion('op', [
   ...remoteDesktopCommandSchema.options,
   ...remoteBotCommandSchema.options,
+  ...remoteChiefCommandSchema.options,
   ...remoteArchiveCommandSchema.options,
   // A paired phone chooses effort and permission mode as the desktop composer
   // does; left out, the session takes the desktop's defaults.
@@ -473,6 +482,7 @@ export const remoteForkNativeResultSchema = z.object({ child: z.object({ id: ses
 export const remoteQuerySchema = z.discriminatedUnion('op', [
   ...remoteDesktopQuerySchema.options,
   ...remoteBotQuerySchema.options,
+  ...remoteChiefQuerySchema.options,
   remoteSharedFileQuerySchema,
   remoteTranscriptQuerySchema,
   z.object({ op: z.literal('gateway.info') }),
@@ -752,6 +762,11 @@ export const gatewayInfoSchema = z.object({
   /** Bot operations, kept apart so a client of the original list still parses this. */
   botsExtension: z
     .object({ version: z.literal(1), operations: z.array(remoteBotOperationSchema).max(50) })
+    .strict()
+    .optional(),
+  /** Chief operations, kept apart for the same reason. */
+  chiefsExtension: z
+    .object({ version: z.literal(1), operations: z.array(remoteChiefOperationSchema).max(50) })
     .strict()
     .optional(),
   /** Opening the files a reply shared, kept apart for the same reason. */

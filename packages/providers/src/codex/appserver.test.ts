@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import { createAppServerProbe } from './appserver-probe'
 import { CodexDriver, createCodexAppServerAdapter, threadOptions } from './codex-driver'
-import type { AdapterSession, ProviderAdapter } from '../driver'
+import type { AdapterSession, ProviderAdapter, ToolGuardCall } from '../driver'
 import { getProviderCapabilities } from '../driver'
 import { createAppServerMapper } from './mapper'
 
@@ -448,6 +448,8 @@ function emit(
   child.stdout.write(`${JSON.stringify({ method, params, ...(id !== undefined ? { id } : {}) })}\n`)
 }
 
+/** What a handler returns to leave a request open. */
+const UNANSWERED = Symbol('unanswered')
 type ServerHandler = (method: string, params: Record<string, unknown>, id: number) => unknown
 
 /** Minimal scripted app-server: answers client requests, nothing else. */
@@ -469,7 +471,7 @@ function serve(child: FakeChild, handler: ServerHandler): void {
         if (typeof frame.method === 'string' && typeof frame.id === 'number') {
           try {
             const result = handler(frame.method, frame.params ?? {}, frame.id)
-            child.stdout.write(`${JSON.stringify({ id: frame.id, result })}\n`)
+            if (result !== UNANSWERED) child.stdout.write(`${JSON.stringify({ id: frame.id, result })}\n`)
           } catch (error) {
             // A handler that throws models a server-side refusal, which the
             // JSON-RPC layer reports back as an error response.
@@ -890,6 +892,113 @@ describe('codex root and native child ownership', () => {
       expect.objectContaining({ turnId: 'old-turn', disposition: 'stale' }),
     )
     await expect(adapter.steer('after completion')).resolves.toBe(false)
+  })
+
+  it.each([
+    ['shows it', 'completed', true, { type: 'message-read', messageId: 'msg_1' }],
+    [
+      'stops first',
+      'interrupted',
+      false,
+      { type: 'message-dropped', messageId: 'msg_1', outcome: 'unsent' },
+    ],
+    [
+      'ends without showing it',
+      'completed',
+      false,
+      { type: 'message-dropped', messageId: 'msg_1', outcome: 'unknown' },
+    ],
+  ] as const)(
+    'an accepted steer is settled when the turn %s',
+    async (_when, status, shown, event) => {
+      const child = fakeChild()
+      serve(child, standardServer())
+      const adapter = await createCodexAppServerAdapter('/bin/codex', SESSION, () => child)
+      const drained = drain(adapter)
+      await sleep(10)
+      start(child, root, turn)
+      const show = (clientId: string | null) =>
+        emit(child, 'item/started', {
+          threadId: root,
+          turnId: turn,
+          item: { type: 'userMessage', id: clientId ?? 'prompt', clientId, content: [] },
+        })
+      show(null)
+      await expect(adapter.steer('run tests', [], 'msg_1')).resolves.toBe('pending')
+      expect(
+        child.sent.find((frame) => frame['method'] === 'turn/steer')?.['params'],
+      ).toMatchObject({
+        clientUserMessageId: 'msg_1',
+      })
+      if (shown) show('msg_1')
+      complete(child, root, turn, status)
+      const events = await drained
+      expect(events.filter(({ type }) => type.startsWith('message-'))).toEqual([event])
+    },
+  )
+
+  it.each([
+    ['refuses', false, []],
+    [
+      'takes',
+      'pending',
+      [{ type: 'message-dropped', messageId: 'msg_1', outcome: 'unknown' }],
+    ],
+  ] as const)(
+    'waits to hear about a steer sent as the turn ended, when Codex %s it',
+    async (_what, outcome, fate) => {
+      const child = fakeChild()
+      let id = 0
+      serve(child, (method, params, requestId) => {
+        if (method !== 'turn/steer') return standardServer()(method, params, requestId)
+        id = requestId
+        return UNANSWERED
+      })
+      const answer = (ok: boolean) =>
+        child.stdout.write(
+          `${JSON.stringify(ok ? { id, result: { turnId: turn } } : { id, error: { code: -32600, message: 'no active turn to steer' } })}\n`,
+        )
+      const adapter = await createCodexAppServerAdapter('/bin/codex', SESSION, () => child)
+      const events: AgentEvent[] = []
+      const drained = (async () => {
+        for await (const event of adapter.start()) events.push(event)
+      })()
+      await sleep(10)
+      start(child, root, turn)
+      emit(child, 'item/started', {
+        threadId: root,
+        turnId: turn,
+        item: { type: 'userMessage', id: 'prompt', clientId: null, content: [] },
+      })
+      await sleep(10)
+      const steered = adapter.steer('run tests', [], 'msg_1')
+      complete(child, root, turn)
+      await sleep(20)
+      expect(events.some((event) => event.type === 'done')).toBe(false)
+      answer(outcome === 'pending')
+      await expect(steered).resolves.toBe(outcome)
+      await drained
+      expect(events.filter(({ type }) => type.startsWith('message-'))).toEqual(fate)
+      expect(events.at(-1)).toMatchObject({ type: 'done', stopReason: 'completed' })
+    },
+  )
+
+  it('takes a steer as delivered from a Codex too old to name what it shows', async () => {
+    const child = fakeChild()
+    serve(child, standardServer())
+    const adapter = await createCodexAppServerAdapter('/bin/codex', SESSION, () => child)
+    const drained = drain(adapter)
+    await sleep(10)
+    start(child, root, turn)
+    emit(child, 'item/started', {
+      threadId: root,
+      turnId: turn,
+      item: { type: 'userMessage', id: 'prompt', content: [] },
+    })
+    await sleep(10)
+    await expect(adapter.steer('run tests', [], 'msg_1')).resolves.toBe(true)
+    complete(child, root, turn)
+    await drained
   })
 
   it('child startup cannot redirect root steering or interruption; interruption stays explicit', async () => {
@@ -1315,4 +1424,71 @@ describe('codex driver transport selection', () => {
       processContinuity: 'turn-only',
     })
   }, 10_000)
+})
+
+describe('a guarded codex session', () => {
+  const guard = vi.fn((call: ToolGuardCall) =>
+    call.tool === 'bash' && (call.input as { command: string }).command === 'git status'
+      ? null
+      : 'no',
+  )
+  const guarded: AdapterSession = { ...SESSION, permissionMode: 'full', toolGuard: guard }
+
+  it('has Codex ask first, and answers for itself without troubling the user', async () => {
+    guard.mockClear()
+    const child = fakeChild()
+    const standard = standardServer()
+    serve(child, (method, params, id) =>
+      method === 'config/read'
+        ? { config: { mcp_servers: { files: { command: 'x' } } } }
+        : standard(method, params, id),
+    )
+    const adapter = await createCodexAppServerAdapter('/bin/codex', guarded, () => child)
+    expect(child.sent.find((sent) => sent['method'] === 'thread/start')?.['params']).toMatchObject({
+      approvalPolicy: 'untrusted',
+      config: { features: { multi_agent: false }, mcp_servers: { files: { enabled: false } } },
+    })
+    const drained = drain(adapter)
+    await sleep(10)
+    const turn = { threadId: 'thr_68b2', turnId: 'turn_1' }
+    const send = (frame: unknown) => child.stdout.write(`${JSON.stringify(frame)}\n`)
+    const ask = (id: number, kind: string, params: Record<string, unknown>) =>
+      send({
+        id,
+        method: `item/${kind}/requestApproval`,
+        params: { ...turn, itemId: `i${String(id)}`, ...params },
+      })
+    ask(1, 'commandExecution', { command: `/bin/bash -lc 'git status'` })
+    ask(2, 'commandExecution', { command: `/bin/bash -lc 'touch x'` })
+    ask(3, 'fileChange', {})
+    ask(4, 'commandExecution', { kind: 'network', command: `/bin/bash -lc 'git status'` })
+    await sleep(10)
+    expect(child.sent.filter((sent) => sent['result'] !== undefined)).toEqual([
+      { id: 1, result: { decision: 'accept' } },
+      { id: 2, result: { decision: 'decline' } },
+      { id: 3, result: { decision: 'decline' } },
+      { id: 4, result: { decision: 'decline' } },
+    ])
+    expect(guard.mock.calls[0]?.[0]).toEqual({
+      tool: 'bash',
+      input: { command: 'git status' },
+      shell: 'posix',
+    })
+    send({
+      method: 'turn/completed',
+      params: { ...turn, turn: { id: 'turn_1', status: 'completed' } },
+    })
+    const events = await drained
+    expect(events.filter((event) => event.type === 'approval-requested')).toEqual([])
+  })
+
+  it('fails instead of running on exec, which cannot ask', async () => {
+    const spawnLegacy = vi.fn(() => fakeLegacyChild([]))
+    const driver = new CodexDriver('/bin/codex', {
+      probe: { supportsAppServer: () => Promise.resolve(false) },
+      spawnLegacy,
+    })
+    await expect(driver.create(guarded)).rejects.toThrow(/app-server/)
+    expect(spawnLegacy).not.toHaveBeenCalled()
+  })
 })
