@@ -439,6 +439,35 @@ describe('Stop', () => {
     expect(await pending()).toEqual([])
   })
 
+  it.each(['taken by', 'on its way to'])(
+    'keeps one that was %s the agent, though a new message follows at once',
+    async (where) => {
+      const turn = await running()
+      let answer: ((outcome: SteerOutcome) => void) | undefined
+      if (where === 'on its way to')
+        steer = () => new Promise((resolve) => (answer = resolve))
+      await send('unread')
+      await expect.poll(() => turn.steered.length).toBe(1)
+      const id = await idOf('unread')
+      steer = () => 'pending'
+      // An agent winds down for a while after Stop, and reports the message then.
+      const end = turn.done.bind(turn)
+      turn.done = () => undefined
+      await stop()
+      await send('instead')
+      if (answer) answer(false)
+      else turn.emit({ type: 'message-dropped', messageId: id, outcome: 'unsent' })
+      end('interrupted')
+      await expect.poll(() => turns.length).toBe(2)
+      turns[1]!.emit({ type: 'text-delta', text: 'Sure.' })
+      await expect.poll(pending).toEqual(['unread stopped'])
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(turns[1]!.prompt).toBe('instead')
+      expect(turns[1]!.steered).toEqual([])
+      expect(await pending()).toEqual(['unread stopped'])
+    },
+  )
+
   it('keeps one that was waiting for the turn to end', async () => {
     steering = false
     await running()

@@ -340,6 +340,8 @@ interface ActiveTurn {
   began: boolean
   /** The adapter's stream is over: it can report nothing more. */
   ended: boolean
+  /** The user stopped this turn; the next one may already be running. */
+  stopped: boolean
   /** The message this turn refused. Later ones wait behind it, so none overtakes another. */
   refused: string | null
   showImages: (images: AttachmentRef[], signal?: AbortSignal) => Promise<void>
@@ -1157,6 +1159,7 @@ export class Engine {
       }
       if (outcome === true) await this.#recordRead(sessionId, turn.turnId, id)
       else if (outcome === 'unknown') await this.#moveQueued(sessionId, id, 'uncertain')
+      else if (turn.stopped) await this.#moveQueued(sessionId, id, 'stopped')
       else {
         turn.refused = id
         // Before the first output a refusal only means the turn is not ready;
@@ -1737,6 +1740,7 @@ export class Engine {
       interrupt: (stop) => {
         if (interrupted) return
         interrupted = true
+        activeTurn.stopped = true
         adapter.interrupt(stop)
       },
       dispose,
@@ -1772,6 +1776,7 @@ export class Engine {
       },
       began: false,
       ended: false,
+      stopped: false,
       refused: null,
       showImages: async (images, signal) => {
         await flush()
@@ -2112,8 +2117,13 @@ export class Engine {
             this.#landed(session.id, event.messageId)
             break
           case 'message-dropped':
-            if (event.outcome === 'unknown')
-              await this.#moveQueued(session.id, event.messageId, 'uncertain')
+            // Stopped with its turn, even if the user has started another since.
+            if (event.outcome === 'unknown' || interrupted)
+              await this.#moveQueued(
+                session.id,
+                event.messageId,
+                event.outcome === 'unknown' ? 'uncertain' : 'stopped',
+              )
             this.#landed(session.id, event.messageId)
             await this.#holdUnsent(session.id)
             break
@@ -2152,8 +2162,10 @@ export class Engine {
         })
       this.#activeTurns.delete(session.id)
       // What was not read waits again, for the fresh conversation to take.
-      for (const id of [...(this.#inFlight.get(session.id)?.keys() ?? [])])
+      for (const id of [...(this.#inFlight.get(session.id)?.keys() ?? [])]) {
+        if (interrupted) await this.#moveQueued(session.id, id, 'stopped')
         this.#landed(session.id, id)
+      }
       await this.#holdUnsent(session.id)
       return 'conversation-missing'
     }
