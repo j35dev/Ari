@@ -4,16 +4,17 @@ import { ChiefAvatar } from '@ari/ui/chief-avatar'
 import { cx, iconButton } from '../../lib/recipes'
 import { useModelLabel } from '../bots/BotBrain'
 import { driverLabel } from '../composer/agent-mark'
-import { cardDot, chiefOf, chiefState, DOT_CLASS, type ChiefDot } from './chief-status'
+import {
+  cardDot,
+  CHIEF_GROUPS,
+  chiefOf,
+  chiefQuestion,
+  chiefRuleNote,
+  chiefState,
+  DOT_CLASS,
+  type ChiefDot,
+} from '@ari/ui/chief-status'
 import { openChiefsPage, useChiefBoard } from './chiefs-store'
-
-/** What the user can act on comes first. */
-const GROUPS: readonly { column: ChiefColumn; label: string }[] = [
-  { column: 'needs-you', label: 'Needs you' },
-  { column: 'working', label: 'Working' },
-  { column: 'planned', label: 'Planned' },
-  { column: 'done', label: 'Done' },
-]
 
 const ROW = 'flex w-full min-w-0 gap-2.5 rounded-lg px-2.5 py-[7px] text-left'
 
@@ -67,16 +68,11 @@ export function ChiefPanel({
   const { chief, projectName, rule } = view
   const board = useChiefBoard(chief.id)
   const { label, mood, dot } = chiefState(view)
-  // The Chief's own question is not a job, but it is the user's to answer all the same.
-  const asks =
-    view.status === 'needs-you' &&
-    board !== null &&
-    !board['needs-you'].some((card) => card.state === 'needs-you')
-      ? view.line
-      : null
+  const asks = board === null ? null : chiefQuestion(view, board)
   const countOf = (column: ChiefColumn): number =>
     (board?.[column].length ?? 0) + (column === 'needs-you' && asks !== null ? 1 : 0)
-  const groups = GROUPS.filter(({ column }) => countOf(column) > 0)
+  const note = chiefRuleNote(chief.name, driverLabel(chief.driverKind), rule)
+  const groups = CHIEF_GROUPS.filter(({ column }) => countOf(column) > 0)
   return (
     <div className="ari-scroll flex h-full flex-col overflow-y-auto px-2.5 pb-4 pt-4">
       <header className="relative flex items-center gap-3.5 border-b border-border px-2.5 pb-4">
@@ -130,12 +126,8 @@ export function ChiefPanel({
           Jobs {chief.name} hands out appear here.
         </p>
       ) : null}
-      {rule === null || rule === 'enforced' ? null : (
-        <p className="mt-auto px-2.5 pt-6 text-[12.5px] leading-[18px] text-fg-subtle">
-          {rule === 'partial'
-            ? `On ${driverLabel(chief.driverKind)}, Ari stops most edits by ${chief.name} but not all.`
-            : `On ${driverLabel(chief.driverKind)}, ${chief.name} is told not to edit files, but Ari can’t block it.`}
-        </p>
+      {note === null ? null : (
+        <p className="mt-auto px-2.5 pt-6 text-[12.5px] leading-[18px] text-fg-subtle">{note}</p>
       )}
     </div>
   )

@@ -83,6 +83,7 @@ export function ModelPicker({
   driverKind,
   modelId,
   fixedProvider = false,
+  unchosen = false,
   efforts,
   speeds,
   locked,
@@ -92,6 +93,8 @@ export function ModelPicker({
   driverKind: string
   modelId: string
   fixedProvider?: boolean
+  /** Nothing was picked yet and no default stands in, so no model is marked. */
+  unchosen?: boolean
   /** The levels of the model in effect, which follow the agent and the model as they change. */
   efforts?: {
     options: readonly RemoteEffortOption[]
@@ -217,7 +220,7 @@ export function ModelPicker({
                   key={model.id}
                   label={plainLabel(model.label)}
                   {...(sameLabel(all, model) ? { detail: model.id } : {})}
-                  chosen={effective === providerId && model === inEffect}
+                  chosen={!unchosen && effective === providerId && model === inEffect}
                   onPress={() => choose(providerId, model.id)}
                 />
               ))}

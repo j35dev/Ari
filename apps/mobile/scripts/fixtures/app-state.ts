@@ -461,6 +461,8 @@ let app = {
   aria: view === 'aria-empty' ? { ...ariaSummary, status: 'idle' } : ariaSummary,
   bots: view === 'bots-empty' ? [] : bots,
   botsOffered: view !== 'home-plain',
+  chiefs: [],
+  chiefsOffered: false,
   wake: 0,
   openAria: async () => 'review-aria',
   newAriaChat: async () => 'review-aria',

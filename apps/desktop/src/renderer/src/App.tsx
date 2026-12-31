@@ -109,7 +109,7 @@ import { CommandPalette } from './features/palette/CommandPalette'
 import type { ChiefView } from '@ari/contracts/chiefs'
 import { ChiefForm, type ChiefProject } from './features/chiefs/ChiefForm'
 import { ChiefPanel } from './features/chiefs/ChiefPanel'
-import { chiefOf } from './features/chiefs/chief-status'
+import { chiefOf } from '@ari/ui/chief-status'
 import {
   closeChiefsPage,
   openChiefsPage,

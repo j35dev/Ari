@@ -3,7 +3,7 @@ import { Plus } from 'lucide-react'
 import type { ChiefView } from '@ari/contracts/chiefs'
 import { ChiefAvatar } from '@ari/ui/chief-avatar'
 import { cx, iconButton } from '../../lib/recipes'
-import { chiefOf, chiefState, DOT_CLASS } from './chief-status'
+import { chiefOf, chiefState, DOT_CLASS } from '@ari/ui/chief-status'
 import { openChiefsPage, useChiefs } from './chiefs-store'
 import './chiefs.css'
 

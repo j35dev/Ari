@@ -3,6 +3,18 @@ import type { BOT_SHAPES, BOT_STYLES, BotMood } from '@ari/contracts/bots'
 export type BotShape = (typeof BOT_SHAPES)[number]
 export type BotStyle = (typeof BOT_STYLES)[number]
 
+/** What each of `BOT_HUES` is called, in the same order. */
+export const BOT_COLOUR_NAMES = [
+  'Blue',
+  'Orange',
+  'Pink',
+  'Green',
+  'Yellow',
+  'Cyan',
+  'Violet',
+  'Red',
+] as const
+
 /** A face is drawn on a 100 by 100 field. */
 export interface ShapeSpec {
   /** The silhouette. */

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@ari/contracts/rpc'
-import type { RemoteBot } from '@ari/contracts/remote'
+import type { RemoteBot, RemoteChief } from '@ari/contracts/remote'
 import { forgetFinished, noteList } from '../../lib/finished'
 import { HomeScreen } from './HomeScreen'
 
@@ -19,6 +19,9 @@ const app = vi.hoisted(() => ({
   sessions: [] as SessionSummary[],
   bots: [] as RemoteBot[],
   botsOffered: false,
+  chiefs: [] as RemoteChief[],
+  lastSyncedAt: null as number | null,
+  chiefsOffered: false,
   error: null as string | null,
   refreshing: false,
   refresh: vi.fn(async () => {}),
@@ -35,16 +38,20 @@ vi.mock('../../lib/app-state', () => ({ useApp: () => app }))
 
 const handlers = {
   onOpen: vi.fn(),
+  onOpenChief: vi.fn(),
   onNewSession: vi.fn(),
   onSearch: vi.fn(),
   onSettings: vi.fn(),
   onArchived: vi.fn(),
 }
 beforeEach(() => {
+  app.lastSyncedAt = 1
   app.connection = 'connected'
   app.error = null
   app.bots = []
   app.botsOffered = false
+  app.chiefs = []
+  app.chiefsOffered = false
   app.sessions = [
     summary('Fix pairing', { status: 'waiting-approval' }),
     summary('Refactor shell', { status: 'running' }),
@@ -105,6 +112,71 @@ const approval = (approvalId: string, command: string): object => ({
   ],
 })
 const shelf = (name: string): HTMLElement => screen.getByRole('region', { name })
+
+const chiefRow = (index: number, fields: Partial<RemoteChief> = {}): RemoteChief => ({
+  id: `chief_tile0${index}`,
+  projectId: `project-${index}`,
+  projectName: `Harbor ${index}`,
+  projectAvailable: true,
+  name: `Chief ${index}`,
+  look: { shape: 'gem', colour: index % 8 },
+  driverKind: 'claude',
+  modelId: 'model-a',
+  effort: null,
+  agents: null,
+  sessionId: `chat-${index}`,
+  rule: 'enforced',
+  status: 'idle',
+  line: null,
+  lineAt: null,
+  counts: { planned: 0, working: 0, 'needs-you': 0, done: 0 },
+  ...fields,
+})
+
+describe('Chiefs on home', () => {
+  it('gives each a tile above the chats, and its chat no row of its own', async () => {
+    app.chiefsOffered = true
+    app.chiefs = [chiefRow(1, { status: 'working', sessionId: 'Refactor shell' })]
+    render(<HomeScreen {...handlers} />)
+    await screen.findByRole('region', { name: 'Needs you' })
+    fireEvent.click(
+      within(shelf('Chiefs')).getByRole('button', {
+        name: 'Chief 1, Chief of Harbor 1: Working',
+      }),
+    )
+    expect(handlers.onOpenChief).toHaveBeenCalledWith('chief_tile01')
+    expect(screen.queryByText('Refactor shell')).toBeNull()
+    // What it does is still work going on.
+    expect(screen.getByRole('heading', { name: '1 needs you, 1 working' })).toBeTruthy()
+  })
+
+  it('keeps many to two rows and says when a hidden one needs the user', () => {
+    app.chiefsOffered = true
+    app.chiefs = Array.from({ length: 11 }, (_, index) =>
+      chiefRow(index, index === 9 ? { status: 'needs-you' } : {}),
+    )
+    render(<HomeScreen {...handlers} />)
+    const tiles = (): number => within(shelf('Chiefs')).getAllByRole('listitem').length
+    expect(tiles()).toBe(6)
+    fireEvent.click(screen.getByRole('button', { name: '5 more, 1 needs you' }))
+    expect(tiles()).toBe(11)
+    fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
+    expect(tiles()).toBe(6)
+  })
+
+  it('offers a first Chief, but not to a computer without Chiefs or one not read yet', () => {
+    app.chiefsOffered = true
+    const { rerender } = render(<HomeScreen {...handlers} />)
+    expect(screen.getByRole('button', { name: 'Put a Chief on a project' })).toBeTruthy()
+    app.lastSyncedAt = null
+    rerender(<HomeScreen {...handlers} />)
+    expect(screen.queryByRole('region', { name: 'Chiefs' })).toBeNull()
+    app.lastSyncedAt = 1
+    app.chiefsOffered = false
+    rerender(<HomeScreen {...handlers} />)
+    expect(screen.queryByRole('region', { name: 'Chiefs' })).toBeNull()
+  })
+})
 
 describe('home', () => {
   it('opens on what needs the user, then what is working, then the rest', async () => {

@@ -202,6 +202,19 @@ describe('remote gateway discovery', () => {
     })
   })
 
+  it('announces Chiefs apart from the list older phones check, and only where there are any', async () => {
+    const able = await start(
+      fakeHost({ capabilities: () => ['session.list', 'chiefs.list'] as RemoteOperation[] }),
+    )
+    const { body } = await call(able, '/info', { op: 'gateway.info' })
+    const result = body['result'] as { capabilities: string[] }
+    expect(result.capabilities).not.toContain('chiefs.list')
+    expect(result).toMatchObject({ chiefsExtension: { version: 1, operations: ['chiefs.list'] } })
+    const older = await start(fakeHost())
+    const plain = await call(older, '/info', { op: 'gateway.info' })
+    expect(plain.body['result']).not.toHaveProperty('chiefsExtension')
+  })
+
   it('announces chats opened from saved messages apart from the lists older computers check', async () => {
     const gateway = await start(
       fakeHost({

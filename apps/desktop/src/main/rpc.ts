@@ -2236,12 +2236,12 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     },
     createSession: (input) =>
       createSession(sessionDeps, { ...input, lead: true, workspaceMode: 'shared' }),
+    defaultPermissionMode: () => getSettingsStore().current.sessions.defaultPermissionMode,
     dispatch: (command) => engine.dispatch(command),
     rule: (kind) => {
       const driver = driverRegistry.get(kind)
       return driver && (driver.toolGuard ?? 'instructions')
     },
-    defaultPermission: () => getSettingsStore().current.sessions.defaultPermissionMode,
     // Before the runtime is up nothing runs; its start announces every Chief again.
     tasks: async (sessionId) =>
       runtime
@@ -2908,6 +2908,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           newChat: () => ariaThread().newChat(),
         },
         bots: () => botsRef ?? null,
+        chiefs: () => chiefsRef,
         push: remotePush,
         chats: getChatFolders(),
         mintSessionId: () =>

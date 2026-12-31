@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Archive, ChevronRight, LoaderCircle, Search, Settings } from 'lucide-react'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import { FoldMark } from '@ari/ui/fold-mark'
@@ -18,11 +18,17 @@ import { useReorder } from '../../lib/use-reorder'
 import { useSteps } from '../../lib/use-steps'
 import { ComputerButton } from '../computers/ComputerSwitcher'
 import { archivedChats } from '../../lib/archive'
+import { ChiefTiles } from '../chiefs/ChiefTiles'
 import { UsagePill } from '../usage/UsagePill'
 import { headline } from './headline'
 import { NeedsYouDeck } from './NeedsYouDeck'
 import { QuietRow, WorkingRow } from './SessionRow'
 import { SessionActions } from './SessionActions'
+
+const ChiefSheet = lazy(async () => {
+  const module = await import('../chiefs/ChiefSheet')
+  return { default: module.ChiefSheet }
+})
 
 /** Rows drawn before "Show older"; a long history costs nothing until it is asked for. */
 const FIRST_ROWS = 30
@@ -32,6 +38,7 @@ const NO_ROWS: ShelfRow[] = []
 export function HomeScreen({
   active = true,
   onOpen,
+  onOpenChief,
   onNewSession,
   onSearch,
   onSettings,
@@ -40,6 +47,7 @@ export function HomeScreen({
   /** False while another screen covers this one, which stays mounted beneath it. */
   active?: boolean
   onOpen: (sessionId: string) => void
+  onOpenChief: (chiefId: string) => void
   onNewSession: () => void
   onSearch: () => void
   onSettings: () => void
@@ -48,6 +56,7 @@ export function HomeScreen({
   const app = useApp()
   const attention = useAttention()
   const [acting, setActing] = useState<SessionSummary | null>(null)
+  const [settingUp, setSettingUp] = useState(false)
   const [shown, setShown] = useState(FIRST_ROWS)
   const [scrolled, setScrolled] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
@@ -72,7 +81,7 @@ export function HomeScreen({
     observer.observe(title.current)
     return () => observer.disconnect()
   }, [])
-  const shelves = useMemo(
+  const everything = useMemo(
     () =>
       shelve(app.sessions, attention.items, {
         projectId: null,
@@ -82,8 +91,17 @@ export function HomeScreen({
       }),
     [app.sessions, projects, attention.items],
   )
+  // A Chief's chat has its tile, so it takes no row, though its work still counts as work.
+  const shelves = useMemo(() => {
+    const chats = new Set(app.chiefs.map((chief) => chief.sessionId))
+    return everything.map((shelf) => ({
+      ...shelf,
+      rows: shelf.rows.filter((row) => !chats.has(row.session.id)),
+    }))
+  }, [everything, app.chiefs])
   const rowsOf = (id: Shelf['id']): ShelfRow[] =>
     shelves.find((shelf) => shelf.id === id)?.rows ?? NO_ROWS
+  const atWork = everything.find((shelf) => shelf.id === 'working')?.rows.length ?? 0
   const working = rowsOf('working')
   const pinned = rowsOf('pinned')
   const recent = rowsOf('recent')
@@ -116,13 +134,14 @@ export function HomeScreen({
   const host = computerLabel(app.activeComputer?.name ?? null, app.origin)
   const needsYou = attention.cards.length + unread.length
   const line = headline(
-    { needsYou, working: working.length, sessions: app.sessions.length },
+    { needsYou, working: atWork, sessions: app.sessions.length },
     app.connection,
     host,
   )
   const spoken = [line.loud, line.quiet].filter((part) => part !== null).join(', ')
   const canCreate = connected && app.session?.supports('session.create') === true
   const canAnswer = connected && app.session?.supports('approval.respond') === true
+  const canSetUp = connected && app.session?.supports('chiefs.create') === true
   useAttentionSignals(attention.loading ? null : needsYou)
   const place = (row: ShelfRow) => placeOf(projects, row.session.projectId)
   const quiet = (row: ShelfRow): ReactNode => (
@@ -222,6 +241,14 @@ export function HomeScreen({
           onOpen={onOpen}
         />
         <div ref={rest}>
+          {app.chiefsOffered && (app.chiefs.length > 0 || app.lastSyncedAt !== null) && (
+            <ChiefTiles
+              chiefs={app.chiefs}
+              canCreate={canSetUp}
+              onOpen={onOpenChief}
+              onNew={() => setSettingUp(true)}
+            />
+          )}
           {asking.length > 0 && (
             <section aria-label="Waiting">
               <ul className="pt-3">{asking.map(quiet)}</ul>
@@ -309,6 +336,21 @@ export function HomeScreen({
             <Unreachable className="px-4 pt-3" />
           ))}
       </div>
+      {settingUp && (
+        <Suspense fallback={null}>
+          <ChiefSheet
+            onClose={() => setSettingUp(false)}
+            onSaved={(chief) => {
+              setSettingUp(false)
+              onOpenChief(chief.id)
+            }}
+            onOpenChief={(chiefId) => {
+              setSettingUp(false)
+              onOpenChief(chiefId)
+            }}
+          />
+        </Suspense>
+      )}
       {acting !== null && <SessionActions session={acting} onClose={() => setActing(null)} />}
     </div>
   )

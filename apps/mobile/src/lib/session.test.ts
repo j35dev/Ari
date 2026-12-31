@@ -34,7 +34,7 @@ type RecordingHost = RemoteHost & {
 }
 
 /** A host that records what it was asked to do, and as whom. */
-function fakeHost(options: { withChanges?: boolean } = {}): RecordingHost {
+function fakeHost(options: { withChanges?: boolean; withChiefs?: boolean } = {}): RecordingHost {
   const executed: { op: string }[] = []
   const callers: RemoteCaller[] = []
   const capabilities: RemoteOperation[] = [
@@ -44,6 +44,7 @@ function fakeHost(options: { withChanges?: boolean } = {}): RecordingHost {
     'models.list',
     'events.subscribe',
   ]
+  if (options.withChiefs === true) capabilities.push('chiefs.list')
   if (options.withChanges === true) capabilities.push('changes.files', 'changes.diff')
   return {
     executed,
@@ -803,6 +804,23 @@ describe('mobile commands', () => {
     // Capabilities come from the desktop's own discovery answer, so an older
     // desktop simply has no Changes tab rather than a failing one.
     expect(session.supports('changes.files')).toBe(false)
+  })
+
+  it('knows whether a computer has Chiefs, and reads them through the real gateway', async () => {
+    const older = await pairPhone(
+      await startGateway(fakeHost()),
+      new DeviceKeyring(new MemoryDeviceStore()),
+    )
+    await expect(older.connect()).resolves.toBe('connected')
+    expect(older.supports('chiefs.list')).toBe(false)
+
+    const newer = await pairPhone(
+      await startGateway(fakeHost({ withChiefs: true })),
+      new DeviceKeyring(new MemoryDeviceStore()),
+    )
+    await expect(newer.connect()).resolves.toBe('connected')
+    expect(newer.supports('chiefs.list')).toBe(true)
+    await expect(newer.query('chiefs.list')).resolves.toMatchObject({ op: 'chiefs.list' })
   })
 
   it('names the created session inside the gateway envelope', async () => {

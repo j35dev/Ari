@@ -73,9 +73,10 @@ async function boot(dir: string, recover = false) {
         { loadProject: async () => undefined, createSession: (s) => engine.createSession(s) },
         { ...input, lead: true },
       ),
+    // Not the usual default, so a Chief that ignores the setting shows.
+    defaultPermissionMode: () => defaultPermission,
     dispatch: (command) => engine.dispatch(command),
     rule: (kind) => registry.get(kind)?.toolGuard ?? 'instructions',
-    defaultPermission: () => defaultPermission,
     tasks: async (sessionId) =>
       (
         await late.runtime!.orchestration.invoke(
@@ -155,7 +156,7 @@ let dir: string
 let app: Awaited<ReturnType<typeof boot>>
 let defaultPermission: Session['permissionMode']
 beforeEach(async () => {
-  defaultPermission = 'full'
+  defaultPermission = 'allow-edits'
   dir = await mkdtemp(join(tmpdir(), 'ari-chiefs-'))
   app = await boot(dir)
 })
@@ -216,11 +217,13 @@ it('makes one Chief per project, in a guarded lead chat of that project', async 
     chief: {
       maxAgents: 3,
       agents: null,
+      permissionMode: 'allow-edits',
     },
   })
   const id = view.chief.sessionId!
   expect((await app.store.load(id)).session).toMatchObject({
     projectId: 'shop',
+    permissionMode: 'allow-edits',
     title: 'Marlow',
     lead: true,
   })
