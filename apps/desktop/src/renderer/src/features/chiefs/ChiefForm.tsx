@@ -8,7 +8,7 @@ import {
   type ChiefPatch,
   type ChiefView,
 } from '@ari/contracts/chiefs'
-import { BOT_HUES, BOT_SHAPES, type BotMood } from '@ari/contracts/bots'
+import type { BotMood } from '@ari/contracts/bots'
 import { ChiefAvatar } from '@ari/ui/chief-avatar'
 import { Dialog } from '@ari/ui/dialog'
 import { rpc } from '../../lib/rpc'
@@ -17,7 +17,7 @@ import { destructiveButton } from '../approvals/buttons'
 import { ShapeAndColour } from '../bots/LookPicker'
 import { SessionModelPicker } from '../session/SessionView'
 import { TextPicker } from '../session/TextPicker'
-import { chiefOf } from './chief-status'
+import { chiefOf, chiefRemovalText, unusedChiefLook } from '@ari/ui/chief-status'
 import { dropChief, upsertChief } from './chiefs-store'
 import './chiefs.css'
 
@@ -51,21 +51,6 @@ function failure(reason: unknown): string {
 
 function sameBrain(a: ChiefBrain | null, b: ChiefBrain | null): boolean {
   return a?.driverKind === b?.driverKind && a?.modelId === b?.modelId && a?.effort === b?.effort
-}
-
-/** A look no other Chief is wearing, so two are told apart from the start. */
-function unusedLook(chiefs: readonly ChiefView[]): ChiefLook {
-  const roll = (length: number): number => Math.floor(Math.random() * length)
-  const shapes = BOT_SHAPES.filter(
-    (shape) => !chiefs.some(({ chief }) => chief.look.shape === shape),
-  )
-  const colours = BOT_HUES.map((_, colour) => colour).filter(
-    (colour) => !chiefs.some(({ chief }) => chief.look.colour === colour),
-  )
-  return {
-    shape: shapes[roll(shapes.length)] ?? BOT_SHAPES[roll(BOT_SHAPES.length)] ?? 'round',
-    colour: colours[roll(colours.length)] ?? roll(BOT_HUES.length),
-  }
 }
 
 /** A labelled choice that opens a menu, drawn as a form field. */
@@ -169,7 +154,9 @@ export function ChiefForm({
   onRemoved: (view: ChiefView, sessionId: string | null) => void
   onCancel: () => void
 }) {
-  const [look, setLook] = useState<ChiefLook>(() => view?.chief.look ?? unusedLook(chiefs))
+  const [look, setLook] = useState<ChiefLook>(
+    () => view?.chief.look ?? unusedChiefLook(chiefs.map(({ chief }) => chief.look)),
+  )
   const [name, setName] = useState(view?.chief.name ?? '')
   const [projectId, setProjectId] = useState(view?.chief.projectId ?? initialProjectId ?? '')
   const project = projects.find((entry) => entry.id === projectId) ?? null
@@ -475,9 +462,7 @@ export function ChiefForm({
           <Dialog.Content>
             <Dialog.Title>Remove {view.chief.name}?</Dialog.Title>
             <Dialog.Description className="mt-1.5 leading-5">
-              {projectName ?? 'The project'} will have no Chief. The chat stays in your sessions,
-              and so do the agents, their worktrees and every project file. Work that is running
-              carries on.
+              {chiefRemovalText(projectName)}
             </Dialog.Description>
             <div className="mt-5 flex justify-end gap-1.5">
               <button type="button" onClick={() => setRemoving(false)} className={quietButton}>

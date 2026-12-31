@@ -12,6 +12,7 @@ import { ArchivedScreen } from '../features/archived/ArchivedScreen'
 import { AriaScreen } from '../features/aria/AriaScreen'
 import { BotScreen } from '../features/bots/BotScreen'
 import { BotsScreen } from '../features/bots/BotsScreen'
+import { ChiefScreen } from '../features/chiefs/ChiefScreen'
 import { HomeScreen } from '../features/home/HomeScreen'
 import { NewChatScreen } from '../features/new/NewChatScreen'
 import { SearchScreen } from '../features/search/SearchScreen'
@@ -189,6 +190,19 @@ function Shell(): ReactNode {
         entry: 'slide',
         node: <BotScreen botId={botId} onBack={back} onOpenSession={onOpen} />,
       }
+    // A Chief's chat opens as the Chief for the same reason.
+    const chiefId =
+      step.sessionId === null
+        ? step.destination === 'chief'
+          ? (step.chiefId ?? null)
+          : null
+        : (app.chiefs.find((chief) => chief.sessionId === step.sessionId)?.id ?? null)
+    if (chiefId !== null)
+      return {
+        id: `chief:${chiefId}`,
+        entry: 'slide',
+        node: <ChiefScreen chiefId={chiefId} onBack={back} onOpenSession={onOpen} />,
+      }
     if (step.sessionId !== null)
       return {
         id: `session:${step.sessionId}`,
@@ -302,6 +316,9 @@ function Shell(): ReactNode {
                   navigate({ destination: 'search', sessionId: null })
                 }}
                 onArchived={openArchived}
+                onOpenChief={(chiefId) =>
+                  navigate({ destination: 'chief', sessionId: null, chiefId })
+                }
                 onSettings={() => navigate({ destination: 'settings', sessionId: null })}
               />
             </main>

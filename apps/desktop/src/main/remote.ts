@@ -115,6 +115,7 @@ export interface RemoteServiceDeps {
   accounts?: RemoteHostDeps['accounts']
   aria?: RemoteHostDeps['aria']
   bots?: RemoteHostDeps['bots']
+  chiefs?: RemoteHostDeps['chiefs']
   /**
    * Web Push to paired phones. Its subscriptions follow the device records
    * kept here: a device that is removed loses its subscription with it.
@@ -306,6 +307,7 @@ export class RemoteService {
       ...(this.#deps.accounts === undefined ? {} : { accounts: this.#deps.accounts }),
       ...(this.#deps.aria === undefined ? {} : { aria: this.#deps.aria }),
       ...(this.#deps.bots === undefined ? {} : { bots: this.#deps.bots }),
+      ...(this.#deps.chiefs === undefined ? {} : { chiefs: this.#deps.chiefs }),
       ...(this.#deps.push === undefined ? {} : { push: this.#deps.push }),
       ...(this.#terminals === undefined ? {} : { terminals: this.#terminals }),
     })
@@ -542,6 +544,7 @@ export class RemoteService {
           ...(this.#deps.accounts === undefined ? {} : { accounts: this.#deps.accounts }),
           ...(this.#deps.aria === undefined ? {} : { aria: this.#deps.aria }),
           ...(this.#deps.bots === undefined ? {} : { bots: this.#deps.bots }),
+          ...(this.#deps.chiefs === undefined ? {} : { chiefs: this.#deps.chiefs }),
           // A short Connect lease cannot authorize ongoing delivery in the background.
           ...(terminals === undefined
             ? {}

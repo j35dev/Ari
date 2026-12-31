@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefBoard, ChiefView } from '@ari/contracts/chiefs'
 import { ChiefPanel } from './ChiefPanel'
-import { chiefState } from './chief-status'
+import { chiefState } from '@ari/ui/chief-status'
 import { cardFixture, chiefViewFixture } from './test-fixtures'
 
 const invoke = vi.hoisted(() => vi.fn())

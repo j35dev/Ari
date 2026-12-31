@@ -27,6 +27,8 @@ import { DeleteChat } from '../archived/DeleteChat'
 import { isHelmSession } from '@ari/contracts/helm'
 import { AriaMark } from '@ari/ui/aria-mark'
 import { BotAvatar } from '@ari/ui/bot-avatar'
+import { ChiefAvatar } from '@ari/ui/chief-avatar'
+import { chiefState } from '@ari/ui/chief-status'
 import { FoldMark } from '@ari/ui/fold-mark'
 import { moodOf } from '@ari/contracts/bot-format'
 import type { PermissionMode } from '@ari/contracts/common'
@@ -60,6 +62,8 @@ import { Changes } from './Changes'
 import { AriaDesk } from '../aria/AriaDesk'
 import type { BotMode } from '../bots/BotScreen'
 import { botStatusText } from '../../lib/bots'
+import { ChiefBoard } from '../chiefs/ChiefBoard'
+import type { ChiefMode } from '../chiefs/ChiefScreen'
 // Drawing Markdown is most of this screen's code. The header and the composer do
 // not wait for it: only what is said arrives after them.
 const Conversation = lazy(async () => {
@@ -98,7 +102,15 @@ const NO_QUEUE: QueuedMessage[] = []
 const inTray = (entry: OutboxEntry): boolean =>
   entry.mode === 'queue' && (entry.state === 'sending' || entry.state === 'accepted')
 type View =
-  'conversation' | 'changes' | 'files' | 'terminal' | 'desk' | 'inbox' | 'routines' | 'memory'
+  | 'conversation'
+  | 'changes'
+  | 'files'
+  | 'terminal'
+  | 'desk'
+  | 'inbox'
+  | 'routines'
+  | 'memory'
+  | 'board'
 const BOT_VIEWS = [
   { id: 'conversation', label: 'Chat' },
   { id: 'inbox', label: 'Inbox' },
@@ -116,8 +128,20 @@ const SESSION_VIEWS = [
   { id: 'files', label: 'Files', op: 'files.list' },
   { id: 'terminal', label: 'Terminal', op: 'terminal.create' },
 ] as const
+/** A Chief's is a project's session with its board beside the chat. */
+const CHIEF_VIEWS = [
+  SESSION_VIEWS[0],
+  { id: 'board', label: 'Board' },
+  ...SESSION_VIEWS.slice(1),
+] as const
 /** The views worth a tap while the row of words is away. */
-const SHORTCUTS = { changes: FileDiff, files: FolderOpen, desk: LayoutList, inbox: Inbox }
+const SHORTCUTS = {
+  changes: FileDiff,
+  files: FolderOpen,
+  desk: LayoutList,
+  board: LayoutList,
+  inbox: Inbox,
+}
 
 /** Things to ask Aria first; each fills the composer rather than sending itself. */
 const ARIA_STARTERS = [
@@ -137,6 +161,8 @@ interface SessionScreenProps {
   onAriaReplaced?: (sessionId: string) => void
   /** This is a bot's chat: its face and name, its Inbox, Routines and Memory. */
   bot?: BotMode
+  /** This is a Chief's chat: its face and name, and its board. */
+  chief?: ChiefMode
 }
 
 /** A phone-sized workspace with resumable activity, explicit approvals, and durable drafts. */
@@ -159,6 +185,7 @@ function SessionWorkspace({
   aria: openedAsAria = false,
   onAriaReplaced,
   bot,
+  chief,
 }: SessionScreenProps): ReactNode {
   const app = useApp()
   const {
@@ -438,6 +465,8 @@ function SessionWorkspace({
     ),
     [queued, entries, titleOf, canSteer, canDequeue],
   )
+  /** One of a kind, with a face of its own: renaming, forking and archiving are not offered. */
+  const own = aria || bot !== undefined || chief !== undefined
   const place = snapshot === null ? null : placeOf(app.projects, snapshot.summary.projectId)
   // Aria's and a bot's old chats were replaced; only an ordinary one can come back.
   const archived = snapshot?.session.archived === true && !aria && bot === undefined
@@ -473,9 +502,15 @@ function SessionWorkspace({
         : snapshot?.session.status === 'error'
           ? 'bg-danger'
           : null
-  const views = (bot !== undefined ? BOT_VIEWS : aria ? ARIA_VIEWS : SESSION_VIEWS).filter(
-    (entry) => !('op' in entry) || app.session?.supports(entry.op) === true,
-  )
+  const views = (
+    bot !== undefined
+      ? BOT_VIEWS
+      : aria
+        ? ARIA_VIEWS
+        : chief !== undefined
+          ? CHIEF_VIEWS
+          : SESSION_VIEWS
+  ).filter((entry) => !('op' in entry) || app.session?.supports(entry.op) === true)
   // Her desk and a bot's panels are drawn from what the phone already read.
   const reachable = (entry: (typeof views)[number]): boolean => !('op' in entry) || !offline
   const title =
@@ -483,7 +518,7 @@ function SessionWorkspace({
       ? bot.bot.name
       : aria
         ? 'Aria'
-        : snapshot?.summary.title || titleOf(sessionId) || 'Session'
+        : chief?.chief.name || snapshot?.summary.title || titleOf(sessionId) || 'Session'
   const collapsed = reading && view === 'conversation'
   return (
     <div className={`mobile-shell relative ${collapsed ? 'is-reading' : ''}`}>
@@ -504,6 +539,14 @@ function SessionWorkspace({
             className="mr-2 shrink-0"
           />
         )}
+        {chief !== undefined && (
+          <ChiefAvatar
+            look={chief.chief.look}
+            size={28}
+            mood={chiefState(chief.chief).mood}
+            className="mr-2 shrink-0"
+          />
+        )}
         {aria && (
           <AriaMark
             size={22}
@@ -519,8 +562,8 @@ function SessionWorkspace({
         )}
         <h1 className="min-w-0 truncate text-[16px] font-semibold tracking-[-0.02em]">{title}</h1>
         {mark === 'working'
-          ? // Aria and the bots show it on their own faces.
-            !aria && bot === undefined && <FoldMark width={16} className="ml-2 shrink-0" />
+          ? // Aria, the bots and the Chiefs show it on their own faces.
+            !own && <FoldMark width={16} className="ml-2 shrink-0" />
           : mark !== null && (
               <span aria-hidden className={`ml-2 size-2 shrink-0 rounded-full ${mark}`} />
             )}
@@ -550,9 +593,8 @@ function SessionWorkspace({
             type="button"
             className="icon-button text-fg-muted"
             aria-label="More"
-            disabled={snapshot === null && !aria && bot === undefined}
-            // Forking, renaming and archiving do not apply to her one chat, nor a bot's.
-            onClick={() => (aria || bot !== undefined ? setToolsOpen(true) : setDetails(true))}
+            disabled={snapshot === null && !own}
+            onClick={() => (own ? setToolsOpen(true) : setDetails(true))}
           >
             <MoreHorizontal size={20} />
           </button>
@@ -586,7 +628,10 @@ function SessionWorkspace({
         </div>
       )}
       {toolsOpen && (
-        <BottomSheet title={bot?.bot.name ?? 'Aria'} onClose={() => setToolsOpen(false)}>
+        <BottomSheet
+          title={bot?.bot.name ?? chief?.chief.name ?? 'Aria'}
+          onClose={() => setToolsOpen(false)}
+        >
           <ul className="pb-2">
             {bot !== undefined && (
               <SheetRow
@@ -596,6 +641,17 @@ function SessionWorkspace({
                 onPress={() => {
                   setToolsOpen(false)
                   setBotSettings(true)
+                }}
+              />
+            )}
+            {chief !== undefined && (
+              <SheetRow
+                icon={PenLine}
+                label="Edit Chief"
+                disabled={chief.onEdit === null}
+                onPress={() => {
+                  setToolsOpen(false)
+                  chief.onEdit?.()
                 }}
               />
             )}
@@ -664,7 +720,7 @@ function SessionWorkspace({
               {aside !== null ? (
                 <span className="truncate">{aside}</span>
               ) : (
-                !aria && bot === undefined && place !== null && <PlaceTag place={place} />
+                !own && place !== null && <PlaceTag place={place} />
               )}
             </span>
           </div>
@@ -742,6 +798,17 @@ function SessionWorkspace({
                     </p>
                   )}
                 </div>
+              ) : chief !== undefined && snapshot.messages.length === 0 && outgoing.length === 0 ? (
+                <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
+                  <ChiefAvatar look={chief.chief.look} size={84} />
+                  <h2 className="mt-5 max-w-full break-words text-[22px] font-semibold tracking-tight">
+                    {chief.chief.name}
+                  </h2>
+                  <p className="mt-2 max-w-72 text-sm leading-relaxed text-fg-muted">
+                    Say what you want done in {chief.chief.projectName ?? 'this project'}. It hands
+                    out the work, checks it and reports to you.
+                  </p>
+                </div>
               ) : aria && snapshot.messages.length === 0 && outgoing.length === 0 ? (
                 <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
                   <AriaMark size={48} />
@@ -786,6 +853,14 @@ function SessionWorkspace({
             </div>
           )}
           {view === 'desk' && <AriaDesk onOpen={onOpenSession} />}
+          {view === 'board' && chief !== undefined && (
+            <ChiefBoard
+              chief={chief.chief}
+              board={chief.board}
+              onOpen={onOpenSession}
+              onAnswer={() => open('conversation')}
+            />
+          )}
           {bot !== undefined && (
             <Suspense fallback={null}>
               {view === 'inbox' && (
@@ -905,7 +980,13 @@ function SessionWorkspace({
           status={stalled ? 'idle' : (snapshot?.session.status ?? 'idle')}
           disabled={!can('session.prompt') || snapshot === null}
           placeholder={
-            bot !== undefined ? `Message ${bot.bot.name}` : aria ? 'Ask Aria' : 'Message'
+            bot !== undefined
+              ? `Message ${bot.bot.name}`
+              : chief !== undefined
+                ? `Message ${chief.chief.name}`
+                : aria
+                  ? 'Ask Aria'
+                  : 'Message'
           }
           {...(prefill === null ? {} : { prefill })}
           controls={controls}

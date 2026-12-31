@@ -2882,6 +2882,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           newChat: () => ariaThread().newChat(),
         },
         bots: () => botsRef ?? null,
+        chiefs: () => chiefsRef,
         push: remotePush,
         chats: getChatFolders(),
         mintSessionId: () =>

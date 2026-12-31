@@ -11,6 +11,7 @@ import {
 import type {
   GatewayInfo,
   RemoteBot,
+  RemoteChief,
   RemoteModelCatalog,
   RemoteProject,
   RemoteSessionSummary,
@@ -106,6 +107,10 @@ export interface AppValue {
   bots: RemoteBot[]
   /** Whether this computer lets this phone reach its bots at all. */
   botsOffered: boolean
+  /** The Chiefs of the projects this phone may open. Each one's chat opens as the Chief. */
+  chiefs: RemoteChief[]
+  /** False for a computer from before Chiefs, where nothing about them is shown. */
+  chiefsOffered: boolean
   catalog: RemoteModelCatalog | null
   /**
    * Bumped each time the app returns to the foreground or the network comes
@@ -184,6 +189,7 @@ export function AppProvider({
   }, [sessions])
   const [aria, setAria] = useState<RemoteSessionSummary | null>(null)
   const [bots, setBots] = useState<RemoteBot[]>([])
+  const [chiefs, setChiefs] = useState<RemoteChief[]>([])
   const [wake, setWake] = useState(0)
   const [catalog, setCatalog] = useState<RemoteModelCatalog | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -238,7 +244,7 @@ export function AppProvider({
     refreshedAt.current = Date.now()
     setRefreshing(true)
     try {
-      const [nextProjects, nextSessions, nextCatalog, nextBots] = await Promise.all([
+      const [nextProjects, nextSessions, nextCatalog, nextBots, nextChiefs] = await Promise.all([
         session.query<RemoteProject[]>('project.list'),
         session.query<RemoteSessionSummary[]>('session.list'),
         // The catalog rarely changes and is the largest of the three; it is
@@ -249,6 +255,9 @@ export function AppProvider({
         session.supports('bots.list')
           ? session.query<RemoteBot[]>('bots.list')
           : Promise.resolve([] as RemoteBot[]),
+        session.supports('chiefs.list')
+          ? session.query<RemoteChief[]>('chiefs.list')
+          : Promise.resolve([] as RemoteChief[]),
       ])
       if (live.current !== session || !session.usable) return
       setProjects((previous) => same(previous, visibleProjects(nextProjects)))
@@ -258,6 +267,7 @@ export function AppProvider({
       setSent((marks) => settleMarks(marks, listed))
       setAria((previous) => same(previous, ariaThread(nextSessions)))
       setBots((previous) => same(previous, nextBots))
+      setChiefs((previous) => same(previous, nextChiefs))
       if (nextCatalog !== undefined) {
         catalogFor.current = session
         setCatalog(nextCatalog)
@@ -289,6 +299,7 @@ export function AppProvider({
     setSessions([])
     setAria(null)
     setBots([])
+    setChiefs([])
     setCatalog(null)
     setLastSyncedAt(null)
     setPairingCode(null)
@@ -345,6 +356,7 @@ export function AppProvider({
           setSessions([])
           setAria(null)
           setBots([])
+          setChiefs([])
           setCatalog(null)
           setLastSyncedAt(null)
           setError(null)
@@ -564,6 +576,7 @@ export function AppProvider({
       setSessions([])
       setAria(null)
       setBots([])
+      setChiefs([])
       setCapabilities([])
       setCatalog(null)
       setPairingCode(null)
@@ -591,6 +604,7 @@ export function AppProvider({
     setSessions([])
     setAria(null)
     setBots([])
+    setChiefs([])
     setCatalog(null)
     setCapabilities([])
     setError(null)
@@ -704,6 +718,8 @@ export function AppProvider({
         openAria,
         bots,
         botsOffered: capabilities.includes('bots.list'),
+        chiefs,
+        chiefsOffered: capabilities.includes('chiefs.list'),
         newAriaChat,
         catalog,
         wake,

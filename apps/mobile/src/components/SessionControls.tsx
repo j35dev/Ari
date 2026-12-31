@@ -1,16 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ChevronDown, FastForward, PencilLine, ShieldCheck, Zap } from 'lucide-react'
 import type { PermissionMode } from '@ari/contracts/common'
-import type { RemoteEffortOption } from '@ari/contracts/remote'
 import { ProviderLogo } from '@ari/ui/provider-logo'
 import { useApp } from '../lib/app-state'
-import {
-  effortChoices,
-  effortLabel,
-  modeChoices,
-  modeLabel,
-  speedChoices,
-} from '../lib/session-controls'
+import { effortLabel, modeChoices, modeLabel, speedChoices } from '../lib/session-controls'
+import { useEffortLevels } from '../lib/use-effort-levels'
 import { ModelPicker } from './ModelPicker'
 import { OptionSheet } from './OptionSheet'
 
@@ -75,33 +69,11 @@ export function SessionControls({
   }
   // With nothing picked, the computer's default model decides which levels there are.
   const inUse = inModel || (picked === '' ? (app.catalog?.defaults?.modelId ?? '') : '')
-  const [answers, setAnswers] = useState<ReadonlyMap<string, RemoteEffortOption[]>>(new Map())
-  const about = JSON.stringify([driverKind, inUse])
-  const reported = effortChoices(app.catalog, driverKind, inUse)
   const modes = modeChoices(app.catalog, driverKind)
-  const efforts = reported === null ? [] : (answers.get(about) ?? reported)
+  const efforts = useEffortLevels(driverKind, inUse, open === 'model')
   const speeds = onSpeed === undefined ? [] : speedChoices(app.catalog, driverKind, inUse)
   const inSpeed = asked?.speed === undefined ? speed : asked.speed
   const faster = speeds.find((option) => option.id === inSpeed)
-  const session = app.session
-  useEffect(() => {
-    if (open !== 'model' || session === null || !session.supports('models.efforts')) return
-    let cancelled = false
-    void session
-      .query<{ efforts: RemoteEffortOption[] }>('models.efforts', {
-        driverKind,
-        ...(inUse ? { modelId: inUse } : {}),
-      })
-      .then((result) => {
-        if (!cancelled && result.efforts.length > 0)
-          setAnswers((held) => new Map(held).set(about, result.efforts))
-      })
-      // The provider's own list is already showing; a failed lookup changes nothing.
-      .catch((error: unknown) => console.warn('Could not read this model’s effort levels', error))
-    return () => {
-      cancelled = true
-    }
-  }, [open, session, driverKind, inUse, about])
   const level = efforts.length > 0 ? effortLabel(efforts, inEffort) : null
   const ModeIcon = modeIcons[permissionMode]
   const name = modelLabel ?? 'Connecting…'

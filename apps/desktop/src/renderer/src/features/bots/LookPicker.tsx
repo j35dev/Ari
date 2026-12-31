@@ -2,13 +2,12 @@ import type { ReactNode } from 'react'
 import { BOT_HUES, BOT_SHAPES, BOT_STYLES, type BotLook } from '@ari/contracts/bots'
 import { cx } from '../../lib/recipes'
 import { BotAvatar, botTint } from '@ari/ui/bot-avatar'
+import { BOT_COLOUR_NAMES } from '@ari/ui/bot-look'
 
 const OPTION =
   'grid size-8 place-items-center rounded-[9px] border-[1.5px] border-transparent transition-colors hover:bg-fg/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring aria-pressed:border-fg'
 const SEGMENT =
   'inline-flex h-7 items-center rounded-md px-2.5 text-[13px] capitalize text-fg-subtle transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring aria-pressed:bg-bg aria-pressed:text-fg aria-pressed:shadow-1'
-
-const COLOUR_NAMES = ['Blue', 'Orange', 'Pink', 'Green', 'Yellow', 'Cyan', 'Violet', 'Red'] as const
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -53,7 +52,7 @@ export function ShapeAndColour<Look extends Pick<BotLook, 'shape' | 'colour'>>({
             <button
               key={hue}
               type="button"
-              aria-label={COLOUR_NAMES[colour] ?? `Colour ${colour + 1}`}
+              aria-label={BOT_COLOUR_NAMES[colour] ?? `Colour ${colour + 1}`}
               aria-pressed={look.colour === colour}
               onClick={() => onChange({ ...look, colour })}
               className={OPTION}

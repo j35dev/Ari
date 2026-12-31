@@ -389,6 +389,81 @@ describe('bots from a paired device', () => {
   })
 })
 
+describe('Chiefs for a paired phone', () => {
+  const chief = {
+    id: 'chief_atlas1',
+    projectId: 'proj_1',
+    name: 'Atlas',
+    look: { shape: 'gem', colour: 2 },
+    driverKind: 'claude',
+    modelId: 'model-a',
+    effort: null,
+    agents: null,
+    permissionMode: 'ask',
+    instructions: '',
+    maxAgents: 3,
+    sessionId: 'chiefchat',
+    createdAt: 1,
+    updatedAt: 1,
+  } as const
+  const view = {
+    chief,
+    projectName: 'Harbor',
+    projectAvailable: true,
+    rule: 'enforced',
+    status: 'idle',
+    line: null,
+    lineAt: null,
+    counts: { planned: 0, working: 0, 'needs-you': 0, done: 0 },
+  } as const
+  const remove = vi.fn(async () => ({ removed: true as const, sessionId: 'chiefchat' }))
+  const chiefs = {
+    list: async () => [view],
+    board: async () => ({ planned: [], working: [], 'needs-you': [], done: [] }),
+    remove,
+  } as unknown as NonNullable<ReturnType<NonNullable<RemoteHostDeps['chiefs']>>>
+
+  it('follows the projects a device was granted, as its other sessions do', async () => {
+    const store = await tempStore()
+    await store.append('chiefchat', sessionCreated('chiefchat'))
+    const host = hostFor(store, fakeEngine(), { chiefs: () => chiefs })
+    expect(host.capabilities()).toEqual(expect.arrayContaining(['chiefs.list', 'chiefs.create']))
+    expect(await host.query(CALLER, 'chiefs.list', {})).toMatchObject([
+      { id: 'chief_atlas1', sessionId: 'chiefchat' },
+    ])
+    expect(await host.query(STRANGER, 'chiefs.list', {})).toEqual([])
+    expect(await host.query(STRANGER, 'chiefs.get', { chiefId: chief.id })).toBeNull()
+    const removal = command('chiefs.remove', { chiefId: chief.id })
+    expect(await host.execute(STRANGER, removal)).toMatchObject({ ok: false, code: 'not_found' })
+    expect(remove).not.toHaveBeenCalled()
+    expect(await host.execute(CALLER, removal)).toMatchObject({ ok: true })
+    // An older phone knows nothing of Chiefs, and still finds the chat in its list.
+    expect(await host.query(CALLER, 'session.list', {})).toMatchObject([{ id: 'chiefchat' }])
+  })
+
+  it('refuses a model the computer does not offer before anything is made', async () => {
+    const create = vi.fn()
+    const host = hostFor(await tempStore(), fakeEngine(), {
+      chiefs: () => ({ ...chiefs, create }) as unknown as typeof chiefs,
+    })
+    expect(
+      await host.execute(
+        CALLER,
+        command('chiefs.create', {
+          projectId: 'proj_1',
+          chief: { name: 'Atlas', driverKind: 'claude', modelId: 'made-up' },
+        }),
+      ),
+    ).toMatchObject({ ok: false, message: 'Selected model is unavailable.' })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('offers nothing about Chiefs on a desktop without them', async () => {
+    const host = hostFor(await tempStore(), fakeEngine())
+    expect(host.capabilities().filter((op) => op.startsWith('chiefs.'))).toEqual([])
+  })
+})
+
 describe('remote host capabilities', () => {
   it('exposes future projects locally while a managed caller stays within signed IDs', async () => {
     const store = await tempStore()
@@ -472,7 +547,6 @@ describe('remote host capabilities', () => {
     expect(caps).not.toContain('changes.integrate')
   })
 })
-
 
 describe('reading sessions', () => {
   it('sends the messages still waiting in the queue', async () => {
