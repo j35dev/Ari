@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { restartFailure } from '@ari/contracts/missing-conversation'
 import { TurnErrorBanner } from './TurnErrorBanner'
 
 afterEach(cleanup)
@@ -108,6 +109,10 @@ describe('TurnErrorBanner', () => {
     expect(alert).not.toHaveTextContent('11111111')
     await userEvent.click(screen.getByRole('button', { name: 'Start fresh conversation' }))
     expect(onStartFresh).toHaveBeenCalledOnce()
+    // Starting over was tried and failed for another reason, which a retry can outlast.
+    rerender(banner(restartFailure('You have hit your usage limit')))
+    expect(screen.queryByRole('button', { name: 'Start fresh conversation' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Retry last message' })).toBeInTheDocument()
     rerender(banner('Something else went wrong'))
     expect(screen.queryByRole('button', { name: 'Start fresh conversation' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Retry last message' })).toBeInTheDocument()

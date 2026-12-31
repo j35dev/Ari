@@ -17,9 +17,14 @@ export function restartFailure(reason: string): string {
 /** Claude's own words, in chats that failed before Ari recovered by itself. */
 const NATIVE = /\bno conversation found with session id\b/i
 
-/** Whether starting a fresh conversation is the way out of this failure. */
+/**
+ * Whether starting a fresh conversation is the way out of this failure. After
+ * {@link restartFailure} it is not: that has been done, and a retry uses it.
+ */
 export function needsFreshConversation(error: string): boolean {
-  return error.includes(MISSING) || NATIVE.test(error)
+  return (
+    error.includes(CONVERSATION_MISSING_FAILURE) || (NATIVE.test(error) && !error.includes(MISSING))
+  )
 }
 
 /** The failure without a provider's raw conversation id. */

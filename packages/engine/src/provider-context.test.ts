@@ -136,6 +136,13 @@ describe('provider handoff', () => {
     expect(context.contextSeq).toBe(7)
     expect(context.handoff).toContain('User: earlier')
     expect(providerTurnContext({ ...model, providerSessionId: 'empty-thread' }).resumeOf).toBeNull()
+    // A command goes out without the history, so it stays with the command before it.
+    expect(
+      providerTurnContext({ ...model, providerSessionId: 'command-thread' }, true),
+    ).toMatchObject({ resumeOf: 'command-thread', handoffPending: true })
+    expect(
+      providerTurnContext({ ...model, providerSessionId: 'imported:x' }, true).resumeOf,
+    ).toBeNull()
     expect(JSON.stringify(model.messages)).toBe(before)
     expect(
       providerTurnContext({

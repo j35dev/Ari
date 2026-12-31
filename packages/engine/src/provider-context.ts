@@ -290,12 +290,20 @@ export interface ProviderTurnContext {
   handoffPending: boolean
 }
 
-/** Freeze before a concurrent switch can change the running turn's context. */
-export function providerTurnContext(model: SessionReadModel): ProviderTurnContext {
+/**
+ * Freeze before a concurrent switch can change the running turn's context. A
+ * slash command goes out alone, without the history a new conversation waits
+ * for, so it carries on from the command before it.
+ */
+export function providerTurnContext(model: SessionReadModel, command = false): ProviderTurnContext {
   const contextSeq = model.providerContextSeq ?? 0
-  if (model.providerHandoffPending) return freshTurnContext(model, contextSeq)
+  const resumeOf = model.providerSessionId?.startsWith('imported:') ? null : model.providerSessionId
+  if (model.providerHandoffPending) {
+    const fresh = freshTurnContext(model, contextSeq)
+    return command ? { ...fresh, resumeOf } : fresh
+  }
   return {
-    resumeOf: model.providerSessionId?.startsWith('imported:') ? null : model.providerSessionId,
+    resumeOf,
     contextSeq,
     handoff: null,
     handoffPending: false,

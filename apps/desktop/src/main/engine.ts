@@ -1378,7 +1378,7 @@ export class Engine {
     turnId: string,
     before: SessionReadModel,
   ): Promise<void> {
-    const context = providerTurnContext(before)
+    const context = providerTurnContext(before, !this.#isPrompt(session, prompt))
     const steered: SteeredInput[] = []
     const outcome = await this.#attemptTurn(session, prompt, attachments, turnId, context, {
       steered,
@@ -1397,7 +1397,8 @@ export class Engine {
         ? (
             await this.#append(
               session.id,
-              restartedConversation({ ...current, session }, 'conversation-missing'),
+              // As it is now: a model picked while this turn failed stays picked.
+              restartedConversation(current, 'conversation-missing'),
             )
           ).seq
         : context.contextSeq

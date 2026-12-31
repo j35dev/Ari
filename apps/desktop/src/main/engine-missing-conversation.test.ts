@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEvent } from '@ari/contracts/agent-event'
+import type { SlashCommand } from '@ari/contracts/slash-commands'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { Message } from '@ari/contracts/message'
 import type { Session } from '@ari/contracts/session'
@@ -176,6 +177,62 @@ describe('a saved provider conversation that no longer exists', () => {
     await send(engine, 'Second')
     expect(launches.map((launch) => launch.resumeOf)).toEqual(['old-thread', null, 'fresh-thread'])
     expect(launches[2]!.prompt).toBe('Second')
+  })
+
+  it('runs commands sent one after another in one conversation, and the history after them', async () => {
+    await seed()
+    const tidy: SlashCommand = {
+      name: 'tidy',
+      description: '',
+      argumentHint: null,
+      source: 'project',
+      run: 'prompt-text',
+    }
+    const { engine, launches } = engineFor([
+      [{ type: 'commands', commands: [tidy] }, { type: 'done' }],
+      [MISSING],
+      REPLY,
+    ])
+    await send(engine, 'Hi')
+    await send(engine, '/tidy one')
+    await send(engine, '/tidy two')
+    await send(engine, 'And now?')
+    expect(launches.map(({ resumeOf, prompt }) => [resumeOf, prompt]).slice(1, 4)).toEqual([
+      ['old-thread', '/tidy one'],
+      [null, '/tidy one'],
+      ['fresh-thread', '/tidy two'],
+    ])
+    expect(launches[4]).toMatchObject({ resumeOf: null })
+    expect(launches[4]!.prompt).toContain('Remember the blue folder.')
+  })
+
+  it('keeps a model picked while it starts over', async () => {
+    await seed()
+    const picked: { engine?: Engine } = {}
+    const { engine, launches } = engineFor([
+      () => ({
+        start: () =>
+          (async function* () {
+            await picked.engine?.dispatch({
+              type: 'session.update',
+              sessionId: 'chat',
+              modelId: 'other-model',
+              effort: 'low',
+            })
+            yield MISSING
+          })(),
+        interrupt: () => undefined,
+        dispose: () => Promise.resolve(),
+      }),
+      REPLY,
+    ])
+    picked.engine = engine
+    await send(engine, 'Hello')
+    expect(launches).toHaveLength(2)
+    expect((await store.load('chat')).session).toMatchObject({
+      modelId: 'other-model',
+      effort: 'low',
+    })
   })
 
   it('hands the images of the message over again', async () => {
@@ -414,20 +471,22 @@ describe('a saved provider conversation that no longer exists', () => {
     expect(model.messages.filter((message) => message.role === 'user').length).toBe(3)
     expect([model.queuedMessages, model.unsentMessages ?? []]).toEqual([[], []])
     expect(
-      published.some((event) => event.type === 'message.dequeued' && event.delivery === 'uncertain'),
+      published.some(
+        (event) => event.type === 'message.dequeued' && event.delivery === 'uncertain',
+      ),
     ).toBe(false)
   })
 
   it('keeps such a message as not sent when Stop comes while it starts over', async () => {
     await seed()
-    let engine!: Engine
+    const started: { engine?: Engine } = {}
     const setup = unreadInLostAttempt(async () => {
-      await engine.dispatch({ type: 'turn.interrupt', sessionId: 'chat' })
+      await started.engine?.dispatch({ type: 'turn.interrupt', sessionId: 'chat' })
     })
-    engine = setup.engine
+    started.engine = setup.engine
     await setup.start()
     setup.fail()
-    await engine.quiesce('chat')
+    await setup.engine.quiesce('chat')
     const model = await store.load('chat')
     expect(setup.launches).toHaveLength(1)
     expect(model.queuedMessages).toEqual([])
