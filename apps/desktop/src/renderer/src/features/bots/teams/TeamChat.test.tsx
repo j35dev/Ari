@@ -347,6 +347,36 @@ describe('TeamChat', () => {
   })
 })
 
+it('opens a long team chat with its newest messages', async () => {
+  const waiting: Element[] = []
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe(element: Element): void {
+        waiting.push(element)
+      }
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  )
+  try {
+    const long = 'word '.repeat(200)
+    thread = {
+      ...thread,
+      messages: Array.from({ length: 80 }, (_, index) =>
+        message({ kind: 'bot', botId: forge.bot.id }, `Reply ${String(index)} ${long}`),
+      ),
+    }
+    serve()
+    render(<TeamChat teamId={team.id} />)
+    expect(await screen.findByText(/^Reply 79 /)).toBeInTheDocument()
+    expect(screen.queryByText(/^Reply 0 /)).not.toBeInTheDocument()
+    expect(waiting.length).toBeGreaterThan(40)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 describe('team chat helpers', () => {
   it('finds the @word at the caret', () => {
     expect(mentionDraft('ask @sc', 7)).toEqual({ start: 4, query: 'sc' })

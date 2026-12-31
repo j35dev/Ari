@@ -2,13 +2,19 @@ import type { Message } from '@ari/contracts/message'
 import { groupBlocks } from '../../transcript/groupBlocks'
 import { pendingToolCallIds, splitBlocks } from '../../transcript/splitBlocks'
 import { effectiveToolName } from '../../transcript/toolLabels'
-import type { ToolGroupRow, TranscriptBlock, TranscriptImage } from '../../transcript/types'
+import type {
+  GroupedRow,
+  ToolGroupRow,
+  TranscriptBlock,
+  TranscriptImage,
+} from '../../transcript/types'
 import {
   asPost,
   linksOnly,
   siteOf,
   splitCards,
   type Card,
+  type CardSegment,
   type PostPlatform,
 } from '@ari/contracts/bot-cards'
 
@@ -132,6 +138,8 @@ export interface ChatContext {
   running: boolean
   turns?: ReadonlyMap<string, ChatTurn>
   spawns?: readonly ChatSpawn[]
+  /** Older messages are still to come, so a session started among them waits for its place. */
+  earlierPending?: boolean
   /** What the user sent while the bot was working: not in the transcript until its turn starts. */
   queued?: readonly string[]
   /** A routine's name by id, for the line that marks its run. */
@@ -204,6 +212,17 @@ export function splitBubbles(text: string): string[] {
   }
   flush()
   return blocks
+}
+
+/** What a finished text says, split once for as long as its block lives. */
+const segmentsByBlock = new WeakMap<TranscriptBlock, readonly CardSegment[][]>()
+
+function segmentsOf(row: TranscriptBlock, streaming: boolean): readonly CardSegment[][] {
+  const known = streaming ? undefined : segmentsByBlock.get(row)
+  if (known) return known
+  const segments = splitBubbles(row.text ?? '').map((text) => splitCards(text, streaming))
+  if (!streaming) segmentsByBlock.set(row, segments)
+  return segments
 }
 
 function messageIdOf(key: string): string {
@@ -320,20 +339,46 @@ const READING_TOOLS = new Set([
   'scrape',
 ])
 
-function sourcesOf(row: ToolGroupRow): WorkSource[] {
-  const found = new Map<string, string | null>()
-  for (const call of row.calls) {
-    if (!READING_TOOLS.has(compactToolName(call))) continue
-    const result = call.callId ? row.resultsByCallId.get(call.callId) : undefined
+/**
+ * The pages one call read. A chat is worked out again for every streamed frame,
+ * and reading each page's result again took longer than drawing the frame.
+ */
+const pagesByCall = new WeakMap<
+  TranscriptBlock,
+  { result: TranscriptBlock | undefined; pages: readonly WorkSource[] }
+>()
+
+function pagesOf(
+  call: TranscriptBlock,
+  result: TranscriptBlock | undefined,
+): readonly WorkSource[] {
+  const known = pagesByCall.get(call)
+  if (known && known.result === result) return known.pages
+  const urls = new Map<string, string | null>()
+  if (READING_TOOLS.has(compactToolName(call)))
     try {
-      collectUrls(call.argsJson ? JSON.parse(call.argsJson) : null, found)
+      collectUrls(call.argsJson ? JSON.parse(call.argsJson) : null, urls)
       if (result?.resultJson && result.resultJson.length < MAX_SOURCE_SCAN * 4)
-        collectUrls(JSON.parse(result.resultJson), found)
+        collectUrls(JSON.parse(result.resultJson), urls)
     } catch {
       // A malformed record names no source.
     }
-  }
-  return [...found].map(([url, title]) => ({ url, title, site: siteOf(url) }))
+  const pages = [...urls].map(([url, title]) => ({ url, title, site: siteOf(url) }))
+  pagesByCall.set(call, { result, pages })
+  return pages
+}
+
+function sourcesOf(row: ToolGroupRow): WorkSource[] {
+  const found = new Map<string, WorkSource>()
+  for (const call of row.calls)
+    for (const page of pagesOf(
+      call,
+      call.callId ? row.resultsByCallId.get(call.callId) : undefined,
+    )) {
+      const known = found.get(page.url)
+      if (!known || (page.title && !known.title)) found.set(page.url, page)
+    }
+  return [...found.values()]
 }
 
 /**
@@ -388,14 +433,30 @@ function pendingToolStatus(blocks: TranscriptBlock[], turnId: string | null): st
 }
 
 /**
+ * What the last pass over a chat read. Handing it to the next one keeps the
+ * parts that did not change, so opening a chat again and every streamed frame
+ * cost only what is new.
+ */
+export interface KeptRows {
+  blocks: TranscriptBlock[]
+  rows: GroupedRow[]
+}
+
+/**
  * Turns a session's messages into a messaging thread. The user's own messages
  * go right; messages some other sender wrote into the session become event
  * lines; the bot's text becomes bubbles grouped per stretch; its tool calls,
  * results and reasoning fold into that group's single step line.
  */
-export function chatItems(messages: Message[], context: ChatContext): ChatItem[] {
-  const blocks = splitBlocks(messages)
-  const rows = groupBlocks(blocks)
+export function chatItems(
+  messages: Message[],
+  context: ChatContext,
+  kept: KeptRows = { blocks: [], rows: [] },
+): ChatItem[] {
+  const blocks = splitBlocks(messages, kept.blocks)
+  const rows = groupBlocks(blocks, undefined, kept.rows)
+  kept.blocks = blocks
+  kept.rows = rows
   const byId = new Map(messages.map((message) => [message.id, message]))
   const items: ChatItem[] = []
   const groupedTurns = new Set<string>()
@@ -550,8 +611,8 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
     const said = row.text ?? ''
     if (isQuietMarker(said, context.running && row === rows.at(-1))) continue
     const streaming = context.running && row === rows.at(-1)
-    splitBubbles(said).forEach((text, index) => {
-      splitCards(text, streaming).forEach((segment, part) => {
+    segmentsOf(row, streaming).forEach((segments, index) => {
+      segments.forEach((segment, part) => {
         const key = `${row.key}/${String(index)}${part === 0 ? '' : `.${String(part)}`}`
         const previous = target.pieces.at(-1)
         if (segment.kind === 'text') {
@@ -567,25 +628,31 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
         const card =
           segment.card.type === 'text' && context.draftPlatform
             ? asPost(segment.card, context.draftPlatform)
-            : segment.card
+            : { ...segment.card }
         target.pieces.push({ kind: 'card', key, card })
       })
     })
   }
 
   const groups = items.filter((item): item is BotGroup => item.kind === 'bot')
+  const groupByMessage = new Map<string, BotGroup>()
+  if (context.spawns?.length)
+    for (const entry of groups)
+      for (const piece of entry.pieces) {
+        const messageId = messageIdOf(piece.key)
+        if (!groupByMessage.has(messageId)) groupByMessage.set(messageId, entry)
+      }
   for (const spawn of context.spawns ?? []) {
+    if (context.earlierPending && spawn.afterMessageId !== null && !byId.has(spawn.afterMessageId))
+      continue
     const piece: BotPiece = {
       kind: 'session',
       key: `session:${spawn.sessionId}`,
       sessionId: spawn.sessionId,
       title: spawn.title,
     }
-    const prefix = spawn.afterMessageId === null ? null : `${spawn.afterMessageId}#`
     const home =
-      (prefix === null
-        ? undefined
-        : groups.find((entry) => entry.pieces.some((other) => other.key.startsWith(prefix)))) ??
+      (spawn.afterMessageId === null ? undefined : groupByMessage.get(spawn.afterMessageId)) ??
       groups.at(-1)
     if (home !== undefined) home.pieces.push(piece)
     else {
@@ -630,12 +697,17 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
   // A routine run that had nothing to tell the user leaves no trace, and one
   // that was stopped before it said anything is a single line.
   const dropped = new Set<ChatItem>()
+  const replies = new Map<string, BotGroup>()
+  const stopLines = new Map<string, ChatItem>()
+  for (const item of items) {
+    if (item.key.startsWith('stopped:')) stopLines.set(item.key, item)
+    if (item.kind === 'bot' && item.turnId !== null && !replies.has(item.turnId))
+      replies.set(item.turnId, item)
+  }
   for (const item of items) {
     if (item.kind !== 'event' || item.icon !== 'routine' || !item.turnId) continue
     const turnId = item.turnId
-    const reply = items.find(
-      (other): other is BotGroup => other.kind === 'bot' && other.turnId === turnId,
-    )
+    const reply = replies.get(turnId)
     const said = reply?.pieces.some(
       (piece) =>
         piece.kind === 'card' ||
@@ -645,7 +717,7 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
     )
     if (reply?.live || said) continue
     if (reply) dropped.add(reply)
-    const stopLine = items.find((other) => other.key === `stopped:${turnId}`)
+    const stopLine = stopLines.get(`stopped:${turnId}`)
     if (stopLine) dropped.add(stopLine)
     if (stoppedTurns.has(turnId)) {
       item.text = `${item.text} · stopped`

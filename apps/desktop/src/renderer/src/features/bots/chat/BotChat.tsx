@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { BotMood, BotView } from '@ari/contracts/bots'
 import { parseQuestionPayload } from '@ari/contracts/questions'
 import { withFileReferences } from '../../../../../shared/prompt-files'
@@ -8,14 +8,15 @@ import { BotAvatar, botTint } from '@ari/ui/bot-avatar'
 import { askedFor, dayClock, moodOf } from '@ari/contracts/bot-format'
 import { SharedFileOpener, type OpenedSharedFile } from '../../shared-files/shared-file-store'
 import { useBotDetails } from '../bot-details'
-import { openBotsPanel } from '../bots-store'
+import { openBotsPanel, refreshBots } from '../bots-store'
 import { triesFor } from '../starters'
 import { BotComposer } from './BotComposer'
 import { BotPanel, type NeedsYou } from './BotPanel'
-import { BotThread, type WorkingSession } from './BotThread'
-import { chatCards, chatItems, replyHasWork, type BotGroup } from './chat-items'
+import { BotThread, chatItemHeight, type WorkingSession } from './BotThread'
+import { chatCards, chatItems, replyHasWork, type BotGroup, type KeptRows } from './chat-items'
 import { platformHint } from '@ari/contracts/bot-cards'
 import { ChatHeader, ChatIntro, ChatNotice } from './chat-parts'
+import { useLazyChat } from './lazy-chat'
 import { useBotSession } from './use-bot-session'
 import { useChatScroll } from './use-chat-scroll'
 
@@ -111,6 +112,12 @@ function Stage({
   )
 }
 
+/** Names by id. The polls answer with new lists; only a changed name is a new map. */
+function useNames(entries: readonly (readonly [string, string])[]): ReadonlyMap<string, string> {
+  const key = JSON.stringify(entries)
+  return useMemo(() => new Map(JSON.parse(key) as [string, string][]), [key])
+}
+
 function Conversation({
   view,
   sessionId,
@@ -136,33 +143,50 @@ function Conversation({
     session.ready || session.messages.length > 0,
   )
 
-  const routines = details.routines
+  const routineNames = useNames(details.routines.map((routine) => [routine.id, routine.name]))
+  const senderNames = useNames(
+    bots.flatMap(({ bot: other }) =>
+      other.sessionId === null ? [] : [[other.sessionId, other.name] as const],
+    ),
+  )
+  // The times in the thread say "today", so a chat left open is worked out again the next day.
+  const today = new Date().toDateString()
+  const kept = useRef<KeptRows>({ blocks: [], rows: [] })
   const draftPlatform = useMemo(() => platformHint(bot), [bot])
   const items = useMemo(
     () =>
-      chatItems(session.messages, {
-        botName: bot.name,
-        running: session.running,
-        turns: session.turns,
-        spawns: session.spawns,
-        queued: session.queued,
-        draftPlatform,
-        routineName: (id) => routines.find((routine) => routine.id === id)?.name,
-        senderName: (id) => bots.find((other) => other.bot.sessionId === id)?.bot.name,
-        when: (at) => dayClock(at, Date.now()),
-      }),
+      chatItems(
+        session.messages,
+        {
+          botName: bot.name,
+          running: session.running,
+          turns: session.turns,
+          spawns: session.spawns,
+          earlierPending: session.earlierPending,
+          queued: session.queued,
+          draftPlatform,
+          routineName: (id) => routineNames.get(id),
+          senderName: (id) => senderNames.get(id),
+          when: (at) => dayClock(at, Date.now()),
+        },
+        kept.current,
+      ),
     [
       session.messages,
       session.running,
       session.turns,
       session.spawns,
+      session.earlierPending,
       session.queued,
       bot.name,
-      routines,
-      bots,
+      routineNames,
+      senderNames,
       draftPlatform,
+      today,
     ],
   )
+
+  const lazy = useLazyChat(viewport, items, sessionId, chatItemHeight)
 
   // Opening the chat, or a new line arriving while it is open, marks it read.
   const { unread, lineAt } = view
@@ -175,11 +199,24 @@ function Conversation({
   }, [bot.id])
 
   const asking = session.approvals.length > 0 || session.question !== null
+  // This chat hears of a run at once and the roster only at its next poll, so it
+  // is read again whenever the two could disagree.
+  const heard = useRef<string | null>(null)
+  useEffect(() => {
+    if (!session.ready) return
+    const now = `${session.running ? 'running' : 'resting'}:${asking ? 'asking' : ''}`
+    if (heard.current !== null && heard.current !== now) void refreshBots()
+    heard.current = now
+  }, [session.ready, session.running, asking])
   const live = items.find((item): item is BotGroup => item.kind === 'bot' && item.live)
   const active =
     live && (replyHasWork(live) || live.pieces.some((piece) => piece.kind === 'bubble'))
+  // The chat knows better than the last poll whether its own turn runs, but
+  // sessions the bot started elsewhere are the roster's to tell.
   const restingMood =
-    session.ready && (view.status === 'working' || view.status === 'needs-you')
+    session.ready &&
+    view.working.length === 0 &&
+    (view.status === 'working' || view.status === 'needs-you')
       ? 'idle'
       : moodOf(view)
   const mood: BotMood = asking ? 'need' : live ? (active ? 'work' : 'think') : restingMood
@@ -253,6 +290,7 @@ function Conversation({
               <BotThread
                 bot={bot}
                 items={items}
+                lazy={lazy}
                 approvals={session.approvals}
                 question={session.question}
                 working={working}

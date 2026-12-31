@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { AttachmentRef } from '@ari/contracts/attachments'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { Message } from '@ari/contracts/message'
@@ -7,7 +8,11 @@ import { rpc } from '../../../lib/rpc'
 import type { ApprovalAnswer } from '../../approvals/ApprovalCard'
 import { historyJournal } from '../../session/history-journal'
 import { stageImages } from '../../composer/stage-images'
-import { transcriptStore, useTranscriptMessages } from '../../session/transcript-store'
+import {
+  transcriptStore,
+  useTranscriptMessages,
+  type TranscriptStore,
+} from '../../session/transcript-store'
 import type { ChatSpawn, ChatTurn } from './chat-items'
 
 type Controls = ReturnType<ReturnType<typeof historyJournal>['controls']>['model']
@@ -21,6 +26,8 @@ export interface BotSession {
   running: boolean
   turns: ReadonlyMap<string, ChatTurn>
   spawns: readonly ChatSpawn[]
+  /** The newest messages are here and older ones are on their way. */
+  earlierPending: boolean
   /** Messages the user sent that wait for the running turn to end. */
   queued: readonly string[]
   approvals: PendingApproval[]
@@ -38,6 +45,7 @@ interface Live {
   running: boolean
   turns: Map<string, ChatTurn>
   spawns: ChatSpawn[]
+  earlierPending: boolean
   queued: string[]
   approvals: PendingApproval[]
   question: PendingQuestion | null
@@ -47,10 +55,17 @@ const EMPTY: Live = {
   running: false,
   turns: new Map(),
   spawns: [],
+  earlierPending: false,
   queued: [],
   approvals: [],
   question: null,
 }
+
+/**
+ * What a chat showed when it was last left, kept as long as its transcript is.
+ * Only history: whether something runs or waits is always read again.
+ */
+const lastShown = new WeakMap<TranscriptStore, Live>()
 
 function failure(reason: unknown, fallback: string): string {
   return reason instanceof Error && reason.message ? reason.message : fallback
@@ -66,7 +81,7 @@ function failure(reason: unknown, fallback: string): string {
 export function useBotSession(sessionId: string): BotSession {
   const store = useMemo(() => transcriptStore(sessionId), [sessionId])
   const messages = useTranscriptMessages(store)
-  const [live, setLive] = useState<Live>(EMPTY)
+  const [live, setLive] = useState<Live>(() => lastShown.get(store) ?? EMPTY)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -74,7 +89,7 @@ export function useBotSession(sessionId: string): BotSession {
     let cancelled = false
     const history = historyJournal(store)
     history.begin()
-    setLive(EMPTY)
+    setLive(lastShown.get(store) ?? EMPTY)
     setReady(false)
     setError(null)
 
@@ -83,6 +98,8 @@ export function useBotSession(sessionId: string): BotSession {
     const turns = new Map<string, ChatTurn>()
     const spawns: ChatSpawn[] = []
     let replayDone = false
+    let snapshotSeq = 0
+    let earlierPending = false
     let running = false
     let frame: number | null = null
 
@@ -92,6 +109,7 @@ export function useBotSession(sessionId: string): BotSession {
         running,
         turns: new Map(turns),
         spawns: [...spawns],
+        earlierPending,
         // Only what the user typed: a routine or another session waiting is not theirs.
         queued: model.queuedMessages
           .filter((message) => message.origin === undefined || message.origin.kind === 'human')
@@ -153,7 +171,8 @@ export function useBotSession(sessionId: string): BotSession {
       history.publish()
     }
 
-    const unsubscribe = rpc.subscribe('session.events', { sessionId }, (payload) => {
+    const wanted = { sessionId, newestFirst: true }
+    const unsubscribe = rpc.subscribe('session.events', wanted, (payload) => {
       if (cancelled) return
       const packet = payload as SessionEventFrame
       if (packet.sessionId !== sessionId) return
@@ -168,19 +187,39 @@ export function useBotSession(sessionId: string): BotSession {
             ? packet.liveTurnId !== null
             : history.controls().model.activeTurnId !== null
         if (packet.replayOutcome === 'incomplete') setError('Some of this chat could not be read.')
-        publish()
-        sync()
-        setReady(true)
+        // One pass: the messages and their turns would otherwise draw the chat twice.
+        flushSync(() => {
+          publish()
+          sync()
+          setReady(true)
+        })
         return
       }
       if (packet.snapshot) {
-        history.seed(
-          packet.snapshot.seq,
+        snapshotSeq = packet.snapshot.seq
+        const shown = history.seed(
+          snapshotSeq,
           packet.snapshot.messages.map((json) => JSON.parse(json) as Message),
+          packet.earlierFollows,
         )
+        earlierPending = packet.earlierFollows === true && !shown
         for (const row of packet.snapshot.controls)
           ingest(JSON.parse(row.json) as JournalEvent, row.anchor)
-        publish()
+        // The end of the replay is right behind it, and shows it.
+        return
+      }
+      if (packet.earlierSaved) {
+        earlierPending = false
+        history.prepend([
+          {
+            seq: snapshotSeq,
+            messages: packet.earlierSaved.map((json) => JSON.parse(json) as Message),
+          },
+        ])
+        flushSync(() => {
+          publish()
+          sync()
+        })
         return
       }
       if (packet.replay === true) {
@@ -207,6 +246,13 @@ export function useBotSession(sessionId: string): BotSession {
 
     return () => {
       cancelled = true
+      if (replayDone)
+        lastShown.set(store, {
+          ...EMPTY,
+          turns: new Map([...turns].map(([id, turn]) => [id, { ...turn, startedLive: false }])),
+          spawns: [...spawns],
+          earlierPending,
+        })
       if (frame !== null) cancelAnimationFrame(frame)
       unsubscribe()
     }
@@ -292,6 +338,7 @@ export function useBotSession(sessionId: string): BotSession {
     running,
     turns: live.turns,
     spawns: live.spawns,
+    earlierPending: live.earlierPending,
     queued: live.queued,
     approvals: live.approvals,
     question,

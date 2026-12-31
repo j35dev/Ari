@@ -7,6 +7,7 @@ import { BotAvatar, botHue, botTint } from '@ari/ui/bot-avatar'
 import { asPost, platformHint, splitCards } from '@ari/contracts/bot-cards'
 import { CardView } from '../chat/CardView'
 import { ChatEvent, ChatPresence, ChatTime } from '../chat/chat-parts'
+import { ChatPlaceholder, textHeight, type LazyChat } from '../chat/lazy-chat'
 import { useBotCards } from '../chat/use-bot-cards'
 
 const MENTION = 'bot-tint bot-name-ink font-medium'
@@ -28,6 +29,12 @@ export function teamItems(messages: readonly TeamMessage[]): TeamItem[] {
       return { kind: 'system', key: message.id, message, botId: from.botId ?? null }
     return { kind: 'bot', key: message.id, botId: from.botId, message }
   })
+}
+
+/** Roughly how tall a row is, for its place in the thread before it is drawn. */
+export function teamItemHeight({ kind, message }: TeamItem): number {
+  if (kind === 'system') return 20
+  return (kind === 'bot' ? 44 : 20) + textHeight(message.text)
 }
 
 /** The bots a message names, as the mention reader wants them. */
@@ -166,19 +173,30 @@ function BotBubble({
 }
 
 export function TeamMessages({
-  messages,
+  items,
+  lazy,
   bots,
   workingBotIds,
 }: {
-  messages: readonly TeamMessage[]
+  items: readonly TeamItem[]
+  /** Draws only the messages near the reader. */
+  lazy: LazyChat<TeamItem>
   /** Every bot by id: members, and anyone a message still names. */
   bots: ReadonlyMap<string, Bot>
   workingBotIds: readonly string[]
 }) {
-  const items = teamItems(messages)
   return (
     <>
       {items.map((item, index) => {
+        if (!lazy.rows.isMounted(item.key))
+          return (
+            <ChatPlaceholder
+              key={item.key}
+              rowKey={item.key}
+              height={lazy.heightOf(item)}
+              observe={lazy.rows.observe}
+            />
+          )
         if (item.kind === 'system')
           return (
             <ChatEvent key={item.key} icon={Workflow}>

@@ -553,7 +553,10 @@ export interface SessionEventFrame {
     messages: string[]
     controls: { json: string; anchor: string | null }[]
   }
-  /** With a paired computer's `snapshot`: it holds the newest messages, `earlier` follows. */
+  /**
+   * With a `snapshot`: it holds the newest messages only. `earlier` follows from a
+   * paired computer, `earlierSaved` from this one when `newestFirst` was asked for.
+   */
   earlierFollows?: boolean
   /**
    * The messages before a paired computer's `snapshot`, oldest first. Each page
@@ -561,7 +564,9 @@ export interface SessionEventFrame {
    * Null when they could not be read.
    */
   earlier?: { seq: number; messages: Message[] }[] | null
-  /** True on the frame carrying `events`, `snapshot` or `earlier`. */
+  /** The messages before this computer's `snapshot`, oldest first and as of its `seq`. */
+  earlierSaved?: string[]
+  /** True on the frame carrying `events`, `snapshot`, `earlier` or `earlierSaved`. */
   replay?: boolean
   /** Sentinel: the replay attempt ended; this alone does not imply success. */
   replayDone?: boolean
