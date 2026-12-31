@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises'
 import {
   MAX_ATTACHMENT_BYTES,
   type AttachmentRef,
+  type MessageDelivery,
   type QueuedMessage,
 } from '@ari/contracts/attachments'
 import { ControlFailure } from '@ari/contracts/agent-control'
@@ -14,9 +15,10 @@ import type { MessageOrigin, MessagePart } from '@ari/contracts/message'
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import { runningBackgroundTasks, type BackgroundTask } from '@ari/contracts/background-task'
 import type { ApprovalOption } from '@ari/contracts/common'
-import { decideCommand, findQueued, previewDispatch } from '@ari/engine/dispatcher'
+import { decideCommand, dequeued, pendingOf, previewDispatch } from '@ari/engine/dispatcher'
+import { findPending } from '@ari/contracts/pending-messages'
 import type { DispatchIds } from '@ari/engine/dispatcher'
-import type { UnstampedEvent } from '@ari/engine/projection'
+import type { SessionReadModel, UnstampedEvent } from '@ari/engine/projection'
 import type { SessionStore } from '@ari/engine/session-store'
 import { resolveSessionWorkspace } from '@ari/engine/workspace'
 import {
@@ -53,6 +55,7 @@ import {
   type SessionAttachment,
   type ProviderAdapter,
   type SessionMcpServer,
+  type SteerOutcome,
 } from '@ari/providers/driver'
 import type { CoordinationMessage } from '@ari/contracts/coordination'
 import type { SessionCommands, SessionEventFrame } from '@ari/contracts/rpc'
@@ -64,6 +67,14 @@ const log = createLogger('desktop:engine')
 
 /** Longest streamed text is held before it is journaled and published. */
 const TEXT_FLUSH_MS = 50
+/** Events that show the agent is at work on the turn, and so can be steered. */
+const AGENT_OUTPUT = new Set<AgentEvent['type']>([
+  'text-delta',
+  'thinking-delta',
+  'tool-started',
+  'approval-requested',
+  'input-requested',
+])
 /** Background output is not watched live; fewer, larger journal writes suit it. */
 const BACKGROUND_FLUSH_MS = 150
 
@@ -129,20 +140,6 @@ function attributedInput(text: string, origin?: MessageOrigin): string {
   return origin?.kind === 'session'
     ? `[Ari message from session ${origin.sessionId}]\n\n${text}`
     : text
-}
-
-/**
- * The projection's queue-match key: text, origin and image set. Attachments
- * belong in it because the projection matches on them — a text-only key would
- * let a steered message suppress a queued same-text message that carries
- * images, which the projection would keep queued.
- */
-function inputKey(
-  text: string,
-  origin: MessageOrigin | undefined,
-  attachments: readonly AttachmentRef[] = [],
-): string {
-  return JSON.stringify([text, origin ?? null, attachments.map((a) => a.id)])
 }
 
 /**
@@ -279,14 +276,20 @@ interface ActiveTurn {
   respondApproval: (approvalId: string, decision: AdapterApprovalDecision) => void
   /** Forwards an answered agent question into the live adapter. */
   respondInput: (inputId: string, value: string) => void
-  /**
-   * Forwards mid-turn steering text into the live adapter (M17.1). Resolves
-   * true only when the adapter confirms the text is durably in the provider's
-   * hands — those messages must not re-run as a follow-up turn. False (no
-   * control channel, dead transport, provider refusal) keeps the message
-   * queued so it still runs. `attachments` are the message's staged images.
-   */
-  steer: (text: string, attachments?: SessionAttachment[]) => Promise<boolean>
+  /** Forwards a mid-turn message; see {@link ProviderAdapter.steer} for what each answer means. */
+  steer: (
+    text: string,
+    attachments?: SessionAttachment[],
+    messageId?: string,
+  ) => Promise<SteerOutcome>
+  /** Takes back a message the agent has not read; false when it can no longer be taken back. */
+  withdraw: (messageId: string) => Promise<boolean>
+  /** The agent has produced output, so a refusal no longer means "not ready yet". */
+  began: boolean
+  /** The adapter's stream is over: it can report nothing more. */
+  ended: boolean
+  /** The message this turn refused. Later ones wait behind it, so none overtakes another. */
+  refused: string | null
   showImages: (images: AttachmentRef[], signal?: AbortSignal) => Promise<void>
   /**
    * Starts a fresh assistant message for whatever the adapter emits next. A
@@ -296,26 +299,6 @@ interface ActiveTurn {
    */
   splitMessage: () => Promise<void>
 }
-
-/**
- * A message the adapter confirmed as steering, held until the drain can see
- * the dequeue that removed it from the durable queue.
- *
- * `seq` is what makes this exact. A drain whose snapshot predates the dequeue
- * still finds the message queued, and must skip it; once the snapshot includes
- * the dequeue the entry is gone and the guard is spent. Keying on text and
- * origin alone cannot tell two identical queued messages apart, so steering
- * one of a pair used to suppress — and strand — the other.
- */
-interface SteeredMessage {
-  /** The projection's queue-match key: text, origin and image set. */
-  key: string
-  /** Seq of the dequeue event; {@link PENDING_SEQ} until that append returns. */
-  seq: number
-}
-
-/** Guard seq before the dequeue append resolves: always later than any snapshot. */
-const PENDING_SEQ = Number.MAX_SAFE_INTEGER
 
 /** What {@link untilAborted} yields when Stop arrived before the adapter existed. */
 const STARTUP_STOPPED: unique symbol = Symbol('startup stopped')
@@ -461,12 +444,13 @@ export class Engine {
   async deliverCoordination(message: CoordinationMessage): Promise<boolean> {
     const turn = this.#activeTurns.get(message.recipientSessionId)
     if (!turn?.capabilities.steer || turn.turnId !== message.turnId) return false
-    const delivered = await turn.steer(
+    const answer = await turn.steer(
       attributedInput(`[Coordination ${message.messageId}]\n${message.text}`, {
         kind: 'session',
         sessionId: message.senderSessionId,
       }),
     )
+    const delivered = answer !== false
     if (delivered) {
       // The inbox retains identity and delivery state. A transcript echo preserves origin without a queued assignment.
       const flushed = turn.splitMessage()
@@ -735,12 +719,14 @@ export class Engine {
       })
     }
   }
+  /** Per session, the last pass of {@link #handOver}; the next one waits for it. */
+  readonly #handovers = new Map<string, Promise<void>>()
   /**
-   * One message the adapter took as mid-turn steering, per session. The drain
-   * consults these so a message whose dequeue its snapshot cannot see yet is
-   * never re-run as a follow-up turn.
+   * Messages a provider may already have, by session. `taken` ones were
+   * accepted and wait for the agent to read them. Until its fate is known such
+   * a message must neither run as a turn nor be handed over again.
    */
-  readonly #steeredMessages = new Map<string, SteeredMessage[]>()
+  readonly #inFlight = new Map<string, Map<string, 'handing' | 'taken'>>()
   /** Sessions whose first non-error settle already ran title generation. */
   readonly #titleSettled = new Set<string>()
 
@@ -769,11 +755,20 @@ export class Engine {
     origin?: MessageOrigin,
     admissionGuard?: (session: Session) => void,
   ): Promise<CommandReceipt> {
+    // Asked of the provider before the chain, which Stop and approvals share.
+    if (command.type === 'message.dequeue' && !(await this.#withdraw(command)))
+      return { accepted: false, reason: 'The agent already has this message.' }
     const target =
       'sessionId' in command ? (await this.#deps.store.load(command.sessionId)).session : null
     const id = target?.rootSessionId ?? ('sessionId' in command ? command.sessionId : '-')
     return this.#chain(id, () =>
-      ['turn.start', 'message.enqueue', 'approval.respond', 'input.respond'].includes(command.type)
+      [
+        'turn.start',
+        'message.enqueue',
+        'message.steer',
+        'approval.respond',
+        'input.respond',
+      ].includes(command.type)
         ? this.#admit(() => this.#dispatch(command, origin, admissionGuard))
         : this.#dispatch(command, origin, admissionGuard),
     )
@@ -849,22 +844,35 @@ export class Engine {
         accepted: false,
         reason: 'The provider approval callback is unavailable. Resume in a new turn.',
       }
+    /** The message a person sends: a new one, or one that was still pending. */
+    const sent =
+      command.type === 'message.steer'
+        ? findPending(pendingOf(model), command)
+        : command.type === 'message.enqueue' || command.type === 'turn.start'
+          ? command
+          : undefined
     const ids: DispatchIds = {
       turnId: newTypedId('turn'),
       messageId: newTypedId('msg'),
+      ...(sent && model.session && this.#canSteer(model, sent.text)
+        ? { delivery: 'sending' as const }
+        : {}),
     }
     const decision = decideCommand(model, command, ids, origin)
     if (!decision.accepted) {
       return { accepted: false, reason: decision.reason }
     }
     if (model.session) admissionGuard?.(model.session)
-    // A `message.enqueue` decided with no active turn is promoted to a turn
-    // start (see decideCommand), so the turn lifecycle keys off the decision
-    // and never off the command type.
+    // A message decided with no active turn is promoted to a turn start (see
+    // decideCommand), so the turn lifecycle keys off the decision and never
+    // off the command type.
     const startRequest =
-      decision.startsTurn === true &&
-      (command.type === 'turn.start' || command.type === 'message.enqueue')
-        ? { text: command.text, attachments: command.attachments ?? [] }
+      decision.startsTurn === true && sent
+        ? {
+            text: sent.text,
+            attachments: sent.attachments ?? [],
+            origin: origin ?? ('origin' in sent ? sent.origin : undefined),
+          }
         : null
     const turnSession = startRequest !== null ? previewDispatch(model, decision).session : null
     if (turnSession && this.#deps.authorizeTurn) {
@@ -886,7 +894,7 @@ export class Engine {
           persisted
             ? this.#runTurn(
                 turnSession,
-                attributedInput(startRequest.text, origin),
+                attributedInput(startRequest.text, startRequest.origin),
                 startRequest.attachments,
                 ids.turnId,
                 providerTurnContext(model),
@@ -931,6 +939,7 @@ export class Engine {
       this.#activeTurns
         .get(command.sessionId)
         ?.interrupt(command.keepWorkers === true ? { keepWorkers: true } : undefined)
+      await this.#holdUnsent(command.sessionId)
       this.#onFirstSettle(command.sessionId, null)
     }
 
@@ -959,46 +968,20 @@ export class Engine {
       responder?.respondInput?.(command.inputId, command.value)
     }
 
-    if (command.type === 'message.enqueue' && decision.startsTurn !== true) {
-      // A send during a live turn stays queued and runs after a clean settle,
-      // on every provider. Steering is the explicit `message.steer` command:
-      // auto-steering here dequeued the text before ACP, the harness, and
-      // one-shot CLIs could actually take it, so the queue looked empty and
-      // the follow-up never ran. If the turn settled between this dispatch's
-      // snapshot and now, the drain starts the message immediately.
-      this.#scheduleQueueDrain(command.sessionId, model.session?.rootSessionId ?? null)
+    if (command.type === 'message.dequeue') {
+      for (const event of decision.events)
+        if (event.type === 'message.dequeued' && event.id) this.#landed(command.sessionId, event.id)
     }
 
-    if (command.type === 'message.steer') {
-      if (!this.liveCapabilities(command.sessionId).steer)
-        return {
-          accepted: false,
-          reason: 'This transport supports follow-up messages only, not live steering.',
-        }
-      // Pushes an already-queued message into the running turn. The decider
-      // gated the preconditions; only the adapter can say whether it took the
-      // text, so a refusal is reported rather than journaled — the message
-      // stays queued and still runs as the follow-up turn.
-      //
-      // The stored entry is resolved rather than the command's fields: the
-      // renderer has no origin to send, and a child-originated row would never
-      // be dequeued (nor kept out of the drain) under a plain text key.
-      const queued = findQueued(model, command.text, command.attachments ?? [])
-      if (queued === undefined) return { accepted: false, reason: 'message is no longer queued' }
-      const images =
-        queued.attachments.length > 0 ? await this.#resolveAttachments(queued.attachments) : []
-      const steered =
-        (await this.#activeTurns
-          .get(command.sessionId)
-          ?.steer(attributedInput(queued.text, queued.origin), images)) ?? false
-      if (!steered) {
-        return {
-          accepted: false,
-          reason:
-            'this provider cannot take a mid-turn message; it will run after the current turn',
-        }
-      }
-      await this.#recordSteered(command.sessionId, model.activeTurnId, queued)
+    if (
+      (command.type === 'message.enqueue' || command.type === 'message.steer') &&
+      decision.startsTurn !== true
+    ) {
+      // Handed to the running turn when the agent can take it. If the turn
+      // settled between this dispatch's snapshot and now, the drain starts the
+      // message as the next one.
+      this.#deliver(command.sessionId)
+      this.#scheduleQueueDrain(command.sessionId, model.session?.rootSessionId ?? null)
     }
 
     return {
@@ -1014,50 +997,126 @@ export class Engine {
   }
 
   /**
-   * Journals a message the adapter confirmed as steering: it leaves the queue
-   * and becomes a transcript row (a dequeue that left no row made the follow-up
-   * vanish), and is remembered so the drain can never re-run it as a turn.
-   *
-   * The guard is armed *before* the dequeue is appended: a drain that
-   * snapshotted the queue in between still sees the message queued and must
-   * skip it, and only the seq recorded afterwards can retire the guard.
+   * Whether a message can go into the running turn now. A turn still starting
+   * counts: its adapter takes the message as soon as it is ready.
    */
-  async #recordSteered(
-    sessionId: string,
-    turnId: string | null,
-    message: QueuedMessage,
-  ): Promise<void> {
-    const guard: SteeredMessage = {
-      key: inputKey(message.text, message.origin, message.attachments),
-      seq: PENDING_SEQ,
+  #canSteer(model: SessionReadModel, text: string): boolean {
+    const { session } = model
+    if (!session) return false
+    const turn = this.#activeTurns.get(session.id)
+    return (
+      turn?.capabilities.steer !== false &&
+      !model.queuedMessages.some((message) => message.delivery === 'waiting') &&
+      this.#isPrompt(session, text)
+    )
+  }
+
+  /** False for a slash command the provider or Ari runs itself: it needs a turn of its own. */
+  #isPrompt(session: Session, text: string): boolean {
+    return (
+      routeSlashCommand(text, session.driverKind, this.#slash.get(session.id, session.driverKind))
+        .kind === 'prompt'
+    )
+  }
+
+  /**
+   * Hands what a person sent to the running turn, one pass after another. It
+   * runs outside the command chain: a slow provider answer must never hold up
+   * Stop or an approval.
+   */
+  #deliver(sessionId: string): void {
+    const pass = (this.#handovers.get(sessionId) ?? Promise.resolve())
+      .then(() => this.#handOver(sessionId))
+      .catch((error: unknown) =>
+        log.error('message could not be handed over', { sessionId, error: String(error) }),
+      )
+    this.#handovers.set(sessionId, pass)
+    void pass.then(() => {
+      if (this.#handovers.get(sessionId) === pass) this.#handovers.delete(sessionId)
+    })
+  }
+
+  /**
+   * One message at a time, oldest first. The first one the turn cannot take
+   * ends the pass; it and those behind it run as turns of their own.
+   */
+  async #handOver(sessionId: string): Promise<void> {
+    for (;;) {
+      const model = await this.#deps.store.load(sessionId)
+      const turn = this.#activeTurns.get(sessionId)
+      const { session } = model
+      if (this.#closing || !session || !turn || model.activeTurnId !== turn.turnId) return
+      const inFlight = this.#inFlight.get(sessionId)
+      const next = model.queuedMessages.find(
+        (message) => message.delivery !== undefined && !inFlight?.has(message.id ?? ''),
+      )
+      const id = next?.id
+      if (!next || id === undefined || turn.refused === id) return
+      const steerable = turn.capabilities.steer && this.#isPrompt(session, next.text)
+      let outcome: SteerOutcome | 'unknown' = false
+      if (steerable) {
+        this.#inFlight.set(
+          sessionId,
+          (inFlight ?? new Map<string, 'handing' | 'taken'>()).set(id, 'handing'),
+        )
+        try {
+          outcome = await turn.steer(
+            customizationPrompt(attributedInput(next.text, next.origin)),
+            await this.#resolveAttachments(next.attachments),
+            id,
+          )
+        } catch {
+          // It may have arrived, so it is never sent again without being asked to.
+          outcome = 'unknown'
+        }
+      }
+      if (outcome === 'pending') {
+        const waiting = this.#inFlight.get(sessionId)
+        // Its fate may already have come through the turn's own stream.
+        if (!waiting?.has(id)) continue
+        if (!turn.ended) {
+          waiting.set(id, 'taken')
+          continue
+        }
+        outcome = 'unknown'
+      }
+      if (outcome === true) await this.#recordRead(sessionId, turn.turnId, id)
+      else if (outcome === 'unknown') await this.#moveQueued(sessionId, id, 'uncertain')
+      else {
+        turn.refused = id
+        // Before the first output a refusal only means the turn is not ready;
+        // it is offered again then.
+        if (next.delivery !== 'waiting' && (turn.began || !steerable))
+          await this.#moveQueued(sessionId, id, 'waiting')
+      }
+      this.#landed(sessionId, id)
+      if (outcome === false) {
+        await this.#holdUnsent(sessionId)
+        return
+      }
     }
-    const guards = this.#steeredMessages.get(sessionId) ?? []
-    guards.push(guard)
-    this.#steeredMessages.set(sessionId, guards)
-    try {
-      guard.seq = (
-        await this.#append(sessionId, {
-          type: 'message.dequeued',
-          text: message.text,
-          attachments: message.attachments,
-          ...(message.origin ? { origin: message.origin } : {}),
-          ...(message.externalSource ? { externalSource: message.externalSource } : {}),
-        })
-      ).seq
-    } catch (e) {
-      this.#dropSteered(sessionId, guard)
-      throw e
-    }
+  }
+
+  /**
+   * The agent read the message: it joins the chat here, below the text written
+   * before it. The chat message comes first and takes it out of the queue, so a
+   * crash in between can neither lose it nor run it again.
+   */
+  async #recordRead(sessionId: string, turnId: string, id: string): Promise<void> {
+    const pending = pendingOf(await this.#deps.store.load(sessionId))
+    // Also one already given up on: the agent showing it settles the question.
+    const message = [...pending.queued, ...pending.unsent].find((entry) => entry.id === id)
+    if (!message) return
     // Split and append in the same tick: the store sequences appends in call
-    // order, so the turn's buffered text lands above the user message and
-    // nothing of the running turn can land between the two.
-    const flushed = this.#activeTurns.get(sessionId)?.splitMessage()
+    // order, so nothing of the running turn can land between them.
+    const turn = this.#activeTurns.get(sessionId)
+    const flushed = turn?.turnId === turnId ? turn.splitMessage() : undefined
     await Promise.all([
       flushed,
       this.#append(sessionId, {
         type: 'user.message.added',
         message: {
-          id: newTypedId('msg'),
+          id,
           sessionId,
           turnId,
           role: 'user',
@@ -1077,25 +1136,47 @@ export class Engine {
           createdAt: Date.now(),
         },
       }),
+      // For clients that fold the queue without knowing about ids.
+      this.#append(sessionId, dequeued(message)),
     ])
   }
 
-  /** Retires guards a snapshot already reflects, returning those still pending. */
-  #pendingSteered(sessionId: string, lastSeq: number): SteeredMessage[] {
-    const guards = this.#steeredMessages.get(sessionId)
-    if (guards === undefined) return []
-    const pending = guards.filter((guard) => guard.seq > lastSeq)
-    if (pending.length === 0) this.#steeredMessages.delete(sessionId)
-    else if (pending.length !== guards.length) this.#steeredMessages.set(sessionId, pending)
-    return pending
+  async #moveQueued(sessionId: string, id: string, delivery: MessageDelivery): Promise<void> {
+    const { queuedMessages } = await this.#deps.store.load(sessionId)
+    const message = queuedMessages.find((queued) => queued.id === id)
+    if (message) await this.#append(sessionId, dequeued(message, delivery))
   }
 
-  #dropSteered(sessionId: string, guard: SteeredMessage): void {
-    const guards = this.#steeredMessages.get(sessionId)
-    if (guards === undefined) return
-    const next = guards.filter((candidate) => candidate !== guard)
-    if (next.length === 0) this.#steeredMessages.delete(sessionId)
-    else this.#steeredMessages.set(sessionId, next)
+  /** A provider no longer holds the message; whatever is still queued may run. */
+  #landed(sessionId: string, id: string): void {
+    const inFlight = this.#inFlight.get(sessionId)
+    if (!inFlight?.delete(id) || inFlight.size > 0) return
+    this.#inFlight.delete(sessionId)
+    void this.#deps.store
+      .load(sessionId)
+      .then(({ session }) => this.#scheduleQueueDrain(sessionId, session?.rootSessionId ?? null))
+      .catch((error: unknown) => log.warn('queue check failed', { error: String(error) }))
+  }
+
+  /**
+   * After a turn that was stopped or failed, what a person sent and the agent
+   * never got waits for them to decide. Nothing starts running by surprise.
+   */
+  async #holdUnsent(sessionId: string): Promise<void> {
+    const { activeTurnId, lastTurn, queuedMessages } = await this.#deps.store.load(sessionId)
+    if (activeTurnId !== null || !lastTurn || lastTurn.stopReason === 'completed') return
+    for (const message of queuedMessages)
+      if (message.delivery !== undefined && !this.#inFlight.get(sessionId)?.has(message.id ?? ''))
+        await this.#append(sessionId, dequeued(message, 'stopped'))
+  }
+
+  /** False when the message is with the agent and cannot be taken back. */
+  async #withdraw(command: Extract<Command, { type: 'message.dequeue' }>): Promise<boolean> {
+    const model = await this.#deps.store.load(command.sessionId)
+    const id = findPending(pendingOf(model), command)?.id
+    if (id === undefined || !this.#inFlight.get(command.sessionId)?.has(id)) return true
+    const taken = await this.#activeTurns.get(command.sessionId)?.withdraw(id)
+    return taken === true
   }
 
   async #append(sessionId: string, event: UnstampedEvent): Promise<JournalEvent> {
@@ -1475,7 +1556,7 @@ export class Engine {
       disposal ??= Promise.resolve().then(() => adapter.dispose())
       return disposal
     }
-    this.#activeTurns.set(session.id, {
+    const activeTurn: ActiveTurn = {
       capabilities: {
         approval:
           ['approvals', 'approvals-and-input'].includes(String(capabilities.liveResponses)) &&
@@ -1499,15 +1580,26 @@ export class Engine {
       respondInput: (inputId, value) => {
         adapter.respondInput?.(inputId, value)
       },
-      steer: async (text, attachments) => {
-        if (adapter.steer === undefined) return false
+      steer: async (text, attachments, messageId) => {
+        if (adapter.steer === undefined || interrupted) return false
         try {
-          return await adapter.steer(text, attachments)
+          return await adapter.steer(text, attachments, messageId)
         } catch (e) {
           log.debug('steer failed', { sessionId: session.id, error: String(e) })
           throw e
         }
       },
+      withdraw: async (messageId) => {
+        try {
+          return (await adapter.withdraw?.(messageId)) === true
+        } catch (error) {
+          log.debug('withdraw failed', { sessionId: session.id, error: String(error) })
+          return false
+        }
+      },
+      began: false,
+      ended: false,
+      refused: null,
       showImages: async (images, signal) => {
         await flush()
         signal?.throwIfAborted()
@@ -1530,9 +1622,12 @@ export class Engine {
         messageId = newTypedId('msg')
         return flushed
       },
-    })
+    }
+    this.#activeTurns.set(session.id, activeTurn)
     queueMicrotask(() => {
       if (this.#activeTurns.get(session.id)?.turnId !== turnId) return
+      // What was sent while the agent was starting, or is left from the turn before.
+      this.#deliver(session.id)
       for (const listener of this.#liveTurnListeners) listener(session.id)
     })
 
@@ -1642,6 +1737,11 @@ export class Engine {
       for await (const event of interrupted ? [] : adapter.start()) {
         // A timed flush that could not journal fails the turn like any other.
         if (timedFlush.error !== null) throw timedFlush.error
+        if (!activeTurn.began && AGENT_OUTPUT.has(event.type)) {
+          activeTurn.began = true
+          activeTurn.refused = null
+          this.#deliver(session.id)
+        }
         switch (event.type) {
           case 'text-delta':
           case 'thinking-delta': {
@@ -1822,6 +1922,16 @@ export class Engine {
               parts: [{ type: 'text', text: `\n\n⚠ ${event.message}` }],
             })
             break
+          case 'message-read':
+            await this.#recordRead(session.id, turnId, event.messageId)
+            this.#landed(session.id, event.messageId)
+            break
+          case 'message-dropped':
+            if (event.outcome === 'unknown')
+              await this.#moveQueued(session.id, event.messageId, 'uncertain')
+            this.#landed(session.id, event.messageId)
+            await this.#holdUnsent(session.id)
+            break
           case 'done':
             providerStopReason = event.stopReason ?? providerStopReason
             break
@@ -1846,6 +1956,16 @@ export class Engine {
     } finally {
       acceptingImages = false
       if (flushTimer !== null) clearTimeout(flushTimer)
+    }
+    // Nothing more can be heard about a message the provider took and never
+    // reported on. It must not run as a second copy.
+    activeTurn.ended = true
+    for (const [id, state] of [...(this.#inFlight.get(session.id) ?? [])]) {
+      if (state !== 'taken') continue
+      await this.#moveQueued(session.id, id, 'uncertain').catch((error: unknown) =>
+        log.error('message outcome could not be saved', { error: String(error) }),
+      )
+      this.#landed(session.id, id)
     }
     // The reply reads as done as soon as it ends; the next turn still waits
     // for provider teardown so an old process cannot mutate its new context.
@@ -1918,6 +2038,7 @@ export class Engine {
       stopReason,
       errorMessage,
     })
+    await this.#holdUnsent(sessionId)
     if (stopReason !== 'error') {
       this.#onFirstSettle(sessionId, stopReason === 'completed' ? turnId : null)
     }
@@ -1952,8 +2073,17 @@ export class Engine {
       async (outline, row) => {
         // A turn this process is executing (a second runtime sharing the engine)
         // is not a leftover; only journal history with no live task is.
-        if (outline.activeTurnId === null || this.hasLiveTurn(row.id)) return
-        await this.dispatch({ type: 'turn.interrupt', sessionId: row.id })
+        if (this.hasLiveTurn(row.id)) return
+        // Ari went away while it held these. One on its way may have arrived;
+        // the others did not, and nothing starts just because Ari opened.
+        for (const message of outline.queuedMessages)
+          if (message.delivery !== undefined)
+            await this.#append(
+              row.id,
+              dequeued(message, message.delivery === 'sending' ? 'uncertain' : 'stopped'),
+            )
+        if (outline.activeTurnId !== null)
+          await this.dispatch({ type: 'turn.interrupt', sessionId: row.id })
       },
       () => this.#closing,
     )
@@ -1985,7 +2115,7 @@ export class Engine {
 
   /**
    * Runs inside the per-root chain: reloads a fresh snapshot, and after a
-   * clean settle starts the oldest non-steered queued message as the next
+   * clean settle starts the oldest queued message as the next
    * turn — dequeue plus turn.started appends atomically in this slot, so no
    * concurrent enqueue can slip between the snapshot and the decision.
    */
@@ -1994,28 +2124,16 @@ export class Engine {
     const fresh = await this.#deps.store.load(sessionId)
     const session = fresh.session
     if (!session || session.archived || fresh.activeTurnId !== null) return
+    // The provider may still take an earlier message; the answer drains again.
+    if (this.#inFlight.has(sessionId)) return
     if (isHelmSession(session) && this.#deps.ariaEnabled?.() === false) return
     // A user's Stop holds the user's own queue, but delegated work is already
     // promised to a lead: after any settle it may take the next free slot.
     const heldOnly = fresh.lastTurn !== undefined && fresh.lastTurn.stopReason !== 'completed'
-    // A guard the snapshot already reflects is spent — its dequeue is applied,
-    // so the entry is gone and nothing needs skipping. Only a guard whose
-    // dequeue this snapshot predates still hides a queued entry.
-    const pending = this.#pendingSteered(sessionId, fresh.lastSeq)
-    const skip = new Map<string, number>()
-    for (const guard of pending) skip.set(guard.key, (skip.get(guard.key) ?? 0) + 1)
     let next: QueuedMessage | undefined
     let nextRank = Number.POSITIVE_INFINITY
     for (const queued of fresh.queuedMessages) {
       if (heldOnly && queued.held !== true) continue
-      const key = inputKey(queued.text, queued.origin, queued.attachments)
-      const remaining = skip.get(key) ?? 0
-      if (remaining > 0) {
-        // Consume one occurrence per guard: identical rows are indistinguishable,
-        // so the oldest matching one is the one the steer dequeued.
-        skip.set(key, remaining - 1)
-        continue
-      }
       const rank = wakeRank(queued.priority)
       // Strictly lower only, so equal priorities keep enqueue (FIFO) order.
       if (rank < nextRank) {
@@ -2036,7 +2154,10 @@ export class Engine {
     }
     this.#capacityBlockedQueues.get(session.rootSessionId ?? session.id)?.delete(sessionId)
     if (this.#closing || (isHelmSession(session) && this.#deps.ariaEnabled?.() === false)) return
-    const ids: DispatchIds = { turnId: newTypedId('turn'), messageId: newTypedId('msg') }
+    const ids: DispatchIds = {
+      turnId: newTypedId('turn'),
+      messageId: next.id ?? newTypedId('msg'),
+    }
     const decision = decideCommand(
       fresh,
       {
@@ -2081,24 +2202,17 @@ export class Engine {
     })
 
     try {
-      await this.#append(sessionId, {
-        type: 'message.dequeued',
-        text: next.text,
-        attachments: next.attachments,
-        ...(next.origin ? { origin: next.origin } : {}),
-        ...(next.externalSource ? { externalSource: next.externalSource } : {}),
-      })
-      for (const event of decision.events) {
-        await this.#append(sessionId, event)
-      }
+      // The chat message itself takes an entry with an id out of the queue, so
+      // a crash part way cannot lose it. Older entries have to leave first.
+      const events = next.id
+        ? [...decision.events, dequeued(next)]
+        : [dequeued(next), ...decision.events]
+      for (const event of events) await this.#append(sessionId, event)
     } catch (error) {
       releaseGate(false)
       throw error
     }
     releaseGate(true)
-    // Guards outlive this drain: the ones whose dequeue this snapshot predates
-    // still refer to entries the *next* drain would otherwise re-run. They
-    // retire themselves there once the snapshot includes their seq.
   }
 
   /**

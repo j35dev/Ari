@@ -3,7 +3,8 @@ import { remoteCommandEnvelopeSchema } from '@ari/contracts/remote'
 export interface PendingSubmission {
   key: string
   text: string
-  mode: 'send' | 'queue' | 'steer'
+  /** `queue`: it left while the agent worked. */
+  mode: 'send' | 'queue'
   attachmentIds: string[]
   /** The chat's newest message as this one left; `null` when it had none. */
   after?: string | null
@@ -84,8 +85,7 @@ function pendingFrom(entry: unknown, sessionId: string): PendingSubmission | nul
   return {
     key: command.idempotencyKey,
     text: command.text,
-    mode:
-      command.op === 'session.queue' ? 'queue' : command.op === 'session.steer' ? 'steer' : 'send',
+    mode: command.op === 'session.prompt' ? 'send' : 'queue',
     attachmentIds: 'attachmentIds' in command ? (command.attachmentIds ?? []) : [],
     ...(typeof after === 'string' || after === null ? { after } : {}),
     ...(typeof twins === 'number' ? { twins } : {}),
@@ -108,15 +108,10 @@ export function writePending(
         JSON.stringify(
           pending.map((entry) => ({
             command: {
-              op:
-                entry.mode === 'queue'
-                  ? 'session.queue'
-                  : entry.mode === 'steer'
-                    ? 'session.steer'
-                    : 'session.prompt',
+              op: entry.mode === 'queue' ? 'session.queue' : 'session.prompt',
               sessionId,
               text: entry.text,
-              ...(entry.mode === 'steer' ? {} : { attachmentIds: entry.attachmentIds }),
+              attachmentIds: entry.attachmentIds,
               clientCommandId: entry.key,
               idempotencyKey: entry.key,
             },

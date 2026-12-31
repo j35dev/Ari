@@ -32,6 +32,7 @@ import { CLAUDE_APPROVAL_OPTIONS, ClaudeMessageMapper, type NativeLine } from '.
 import { claudeSdkExecutable } from './executable'
 import { claudeSessionPool, type ClaudeSessionPool } from './session-pool'
 import type { ClaudeSessionProcess } from './session'
+import { LATE_READ_MS, SteeredMessages } from './steered'
 import type { SlashCommand } from '@ari/contracts/slash-commands'
 import { claudeSlashCommands } from '../slash-commands'
 import { discoverExtensions } from '../extensions/inventory'
@@ -119,6 +120,8 @@ export function buildClaudeOptions(session: AdapterSession, binaryPath: string):
     // Ari stops background agents itself (`stopTask`). Without saying so, Claude
     // ends all of them whenever a reply is interrupted.
     perTaskStopAffordance: true,
+    // Repeats each message as Claude reads it, which is how Ari knows it did.
+    extraArgs: { 'replay-user-messages': null },
     env: session.runtimeEnv ?? { ...process.env },
   }
 }
@@ -162,6 +165,11 @@ interface Turn {
   interrupted: boolean
   /** Stop ended this reply only; its background agents and shells run on. */
   keptWorkers: boolean
+  steered: SteeredMessages
+  /** The end of a reply, kept back while a message Claude accepted is unread. */
+  heldEnd: { events: AgentEvent[]; timer: ReturnType<typeof setTimeout> | null } | null
+  /** Stop is still finding out what became of unread messages. */
+  stopping: boolean
 }
 
 const FAST_MODE_BLOCKED: Record<string, string> = {
@@ -429,7 +437,13 @@ function openClaudeSession(
           (native.type === 'assistant' || native.type === 'stream_event')
         )
           autonomousRunning = true
-        let events = [...tasks.observe(native), ...mapper.map(message)]
+        let events = [
+          ...(target?.steered.observe(native) ?? []),
+          ...tasks.observe(native),
+          ...mapper.map(message),
+        ]
+        // The message that kept this reply open has started another one.
+        if (target?.heldEnd && target.steered.unread.length === 0) releaseEnd(target)
         if (fastMode && target) events.unshift(...fastMode(native))
         if (target) {
           stoppedReplyOpen = false
@@ -476,14 +490,22 @@ function openClaudeSession(
             ],
           })
         }
+        if (native.type === 'result' && target && holdsEnd(target)) {
+          const end = events.filter((event) => event.type === 'done')
+          events = events.filter((event) => event.type !== 'done')
+          releaseEnd(target)
+          target.heldEnd = {
+            events: end,
+            timer: target.interrupted
+              ? null
+              : setTimeout(() => void giveUpUnread(target), LATE_READ_MS),
+          }
+          emit(events, target)
+          continue
+        }
         emit(events, target)
         if (native.type === 'result' && !target) autonomousRunning = false
-        if (native.type === 'result' && target) {
-          clearInterruptFallback()
-          target.completed = true
-          target.events.end()
-          active = null
-        }
+        if (native.type === 'result' && target) finish(target)
       }
       if (!closed && active)
         emit([
@@ -506,6 +528,47 @@ function openClaudeSession(
       void shutdown()
       endedHandler?.()
     }
+  }
+  /** Whether a result is not the end yet: Claude still has a message to start on, or to give back. */
+  const holdsEnd = (turn: Turn): boolean =>
+    turn.steered.unread.length > 0 && (turn.interrupted ? turn.stopping : true)
+  const releaseEnd = (turn: Turn): AgentEvent[] => {
+    const events = turn.heldEnd?.events ?? []
+    if (turn.heldEnd?.timer) clearTimeout(turn.heldEnd.timer)
+    turn.heldEnd = null
+    return events
+  }
+  const finish = (turn: Turn, events: AgentEvent[] = []): void => {
+    if (turn.completed) return
+    clearInterruptFallback()
+    clearWaitingNotice()
+    emit(events, turn)
+    turn.completed = true
+    turn.events.end()
+    if (active === turn) active = null
+  }
+  /** Ends a reply that was held open, once nothing is left to wait for. */
+  const finishHeld = (turn: Turn): void => {
+    if (turn.heldEnd && !holdsEnd(turn)) finish(turn, releaseEnd(turn))
+  }
+  /** Takes back messages Claude has not read; whether each was taken back. */
+  const cancel = async (turn: Turn, uuids: readonly string[]): Promise<boolean[]> => {
+    const cancelled = await Promise.all(
+      uuids.map((uuid) =>
+        (runtime.cancelAsyncMessage?.(uuid) ?? Promise.resolve(false)).catch((error: unknown) => {
+          log.warn('Claude queued input could not be cancelled', { error: String(error) })
+          return false
+        }),
+      ),
+    )
+    emit(turn.steered.unsent(uuids.filter((_, index) => cancelled[index])), turn)
+    return cancelled
+  }
+  /** Claude accepted a message and then never started on it. */
+  const giveUpUnread = async (turn: Turn): Promise<void> => {
+    await cancel(turn, turn.steered.unread)
+    // Still held: it did not start meanwhile. What could not be taken back has no known fate.
+    if (turn.heldEnd) finish(turn, releaseEnd(turn))
   }
   const hasWorkers = (): boolean => tasks.running().length > 0 || reportedBackgroundWork
   /** Ends a stopped reply now and leaves the query to the workers it started. */
@@ -530,6 +593,7 @@ function openClaudeSession(
     clearWaitingNotice()
     input.end()
     denyPending()
+    if (active) releaseEnd(active)
     active?.events.end()
     active = null
     try {
@@ -728,6 +792,9 @@ function openClaudeSession(
         completed: false,
         interrupted: false,
         keptWorkers: false,
+        steered: new SteeredMessages(),
+        heldEnd: null,
+        stopping: false,
       }
       active = turn
       stoppingSubagents = null
@@ -779,19 +846,29 @@ function openClaudeSession(
         continuesBackgroundWork: () => continuing,
         keepsBackgroundWork: () => parked,
         keptWorkersOnStop: () => turn.keptWorkers,
-        steer: async (text, attachments = []) => {
+        steer: async (text, attachments = [], messageId) => {
           if (active !== turn || turn.interrupted || (!text && attachments.length === 0))
             return false
           const { loaded, missing } = await loadImageData([...attachments])
-          return (
-            active === turn &&
-            !turn.interrupted &&
-            submit(buildClaudeUserMessage(text + missingImagesNote(missing), loaded))
-          )
+          if (active !== turn || turn.interrupted) return false
+          const message = buildClaudeUserMessage(text + missingImagesNote(missing), loaded)
+          if (!submit(message)) return false
+          turn.steered.add(message.uuid!, messageId)
+          return messageId === undefined ? true : 'pending'
+        },
+        withdraw: async (messageId) => {
+          const uuid = turn.steered.uuidOf(messageId)
+          if (uuid === undefined || closed) return false
+          const cancelled = (await runtime.cancelAsyncMessage?.(uuid)) === true
+          if (cancelled) turn.steered.unsent([uuid])
+          finishHeld(turn)
+          return cancelled
         },
         interrupt: (stop) => {
           if (active !== turn || turn.interrupted) return
           turn.interrupted = true
+          turn.stopping = true
+          if (turn.heldEnd?.timer) clearTimeout(turn.heldEnd.timer)
           clearWaitingNotice()
           // A second Stop while the last one is still unanswered means the CLI
           // hangs; closing it is then the only way to give the chat back.
@@ -834,22 +911,28 @@ function openClaudeSession(
             .interrupt()
             .then(async (receipt) => {
               const queued = receipt?.still_queued.filter((id) => turn.uuids.has(id))
-              if (!(queued ? queued.length > 0 : turn.uuids.size > 1)) return
-              if (keepWorkers && hasWorkers() && queued && runtime.cancelAsyncMessage) {
-                try {
-                  const cancelled = await Promise.all(
-                    queued.map((id) => runtime.cancelAsyncMessage!(id)),
-                  )
+              // One sent just before Stop can reach Claude just after it, too
+              // late for the receipt to name, and would start a reply of its own.
+              const left = [...new Set([...(queued ?? []), ...turn.steered.unread])]
+              if (!(queued ? left.length > 0 : turn.uuids.size > 1)) {
+                turn.stopping = false
+                finishHeld(turn)
+                return
+              }
+              if (queued && runtime.cancelAsyncMessage) {
+                const cancelled = await cancel(turn, left)
+                if (keepWorkers && (cancelled.every(Boolean) || hasWorkers())) {
+                  turn.stopping = false
                   // The prompt never started, so no result will answer for it.
-                  const prompt = queued.indexOf([...turn.uuids][0]!)
+                  const prompt = left.indexOf([...turn.uuids][0]!)
                   if (cancelled[prompt]) settleStopped(turn, autonomousRunning)
+                  else finishHeld(turn)
                   return
-                } catch (error) {
-                  log.warn('Claude queued input could not be cancelled', { error: String(error) })
                 }
               }
               // Closing this query is the only other way to keep input it
               // already accepted from running after Stop.
+              emit(turn.steered.unsent(queued ?? []), turn)
               emit([{ type: 'done', stopReason: 'interrupted' }], turn)
               turn.events.end()
               void shutdown()

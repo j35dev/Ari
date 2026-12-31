@@ -85,6 +85,26 @@ describe('cleanRows', () => {
     ])
   })
 
+  it('gives the time once when a message sent mid-turn split the work', () => {
+    const rows = rowsOf([
+      ...turn('t1', ...steps, text('Moving on.')),
+      message('steered', 'user', 't1', [text('Also this')]),
+      message('rest', 'assistant', 't1', [
+        ...tool('4', 'Read', { file_path: 'b.ts' }, {}),
+        text('Done.'),
+      ]),
+    ])
+    const turnTimes = new Map([['t1', { startedAt: 0, endedAt: 120_000 }]])
+    expect(seen(view(rows, { turnTimes }))).toEqual([
+      'Ask t1',
+      '[3 steps · 1 file changed]',
+      'Moving on.',
+      'Also this',
+      '[Worked for 2m · 1 step]',
+      'Done.',
+    ])
+  })
+
   it('puts every detailed row back when the line is open', () => {
     const rows = rowsOf(turn('t1', ...steps, text('Done.')))
     const opened = view(rows, { isOpen: () => true })

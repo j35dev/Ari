@@ -49,6 +49,8 @@ import type { RemoteCaller, RemoteHost } from '@ari/remote-gateway/host'
 import type { PairingService } from '@ari/remote-gateway/pairing'
 import type { Engine } from './engine'
 import type { SessionStore } from '@ari/engine/session-store'
+import { pendingOf } from '@ari/engine/dispatcher'
+import { findPending } from '@ari/contracts/pending-messages'
 import { queryRemoteFiles } from './remote-files'
 import { RemoteAttachments } from './remote-attachments'
 import { readSharedFile } from './remote-shared-files'
@@ -413,6 +415,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const {
       messages: _messages,
       queuedMessages: _queued,
+      unsentMessages: _unsent,
       activeTurnId: _turn,
       workers: _workers,
       ...metadata
@@ -804,6 +807,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         pendingApprovals: RemoteApproval[]
         pendingInputs: RemoteInput[]
         queuedMessages: QueuedMessage[]
+        unsentMessages: QueuedMessage[]
         activeTurnId: string | null
         tasks: ChildTask[]
         workers: RemoteWorker[]
@@ -818,6 +822,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       pendingApprovals,
       pendingInputs,
       queuedMessages,
+      unsentMessages = [],
       activeTurnId,
       backgroundTasks,
     } = await store.load(sessionId)
@@ -845,6 +850,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       pendingApprovals,
       pendingInputs,
       queuedMessages,
+      unsentMessages,
       // A phone files the reply it folds from the stream under this turn.
       activeTurnId,
       tasks,
@@ -1365,12 +1371,12 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           : (attachments?.resolve(caller, session.id, ids, await store.load(session.id)) ?? null)
       if (refs === null) return refuse('not_found', 'An attachment is unavailable.')
       if (!(await visible(caller, session.id))) return refuse('not_found', 'no such session')
-      const result = await engine.dispatch({
-        type: command.op === 'session.dequeue' ? 'message.dequeue' : 'message.steer',
-        sessionId: session.id,
-        text: command.text,
-        attachments: refs,
-      })
+      const message = { sessionId: session.id, text: command.text, attachments: refs }
+      const result = await engine.dispatch(
+        command.op === 'session.dequeue'
+          ? { type: 'message.dequeue', ...message }
+          : await steerOrSend(message),
+      )
       return result.accepted
         ? { ok: true, result: { accepted: true } }
         : refuse('conflict', result.reason ?? 'The provider refused this action.')
@@ -1417,6 +1423,18 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       return { ok: true, result: await stageRemotePaste(workspace, command.text) }
     }
     return refuse('unsupported_capability', 'This desktop action is unavailable.')
+  }
+
+  /** Older clients steer both what they just typed and what they queued earlier. */
+  async function steerOrSend(message: {
+    sessionId: string
+    text: string
+    attachments: AttachmentRef[]
+  }): Promise<Command> {
+    const pending = findPending(pendingOf(await store.load(message.sessionId)), message)
+    return pending
+      ? { type: 'message.steer', ...message }
+      : { type: 'message.enqueue', live: true, ...message }
   }
 
   async function validateCatalogSelection(
@@ -1721,6 +1739,10 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         return { ok: false, code: 'conflict', message: 'add a message or an image' }
       return dispatch(commandToEngine(command, refs))
     }
+    if (command.op === 'session.steer')
+      return dispatch(
+        await steerOrSend({ sessionId: session.id, text: command.text, attachments: [] }),
+      )
     if (command.op === 'session.update') {
       if (
         command.title === undefined &&
@@ -1905,6 +1927,7 @@ function commandToEngine(
         | 'push.subscribe'
         | 'push.unsubscribe'
         | 'attachments.stage'
+        | 'session.steer'
         | `terminal.${string}`
     }
   >,
@@ -1912,25 +1935,13 @@ function commandToEngine(
 ): Command {
   switch (command.op) {
     case 'session.prompt':
-      return {
-        type: 'turn.start',
-        sessionId: command.sessionId,
-        text: command.text,
-        attachments,
-      }
     case 'session.queue':
       return {
         type: 'message.enqueue',
+        live: true,
         sessionId: command.sessionId,
         text: command.text,
         attachments,
-      }
-    case 'session.steer':
-      return {
-        type: 'message.steer',
-        sessionId: command.sessionId,
-        text: command.text,
-        attachments: [],
       }
     case 'session.interrupt':
       return { type: 'turn.interrupt', sessionId: command.sessionId, keepWorkers: true }

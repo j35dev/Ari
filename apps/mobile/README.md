@@ -2,7 +2,7 @@
 
 The phone side of Ari: an installable PWA that drives an Ari desktop while the
 agents keep running there. It is a remote control, not a viewer — sessions can
-be created, prompted, queued, steered and interrupted, approvals and questions
+be created, prompted, steered and interrupted, approvals and questions
 can be answered with the provider's own choices. The workspace includes rich
 conversation, image references, file browsing, diffs, isolated task forks,
 reviewed integration and an explicitly authorized desktop terminal.
@@ -64,7 +64,9 @@ finished turn ends with a line naming the files it changed. The composer stays
 reachable above a software keyboard. The composer attaches a photo from the camera or the library
 (resized on the phone to fit the one-megabyte limit) and takes dictation where
 the browser offers speech recognition; dictated text lands in the draft and is
-never sent on its own. Queue, Steer and Stop retain their different meanings. Tool output
+never sent on its own. A message sent while the agent works joins that work: it
+shows in the chat at once and says so until the agent has read it. Stop stays
+beside Send. Tool output
 and reasoning expand inline; approval details preserve the complete payload
 and exact provider choices. Changes offers per-file diffs and integration
 review, Files provides bounded text previews, and Terminal appears only if
@@ -116,7 +118,7 @@ Nothing is ever sent twice by itself. When the answer to a message, a new chat,
 a fork or a terminal is lost, the phone asks the computer what became of it
 under the key it was sent with: at once, again with growing pauses, and again
 when the app or the connection comes back. A message also counts as sent when
-the chat or its queue shows it. Only if a computer that does answer has nothing
+the chat shows it, read by the agent or not. Only if a computer that does answer has nothing
 to say for about 20 seconds does the phone say it could not confirm it, and
 leave sending again to the user.
 The service worker caches only public shell assets and bypasses account and

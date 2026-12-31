@@ -89,6 +89,7 @@ const routes: Record<string, string> = {
   agents: '?session=review-session',
   queued: '?session=review-session',
   'queued-two': '?session=review-session',
+  unsent: '?session=review-session',
   sending: '?session=review-files',
   unconfirmed: '?session=review-files',
   offline: '?session=review-session',

@@ -10,10 +10,8 @@ import {
   useState,
 } from 'react'
 import { motion } from 'motion/react'
-import { ArrowUp, Bookmark, Pencil, Reply, Square, Trash2, X } from 'lucide-react'
+import { ArrowUp, Bookmark, Reply, Square, Trash2, X } from 'lucide-react'
 import { unquote, withReplyQuote } from '../transcript/reply-quote'
-import type { AttachmentRef } from '@ari/contracts/attachments'
-import type { MessageOrigin } from '@ari/contracts/message'
 import { transitions } from '@ari/ui/motion'
 import { Popover } from '@ari/ui/popover'
 import { countBadge, cx, iconButton, iconButtonActive, rowAction } from '../../lib/recipes'
@@ -102,18 +100,6 @@ export interface ComposerRecovery extends ComposerDraft {
 
 const NO_RECOVERIES: ComposerRecovery[] = []
 
-/**
- * One message parked behind the active turn. `attachments` rides along so the
- * steer/remove commands can name the exact queue entry the projection matches
- * on (text plus image set).
- */
-export interface QueuedMessageView {
-  text: string
-  attachments: AttachmentRef[]
-  origin?: MessageOrigin
-  senderLabel?: string
-}
-
 export interface ComposerProps {
   /** Announces a mounted, enabled editor; the owner decides whether to focus it. */
   onReady?: (input: HTMLTextAreaElement) => void
@@ -131,14 +117,8 @@ export interface ComposerProps {
   onStop?: () => void
   /** Whether a turn is currently running for the active session. */
   running?: boolean
-  /** Messages waiting behind the active turn. */
-  queued?: QueuedMessageView[]
-  /** Pushes one queued message into the running turn. */
-  onSteerQueued?: (message: QueuedMessageView) => void
-  /** Drops one queued message without running it. */
-  onRemoveQueued?: (message: QueuedMessageView) => void
-  /** Takes one queued text message back into the composer for editing. */
-  onEditQueued?: (message: QueuedMessageView) => void
+  /** Takes the newest unread message back into the composer; absent when there is none. */
+  onEditPending?: () => void
   /** Workspace paths offered by the @file mention popup; absent hides it. */
   suggestions?: string[]
   /**
@@ -204,15 +184,7 @@ function fitScrolling(el: HTMLTextAreaElement): void {
   el.style.overflowY = el.scrollHeight > el.clientHeight + 1 ? 'auto' : 'hidden'
 }
 
-/**
- * The running-turn placeholder. A send during a live turn is journalled to the
- * queue rather than dispatched, so the field says so instead of promising a
- * send it will not perform. Matches the queued tab's "after the current turn"
- * wording.
- */
-const RUNNING_PLACEHOLDER = 'Message will queue…'
-
-/** A tab on the composer's top edge: queued messages, approvals, questions. */
+/** A tab on the composer's top edge: approvals, questions. */
 const TOP_TAB = 'mx-3.5 border border-b-0 border-border-strong bg-bg'
 
 /**
@@ -237,10 +209,7 @@ export function Composer({
   onTriage,
   onStop,
   running = false,
-  queued = [],
-  onSteerQueued,
-  onRemoveQueued,
-  onEditQueued,
+  onEditPending,
   suggestions,
   commands = ARI_SLASH_COMMANDS,
   commandsNote = null,
@@ -890,27 +859,20 @@ export function Composer({
         if (popupOpen) setDismissed(true)
         else onStop()
       }
-      // Alt+Up at the start of the field pulls the newest queued text message
-      // back into the composer. Imaged rows stay queued: an edit draft is text.
+      // Alt+Up at the start of the field takes back the newest message the
+      // agent has not read.
       if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowUp') {
         const atStart = (e.currentTarget.selectionStart ?? caret) === 0
-        const lastText = [...queued]
-          .reverse()
-          .find(
-            (message) =>
-              message.attachments.length === 0 &&
-              (!message.origin || message.origin.kind === 'human'),
-          )
-        if (atStart && onEditQueued && lastText !== undefined) {
+        if (atStart && onEditPending) {
           e.preventDefault()
-          onEditQueued(lastText)
+          onEditPending()
         }
       }
       if (plain && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.nativeEvent.isComposing) {
         if (recallPrompt(e.key === 'ArrowUp' ? 'older' : 'newer')) e.preventDefault()
       }
     },
-    [send, stashDraft, recallPrompt, queued, caret, onEditQueued, running, onStop, popupOpen],
+    [send, stashDraft, recallPrompt, caret, onEditPending, running, onStop, popupOpen],
   )
 
   const closePopup = useCallback(() => setDismissed(true), [])
@@ -945,91 +907,7 @@ export function Composer({
 
   return (
     <div className="ari-composer-content px-4 pb-4 pt-2">
-      {/* Enter-only: an exit animation kept the removed tab painted with its
-          last messages, and a stalled one (a backgrounded window) left a sent
-          message looking queued, whose remove then failed in the engine. */}
-      {queued.length > 0 ? (
-        <motion.div
-          initial={{ opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={transitions.fadeUp}
-          className={cx(TOP_TAB, 'rounded-t-[14px] px-2 pb-1.5 pt-2')}
-        >
-          <div className="flex items-center gap-2 px-1.5 text-xs text-fg-subtle">
-            <span aria-hidden className="ari-status" data-status="queued" />
-            <span>
-              {queued.length} queued message{queued.length > 1 ? 's' : ''} ·{' '}
-              {running ? 'waiting for the current turn' : 'waiting to start'}
-            </span>
-          </div>
-          <ul className="mt-1" aria-label="Queued messages">
-            {queued.map((message, index) => (
-              <li
-                key={`${index}:${message.text}`}
-                className="flex h-7 items-center gap-1 rounded-md px-1.5 text-[13px] text-fg-muted transition-colors hover:bg-fg/5"
-              >
-                <span className="min-w-0 flex-1 truncate" title={message.text}>
-                  {message.senderLabel ? (
-                    <span className="mr-2 text-xs text-fg-subtle">{message.senderLabel}</span>
-                  ) : null}
-                  {message.text}
-                </span>
-                {message.attachments.length > 0 ? (
-                  <span className="shrink-0 px-1 text-xs text-fg-subtle">
-                    {message.attachments.length} image
-                    {message.attachments.length > 1 ? 's' : ''}
-                  </span>
-                ) : null}
-                {onSteerQueued && (!message.origin || message.origin.kind === 'human') ? (
-                  // Words, not a bare arrow: the one action here that sends.
-                  <button
-                    type="button"
-                    aria-label={`Send now: steer queued message ${index + 1} into the current turn`}
-                    title="Send into the current turn now"
-                    onClick={() => onSteerQueued(message)}
-                    className="me-0.5 flex h-6 shrink-0 items-center gap-1 rounded-md bg-fg/[0.06] pe-2 ps-1.5 text-[12px] font-medium text-fg-muted transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
-                  >
-                    <ArrowUp size={12} strokeWidth={2} aria-hidden />
-                    Send now
-                  </button>
-                ) : null}
-                {onEditQueued &&
-                message.attachments.length === 0 &&
-                (!message.origin || message.origin.kind === 'human') ? (
-                  <button
-                    type="button"
-                    aria-label={`Edit queued message ${index + 1}`}
-                    title="Edit in composer"
-                    onClick={() => onEditQueued(message)}
-                    className={rowAction}
-                  >
-                    <Pencil size={14} strokeWidth={1.75} aria-hidden />
-                  </button>
-                ) : null}
-                {onRemoveQueued && (!message.origin || message.origin.kind === 'human') ? (
-                  <button
-                    type="button"
-                    aria-label={`Remove queued message ${index + 1}`}
-                    title="Remove from queue"
-                    onClick={() => onRemoveQueued(message)}
-                    className={rowAction}
-                  >
-                    <X size={14} strokeWidth={1.75} aria-hidden />
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </motion.div>
-      ) : null}
-
-      {above ? (
-        // Under the queued tab this one drops its own round corners and takes
-        // a hairline, so the two read as one tab with two sections.
-        <div className={cx(TOP_TAB, queued.length > 0 ? 'border-t-border' : 'rounded-t-[14px]')}>
-          {above}
-        </div>
-      ) : null}
+      {above ? <div className={cx(TOP_TAB, 'rounded-t-[14px]')}>{above}</div> : null}
       <div
         ref={shellRef}
         onFocus={() => {
@@ -1174,7 +1052,7 @@ export function Composer({
             onDrop={handleDrop}
             onDragOver={handleDragOver}
             onScroll={syncOverlayScroll}
-            placeholder={running ? RUNNING_PLACEHOLDER : placeholder}
+            placeholder={placeholder}
             disabled={disabled}
             rows={1}
             aria-label="Message"
@@ -1501,9 +1379,8 @@ const swapGlyph =
 
 /**
  * The round button at the end of the control row. Idle it sends; while a turn
- * runs it stops, and a second circle appears beside it to queue the draft.
- * Only one of them is ink: the queue button when there is a draft to queue,
- * otherwise Stop.
+ * runs it stops, and a second circle appears beside it to send the draft.
+ * Only one of them is ink: Send when there is a draft, otherwise Stop.
  */
 function SendStopButton({
   running,
@@ -1522,14 +1399,14 @@ function SendStopButton({
   stopOnly: boolean
 }) {
   if (stopOnly && !running) return null
-  const queueable = running && canSend && !stopOnly
+  const sendable = running && canSend && !stopOnly
   return (
     <span className="ms-1.5 flex shrink-0 items-center gap-1.5">
-      {queueable ? (
+      {sendable ? (
         <motion.button
           type="button"
-          aria-label="Queue message"
-          title="Queue message"
+          aria-label="Send"
+          title="Send"
           onClick={onSend}
           disabled={pending}
           aria-busy={pending || undefined}
@@ -1549,7 +1426,7 @@ function SendStopButton({
         aria-busy={!running && pending ? true : undefined}
         whileTap={{ scale: 0.96 }}
         transition={transitions.morph}
-        className={roundButton(running ? (queueable ? 'wash' : 'ink') : canSend ? 'ink' : 'idle')}
+        className={roundButton(running ? (sendable ? 'wash' : 'ink') : canSend ? 'ink' : 'idle')}
       >
         {/* Both glyphs stay mounted and crossfade in CSS. An exit animation
             interrupted by a quick start/stop (or a backgrounded window) used

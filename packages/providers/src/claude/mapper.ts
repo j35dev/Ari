@@ -66,6 +66,7 @@ export interface NativeLine {
   uuid?: string
   user_message_uuid?: string
   user_message_uuids?: string[]
+  isReplay?: boolean
   origin?: { kind?: string }
   message?: {
     id?: string

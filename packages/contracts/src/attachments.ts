@@ -25,11 +25,24 @@ export const attachmentRefSchema = z.object({
 export type AttachmentRef = z.infer<typeof attachmentRefSchema>
 
 /**
+ * Where a message a person sent into a running turn is. `sending` and `waiting`
+ * are in the queue: on its way into the turn, or to run as the next one.
+ * `stopped` and `uncertain` have left it and never run by themselves: the agent
+ * did not get the message, or nobody can say whether it did.
+ */
+export const messageDeliverySchema = z.enum(['sending', 'waiting', 'stopped', 'uncertain'])
+export type MessageDelivery = z.infer<typeof messageDeliverySchema>
+
+/**
  * A user message waiting behind the active turn. Text may be empty when the
  * message is images-only; attachments ride along so the follow-up turn still
  * delivers them to the agent.
  */
 export const queuedMessageSchema = z.object({
+  /** Becomes the id of the chat message; absent on journals written before it. */
+  id: z.string().optional(),
+  /** Set on what a person sent into a turn; absent work always waits for its own turn. */
+  delivery: messageDeliverySchema.optional(),
   origin: messageOriginSchema.optional(),
   externalSource: externalSourceSchema.optional(),
   text: z.string(),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { AttachmentRef } from '@ari/contracts/attachments'
+import type { AttachmentRef, QueuedMessage } from '@ari/contracts/attachments'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { Message } from '@ari/contracts/message'
 import type { SessionEventFrame } from '@ari/contracts/rpc'
@@ -21,14 +21,18 @@ export interface BotSession {
   running: boolean
   turns: ReadonlyMap<string, ChatTurn>
   spawns: readonly ChatSpawn[]
-  /** Messages the user sent that wait for the running turn to end. */
-  queued: readonly string[]
+  /** Messages the user sent that the bot has not read yet. */
+  pending: readonly QueuedMessage[]
   approvals: PendingApproval[]
   question: PendingQuestion | null
   /** The last thing that went wrong: an unreadable chat or a rejected action. */
   error: string | null
   /** Sends a message, staging any images first. Resolves false when it was not sent. */
   send: (text: string, images?: File[]) => Promise<boolean>
+  /** Sends a message again that the bot never read. */
+  sendPending: (message: QueuedMessage) => void
+  /** Takes back a message the bot has not read; false when it already has. */
+  removePending: (message: QueuedMessage) => Promise<boolean>
   stop: () => void
   respondApproval: (approvalId: string, answer: ApprovalAnswer) => void
   answer: (value: string) => void
@@ -38,7 +42,7 @@ interface Live {
   running: boolean
   turns: Map<string, ChatTurn>
   spawns: ChatSpawn[]
-  queued: string[]
+  pending: QueuedMessage[]
   approvals: PendingApproval[]
   question: PendingQuestion | null
 }
@@ -47,7 +51,7 @@ const EMPTY: Live = {
   running: false,
   turns: new Map(),
   spawns: [],
-  queued: [],
+  pending: [],
   approvals: [],
   question: null,
 }
@@ -93,9 +97,9 @@ export function useBotSession(sessionId: string): BotSession {
         turns: new Map(turns),
         spawns: [...spawns],
         // Only what the user typed: a routine or another session waiting is not theirs.
-        queued: model.queuedMessages
-          .filter((message) => message.origin === undefined || message.origin.kind === 'human')
-          .map((message) => message.text || 'Image'),
+        pending: [...(model.unsentMessages ?? []), ...model.queuedMessages].filter(
+          (message) => message.origin === undefined || message.origin.kind === 'human',
+        ),
         approvals: running ? model.pendingApprovals : [],
         question: running ? (model.pendingInputs.at(-1) ?? null) : null,
       })
@@ -110,7 +114,6 @@ export function useBotSession(sessionId: string): BotSession {
       }
       const event = history.add(raw)
       switch (event.type) {
-        case 'user.message.added':
         case 'assistant.parts.appended':
           return false
         case 'turn.started':
@@ -227,7 +230,6 @@ export function useBotSession(sessionId: string): BotSession {
     }
   }, [])
 
-  const running = live.running
   const send = useCallback(
     async (text: string, images: File[] = []): Promise<boolean> => {
       let attachments: AttachmentRef[] = []
@@ -239,20 +241,29 @@ export function useBotSession(sessionId: string): BotSession {
           return false
         }
       }
-      const message = { sessionId, text, attachments }
-      const sent = await dispatch(
-        { type: 'message.enqueue', ...message },
+      return dispatch(
+        { type: 'message.enqueue', sessionId, text, attachments },
         'Could not send the message.',
       )
-      if (sent && running) {
-        // The saved entry remains the follow-up if a live transport cannot take it.
-        void rpc
-          .invoke('command.dispatch', { command: { type: 'message.steer', ...message } })
-          .catch(() => undefined)
-      }
-      return sent
     },
-    [dispatch, running, sessionId],
+    [dispatch, sessionId],
+  )
+
+  const pendingAction = useCallback(
+    (type: 'message.steer' | 'message.dequeue', { id, text, attachments }: QueuedMessage) =>
+      dispatch(
+        { type, sessionId, ...(id ? { messageId: id } : {}), text, attachments },
+        type === 'message.steer' ? 'Could not send the message.' : 'Could not take it back.',
+      ),
+    [dispatch, sessionId],
+  )
+  const sendPending = useCallback(
+    (message: QueuedMessage) => void pendingAction('message.steer', message),
+    [pendingAction],
+  )
+  const removePending = useCallback(
+    (message: QueuedMessage) => pendingAction('message.dequeue', message),
+    [pendingAction],
   )
 
   const stop = useCallback(() => {
@@ -289,14 +300,16 @@ export function useBotSession(sessionId: string): BotSession {
   return {
     messages,
     ready,
-    running,
+    running: live.running,
     turns: live.turns,
     spawns: live.spawns,
-    queued: live.queued,
+    pending: live.pending,
     approvals: live.approvals,
     question,
     error,
     send,
+    sendPending,
+    removePending,
     stop,
     respondApproval,
     answer,

@@ -413,13 +413,16 @@ export class OpencodeSdkDriver implements Driver {
               if (finished || interrupted) return false
               try {
                 await wire.steer(nativeId, directory, message)
-                return true
               } catch (error) {
                 // A refusal is certain; anything else may have been delivered.
                 if (error instanceof OcHttpError && error.status >= 400 && error.status < 500)
                   return false
                 throw error
               }
+              // The run ended before the server answered, so nobody can say
+              // whether that run read the message.
+              if (finished) throw new Error('OpenCode finished before it confirmed the message')
+              return true
             },
           }
         : {}),

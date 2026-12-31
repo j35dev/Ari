@@ -170,11 +170,14 @@ export function ChatRequestHeading({ children }: { children: ReactNode }) {
 
 export function ChatComposerAction({
   stopping,
+  secondary = false,
   ready,
   onSend,
   onStop,
 }: {
   stopping: boolean
+  /** Beside a filled button, so not filled itself. */
+  secondary?: boolean
   ready: boolean
   onSend: () => void
   onStop: () => void
@@ -186,7 +189,7 @@ export function ChatComposerAction({
       title={stopping ? 'Stop' : 'Send'}
       disabled={!stopping && !ready}
       onClick={stopping ? onStop : onSend}
-      className={roundButton(stopping || ready ? 'ink' : 'idle')}
+      className={roundButton(secondary ? 'wash' : stopping || ready ? 'ink' : 'idle')}
     >
       {stopping ? (
         <Square size={10} fill="currentColor" strokeWidth={0} aria-hidden />

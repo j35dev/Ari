@@ -25,6 +25,7 @@ export interface ActivityEvent {
   taskId?: string
   kind?: string
   status?: string
+  delivery?: string
 }
 
 /**
@@ -47,7 +48,14 @@ export function reduceSessionActivity(
   const queuedCount = Math.max(
     0,
     (prev?.queuedCount ?? 0) +
-      (event.type === 'message.enqueued' ? 1 : event.type === 'message.dequeued' ? -1 : 0),
+      (event.type === 'message.enqueued'
+        ? 1
+        : // Still queued, only told apart by how it will reach the agent.
+          event.type === 'message.dequeued' &&
+            event.delivery !== 'sending' &&
+            event.delivery !== 'waiting'
+          ? -1
+          : 0),
   )
   let next = reduceActivityPhase(prev, event, now)
   if (next === prev && queuedCount === (prev?.queuedCount ?? 0)) return prev

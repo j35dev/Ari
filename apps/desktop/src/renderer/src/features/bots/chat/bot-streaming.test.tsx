@@ -55,8 +55,12 @@ function mount(
             botName: bot.name,
             running: session.running,
             turns: session.turns,
-            queued: session.queued,
+            pending: session.pending,
           })}
+          running={session.running}
+          onSendPending={session.sendPending}
+          onEditPending={() => undefined}
+          onRemovePending={(message) => void session.removePending(message)}
           onOpenSession={() => undefined}
         />
         <BotComposer
@@ -105,21 +109,22 @@ function mount(
     },
     append: (text: string) => appendParts([{ type: 'text', text }]),
     appendParts,
-    enqueue: (text: string) => journal({ type: 'message.enqueued', text, attachments: [] }),
-    acceptSteer: (text: string) => {
-      journal({ type: 'message.dequeued', text, attachments: [] })
+    enqueue: (id: string, text: string, delivery: string) =>
+      journal({ type: 'message.enqueued', id, text, attachments: [], delivery }),
+    deliver: (id: string, text: string, delivery: string) =>
+      journal({ type: 'message.dequeued', id, text, attachments: [], delivery }),
+    read: (id: string, text: string) =>
       journal({
         type: 'user.message.added',
         message: {
-          id: 'steered-' + String(seq),
+          id,
           role: 'user',
           sessionId,
           turnId,
           createdAt: seq * 10,
           parts: [{ type: 'text', text }],
         },
-      })
-    },
+      }),
     settle: (stopReason: 'completed' | 'interrupted' | 'error' = 'completed') =>
       journal({ type: 'turn.settled', turnId, stopReason }),
     answers: () => [...container.querySelectorAll('[data-bot-answer]')],
@@ -141,65 +146,58 @@ function sentCommands(): Command[] {
     .map(([, input]) => (input as { command: Command }).command)
 }
 
-it('automatically steers a saved follow-up into a live bot turn', async () => {
-  const sessionId = 'sess_live_steer'
+it('shows a message sent mid-turn as sending until the bot reads it', async () => {
+  const sessionId = 'sess_live_send'
   const chat = mount(sessionId)
   act(chat.begin)
   const text = 'Focus on the installer checks.'
-  let acknowledgeSave = (): void => {
-    throw new Error('The message has not been queued.')
-  }
   invoke.mockImplementation((_method, { command }: { command: Command }) => {
-    if (command.type === 'message.enqueue') {
-      chat.enqueue(command.text)
-      return new Promise((resolve) => {
-        acknowledgeSave = () => resolve({ accepted: true })
-      })
-    }
-    if (command.type === 'message.steer') chat.acceptSteer(command.text)
+    if (command.type === 'message.enqueue') chat.enqueue('msg_1', command.text, 'sending')
     return Promise.resolve({ accepted: true })
   })
 
   const input = await submit(text)
+  // The engine decides how it is delivered; the chat only sends it.
   expect(sentCommands()).toEqual([{ type: 'message.enqueue', sessionId, text, attachments: [] }])
-  expect(screen.getByText('Queued')).toBeInTheDocument()
-
-  await act(async () => acknowledgeSave())
-
-  expect(sentCommands()).toEqual([
-    { type: 'message.enqueue', sessionId, text, attachments: [] },
-    { type: 'message.steer', sessionId, text, attachments: [] },
-  ])
-  expect(screen.queryByText('Queued')).not.toBeInTheDocument()
-  expect(screen.getAllByText(text)).toHaveLength(1)
   expect(input).toHaveValue('')
-})
+  expect(screen.getByText('Sending')).toBeInTheDocument()
 
-it('leaves one queued follow-up when live steering is refused', async () => {
-  const chat = mount('sess_live_steer_refused')
-  act(chat.begin)
-  const text = 'Focus on the installer checks.'
-  invoke.mockImplementation((_method, { command }: { command: Command }) => {
-    if (command.type === 'message.enqueue') {
-      chat.enqueue(command.text)
-      return Promise.resolve({ accepted: true })
-    }
-    return Promise.resolve({ accepted: false, reason: 'Live steering unavailable.' })
-  })
-
-  await submit(text)
-
-  expect(sentCommands().map((command) => command.type)).toEqual([
-    'message.enqueue',
-    'message.steer',
-  ])
-  expect(screen.getByText('Queued')).toBeInTheDocument()
+  act(() => chat.read('msg_1', text))
+  expect(screen.queryByText('Sending')).not.toBeInTheDocument()
   expect(screen.getAllByText(text)).toHaveLength(1)
-  expect(screen.getByRole('textbox', { name: 'Message Scout' })).toHaveValue('')
 })
 
-it('keeps the draft and skips steering if the message could not be saved', async () => {
-  const chat = mount('sess_live_steer_enqueue_failed')
+it('offers to send or remove a message the bot never read', async () => {
+  const sessionId = 'sess_unread_send'
+  const chat = mount(sessionId)
+  act(chat.begin)
+  invoke.mockResolvedValue({ accepted: true })
+  const text = 'Focus on the installer checks.'
+  const named = { sessionId, messageId: 'msg_1', text, attachments: [] }
+
+  act(() => chat.enqueue('msg_1', text, 'waiting'))
+  expect(screen.getByText('Will run next')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+  act(() => {
+    chat.settle('interrupted')
+    chat.deliver('msg_1', text, 'stopped')
+  })
+  expect(screen.getByText('Not sent')).toBeInTheDocument()
+
+  await act(async () => {
+    fireEvent.click(screen.getByText('Send', { selector: 'button' }))
+  })
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Remove unread message' }))
+  })
+  expect(sentCommands()).toEqual([
+    { type: 'message.steer', ...named },
+    { type: 'message.dequeue', ...named },
+  ])
+})
+
+it('keeps the draft if the message could not be saved', async () => {
+  const chat = mount('sess_live_send_failed')
   act(chat.begin)
   invoke.mockResolvedValue({ accepted: false, reason: 'Message could not be saved.' })
   const text = 'Focus on the installer checks.'
@@ -207,7 +205,7 @@ it('keeps the draft and skips steering if the message could not be saved', async
   await submit(text)
 
   expect(sentCommands().map((command) => command.type)).toEqual(['message.enqueue'])
-  expect(screen.queryByText('Queued')).not.toBeInTheDocument()
+  expect(screen.queryByText('Sending')).not.toBeInTheDocument()
   expect(screen.getByRole('textbox', { name: 'Message Scout' })).toHaveValue(text)
 })
 

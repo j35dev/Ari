@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, Copy } from 'lucide-react'
+import type { QueuedMessage } from '@ari/contracts/attachments'
 import type { Message } from '@ari/contracts/message'
+import { pendingStatus } from '@ari/contracts/pending-messages'
 import { parseSlashCommand } from '@ari/contracts/slash-commands'
 import { Markdown } from '../../components/Markdown'
 import { chatPictures, PictureShelf, type Picture } from '../../lib/chat-pictures'
@@ -18,7 +20,7 @@ import { WorkingIndicator } from './WorkingIndicator'
 
 /** A pause this long between messages is worth marking with the time. */
 const PAUSE_MS = 10 * 60 * 1000
-const NOTHING: readonly OutboxEntry[] = []
+const NOTHING: readonly never[] = []
 
 /** The user's words in bubbles, the agent's unboxed, and its work as one-line steps between. */
 export function Conversation({
@@ -29,6 +31,8 @@ export function Conversation({
   onOpenChanges,
   titleOf,
   onOpenSession,
+  pending = NOTHING,
+  onPending,
   outgoing = NOTHING,
   onSendAgain,
   onRemoveOutgoing,
@@ -47,6 +51,10 @@ export function Conversation({
   onOpenSession?: (sessionId: string) => void
   /** Messages sent from this phone that the conversation does not show yet. */
   outgoing?: readonly OutboxEntry[]
+  /** What the computer holds for the agent, which has not read it yet. */
+  pending?: readonly QueuedMessage[]
+  /** What the user can do about one of them; absent when this computer cannot. */
+  onPending?: PendingActions
   /** Sends one nobody could confirm once more, because the user asked. */
   onSendAgain?: (entry: OutboxEntry) => void
   onRemoveOutgoing?: (entry: OutboxEntry) => void
@@ -61,7 +69,7 @@ export function Conversation({
   const stepping =
     last?.role === 'assistant' && presentationOf(last).blocks.at(-1)?.kind === 'activity'
   const { files, viewer } = usePictures(messages, sessionId)
-  if (messages.length === 0 && outgoing.length === 0 && !running)
+  if (messages.length === 0 && outgoing.length === 0 && pending.length === 0 && !running)
     return (
       <div className="pt-6">
         <h2 className="text-[24px] font-semibold tracking-[-0.04em] [word-spacing:0.07em]">
@@ -90,6 +98,16 @@ export function Conversation({
             />
           )
         })}
+        {pending.map((message, index) => (
+          <Pending
+            key={message.id ?? `${String(index)}:${message.text}`}
+            message={message}
+            running={running}
+            files={files}
+            titleOf={titleOf}
+            {...onPending}
+          />
+        ))}
         {outgoing.map((entry) => (
           <Outgoing
             key={entry.key}
@@ -161,6 +179,104 @@ function changesByTurn(messages: readonly Message[], running: boolean): Map<stri
   return lines
 }
 
+export interface PendingActions {
+  onSend?: (message: QueuedMessage) => void
+  onEdit?: (message: QueuedMessage) => void
+  onRemove?: (message: QueuedMessage) => void
+}
+
+/** A message on the computer that the agent has not read. */
+function Pending({
+  message,
+  running,
+  files,
+  titleOf,
+  onSend,
+  onEdit,
+  onRemove,
+}: PendingActions & {
+  message: QueuedMessage
+  running: boolean
+  files: ChatFiles
+  titleOf: ((sessionId: string) => string | undefined) | undefined
+}): ReactNode {
+  const status = pendingStatus(message, running)
+  const { origin } = message
+  // Another chat's words are not this user's to hurry or to throw away.
+  if (origin !== undefined && origin.kind !== 'human')
+    return (
+      <li className="truncate text-right text-[13px] text-fg-subtle">
+        {(origin.kind === 'session' ? titleOf?.(origin.sessionId) : undefined) ?? 'Another chat'} ·{' '}
+        {status.label.toLowerCase()}
+      </li>
+    )
+  const action = 'min-h-11 px-2 text-[13px] font-medium text-fg-muted'
+  return (
+    <li
+      data-role="user"
+      data-delivery={message.delivery ?? 'waiting'}
+      className="flex w-full min-w-0 flex-col items-end"
+    >
+      <Bubble
+        text={message.text}
+        pictures={message.attachments.map(({ id }) => id)}
+        files={files}
+      />
+      <div className="-mb-3 -mr-2 flex items-center">
+        <span role="status" className="px-2 text-[13px] text-fg-subtle">
+          {status.label}
+        </span>
+        {status.resend !== undefined && onSend !== undefined && (
+          <button
+            type="button"
+            className="min-h-11 px-2 text-[13px] font-medium text-accent"
+            onClick={() => onSend(message)}
+          >
+            {status.resend}
+          </button>
+        )}
+        {/* An edit is words, so a message with pictures can only be removed. */}
+        {onEdit !== undefined && message.attachments.length === 0 && (
+          <button type="button" className={action} onClick={() => onEdit(message)}>
+            Edit
+          </button>
+        )}
+        {onRemove !== undefined && (
+          <button type="button" className={action} onClick={() => onRemove(message)}>
+            Remove
+          </button>
+        )}
+      </div>
+    </li>
+  )
+}
+
+/** The user's words and pictures, before they are part of the conversation. */
+function Bubble({
+  text,
+  pictures,
+  files,
+  faint = false,
+}: {
+  text: string
+  pictures: readonly string[]
+  files: ChatFiles
+  faint?: boolean
+}): ReactNode {
+  return (
+    <div
+      className={`message-bubble max-w-[85%] rounded-[20px] bg-surface-2 px-3.5 py-2.5 transition-opacity ${faint ? 'opacity-70' : ''}`}
+    >
+      {pictures.map((id) => (
+        <AttachedPicture key={id} files={files} id={id} name="Picture" />
+      ))}
+      {text !== '' && (
+        <p className="whitespace-pre-wrap break-words text-[16px] leading-[1.45]">{text}</p>
+      )}
+    </div>
+  )
+}
+
 /** The phone's own message, before the computer's copy arrives. */
 function Outgoing({
   entry,
@@ -180,26 +296,23 @@ function Outgoing({
       data-outbox={entry.state}
       className="flex w-full min-w-0 flex-col items-end"
     >
-      <div
-        className={`message-bubble max-w-[85%] rounded-[20px] bg-surface-2 px-3.5 py-2.5 transition-opacity ${entry.state === 'sending' ? 'opacity-70' : ''}`}
-      >
-        {entry.attachmentIds.map((id) => (
-          <AttachedPicture key={id} files={files} id={id} name="Picture" />
-        ))}
-        {entry.text !== '' && (
-          <p className="whitespace-pre-wrap break-words text-[16px] leading-[1.45]">{entry.text}</p>
-        )}
-      </div>
-      {entry.state !== 'accepted' && (
+      <Bubble
+        text={entry.text}
+        pictures={entry.attachmentIds}
+        files={files}
+        faint={entry.state === 'sending'}
+      />
+      {/* One sent while the agent works still has to reach it. */}
+      {(entry.state !== 'accepted' || entry.mode === 'queue') && (
         <p
           role="status"
           className={`mt-1 text-[13px] ${stuck ? 'text-fg-muted' : 'text-fg-subtle'}`}
         >
-          {entry.state === 'sending'
-            ? 'Sending…'
-            : entry.state === 'refused'
-              ? 'Your computer did not take this'
-              : 'Couldn’t confirm this was sent'}
+          {entry.state === 'refused'
+            ? 'Your computer did not take this'
+            : entry.state === 'unconfirmed'
+              ? 'Couldn’t confirm this was sent'
+              : 'Sending'}
         </p>
       )}
       {stuck && (

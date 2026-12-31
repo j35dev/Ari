@@ -136,24 +136,6 @@ describe('Composer', () => {
     expect(onStop).toHaveBeenCalledOnce()
   })
 
-  it('drops the queued tab the moment its message leaves the queue', () => {
-    const onRemoveQueued = vi.fn()
-    const { rerender } = render(
-      <Composer
-        onSend={vi.fn()}
-        running
-        queued={[{ text: 'Release after merging', attachments: [] }]}
-        onRemoveQueued={onRemoveQueued}
-      />,
-    )
-    expect(screen.getByRole('list', { name: 'Queued messages' })).toBeInTheDocument()
-    // The engine dequeued it into a turn: no exit animation may keep a stale,
-    // removable copy on screen.
-    rerender(<Composer onSend={vi.fn()} running queued={[]} onRemoveQueued={onRemoveQueued} />)
-    expect(screen.queryByRole('list', { name: 'Queued messages' })).not.toBeInTheDocument()
-    expect(screen.queryByText('Release after merging')).not.toBeInTheDocument()
-  })
-
   it('shows exactly one glyph on the round button through quick start/stop flips', () => {
     const { rerender } = render(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
     const shown = () => {
@@ -169,165 +151,17 @@ describe('Composer', () => {
     }
   })
 
-  it('announces queued messages behind the active turn', () => {
-    render(
-      <Composer
-        onSend={vi.fn()}
-        running
-        queued={[
-          { text: 'a', attachments: [] },
-          { text: 'b', attachments: [] },
-        ]}
-      />,
-    )
-    expect(screen.getByText(/2 queued messages/)).toBeInTheDocument()
-  })
-
-  it('identifies coordination input and keeps it out of user prompt editing', () => {
-    render(
-      <Composer
-        onSend={vi.fn()}
-        running
-        queued={[
-          {
-            text: 'API contract changed',
-            attachments: [],
-            origin: { kind: 'session', sessionId: 'worker-1' },
-            senderLabel: 'API worker',
-          },
-        ]}
-        onSteerQueued={vi.fn()}
-        onRemoveQueued={vi.fn()}
-        onEditQueued={vi.fn()}
-      />,
-    )
-    expect(screen.getByText('API worker')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Edit queued message/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Steer queued message/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Remove queued message/ })).toBeNull()
-  })
-
-  it('describes an idle held queue without claiming a turn is running', () => {
-    render(<Composer onSend={vi.fn()} queued={[{ text: 'Follow-up', attachments: [] }]} />)
-    expect(screen.getByText(/waiting to start/)).toBeInTheDocument()
-    expect(screen.queryByText(/current turn/)).toBeNull()
-  })
-
-  it('steers and removes individual queued messages', async () => {
+  it('takes back the newest unread message with Alt+Up, only from the start of the field', async () => {
     const user = userEvent.setup()
-    const onSteerQueued = vi.fn()
-    const onRemoveQueued = vi.fn()
-    render(
-      <Composer
-        onSend={vi.fn()}
-        running
-        queued={[{ text: 'focus on the parser', attachments: [] }]}
-        onSteerQueued={onSteerQueued}
-        onRemoveQueued={onRemoveQueued}
-      />,
-    )
-
-    await user.click(screen.getByRole('button', { name: /steer queued message 1/i }))
-    expect(onSteerQueued).toHaveBeenCalledWith({ text: 'focus on the parser', attachments: [] })
-
-    await user.click(screen.getByRole('button', { name: /remove queued message 1/i }))
-    expect(onRemoveQueued).toHaveBeenCalledWith({ text: 'focus on the parser', attachments: [] })
-  })
-
-  it('steers a queued message carrying images, but offers no edit for it', async () => {
-    const user = userEvent.setup()
-    const onSteerQueued = vi.fn()
-    const attachment = { id: 'att_1', name: 'a.png', mimeType: 'image/png', size: 4 }
-    render(
-      <Composer
-        onSend={vi.fn()}
-        running
-        queued={[
-          {
-            text: 'see this',
-            attachments: [attachment],
-          },
-        ]}
-        onSteerQueued={onSteerQueued}
-        onRemoveQueued={vi.fn()}
-        onEditQueued={vi.fn()}
-      />,
-    )
-    await user.click(screen.getByRole('button', { name: /steer queued message 1/i }))
-    expect(onSteerQueued).toHaveBeenCalledWith({ text: 'see this', attachments: [attachment] })
-    expect(screen.queryByRole('button', { name: /edit queued message/i })).toBeNull()
-    expect(screen.getByRole('button', { name: /remove queued message 1/i })).toBeInTheDocument()
-  })
-
-  it('edits a queued message by handing it back through onEditQueued', async () => {
-    const user = userEvent.setup()
-    const onEditQueued = vi.fn()
-    render(
-      <Composer
-        onSend={vi.fn()}
-        running
-        queued={[{ text: 'focus on the parser', attachments: [] }]}
-        onEditQueued={onEditQueued}
-      />,
-    )
-
-    await user.click(screen.getByRole('button', { name: /edit queued message 1/i }))
-    expect(onEditQueued).toHaveBeenCalledWith({ text: 'focus on the parser', attachments: [] })
-  })
-
-  it('edits the newest queued text message with Alt+Up from the start of the field', async () => {
-    const user = userEvent.setup()
-    const onEditQueued = vi.fn()
-    render(
-      <Composer
-        onSend={vi.fn()}
-        running
-        queued={[
-          { text: 'older text', attachments: [] },
-          {
-            text: 'see this',
-            attachments: [{ id: 'att_1', name: 'a.png', mimeType: 'image/png', size: 4 }],
-          },
-        ]}
-        onEditQueued={onEditQueued}
-      />,
-    )
+    const onEditPending = vi.fn()
+    render(<Composer onSend={vi.fn()} running onEditPending={onEditPending} />)
     const input = screen.getByLabelText('Message')
     await user.click(input)
     await user.keyboard('{Alt>}{ArrowUp}{/Alt}')
-    expect(onEditQueued).toHaveBeenCalledWith({ text: 'older text', attachments: [] })
-  })
-
-  it('leaves Alt+Up alone when the caret is not at the start of the field', async () => {
-    const user = userEvent.setup()
-    const onEditQueued = vi.fn()
-    render(
-      <Composer
-        onSend={vi.fn()}
-        running
-        queued={[{ text: 'a', attachments: [] }]}
-        onEditQueued={onEditQueued}
-      />,
-    )
-    const input = screen.getByLabelText('Message')
+    expect(onEditPending).toHaveBeenCalledOnce()
     await user.type(input, 'draft')
     await user.keyboard('{Alt>}{ArrowUp}{/Alt}')
-    expect(onEditQueued).not.toHaveBeenCalled()
-  })
-
-  it('leaves Alt+Up alone when the queue is empty or edit is not wired', async () => {
-    const user = userEvent.setup()
-    const onEditQueued = vi.fn()
-    const { rerender } = render(<Composer onSend={vi.fn()} running onEditQueued={onEditQueued} />)
-    const input = screen.getByLabelText('Message')
-    await user.click(input)
-    await user.keyboard('{Alt>}{ArrowUp}{/Alt}')
-    expect(onEditQueued).not.toHaveBeenCalled()
-
-    rerender(<Composer onSend={vi.fn()} running queued={[{ text: 'a', attachments: [] }]} />)
-    await user.click(screen.getByLabelText('Message'))
-    await user.keyboard('{Alt>}{ArrowUp}{/Alt}')
-    expect(screen.queryByRole('button', { name: /edit queued message/i })).toBeNull()
+    expect(onEditPending).toHaveBeenCalledOnce()
   })
 
   it('sits extra chrome on the top of the plate', () => {
@@ -400,13 +234,13 @@ describe('Composer shape', () => {
     expect(screen.getByLabelText('Message')).toHaveValue('@')
   })
 
-  it('queues a draft from the button while a turn is running and still stops', async () => {
+  it('sends a draft from the button while a turn is running and still stops', async () => {
     const user = userEvent.setup()
     const onSend = vi.fn()
     const onStop = vi.fn()
     render(<Composer onSend={onSend} onStop={onStop} running />)
     await user.type(screen.getByLabelText('Message'), 'do this next')
-    await user.click(screen.getByRole('button', { name: 'Queue message' }))
+    await user.click(screen.getByRole('button', { name: 'Send' }))
     expect(onSend).toHaveBeenCalledWith('do this next', [])
     await user.click(screen.getByRole('button', { name: 'Stop' }))
     expect(onStop).toHaveBeenCalledOnce()

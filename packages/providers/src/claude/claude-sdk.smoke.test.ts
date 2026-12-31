@@ -129,9 +129,9 @@ it.skipIf(process.env['ARI_CLAUDE_SDK_SMOKE'] !== '1')(
         if (event.type === 'approval-requested') {
           approvals++
           if (!steerAccepted)
-            steerAccepted = await approved.steer!(
-              'Also include the exact word STEERED in your reply.',
-            )
+            steerAccepted =
+              (await approved.steer!('Also include the exact word STEERED in your reply.')) !==
+              false
           approved.respondApproval!(event.approvalId, 'allow')
         }
         if (event.type === 'error') throw new Error(event.message)

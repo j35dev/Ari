@@ -114,6 +114,7 @@ import { RunningTurnCounter } from './running-turns'
 import { SessionNotifier } from './session-notifier'
 import { ResumeSchedule, routineHost } from './resume-schedule'
 import { controlCliApproval } from '@ari/engine/control-cli'
+import { sentByPerson } from '@ari/engine/dispatcher'
 import { helmBotsBlock, helmSnapshot } from '@ari/engine/helm'
 import { initialReadModel } from '@ari/engine/projection'
 import { modelTitleStrategy } from '@ari/engine/title'
@@ -3691,10 +3692,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   })
 
   r.register('command.dispatch', async (params) => {
-    const command = params.command
+    const command = sentByPerson(params.command)
     const result = await engine.dispatch(command)
-    if (result.accepted && (command.type === 'turn.start' || command.type === 'message.enqueue'))
-      void activityRef?.bump('prompts')
+    if (result.accepted && command.type === 'message.enqueue') void activityRef?.bump('prompts')
     if (result.accepted && command.type === 'session.create') void activityRef?.bump('sessions')
     if (result.accepted && command.type === 'session.update' && command.archived !== undefined) {
       await cascadeArchive(command.sessionId, command.archived)

@@ -268,14 +268,18 @@ function runningSegment(
 }
 
 /** A finished turn: one line for how it got there, then the answer. */
-function settledSegment(source: TranscriptRow[], turnKey: string, input: CleanInput) {
+function settledSegment(
+  source: TranscriptRow[],
+  turnKey: string,
+  input: CleanInput,
+  time: TurnTime | undefined,
+) {
   const kept = answers(source)
   const hidden = source.filter(
     (row) => folds(row) || (isReply(row) && !kept.has(row) && !showsSomething(row)),
   )
   const first = hidden[0]
   if (first === undefined || !hidden.some(folds)) return { rows: source, live: null, work: [] }
-  const time = input.turnTimes?.get(turnIdOf(first) ?? '')
   const open = input.isOpen(turnKey)
   const row: WorkRow = {
     kind: 'work',
@@ -327,7 +331,7 @@ export function cleanRows(
   let run: TranscriptRow[] = []
   let runTurn: string | null | undefined
 
-  const flush = (): void => {
+  const flush = (next?: TranscriptRow): void => {
     const first = run[0]
     if (first === undefined) return
     const turnKey = `turn-work:${anchorOf(first)}`
@@ -339,13 +343,15 @@ export function cleanRows(
     const settled = !(input.running && current && time?.endedAt == null)
     if (!settled) runningKey = turnKey
     const activeRow = settled ? undefined : input.activeRow
+    // A message the agent read mid-turn splits its work; the last part gives the time.
+    const shown = next && turnId !== null && turnIdOf(next) === turnId ? undefined : time
     const known = previous?.segments.get(turnKey)
     const segment: Segment =
       known !== undefined &&
       known.settled === settled &&
       known.activeRow === activeRow &&
       known.liveInRows === input.liveInRows &&
-      known.time === time &&
+      known.time === shown &&
       sameList(known.source, run) &&
       known.work.every((row) => row.open === input.isOpen(row.key))
         ? known
@@ -354,9 +360,9 @@ export function cleanRows(
             settled,
             activeRow,
             liveInRows: input.liveInRows,
-            time,
+            time: shown,
             ...(settled
-              ? settledSegment(run, turnKey, input)
+              ? settledSegment(run, turnKey, input, shown)
               : runningSegment(run, turnKey, input, known)),
           }
     segments.set(turnKey, segment)
@@ -368,7 +374,7 @@ export function cleanRows(
 
   for (const row of source) {
     if (isPrompt(row)) {
-      flush()
+      flush(row)
       rows.push(row)
       continue
     }

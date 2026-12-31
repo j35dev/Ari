@@ -201,8 +201,13 @@ export class HistoryJournal {
     for (const event of [...this.#events.values()].sort((a, b) => a.seq - b.seq)) {
       // MessageFold owns messages; the immutable projection would copy a long
       // transcript once per delta, so it folds only the control events here.
-      if (event.type === 'user.message.added' || event.type === 'assistant.parts.appended') continue
+      if (event.type === 'assistant.parts.appended') continue
       model = applyEvent(model, event)
+      // Kept only for what it says about the queue: the agent read that message.
+      if (event.type === 'user.message.added') {
+        model = { ...model, messages: [] }
+        continue
+      }
       switch (event.type) {
         case 'turn.started':
           telemetry.turnCount++

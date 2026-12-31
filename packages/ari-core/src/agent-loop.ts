@@ -53,11 +53,6 @@ export interface AgentLoopOptions {
   takeSteering?: () => string[]
   /** True while a steer is waiting; lets the loop skip tools that have not started. */
   hasSteering?: () => boolean
-  /**
-   * Fresh abort signal for this round's tools. The host aborts it when a steer
-   * arrives so a running command does not block the new instruction.
-   */
-  renewToolSignal?: () => AbortSignal
   /** Refuse further steering. Called synchronously before the loop finishes. */
   closeSteering?: () => void
   /** Re-open steering after a boundary consumed a message and the loop continues. */
@@ -353,7 +348,6 @@ export async function* runAgentLoop(
   }
 
   rounds: for (let current = 0; maxRounds === undefined || current < maxRounds; current++) {
-    const toolSignal = options.renewToolSignal?.()
     if (signal?.aborted) {
       closeSteering()
       yield { type: 'error', message: 'aborted', rawJson: null }
@@ -556,14 +550,14 @@ export async function* runAgentLoop(
     // one file must not race. Results are still yielded in call order, so the
     // transcript and the message list are identical either way.
     const inFlight = new Map<string, Promise<ToolOutcome>>()
-    const steeredDuringRound = options.hasSteering?.() === true || toolSignal?.aborted === true
+    const steeredDuringRound = options.hasSteering?.() === true || signal?.aborted === true
     if (loopRedirect === null && !steeredDuringRound) {
       for (const call of pending) {
         const tool = toolset.get(call.name)
         if (tool && isConcurrencySafe(tool)) {
           inFlight.set(
             call.callId,
-            executeTool(tool, call.argsJson, { ...ctx, signal: toolSignal }),
+            executeTool(tool, call.argsJson, { ...ctx, ...(signal ? { signal } : {}) }),
           )
         }
       }
@@ -578,7 +572,7 @@ export async function* runAgentLoop(
       const concurrent = inFlight.get(call.callId)
       const steeredBeforeStart =
         concurrent === undefined &&
-        (loopRedirect !== null || options.hasSteering?.() === true || toolSignal?.aborted === true)
+        (loopRedirect !== null || options.hasSteering?.() === true || signal?.aborted === true)
       if (loopRedirect !== null) {
         isError = true
         resultJson = JSON.stringify(loopRedirect)
@@ -670,7 +664,7 @@ export async function* runAgentLoop(
               }
             }
           }
-          const output = await tool.execute(args, { ...execCtx, signal: toolSignal })
+          const output = await tool.execute(args, { ...execCtx, ...(signal ? { signal } : {}) })
           resultJson = encodeToolResult(output)
           outputText = typeof output === 'string' ? output : output.text
           const images = outputImages(output)

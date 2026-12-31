@@ -1,6 +1,7 @@
 import { useCallback, useState, type CSSProperties } from 'react'
 import { ChevronRight, Clock, Folder, Image as ImageIcon, Square, Workflow } from 'lucide-react'
 import { writtenReply } from '@ari/contracts/aria-voice'
+import type { QueuedMessage } from '@ari/contracts/attachments'
 import type { Bot } from '@ari/contracts/bots'
 import { encodeAnswers, optionValue, parseQuestionPayload } from '@ari/contracts/questions'
 import { rpc } from '../../../lib/rpc'
@@ -10,6 +11,7 @@ import { QuestionPanel } from '../../approvals/QuestionPanel'
 import { ActivityBurst } from '../../transcript/ActivityBurst'
 import { CopyButton } from '../../transcript/CopyButton'
 import { MarkdownBlock } from '../../transcript/MarkdownBlock'
+import { PendingLine } from '../../transcript/PendingMessages'
 import { useSmoothText } from '../../transcript/use-smooth-text'
 import { duration, plural } from '@ari/contracts/bot-format'
 import { ChatEvent, ChatNotice, ChatPresence, ChatTime } from './chat-parts'
@@ -416,8 +418,12 @@ export function BotThread({
   approvals = [],
   question = null,
   working = new Map(),
+  running = false,
   onRespondApproval,
   onAnswer,
+  onSendPending,
+  onEditPending,
+  onRemovePending,
   onOpenSession,
 }: {
   bot: Bot
@@ -425,8 +431,12 @@ export function BotThread({
   approvals?: readonly PendingApproval[]
   question?: PendingQuestion | null
   working?: ReadonlyMap<string, WorkingSession>
+  running?: boolean
   onRespondApproval?: (approvalId: string, answer: ApprovalAnswer) => void
   onAnswer?: (value: string) => void
+  onSendPending?: (message: QueuedMessage) => void
+  onEditPending?: (message: QueuedMessage) => void
+  onRemovePending?: (message: QueuedMessage) => void
   onOpenSession: (sessionId: string) => void
 }) {
   const asking = approvals.length > 0 || question !== null
@@ -449,8 +459,8 @@ export function BotThread({
             </ChatEvent>
           )
         }
-        if (item.kind === 'me')
-          return (
+        if (item.kind === 'me') {
+          const bubble = (
             <div key={item.key} data-from="me" className="bot-me bot-bubble">
               {item.text}
               {item.images.length > 0 ? (
@@ -466,14 +476,22 @@ export function BotThread({
                   ))}
                 </span>
               ) : null}
-              {item.queued ? (
-                <span className="mt-1 flex items-center gap-1 text-xs text-fg-muted">
-                  <Clock size={12} strokeWidth={1.7} aria-hidden />
-                  Queued
-                </span>
-              ) : null}
             </div>
           )
+          if (!item.pending || !onSendPending || !onEditPending || !onRemovePending) return bubble
+          return (
+            <div key={item.key} className="group/pending flex flex-col">
+              {bubble}
+              <PendingLine
+                message={item.pending}
+                running={running}
+                onSend={onSendPending}
+                onEdit={onEditPending}
+                onRemove={onRemovePending}
+              />
+            </div>
+          )
+        }
         return (
           <BotReply
             key={item.key}

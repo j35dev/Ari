@@ -133,6 +133,9 @@ export interface CommandListRequest {
   runtimeEnv?: Record<string, string | undefined>
 }
 
+/** What became of a steering message; see {@link ProviderAdapter.steer}. */
+export type SteerOutcome = boolean | 'pending'
+
 export interface ProviderAdapter {
   capabilities?(): Readonly<ProviderCapabilities>
   start(): AsyncIterable<AgentEvent>
@@ -167,10 +170,24 @@ export interface ProviderAdapter {
    * is unavailable. Preserve that uncertain outcome; do not automatically
    * resubmit it or turn a steering error into a terminal stream error.
    *
+   * With a `messageId` an adapter that can see when the agent reads the message
+   * answers `pending` instead of true, and then reports `message-read` or
+   * `message-dropped` in its stream before `done`. Messages must reach the
+   * agent in the order of the calls.
+   *
    * `attachments` are the message's staged images. A transport with an image
    * channel sends the bytes; the others name the staged files in the text.
    */
-  steer?(text: string, attachments?: readonly SessionAttachment[]): boolean | Promise<boolean>
+  steer?(
+    text: string,
+    attachments?: readonly SessionAttachment[],
+    messageId?: string,
+  ): SteerOutcome | Promise<SteerOutcome>
+  /**
+   * Takes back a `pending` message. Resolves true only when the agent will
+   * never read it; nothing more is then reported about it.
+   */
+  withdraw?(messageId: string): Promise<boolean>
   /**
    * Answers a pending `input-requested` question. Optional: one-shot CLIs
    * without an input channel cannot act on the answer.

@@ -2009,7 +2009,7 @@ describe('engine end-to-end with scripted driver', () => {
     expect(texts).toEqual(['fix the build', 'room aside', 'nightly sweep'])
   }, 10_000)
 
-  it('keeps an enqueue queued even when the provider can steer', async () => {
+  it('keeps work Ari hands over queued even when the provider can steer', async () => {
     const steered: string[] = []
     const releaseTurnRef = { current: null as (() => void) | null }
     let started = 0
@@ -2061,11 +2061,15 @@ describe('engine end-to-end with scripted driver', () => {
       attachments: [],
     })
     expect(queued.accepted).toBe(true)
-    // Sending while a turn is live queues. Steer is a separate command, so a
-    // provider that *could* inject must not swallow the message on send.
+    // Only a person's message is live. An assignment, a routine or an older
+    // journal's entry keeps a turn of its own.
+    await new Promise((r) => setTimeout(r, 50))
     expect(steered).toEqual([])
     const mid = await store.load(sessionId)
-    expect(mid.queuedMessages).toEqual([{ text: 'focus on the parser instead', attachments: [] }])
+    expect(mid.queuedMessages).toMatchObject([
+      { text: 'focus on the parser instead', attachments: [] },
+    ])
+    expect(mid.queuedMessages[0]?.delivery).toBeUndefined()
 
     releaseTurnRef.current?.()
     for (let i = 0; i < 150; i++) {
@@ -2260,6 +2264,9 @@ describe('engine end-to-end with scripted driver', () => {
       text: 'focus on the parser',
       attachments: [],
     })
+    await expect
+      .poll(async () => (await store.load(sessionId)).messages.map((m) => m.role))
+      .toEqual(['user', 'assistant', 'user'])
     releaseTurnRef.current?.()
     for (let i = 0; i < 150; i++) {
       if ((await store.load(sessionId)).activeTurnId === null) break
@@ -2361,35 +2368,28 @@ describe('engine end-to-end with scripted driver', () => {
     await new Promise((r) => setTimeout(r, 50))
 
     const ref = { id: 'att_1', name: 'shot.png', mimeType: 'image/png', size: 8 }
-    const queued = await engine.dispatch({
+    const sent = await engine.dispatch({
       type: 'message.enqueue',
+      live: true,
       sessionId,
       text: 'see this',
       attachments: [ref],
     })
-    expect(queued.accepted).toBe(true)
-    // Queueing alone never steers.
-    expect(steered).toEqual([])
-
-    const result = await engine.dispatch({
-      type: 'message.steer',
-      sessionId,
-      text: 'see this',
-      attachments: [ref],
-    })
-    expect(result.accepted).toBe(true)
+    expect(sent.accepted).toBe(true)
     // The adapter gets the text and the staged files, resolved to paths.
-    expect(steered).toEqual([
-      {
-        text: 'see this',
-        attachments: [
-          { id: 'att_1', name: 'shot.png', mimeType: 'image/png', path: '/staged/att_1.png' },
-        ],
-      },
-    ])
+    await expect
+      .poll(() => steered)
+      .toEqual([
+        {
+          text: 'see this',
+          attachments: [
+            { id: 'att_1', name: 'shot.png', mimeType: 'image/png', path: '/staged/att_1.png' },
+          ],
+        },
+      ])
     // It left the queue and became a transcript message that keeps its image.
+    await expect.poll(async () => (await store.load(sessionId)).queuedMessages).toEqual([])
     const model = await store.load(sessionId)
-    expect(model.queuedMessages).toEqual([])
     const row = model.messages.filter((m) => m.role === 'user').at(-1)
     expect(row?.parts.some((p) => p.type === 'text' && p.text === 'see this')).toBe(true)
     expect(JSON.stringify(row)).toContain('att_1')
@@ -3053,7 +3053,6 @@ describe('turn workspace', () => {
     }
   }
 
-
   it('keeps ad-hoc sessions on the home directory', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'ari-home-'))
     dirs.push(homeDir)
@@ -3168,8 +3167,8 @@ describe('Engine durable queue continuation', () => {
     // The steering-capable transport consumed the text; the journal must
     // reflect that the queue is empty again, and the follow-up must still
     // appear as a user message so it doesn't vanish from the session.
+    await expect.poll(async () => (await store.load(sessionId)).queuedMessages).toEqual([])
     const model = await store.load(sessionId)
-    expect(model.queuedMessages).toEqual([])
     expect(
       model.messages.some(
         (m) =>
@@ -3278,8 +3277,10 @@ describe('Engine durable queue continuation', () => {
     })
     expect(result.accepted).toBe(true)
     // The child's own framing is what reaches the provider.
-    expect(steered).toEqual(['[Ari message from session sess_child]\n\nchild asks'])
-    expect((await store.load(sessionId)).queuedMessages).toEqual([])
+    await expect
+      .poll(() => steered)
+      .toEqual(['[Ari message from session sess_child]\n\nchild asks'])
+    await expect.poll(async () => (await store.load(sessionId)).queuedMessages).toEqual([])
 
     release.current?.()
     const settled = await settleInto(
@@ -3328,9 +3329,10 @@ describe('Engine durable queue continuation', () => {
     ).toBe(true)
 
     // The steered copy left, the declined twin is still waiting its turn.
-    const mid = await store.load(sessionId)
-    expect(mid.queuedMessages).toEqual([{ text: 'run the tests', attachments: [] }])
-    expect(userTexts(mid)).toEqual(['long task', 'run the tests'])
+    await expect
+      .poll(async () => (await store.load(sessionId)).queuedMessages)
+      .toMatchObject([{ text: 'run the tests', attachments: [] }])
+    expect(userTexts(await store.load(sessionId))).toEqual(['long task', 'run the tests'])
 
     release.current?.()
     const settled = await settleInto(
@@ -3388,8 +3390,9 @@ describe('Engine durable queue continuation', () => {
       ).accepted,
     ).toBe(true)
 
-    const mid = await store.load(sessionId)
-    expect(mid.queuedMessages).toEqual([{ text: 'look', attachments: [ref] }])
+    await expect
+      .poll(async () => (await store.load(sessionId)).queuedMessages)
+      .toMatchObject([{ text: 'look', attachments: [ref] }])
 
     release.current?.()
     const settled = await settleInto(

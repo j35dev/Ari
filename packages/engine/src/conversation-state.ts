@@ -43,6 +43,7 @@ export const conversationStateSchema = z.object({
   ),
   pendingInputs: z.array(z.object({ inputId: id, prompt: id, choicesJson: id.nullable() })),
   queuedMessages: z.array(queuedMessageSchema),
+  unsentMessages: z.array(queuedMessageSchema).optional(),
   // Legacy values are read for migration only. New turns never create Git snapshots.
   checkpoints: z.array(
     z.object({ turnId: id, gitRef: id, endRef: id.optional(), endError: id.optional() }),

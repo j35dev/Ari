@@ -735,6 +735,7 @@ export class BotService {
     else if (bot.sessionId)
       await this.#deps.dispatch({
         type: 'message.enqueue',
+        live: true,
         sessionId: bot.sessionId,
         text,
         attachments: [],

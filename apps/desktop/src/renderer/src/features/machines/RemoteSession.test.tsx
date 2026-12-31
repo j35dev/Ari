@@ -61,7 +61,7 @@ describe('RemoteSession', () => {
       throw new Error(`Unexpected RPC ${method}`)
     })
   })
-  it('scopes transcript, prompt, queue, steer, stop and exact provider approvals/questions to the host', async () => {
+  it('scopes transcript, prompt, stop and exact provider approvals/questions to the host', async () => {
     const snapshot = snapshotFixture()
     snapshot.pendingApprovals = [
       {
@@ -89,16 +89,12 @@ describe('RemoteSession', () => {
     await screen.findByText('Hello from the host')
     await user.click(screen.getByRole('button', { name: 'Allow this session' }))
     await user.click(screen.getByRole('button', { name: /main/ }))
-    for (const name of ['Send', 'Queue', 'Steer']) {
-      await user.type(
-        screen.getByRole('textbox', { name: 'Prompt on Studio computer' }),
-        `Host ${name}`,
-      )
-      await user.click(screen.getByRole('button', { name }))
-      await waitFor(() =>
-        expect(screen.getByRole('textbox', { name: 'Prompt on Studio computer' })).toHaveValue(''),
-      )
-    }
+    const input = screen.getByRole('textbox', { name: 'Prompt on Studio computer' })
+    await user.type(input, 'Host message')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Prompt on Studio computer' })).toHaveValue(''),
+    )
     await user.click(screen.getByRole('button', { name: 'Stop' }))
     const commands = mocks.invoke.mock.calls
       .filter(([name]) => name === 'machines.command')
@@ -112,8 +108,6 @@ describe('RemoteSession', () => {
       'approval.respond',
       'input.respond',
       'session.prompt',
-      'session.queue',
-      'session.steer',
       'session.interrupt',
     ])
     expect(commands[0].command.optionId).toBe('session-specific')

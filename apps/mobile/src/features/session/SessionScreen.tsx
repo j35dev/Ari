@@ -37,8 +37,7 @@ import { useApp } from '../../lib/app-state'
 import { useTranscript } from '../../lib/use-transcript'
 import type { OutboxEntry } from '../../lib/outbox'
 import { useSeen } from '../../lib/finished'
-import { useOutbox } from '../../lib/use-outbox'
-import { QueueTray } from './QueueTray'
+import { unread, useOutbox } from '../../lib/use-outbox'
 import { ConnectionStrip } from '../../components/ConnectionStrip'
 import { agentState, agentsStatus, isLive } from '../../lib/delegation'
 import { Agents } from './Agents'
@@ -94,9 +93,6 @@ const Terminal = lazy(async () => {
 const NO_TASKS: ChildTask[] = []
 const NO_WORKERS: RemoteWorker[] = []
 const NO_QUEUE: QueuedMessage[] = []
-/** Messages for the queue wait beside it; one that got stuck needs its buttons in the chat. */
-const inTray = (entry: OutboxEntry): boolean =>
-  entry.mode === 'queue' && (entry.state === 'sending' || entry.state === 'accepted')
 type View =
   'conversation' | 'changes' | 'files' | 'terminal' | 'desk' | 'inbox' | 'routines' | 'memory'
 const BOT_VIEWS = [
@@ -178,7 +174,9 @@ function SessionWorkspace({
   const [newChatConfirm, setNewChatConfirm] = useState(false)
   const [replacing, setReplacing] = useState(false)
   const [botSettings, setBotSettings] = useState(false)
-  const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null)
+  const [prefill, setPrefill] = useState<{ text: string; nonce: number; add?: boolean } | null>(
+    null,
+  )
   // A notification or a link can land on Aria's chat by its id alone.
   const aria = openedAsAria || isHelmSession(snapshot?.session)
   const [terminalOpened, setTerminalOpened] = useState(false)
@@ -233,7 +231,6 @@ function SessionWorkspace({
   }, [stickToBottom, hasTranscript])
   const { outbox, entries } = useOutbox(sessionId, snapshot)
   useSeen(app.origin, sessionId)
-  const outgoing = entries.filter((entry) => !inTray(entry))
   useLayoutEffect(stickToBottom, [snapshot, entries, stickToBottom])
   const waiting =
     snapshot !== null && snapshot.pendingApprovals.length + snapshot.pendingInputs.length > 0
@@ -311,11 +308,12 @@ function SessionWorkspace({
       })
       .catch((error: unknown) => setFailure(messageOf(error)))
   }
-  /** Sends a waiting message into the turn in progress, or takes it out of the queue. */
-  async function moveQueued(
+  /** Sends, or takes back, a message the agent has not read. False when that was refused. */
+  async function settlePending(
     op: 'session.steer.attachments' | 'session.dequeue',
     { text, attachments }: QueuedMessage,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    let done = true
     try {
       await app.session?.send({
         op,
@@ -324,10 +322,12 @@ function SessionWorkspace({
         ...(attachments.length === 0 ? {} : { attachmentIds: attachments.map((item) => item.id) }),
       })
     } catch (error) {
+      done = false
       setFailure(messageOf(error))
     }
-    // Whatever was answered, the queue itself says what is still in it.
+    // Whatever was answered, the chat itself says where the message is.
     await load()
+    return done
   }
   function sendAgain(entry: OutboxEntry): void {
     const { session } = app
@@ -339,13 +339,13 @@ function SessionWorkspace({
       .send(
         session,
         { text, attachmentIds, mode },
-        { messages: snapshot?.messages ?? [], queued: snapshot?.queued ?? null },
+        { messages: snapshot?.messages ?? [], queued: unread(snapshot) },
       )
       .then((sent) => {
         if (sent.is === 'accepted') void load()
         if (sent.is !== 'refused') return
         setFailure(sent.reason)
-        setPrefill({ text, nonce: Date.now() })
+        setPrefill({ text, nonce: Date.now(), add: true })
       })
   }
   async function archive(): Promise<void> {
@@ -368,16 +368,16 @@ function SessionWorkspace({
       setRestoring(false)
     }
   }
-  const latest = useRef({ open, update, moveQueued, snapshot })
+  const latest = useRef({ open, update, settlePending, snapshot })
   useLayoutEffect(() => {
-    latest.current = { open, update, moveQueued, snapshot }
+    latest.current = { open, update, settlePending, snapshot }
   })
   const openChanges = useCallback(() => latest.current.open('changes'), [])
   // What the composer is given stays the same while a reply is written, so it is not redrawn.
   const before = useCallback(
     () => ({
       messages: latest.current.snapshot?.messages ?? [],
-      queued: latest.current.snapshot?.queued ?? null,
+      queued: unread(latest.current.snapshot),
     }),
     [],
   )
@@ -416,27 +416,30 @@ function SessionWorkspace({
       ),
     [driverKind, modelId, effort, speed, permissionMode, running, canUpdate, catalog, bot],
   )
-  const queued = snapshot?.queued ?? NO_QUEUE
-  const canSteer = running && can('session.steer.attachments')
+  const { queued, unsent } = snapshot ?? {}
+  const pending = useMemo(() => unread(snapshot) ?? NO_QUEUE, [queued, unsent])
+  const canSendPending = can('session.steer.attachments')
   const canDequeue = can('session.dequeue')
-  const tray = useMemo(
-    () => (
-      <QueueTray
-        queued={queued}
-        sending={entries.filter(inTray)}
-        titleOf={titleOf}
-        {...(canSteer
-          ? {
-              onSendNow: (message) =>
-                latest.current.moveQueued('session.steer.attachments', message),
-            }
-          : {})}
-        {...(canDequeue
-          ? { onRemove: (message) => latest.current.moveQueued('session.dequeue', message) }
-          : {})}
-      />
-    ),
-    [queued, entries, titleOf, canSteer, canDequeue],
+  const onPending = useMemo(
+    () => ({
+      ...(canSendPending
+        ? {
+            onSend: (message: QueuedMessage) =>
+              void latest.current.settlePending('session.steer.attachments', message),
+          }
+        : {}),
+      ...(canDequeue
+        ? {
+            onRemove: (message: QueuedMessage) =>
+              void latest.current.settlePending('session.dequeue', message),
+            onEdit: (message: QueuedMessage) =>
+              void latest.current.settlePending('session.dequeue', message).then((taken) => {
+                if (taken) setPrefill({ text: message.text, nonce: Date.now(), add: true })
+              }),
+          }
+        : {}),
+    }),
+    [canSendPending, canDequeue],
   )
   const place = snapshot === null ? null : placeOf(app.projects, snapshot.summary.projectId)
   // Aria's and a bot's old chats were replaced; only an ordinary one can come back.
@@ -732,7 +735,7 @@ function SessionWorkspace({
                     : `Show ${snapshot.earlier} earlier messages`}
                 </button>
               )}
-              {bot !== undefined && snapshot.messages.length === 0 && outgoing.length === 0 ? (
+              {bot !== undefined && snapshot.messages.length === 0 && entries.length === 0 ? (
                 <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
                   <BotAvatar look={bot.bot.look} size={56} mood="idle" />
                   <h2 className="mt-5 text-[22px] font-semibold tracking-tight">{bot.bot.name}</h2>
@@ -742,7 +745,7 @@ function SessionWorkspace({
                     </p>
                   )}
                 </div>
-              ) : aria && snapshot.messages.length === 0 && outgoing.length === 0 ? (
+              ) : aria && snapshot.messages.length === 0 && entries.length === 0 ? (
                 <div className="flex flex-col items-center px-4 pb-4 pt-10 text-center">
                   <AriaMark size={48} />
                   <h2 className="mt-5 text-[22px] font-semibold tracking-tight">Ask Aria</h2>
@@ -776,7 +779,9 @@ function SessionWorkspace({
                       : {})}
                     titleOf={titleOf}
                     onOpenSession={onOpenSession}
-                    outgoing={outgoing}
+                    pending={pending}
+                    onPending={onPending}
+                    outgoing={entries}
                     {...(can('session.prompt') ? { onSendAgain: sendAgain } : {})}
                     onRemoveOutgoing={(entry) => outbox.remove(entry.key)}
                     following={isFollowing}
@@ -913,7 +918,6 @@ function SessionWorkspace({
           onError={setFailure}
           outbox={outbox}
           before={before}
-          above={tray}
         />
       )}
       {usage && (
