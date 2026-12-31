@@ -20,6 +20,7 @@
     "./install": "./src/install.ts",
     "./registry": "./src/driver-registry.ts",
     "./driver": "./src/driver.ts",
+    "./missing-conversation": "./src/missing-conversation.ts",
     "./slash-commands": "./src/slash-commands.ts",
     "./attachments": "./src/attachments.ts",
     "./spawn-cli": "./src/spawn-cli.ts",

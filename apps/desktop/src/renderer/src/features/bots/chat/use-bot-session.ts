@@ -32,9 +32,14 @@ export interface BotSession {
   stop: () => void
   respondApproval: (approvalId: string, answer: ApprovalAnswer) => void
   answer: (value: string) => void
+  /** Starts the provider's conversation over from Ari's own history. */
+  startFresh: () => void
+  /** It was started over, and nothing has been sent since. */
+  startedFresh: boolean
 }
 
 interface Live {
+  startedFresh: boolean
   running: boolean
   turns: Map<string, ChatTurn>
   spawns: ChatSpawn[]
@@ -44,6 +49,7 @@ interface Live {
 }
 
 const EMPTY: Live = {
+  startedFresh: false,
   running: false,
   turns: new Map(),
   spawns: [],
@@ -84,11 +90,13 @@ export function useBotSession(sessionId: string): BotSession {
     const spawns: ChatSpawn[] = []
     let replayDone = false
     let running = false
+    let startedFresh = false
     let frame: number | null = null
 
     const sync = (): void => {
       const { model } = history.controls()
       setLive({
+        startedFresh,
         running,
         turns: new Map(turns),
         spawns: [...spawns],
@@ -116,6 +124,10 @@ export function useBotSession(sessionId: string): BotSession {
         case 'turn.started':
           turns.set(event.turnId, { startedAt: event.at, endedAt: null, startedLive: replayDone })
           if (replayDone) running = true
+          startedFresh = false
+          break
+        case 'session.provider.switched':
+          startedFresh = event.reason === 'restarted'
           break
         case 'turn.settled': {
           const turn = turns.get(event.turnId)
@@ -259,6 +271,13 @@ export function useBotSession(sessionId: string): BotSession {
     void dispatch({ type: 'turn.interrupt', sessionId }, 'Could not stop the bot.')
   }, [dispatch, sessionId])
 
+  const startFresh = useCallback(() => {
+    void dispatch(
+      { type: 'session.provider.restart', sessionId },
+      'Could not start a fresh conversation.',
+    )
+  }, [dispatch, sessionId])
+
   const respondApproval = useCallback(
     (approvalId: string, answer: ApprovalAnswer) => {
       void dispatch(
@@ -300,5 +319,7 @@ export function useBotSession(sessionId: string): BotSession {
     stop,
     respondApproval,
     answer,
+    startFresh,
+    startedFresh: live.startedFresh,
   }
 }

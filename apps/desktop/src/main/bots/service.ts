@@ -29,6 +29,7 @@ import {
 import type { Command } from '@ari/contracts/commands'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { Message, MessageOrigin } from '@ari/contracts/message'
+import { readableFailure } from '@ari/contracts/missing-conversation'
 import type { Session } from '@ari/contracts/session'
 import { BotMemory } from '@ari/engine/bot-memory'
 import {
@@ -1173,7 +1174,13 @@ export class BotService {
       const text = finalAssistantText(model, sent.turnId, 2000).text
       const took = durationNote(run.startedAt, last?.settledAt ?? this.#now())
       if (last?.stopReason === 'error')
-        await this.#finish(bot, run, 'failed', last.errorMessage ?? 'The turn failed.', sent.turnId)
+        await this.#finish(
+          bot,
+          run,
+          'failed',
+          readableFailure(last.errorMessage ?? 'The turn failed.'),
+          sent.turnId,
+        )
       else if (last?.stopReason === 'interrupted')
         // Someone stopped it; that says nothing about whether the routine works.
         await this.#finish(bot, run, 'failed', `Stopped after ${took}.`, sent.turnId, false)

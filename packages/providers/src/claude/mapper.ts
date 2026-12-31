@@ -1,3 +1,4 @@
+import { saysConversationMissing } from '../missing-conversation'
 import type { AgentEvent, SubagentActivity } from '@ari/contracts/agent-event'
 import { formatUnknownError } from '@ari/shared/result'
 import { imageOutputEvents } from '../image-output'
@@ -106,6 +107,8 @@ export interface NativeLine {
   patch?: Record<string, unknown>
   tasks?: NativeLine[]
   errors?: string[]
+  /** Why the CLI gave up before its first turn, e.g. `resume_target_not_found`. */
+  startup_failure_reason?: string
   terminal_reason?: string
   /** `local_command_output`: what a local slash command printed. */
   content?: unknown
@@ -328,7 +331,16 @@ export function mapClaudeMessage(parsed: NativeLine): AgentEvent[] {
         (parsed.subtype === 'error_during_execution' &&
           /abort|interrupt|cancel/i.test(parsed.errors?.join(' ') ?? ''))
       if (!interrupted && (parsed.is_error === true || parsed.subtype?.startsWith('error_'))) {
-        events.push({ type: 'error', message: extractText(parsed), rawJson: null })
+        const message = extractText(parsed)
+        events.push({
+          type: 'error',
+          message,
+          rawJson: null,
+          ...(parsed.startup_failure_reason === 'resume_target_not_found' ||
+          (parsed.subtype === 'error_during_execution' && saysConversationMissing(message))
+            ? { reason: 'conversation-missing' }
+            : {}),
+        })
       }
       events.push(interrupted ? { type: 'done', stopReason: 'interrupted' } : { type: 'done' })
       break

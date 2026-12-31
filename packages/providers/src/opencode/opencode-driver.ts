@@ -48,6 +48,7 @@ export class OpencodeDriver implements Driver {
 
     const iterator = streamProcessEvents(child, mapOpencodeLine, {
       label: 'opencode',
+      resuming: session.resumeOf !== null,
       stderrLog: (text) => log.debug('opencode stderr', { text: text.slice(0, 500) }),
     })[Symbol.asyncIterator]()
 

@@ -1,4 +1,5 @@
 import type { Message } from '@ari/contracts/message'
+import { needsFreshConversation, readableFailure } from '@ari/contracts/missing-conversation'
 import { groupBlocks } from '../../transcript/groupBlocks'
 import { pendingToolCallIds, splitBlocks } from '../../transcript/splitBlocks'
 import { effectiveToolName } from '../../transcript/toolLabels'
@@ -42,7 +43,14 @@ export type BotPiece =
       narration?: boolean
     }
   | { kind: 'card'; key: string; card: Card }
-  | { kind: 'note'; key: string; tone: 'error' | 'notice' | 'stopped'; text: string }
+  | {
+      kind: 'note'
+      key: string
+      tone: 'error' | 'notice' | 'stopped'
+      text: string
+      /** A fresh provider conversation is the way out of this failure. */
+      startFresh?: boolean
+    }
   | { kind: 'session'; key: string; sessionId: string; title: string }
 
 /** A page the bot read or opened while it worked. */
@@ -387,6 +395,16 @@ function pendingToolStatus(blocks: TranscriptBlock[], turnId: string | null): st
   }
 }
 
+function failureNote(key: string, text: string): BotPiece {
+  return {
+    kind: 'note',
+    key,
+    tone: 'error',
+    text: readableFailure(text),
+    ...(needsFreshConversation(text) ? { startFresh: true } : {}),
+  }
+}
+
 /**
  * Turns a session's messages into a messaging thread. The user's own messages
  * go right; messages some other sender wrote into the session become event
@@ -539,12 +557,11 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
     if (row.kind === 'error-note' || row.kind === 'notice') {
       const text = (row.text ?? '').trim()
       if (text)
-        target.pieces.push({
-          kind: 'note',
-          key: row.key,
-          tone: row.kind === 'error-note' ? 'error' : 'notice',
-          text,
-        })
+        target.pieces.push(
+          row.kind === 'error-note'
+            ? failureNote(row.key, text)
+            : { kind: 'note', key: row.key, tone: 'notice', text },
+        )
       continue
     }
     const said = row.text ?? ''
@@ -626,6 +643,34 @@ export function chatItems(messages: Message[], context: ChatContext): ChatItem[]
       item.pieces.push({ kind: 'note', key, tone: 'stopped', text: 'Stopped' })
       item.at ??= context.turns?.get(turnId)?.endedAt ?? null
     } else items.splice(index + 1, 0, { kind: 'event', key, icon: 'stopped', text: 'Stopped' })
+  }
+  // A turn that failed before the bot wrote anything has its reason only in the journal.
+  const explained = new Set(
+    items.flatMap((item) =>
+      item.kind === 'bot' &&
+      item.pieces.some((piece) => piece.kind === 'note' && piece.tone === 'error')
+        ? [item.turnId]
+        : [],
+    ),
+  )
+  const failed = new Map(
+    [...(context.turns ?? [])].flatMap(([id, turn]) =>
+      turn.error !== undefined && !explained.has(id) ? [[id, turn.error] as const] : [],
+    ),
+  )
+  for (let index = items.length - 1; index >= 0 && failed.size > 0; index--) {
+    const item = items[index]!
+    const turnId = item.kind === 'bot' ? item.turnId : byId.get(messageIdOf(item.key))?.turnId
+    const reason = turnId ? failed.get(turnId) : undefined
+    if (!turnId || reason === undefined) continue
+    failed.delete(turnId)
+    const note = failureNote(`failed:${turnId}`, reason)
+    if (item.kind === 'bot') item.pieces.push(note)
+    else {
+      group = null
+      botGroup(`failed:${turnId}`, turnId, null).pieces.push(note)
+      items.splice(index + 1, 0, items.pop()!)
+    }
   }
   // A routine run that had nothing to tell the user leaves no trace, and one
   // that was stopped before it said anything is a single line.

@@ -988,8 +988,10 @@ function SessionViewContent({
         setHelm(isHelmSession(event.session))
         break
       case 'session.provider.switched':
+        // The note in the chat already says that Ari continued by itself.
+        if (event.reason === 'conversation-missing') break
         setProviderSwitches((prev) => [...prev, event])
-        if (live)
+        if (live && event.reason === undefined)
           onDefaultsChangeRef.current({
             ...defaultsRef.current,
             driverKind: event.driverKind,
@@ -1735,6 +1737,17 @@ function SessionViewContent({
     // No composer Files to restore: the resend does not come from the draft.
     dispatchSend(lastUserMessage.text, lastUserMessage.attachments, [], false)
   }, [running, lastUserMessage, dispatchSend])
+
+  const startFreshConversation = useCallback(() => {
+    void dispatch(
+      { type: 'session.provider.restart', sessionId },
+      'Could not start a fresh conversation',
+    ).then((started) => {
+      if (!started) return
+      dismissedErrorTurnIdRef.current = errorTurnIdRef.current
+      setTurnError(null)
+    })
+  }, [dispatch, sessionId])
 
   const respondApproval = useCallback(
     (approvalId: string, answer: ApprovalAnswer) => {
@@ -2649,6 +2662,7 @@ function SessionViewContent({
               dismissedErrorTurnIdRef.current = errorTurnIdRef.current
               setTurnError(null)
             }}
+            {...(remote ? {} : { onStartFresh: startFreshConversation })}
             resume={turnResume}
           />
         ) : null}

@@ -96,6 +96,43 @@ describe('decideCommand', () => {
     },
   )
 
+  it('restarts the conversation on the same settings, but only between turns', () => {
+    const restart = { type: 'session.provider.restart', sessionId: session.id } as const
+    let model = modelWithSession()
+    expect(decideCommand(model, restart, ids).events).toEqual([])
+
+    model.session = { ...session, modelId: 'model', effort: 'high', speed: 'fast' }
+    model = previewDispatch(model, {
+      accepted: true,
+      events: [{ type: 'turn.started', turnId: 'running' }],
+    })
+    expect(decideCommand(model, restart, ids).accepted).toBe(false)
+
+    model = previewDispatch(model, {
+      accepted: true,
+      events: [
+        { type: 'session.ref.observed', ref: 'gone' },
+        {
+          type: 'turn.settled',
+          turnId: 'running',
+          stopReason: 'error',
+          errorMessage: 'missing',
+        },
+      ],
+    })
+    expect(model.providerSessionId).toBe('gone')
+    const next = previewDispatch(model, decideCommand(model, restart, ids))
+    expect(next.providerSessionId).toBeNull()
+    expect(next.providerHandoffPending).toBe(true)
+    expect(next.session).toMatchObject({
+      driverKind: 'claude',
+      modelId: 'model',
+      effort: 'high',
+      speed: 'fast',
+      permissionMode: 'ask',
+    })
+  })
+
   it('keeps a chosen speed on its provider and drops it with the provider', () => {
     const update = (model: ReturnType<typeof modelWithSession>, change: object) =>
       previewDispatch(

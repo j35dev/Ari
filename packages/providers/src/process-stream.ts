@@ -1,5 +1,6 @@
 import type { Readable } from 'node:stream'
 import type { AgentEvent } from '@ari/contracts/agent-event'
+import { saysConversationMissing } from './missing-conversation'
 
 /**
  * Structural process surface the pump depends on. Real spawned children
@@ -17,6 +18,8 @@ export interface StreamProcessOptions {
   /** Human-facing CLI name used in error messages. */
   label?: string
   stderrLog?: (text: string) => void
+  /** The CLI was asked to resume a conversation, so its errors may say that one is gone. */
+  resuming?: boolean
   /**
    * Bounded handshake (comet #93): fail the stream with the CLI's stderr
    * tail if it produces neither output nor exit within this window.
@@ -46,7 +49,11 @@ export function streamProcessEvents(
     // LAST few lines, not the first — keep appending, trim on report.
     const stderrTail: string[] = []
     const push = (event: AgentEvent): void => {
-      queue.push(event)
+      queue.push(
+        options.resuming && event.type === 'error' && saysConversationMissing(event.message)
+          ? { ...event, reason: 'conversation-missing' }
+          : event,
+      )
       notify?.()
       notify = null
     }

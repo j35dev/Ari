@@ -75,6 +75,7 @@ export class GrokDriver implements Driver {
 
     const iterator = streamProcessEvents(child, mapGrokLine, {
       label: 'grok',
+      resuming: session.resumeOf !== null,
       stderrLog: (text) => log.debug('grok stderr', { text: text.slice(0, 500) }),
     })[Symbol.asyncIterator]()
 
