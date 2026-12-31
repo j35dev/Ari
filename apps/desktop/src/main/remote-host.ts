@@ -50,6 +50,7 @@ import type { PairingService } from '@ari/remote-gateway/pairing'
 import type { Engine } from './engine'
 import type { SessionStore } from '@ari/engine/session-store'
 import { pendingOf } from '@ari/engine/dispatcher'
+import type { SessionReadModel } from '@ari/engine/projection'
 import { findPending } from '@ari/contracts/pending-messages'
 import { queryRemoteFiles } from './remote-files'
 import { RemoteAttachments } from './remote-attachments'
@@ -1375,7 +1376,15 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       const result = await engine.dispatch(
         command.op === 'session.dequeue'
           ? { type: 'message.dequeue', ...message }
-          : await steerOrSend(message),
+          : // An older desktop also sends what was typed this way when it has images.
+            await steerOrSend(
+              message,
+              ({ messages }) =>
+                refs.length > 0 &&
+                !messages.some(({ parts }) =>
+                  parts.some((part) => part.type === 'image' && part.attachmentId === refs[0]?.id),
+                ),
+            ),
       )
       return result.accepted
         ? { ok: true, result: { accepted: true } }
@@ -1425,14 +1434,17 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     return refuse('unsupported_capability', 'This desktop action is unavailable.')
   }
 
-  /** Older clients steer both what they just typed and what they queued earlier. */
-  async function steerOrSend(message: {
-    sessionId: string
-    text: string
-    attachments: AttachmentRef[]
-  }): Promise<Command> {
-    const pending = findPending(pendingOf(await store.load(message.sessionId)), message)
-    return pending
+  /**
+   * Older clients steer both what they just typed and what they queued earlier.
+   * `typed` says it can be the former; otherwise a message that is gone was
+   * already sent, by a second tap or another device, and is not sent again.
+   */
+  async function steerOrSend(
+    message: { sessionId: string; text: string; attachments: AttachmentRef[] },
+    typed: (model: SessionReadModel) => boolean,
+  ): Promise<Command> {
+    const model = await store.load(message.sessionId)
+    return findPending(pendingOf(model), message) || !typed(model)
       ? { type: 'message.steer', ...message }
       : { type: 'message.enqueue', live: true, ...message }
   }
@@ -1741,7 +1753,10 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     }
     if (command.op === 'session.steer')
       return dispatch(
-        await steerOrSend({ sessionId: session.id, text: command.text, attachments: [] }),
+        await steerOrSend(
+          { sessionId: session.id, text: command.text, attachments: [] },
+          () => true,
+        ),
       )
     if (command.op === 'session.update') {
       if (

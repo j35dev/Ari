@@ -863,6 +863,20 @@ describe('agent actions', () => {
     ])
   })
 
+  it('refuses to send a pending message that is already gone, but still sends what was typed', async () => {
+    const { host, engine } = await grantedHost()
+    // A second tap on "Send again": the engine finds nothing pending and says so.
+    await host.execute(
+      CALLER,
+      command('session.steer.attachments', { sessionId: 'sess_a', text: 'gone' }),
+    )
+    await host.execute(CALLER, command('session.steer', { sessionId: 'sess_a', text: 'typed' }))
+    expect(engine.dispatched).toEqual([
+      { type: 'message.steer', sessionId: 'sess_a', text: 'gone', attachments: [] },
+      { type: 'message.enqueue', live: true, sessionId: 'sess_a', text: 'typed', attachments: [] },
+    ])
+  })
+
   it('maps each remote command onto the engine command it names', async () => {
     const { host, engine } = await grantedHost()
 
