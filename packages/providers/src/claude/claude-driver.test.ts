@@ -171,6 +171,27 @@ describe('Claude SDK driver', () => {
       await adapter.dispose()
     })
 
+    it('does not cut off a long reply to it because another one is still unread', async () => {
+      const { adapter, query, events, reading, uuid, prompt } = await steered()
+      expect(await adapter.steer!('And this', [], 'msg_2')).toBe('pending')
+      await vi.waitFor(() => expect(query.sent).toHaveLength(3))
+      const second = query.sent[2]!.uuid!
+      vi.useFakeTimers()
+      query.finish({ user_message_uuids: [prompt] })
+      await vi.advanceTimersByTimeAsync(1_000)
+      query.emit({ type: 'user', uuid, isReplay: true, message: { content: 'Also this' } })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(of(events, 'done')).toEqual([])
+      expect(query.cancelAsyncMessage).not.toHaveBeenCalled()
+      query.emit({ type: 'user', uuid: second, isReplay: true, message: { content: 'And this' } })
+      query.finish({ user_message_uuids: [uuid, second] })
+      await vi.advanceTimersByTimeAsync(0)
+      await reading
+      expect(of(events, 'message-read')).toHaveLength(2)
+      expect(of(events, 'done')).toHaveLength(1)
+      await adapter.dispose()
+    })
+
     it('is handed back when Claude never starts on it', async () => {
       const { adapter, query, events, reading, uuid, prompt } = await steered()
       vi.useFakeTimers()

@@ -541,8 +541,13 @@ function openClaudeSession(
           ...background,
           ...mapped,
         ]
-        // The message that kept this reply open has started another one.
-        if (target?.heldEnd && target.steered.unread.length === 0) releaseEnd(target)
+        // A message that kept this reply open has started another one.
+        if (
+          target?.heldEnd &&
+          (target.steered.unread.length === 0 ||
+            events.some((event) => event.type === 'message-read'))
+        )
+          releaseEnd(target)
         if (fastMode && target) events.unshift(...fastMode(native))
         if (target) {
           stoppedReplyOpen = false
