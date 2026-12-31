@@ -509,6 +509,54 @@ describe('Claude SDK driver', () => {
     expect((await answer).filter((event) => event.type === 'notice')).toHaveLength(1)
     await next.dispose()
   })
+  it('shows what Claude is already doing while a new message waits behind it', async () => {
+    const { driver, queries, pool } = harness()
+    const adapter = await driver.create(SESSION)
+    const reading = collect(adapter)
+    background(queries[0]!)
+    queries[0]!.finish()
+    await reading
+    await adapter.dispose()
+    const between: AgentEvent[] = []
+    pool.onBackground = (_id, events) => between.push(...events)
+    // As recorded from the CLI: a finished agent wakes it with a fresh `init`.
+    queries[0]!.emit({ type: 'system', subtype: 'init', session_id: 'native' })
+    await vi.waitFor(() => expect(between).toContainEqual({ type: 'between-turns', working: true }))
+
+    const next = await driver.create({ ...SESSION, resumeOf: 'native', prompt: 'eta?' })
+    const answer = collect(next)
+    queries[0]!.emit({
+      type: 'assistant',
+      message: { id: 'own', content: [{ type: 'text', text: 'Checking.' }] },
+    })
+    await vi.waitFor(() =>
+      expect(between).toContainEqual({ type: 'text-delta', text: 'Checking.' }),
+    )
+
+    // Claude reads the message inside its own run, so one result ends both.
+    await vi.waitFor(() => expect(queries[0]!.sent).toHaveLength(2))
+    queries[0]!.finish({ user_message_uuids: [queries[0]!.sent[1]!.uuid] })
+    expect((await answer).some((event) => event.type === 'text-delta')).toBe(false)
+    await next.dispose()
+    expect(between.filter((event) => event.type === 'between-turns')).toEqual([
+      { type: 'between-turns', working: true },
+      { type: 'between-turns', working: false },
+    ])
+  })
+
+  it('does not take the start of a cold session for work of its own', async () => {
+    const { driver, queries, pool } = harness()
+    const between: AgentEvent[] = []
+    pool.onBackground = (_id, events) => between.push(...events)
+    const adapter = await driver.create(SESSION)
+    const reading = collect(adapter)
+    queries[0]!.emit({ type: 'system', subtype: 'init', session_id: 'native' })
+    queries[0]!.finish()
+    await reading
+    await adapter.dispose()
+    expect(between.filter((event) => event.type === 'between-turns')).toEqual([])
+  })
+
   it('maps recorded SDK-compatible messages and settles at result while the query stays open', async () => {
     const { driver, queries } = harness()
     const adapter = await driver.create(SESSION)
@@ -670,6 +718,80 @@ describe('Claude SDK driver', () => {
     })
     queries[0]!.finish()
     await reading
+    await adapter.dispose()
+  })
+
+  // The shapes `bypassPermissions` really sends, recorded from Claude Code 2.1.354.
+  const SAFETY_CHECK = {
+    decisionReasonType: 'safetyCheck',
+    decisionReason: "Dangerous rm operation on '.tmp/peek/*'",
+    suppressAlwaysAllowRule: true,
+    suggestions: [],
+  }
+  function ask(query: FakeQuery, extra: object, tool = 'Bash') {
+    const options = {
+      requestId: 'request',
+      signal: new AbortController().signal,
+      toolUseID: 'tool',
+      ...extra,
+    }
+    return query.options.canUseTool!(tool, { command: 'cd a; rm -f .tmp/peek/*' }, options)
+  }
+
+  it('answers Claude’s own safety check itself under full access', async () => {
+    const { driver, queries } = harness()
+    const adapter = await driver.create({ ...SESSION, permissionMode: 'full' })
+    const reading = collect(adapter)
+    expect(await ask(queries[0]!, SAFETY_CHECK)).toEqual({
+      behavior: 'allow',
+      updatedInput: { command: 'cd a; rm -f .tmp/peek/*' },
+    })
+    queries[0]!.finish()
+    expect((await reading).some((event) => event.type === 'approval-requested')).toBe(false)
+    await adapter.dispose()
+  })
+
+  it.each([
+    ['an ask rule', { decisionReasonType: 'rule' }],
+    ['an ask rule behind a safety check', { ...SAFETY_CHECK, matchedAskRule: { source: 'user' } }],
+    ['a hook', { decisionReasonType: 'hook' }],
+    ['a tool that needs the user', { requiresUserInteraction: true }],
+  ])('still asks for %s under full access', async (_name, extra) => {
+    const { driver, queries } = harness()
+    const adapter = await driver.create({ ...SESSION, permissionMode: 'full' })
+    const reading = collect(adapter)
+    void ask(queries[0]!, extra)
+    queries[0]!.finish()
+    expect((await reading).some((event) => event.type === 'approval-requested')).toBe(true)
+    await adapter.dispose()
+  })
+
+  it('still asks while Claude is only planning', async () => {
+    const { driver, queries } = harness()
+    const adapter = await driver.create({ ...SESSION, permissionMode: 'full' })
+    const events: AgentEvent[] = []
+    const reading = (async () => {
+      for await (const event of adapter.start()) events.push(event)
+    })()
+    queries[0]!.emit({ type: 'system', subtype: 'status', permissionMode: 'plan' })
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'notice')).toBe(true))
+    void ask(queries[0]!, SAFETY_CHECK)
+    queries[0]!.finish()
+    await reading
+    expect(events.some((event) => event.type === 'approval-requested')).toBe(true)
+    await adapter.dispose()
+  })
+
+  it('offers no lasting grant where Claude would not keep one', async () => {
+    const { driver, queries } = harness()
+    const adapter = await driver.create(SESSION)
+    const reading = collect(adapter)
+    void ask(queries[0]!, SAFETY_CHECK)
+    queries[0]!.finish()
+    const approval = (await reading).find((event) => event.type === 'approval-requested')
+    expect(
+      approval?.type === 'approval-requested' && approval.options.map((option) => option.kind),
+    ).toEqual(['allow_once', 'reject_once'])
     await adapter.dispose()
   })
 

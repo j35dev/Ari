@@ -72,13 +72,17 @@ function driverOf(turns: { events: AgentEvent[]; keeps: boolean; continues?: boo
   }
 }
 
-function engineWith(driver?: Driver): Engine {
+function engineWith(
+  driver?: Driver,
+  publishBetweenTurns?: (sessionId: string, working: boolean) => void,
+): Engine {
   const registry = new DriverRegistry()
   if (driver) registry.register(driver)
   return new Engine({
     store,
     registry,
     publish: () => undefined,
+    ...(publishBetweenTurns ? { publishBetweenTurns } : {}),
     git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
   })
 }
@@ -193,6 +197,21 @@ describe('background output', () => {
         ],
       })
     })
+  })
+
+  it('says when an agent works on its own, and stops saying so once its process is gone', async () => {
+    const told = vi.fn()
+    const engine = engineWith(undefined, told)
+    engine.recordBackground('sess_1', [{ type: 'between-turns', working: true }])
+    engine.recordBackground('sess_1', [{ type: 'between-turns', working: true }])
+    expect(engine.worksBetweenTurns('sess_1')).toBe(true)
+    await engine.releaseBackgroundTasks('sess_1', 'The agent process ended')
+    expect(engine.worksBetweenTurns('sess_1')).toBe(false)
+    expect(told.mock.calls).toEqual([
+      ['sess_1', true],
+      ['sess_1', false],
+    ])
+    expect((await store.load('sess_1')).messages).toHaveLength(0)
   })
 
   it('keeps a turn’s shell running while its process is parked, until the next turn', async () => {

@@ -39,11 +39,13 @@ export function useSessionActivity(
   const attentionRef = useRef(attention)
   attentionRef.current = attention
   byIdRef.current = byId
-  /** Keep the turn's own phase separate from the native agents that outlive it. */
+  /** Keep the turn's own phase separate from the work that outlives it. */
   const ownActivityRef = useRef(new Map<string, SessionActivity>())
   const nativeAgentsRef = useRef(
     new Map<string, { running: Map<string, number>; failed: boolean }>(),
   )
+  /** Sessions whose agent works on its own between turns, and since when. */
+  const betweenTurnsRef = useRef(new Map<string, number>())
   const visibleRef = useRef<ReadonlySet<string>>(new Set())
   visibleRef.current = new Set(visibleSessionIds)
   /** One fade timer per visible session, so two panes settling together both play out. */
@@ -67,7 +69,10 @@ export function useSessionActivity(
       }
       ownActivityRef.current.delete(sessionId)
       // A seen badge goes, but subagents still running are still tracked.
-      if (!keepAgents) nativeAgentsRef.current.delete(sessionId)
+      if (!keepAgents) {
+        nativeAgentsRef.current.delete(sessionId)
+        betweenTurnsRef.current.delete(sessionId)
+      }
       if (!byIdRef.current.has(sessionId)) return
       const next = new Map(byIdRef.current)
       next.delete(sessionId)
@@ -115,8 +120,28 @@ export function useSessionActivity(
       const frame = payload as Partial<SessionEventFrame> | null
       if (frame?.replay === true || frame?.replayDone === true) return
       const sessionId = frame?.sessionId
+      if (sessionId === undefined) return
+      const now = Date.now()
+      if (typeof frame?.betweenTurns === 'boolean') {
+        const between = betweenTurnsRef.current
+        if (between.has(sessionId) === frame.betweenTurns) return
+        if (frame.betweenTurns) between.set(sessionId, now)
+        else {
+          between.delete(sessionId)
+          const own = ownActivityRef.current.get(sessionId)
+          // It reported back: news, unless a turn or a question still holds the row.
+          if (own?.phase !== 'working' && own?.phase !== 'paused' && own?.phase !== 'queued')
+            ownActivityRef.current.set(sessionId, {
+              phase: 'done',
+              startedAt: null,
+              settledAt: now,
+            })
+        }
+        show(sessionId)
+        return
+      }
       const event = frame?.event as ActivityEvent | undefined
-      if (sessionId === undefined || event?.type === undefined) return
+      if (event?.type === undefined) return
 
       const pending = attentionRef.current.get(sessionId) ?? new Set<string>()
       const requests = reduceSessionAttention(pending, event)
@@ -128,7 +153,6 @@ export function useSessionActivity(
         setAttention(next)
       }
 
-      const now = Date.now()
       const prevOwn = ownActivityRef.current.get(sessionId)
       let nextOwn = reduceSessionActivity(prevOwn, event, now)
       let agents = nativeAgentsRef.current.get(sessionId)
@@ -175,10 +199,30 @@ export function useSessionActivity(
       if (nextOwn === prevOwn && !nativeChanged) return
       if (nextOwn) ownActivityRef.current.set(sessionId, nextOwn)
       else ownActivityRef.current.delete(sessionId)
-      // Native subagents running on after a reply do not make the session look
-      // busy: it is working only while its own turn is. Their finish still
-      // marks the row, so results that land unseen are not missed.
-      const nextActivity = nextOwn
+      show(sessionId)
+    }
+    /**
+     * Puts a session's state on its row. A reply can end while its sub-agents,
+     * or the agent itself, work on: the row then still says working, and their
+     * finish marks it, so results that land unseen are not missed. Shells do
+     * not count: a dev server left running is not work in progress.
+     */
+    const show = (sessionId: string): void => {
+      const own = ownActivityRef.current.get(sessionId)
+      const since = [
+        ...(nativeAgentsRef.current.get(sessionId)?.running.values() ?? []),
+        ...(betweenTurnsRef.current.has(sessionId)
+          ? [betweenTurnsRef.current.get(sessionId)!]
+          : []),
+      ]
+      const nextActivity: SessionActivity | undefined =
+        since.length === 0 || own?.phase === 'working' || own?.phase === 'paused'
+          ? own
+          : {
+              phase: 'working',
+              startedAt: Math.min(...since),
+              ...(own?.queuedCount ? { queuedCount: own.queuedCount } : {}),
+            }
 
       const next = new Map(byIdRef.current)
       if (nextActivity === undefined) next.delete(sessionId)

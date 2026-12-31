@@ -1862,6 +1862,13 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     // A phone that asked to be told; it decides for itself what is worth sending.
     void remotePushRef?.observe(sessionId, event)
   }
+  const publishBetweenTurns = (sessionId: string, working: boolean): void => {
+    const payload: SessionEventFrame = { sessionId, betweenTurns: working }
+    rpcRegistry.publish('session.events', payload, (params) => {
+      const wanted = params['sessionId']
+      return typeof wanted !== 'string' || wanted === sessionId
+    })
+  }
   // Composer image staging: pasted/dropped bytes land here keyed by id; only
   // refs cross IPC and journals, so history replay never replays megabytes.
   const attachmentStore = new AttachmentStore(join(app.getPath('userData'), 'attachments'))
@@ -1955,6 +1962,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     store: getSessionStore(),
     registry: driverRegistry,
     publish: publishSessionEvent,
+    publishBetweenTurns,
     titleStrategy: modelTitleStrategy(askHaiku),
     releaseProviderConnection: releaseProviderConnections,
     backgroundAdapter: (sessionId) =>
@@ -4632,6 +4640,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           (frame) => rpcRegistry.sendTo(params.id, frame),
           (error) => log.warn('journal replay failed', { sessionId, error: String(error) }),
           () => engine.liveTurnId(sessionId),
+          () => engine.worksBetweenTurns(sessionId),
         )
       }
     }

@@ -144,6 +144,31 @@ export function buildClaudeUserMessage(
   }
 }
 
+/** What the CLI says about why it asks. The SDK passes these on but does not type them. */
+interface AskReason {
+  decisionReasonType?: string
+  matchedAskRule?: unknown
+  requiresUserInteraction?: boolean
+}
+/** Asks someone set up on purpose, which full access does not answer for them. */
+const DELIBERATE_ASKS = new Set(['rule', 'hook', 'classifier', 'permissionPromptTool'])
+
+/**
+ * Whether full access answers this ask. `bypassPermissions` still asks when
+ * Claude's own safety check cannot read a command, such as `cd x; rm -f y/*`,
+ * and no "always allow" can settle that check. The user already chose not to be
+ * asked; only their own ask rules and hooks still reach them.
+ */
+function fullAccessAllows(toolName: string, reason: AskReason): boolean {
+  return (
+    toolName !== 'ExitPlanMode' &&
+    toolName !== 'AskUserQuestion' &&
+    reason.matchedAskRule === undefined &&
+    reason.requiresUserInteraction !== true &&
+    !DELIBERATE_ASKS.has(reason.decisionReasonType ?? '')
+  )
+}
+
 /** How long a message may wait behind other work before Ari says why. */
 const WAITING_NOTICE_MS = 8_000
 
@@ -223,7 +248,13 @@ function openClaudeSession(
   let lastActivity = Date.now()
   let interruptFallback: ReturnType<typeof setTimeout> | null = null
   let waitingNotice: ReturnType<typeof setTimeout> | null = null
+  /** A run Claude started by itself is under way. */
   let autonomousRunning = false
+  /** The host was last told that such a run is under way. */
+  let autonomousTold = false
+  let planMode = false
+  /** Before the first prompt, a cold start says `init` without any run. */
+  let prompted = false
   let reportedBackgroundWork = false
   let streamIsAutonomous = false
   let backgroundHandler: ClaudeSessionProcess['onBackground'] = null
@@ -235,6 +266,11 @@ function openClaudeSession(
     if (turn) for (const event of events) turn.events.push(event)
     else if (backgroundHandler) backgroundHandler(events)
     else pendingBackground.push(...events)
+  }
+  const tellAutonomous = (working: boolean): void => {
+    if (working === autonomousTold) return
+    autonomousTold = working
+    emit([{ type: 'between-turns', working }], null)
   }
   const denyPending = (keepWorkers = false): void => {
     for (const pending of [...permissions.values()])
@@ -275,6 +311,8 @@ function openClaudeSession(
   const canUseTool: CanUseTool = (toolName, toolInput, callback) => {
     if (closed || callback.signal.aborted)
       return Promise.resolve({ behavior: 'deny', message: 'Claude session closed.' })
+    if (session.permissionMode === 'full' && !planMode && fullAccessAllows(toolName, callback))
+      return Promise.resolve({ behavior: 'allow', updatedInput: toolInput })
     const id = `claude-${randomUUID()}`
     return new Promise<PermissionResult>((resolve) => {
       const abort = (): void =>
@@ -328,7 +366,11 @@ function openClaudeSession(
             approvalId: id,
             toolName,
             summaryJson: JSON.stringify(toolInput),
-            options: [...CLAUDE_APPROVAL_OPTIONS],
+            // A choice the CLI would not keep is not offered.
+            options: CLAUDE_APPROVAL_OPTIONS.filter(
+              (option) =>
+                option.kind !== 'allow_always' || callback.suppressAlwaysAllowRule !== true,
+            ),
             ...(sessionRef ? { providerThreadId: sessionRef } : {}),
             providerItemId: callback.toolUseID,
             ...(taskId ? { taskId } : {}),
@@ -412,6 +454,8 @@ function openClaudeSession(
           reportedBackgroundWork = native.tasks.length > 0
         if (native.type === 'system' && native.subtype === 'init')
           sessionRef = native.session_id ?? sessionRef
+        if (native.type === 'system' && native.permissionMode)
+          planMode = native.permissionMode === 'plan'
         const turn = active
         // Autonomous task notifications and stale results must not settle a newly submitted turn.
         const ids = [
@@ -426,9 +470,17 @@ function openClaudeSession(
         if (
           !target &&
           native.parent_tool_use_id == null &&
-          (native.type === 'assistant' || native.type === 'stream_event')
+          (native.type === 'assistant' ||
+            native.type === 'stream_event' ||
+            // Each run opens with this, well before its first words.
+            (native.type === 'system' &&
+              native.subtype === 'init' &&
+              prompted &&
+              !stoppedReplyOpen))
         )
           autonomousRunning = true
+        // The rest of a reply the user stopped is not new work.
+        if (autonomousRunning && !target && !stoppedReplyOpen) tellAutonomous(true)
         let events = [...tasks.observe(native), ...mapper.map(message)]
         if (fastMode && target) events.unshift(...fastMode(native))
         if (target) {
@@ -477,7 +529,12 @@ function openClaudeSession(
           })
         }
         emit(events, target)
-        if (native.type === 'result' && !target) autonomousRunning = false
+        // A result ends whichever run is under way: a message Claude reads in
+        // the middle of its own run is answered by that same run.
+        if (native.type === 'result' && native.parent_tool_use_id == null) {
+          autonomousRunning = false
+          tellAutonomous(false)
+        }
         if (native.type === 'result' && target) {
           clearInterruptFallback()
           target.completed = true
@@ -498,6 +555,7 @@ function openClaudeSession(
         ])
     } finally {
       clearInterruptFallback()
+      tellAutonomous(false)
       closed = true
       input.end()
       denyPending()
@@ -518,6 +576,7 @@ function openClaudeSession(
     turn.events.end()
     active = null
     stoppedReplyOpen = resultOwed
+    tellAutonomous(false)
     // Its late output must not be taken for the next message's answer.
     streamIsAutonomous = true
     if (resultOwed) autonomousRunning = true
@@ -730,9 +789,11 @@ function openClaudeSession(
         keptWorkers: false,
       }
       active = turn
+      prompted = true
       stoppingSubagents = null
       streamIsAutonomous = autonomousRunning
-      backgroundHandler = null
+      // The background handler stays: what Claude was already doing goes on
+      // beside this turn, and must be seen while it does.
       endedHandler = null
       for (const task of tasks.running()) turn.events.push(task)
       for (const event of startupEvents.splice(0)) turn.events.push(event)

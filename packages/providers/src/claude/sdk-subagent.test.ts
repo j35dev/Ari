@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEvent } from '@ari/contracts/agent-event'
 import type {
+  CanUseTool,
   Options,
   SDKControlInterruptResponse,
   SDKMessage,
@@ -223,16 +224,14 @@ describe('Claude SDK subagents', () => {
     const h = harness()
     const { events } = await firstTurn(h)
     expect(tasksOf(events).some((task) => task.id === AGENT_CALL)).toBe(true)
-    const permission = h.queries[0]!.options.canUseTool!(
-      'Bash',
-      { command: 'ls' },
-      {
-        requestId: 'request',
-        toolUseID: CHILD_CALLS[0]!,
-        agentID: AGENT_TASK,
-        signal: new AbortController().signal,
-      },
-    )
+    const permission = h.queries[0]!.options.canUseTool!('Bash', { command: 'ls' }, {
+      requestId: 'request',
+      toolUseID: CHILD_CALLS[0]!,
+      agentID: AGENT_TASK,
+      signal: new AbortController().signal,
+      // One of the user's own ask rules, which every mode honors.
+      decisionReasonType: 'rule',
+    } as Parameters<CanUseTool>[2])
     await vi.waitFor(() =>
       expect(h.between.some((event) => event.type === 'approval-requested')).toBe(true),
     )

@@ -197,6 +197,8 @@ export interface EngineDeps {
   registry: DriverRegistry
   /** Delivers a journal event to live subscribers of that session. */
   publish: (sessionId: string, event: JournalEvent) => void
+  /** The agent started or finished work of its own, outside any turn. */
+  publishBetweenTurns?: (sessionId: string, working: boolean) => void
   /** @deprecated Automatic Git checkpoints have been removed. */
   git?: CheckpointCapturer
   /** @deprecated Automatic Git checkpoints have been removed. */
@@ -489,6 +491,20 @@ export class Engine {
     return delivered
   }
 
+  /** Sessions whose agent is at work on its own, outside any turn. */
+  readonly #betweenTurns = new Set<string>()
+
+  worksBetweenTurns(sessionId: string): boolean {
+    return this.#betweenTurns.has(sessionId)
+  }
+
+  #setBetweenTurns(sessionId: string, working: boolean): void {
+    if (this.#betweenTurns.has(sessionId) === working) return
+    if (working) this.#betweenTurns.add(sessionId)
+    else this.#betweenTurns.delete(sessionId)
+    this.#deps.publishBetweenTurns?.(sessionId, working)
+  }
+
   /** Between-turn output buffered per session, flushed as one journal event. */
   readonly #background = new Map<
     string,
@@ -527,6 +543,10 @@ export class Engine {
     for (const event of events) {
       if (event.type === 'commands') {
         this.#slash.record(sessionId, null, null, event.commands)
+        continue
+      }
+      if (event.type === 'between-turns') {
+        this.#setBetweenTurns(sessionId, event.working)
         continue
       }
       if (event.type === 'approval-requested') {
@@ -645,7 +665,7 @@ export class Engine {
    */
   async releaseBackgroundTasks(sessionId: string, detail: string): Promise<void> {
     if (this.#turnTasks.has(sessionId)) return
-    await this.#endBackgroundTasks(sessionId, () => true, 'stopped', detail)
+    await this.#endAllBackgroundWork(sessionId, 'stopped', detail)
   }
 
   /**
@@ -698,12 +718,7 @@ export class Engine {
         await this.#deps.releaseProviderConnection?.(sessionId)
       } finally {
         if (endTasks || !this.#activeTurns.has(sessionId))
-          await this.#endBackgroundTasks(
-            sessionId,
-            () => true,
-            'stopped',
-            'Provider connection released',
-          )
+          await this.#endAllBackgroundWork(sessionId, 'stopped', 'Provider connection released')
       }
     })()
     this.#providerReleases.set(sessionId, release)
@@ -713,6 +728,16 @@ export class Engine {
       if (this.#providerReleases.get(sessionId) === release)
         this.#providerReleases.delete(sessionId)
     }
+  }
+
+  /** The process that did the work is gone, and its own runs with it. */
+  async #endAllBackgroundWork(
+    sessionId: string,
+    status: 'completed' | 'stopped',
+    detail: string,
+  ): Promise<void> {
+    this.#setBetweenTurns(sessionId, false)
+    await this.#endBackgroundTasks(sessionId, () => true, status, detail)
   }
 
   /** Journals an end for every running task `which` selects. */
@@ -1419,16 +1444,12 @@ export class Engine {
       if (e instanceof StartupStopped) return
       // A failed reuse can have closed the process that owned earlier tasks.
       // There is no adapter stream left to publish their terminal state.
-      await this.#endBackgroundTasks(
-        session.id,
-        () => true,
-        'stopped',
-        'The agent could not continue',
-      ).catch((error: unknown) =>
-        log.warn('background tasks could not be closed', {
-          sessionId: session.id,
-          error: String(error),
-        }),
+      await this.#endAllBackgroundWork(session.id, 'stopped', 'The agent could not continue').catch(
+        (error: unknown) =>
+          log.warn('background tasks could not be closed', {
+            sessionId: session.id,
+            error: String(error),
+          }),
       )
       await this.#settle(session.id, turnId, 'error', String(e))
       return
@@ -1439,9 +1460,8 @@ export class Engine {
     // A reused native process still owns its earlier tasks. Other transports
     // cannot attribute them across turns, so keep their existing cleanup.
     if (adapter.continuesBackgroundWork?.() !== true) {
-      await this.#endBackgroundTasks(
+      await this.#endAllBackgroundWork(
         session.id,
-        () => true,
         'completed',
         'No longer tracked after the next turn started',
       ).catch((error: unknown) =>
@@ -1877,7 +1897,7 @@ export class Engine {
     // one. A full stop ends the turn's sub-agents with it; its shells run on.
     try {
       if (adapter.keepsBackgroundWork?.() !== true)
-        await this.#endBackgroundTasks(session.id, () => true, 'stopped', 'Ended with the turn')
+        await this.#endAllBackgroundWork(session.id, 'stopped', 'Ended with the turn')
       else if (interrupted && adapter.keptWorkersOnStop?.() !== true)
         await this.#endBackgroundTasks(
           session.id,
