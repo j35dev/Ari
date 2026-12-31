@@ -73,6 +73,8 @@ async function boot(dir: string, recover = false) {
         { loadProject: async () => undefined, createSession: (s) => engine.createSession(s) },
         { ...input, lead: true },
       ),
+    // Not the usual default, so a Chief that ignores the setting shows.
+    defaultPermissionMode: () => 'allow-edits',
     dispatch: (command) => engine.dispatch(command),
     rule: (kind) => registry.get(kind)?.toolGuard ?? 'instructions',
     tasks: async (sessionId) =>
@@ -213,11 +215,13 @@ it('makes one Chief per project, in a guarded lead chat of that project', async 
     chief: {
       maxAgents: 3,
       agents: null,
+      permissionMode: 'allow-edits',
     },
   })
   const id = view.chief.sessionId!
   expect((await app.store.load(id)).session).toMatchObject({
     projectId: 'shop',
+    permissionMode: 'allow-edits',
     title: 'Marlow',
     lead: true,
   })

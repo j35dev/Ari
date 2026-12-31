@@ -2211,6 +2211,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     },
     createSession: (input) =>
       createSession(sessionDeps, { ...input, lead: true, workspaceMode: 'shared' }),
+    defaultPermissionMode: () => getSettingsStore().current.sessions.defaultPermissionMode,
     dispatch: (command) => engine.dispatch(command),
     rule: (kind) => {
       const driver = driverRegistry.get(kind)

@@ -38,6 +38,8 @@ export interface ChiefServiceDeps {
     effort: Chief['effort']
     permissionMode: Chief['permissionMode']
   }): Promise<{ sessionId: string }>
+  /** What a new chat may do without asking, as the user set it. */
+  defaultPermissionMode(): Chief['permissionMode']
   dispatch(command: Command): Promise<{ accepted: boolean; reason?: string }>
   /** How far Ari can hold a provider to "never codes"; null while it has not been found. */
   rule(driverKind: Chief['driverKind']): ChiefRule | null
@@ -172,13 +174,10 @@ export class ChiefService {
       if (!project) throw new Error('That project is not in Ari.')
       if (!project.available) throw new Error('That project folder is missing.')
       const adopted = input.adoptSessionId ? await this.#adoptable(input) : null
-      const created = await this.chiefs.create(
-        // A chat that is carried on keeps its own permissions unless told otherwise.
-        adopted
-          ? { ...input, permissionMode: input.permissionMode ?? adopted.permissionMode }
-          : input,
-        adopted?.id ?? null,
-      )
+      // A chat that is carried on keeps its own permissions unless told otherwise.
+      const permissionMode =
+        input.permissionMode ?? adopted?.permissionMode ?? this.#deps.defaultPermissionMode()
+      const created = await this.chiefs.create({ ...input, permissionMode }, adopted?.id ?? null)
       try {
         if (adopted) await this.#apply(adopted, created, created.name)
         else await this.#openChat(created)
