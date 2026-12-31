@@ -68,10 +68,15 @@ export function isHelmProjectLead(session: Parameters<typeof isHelmProjectSessio
 
 /**
  * These coordinators can carry their conversation to a different provider. A
- * bot's brain can be changed at any time, so its chats qualify too.
+ * bot's or a Chief's brain can be changed at any time, so a bot's chats and a
+ * project's own lead sessions qualify too.
  */
 export function canSwitchProvider(session: Parameters<typeof isHelmProjectSession>[0]): boolean {
-  return isCoordinatorSession(session) || isHelmProjectSession(session)
+  return (
+    isCoordinatorSession(session) ||
+    isHelmProjectSession(session) ||
+    (session?.lead === true && !session.parentSessionId)
+  )
 }
 
 /** True for the homes Ari owns: Aria's and each bot's. Never a folder the user added. */

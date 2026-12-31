@@ -13,6 +13,7 @@ import {
   type ChildTask,
   type CreatedProject,
   type BotControlMethod,
+  type ChiefControlMethod,
   type ControlMethod,
   type ControlParams,
   type ControlResult,
@@ -31,6 +32,13 @@ import {
 } from '@ari/contracts/helm'
 import { isChatProjectId, isLooseSession, LOOSE_GROUP_NAME } from '@ari/contracts/loose'
 import { isBotSession } from '@ari/contracts/bots'
+import {
+  withChiefAgent,
+  type Chief,
+  type ChiefCreate,
+  type ChiefPatch,
+  type ChiefView,
+} from '@ari/contracts/chiefs'
 import { sessionWorkspaceSchema, type Session, type SessionWorkspace } from '@ari/contracts/session'
 import type { Message } from '@ari/contracts/message'
 import type { Command, CommandReceipt } from '@ari/contracts/commands'
@@ -41,6 +49,7 @@ import {
   type AppOpenTarget,
   type AppOpenReceipt,
 } from '@ari/contracts/rpc'
+import { randomChiefLook } from './chiefs'
 import type { SessionListEntry, SessionStore } from './session-store'
 import { initialReadModel, type SessionReadModel, type UnstampedEvent } from './projection'
 import { checkDelegation, sessionLineage } from './control-policy'
@@ -99,14 +108,35 @@ function projectAgentError(
   return `${choice} project agent ${identity}: ${reason}. Keep the saved choice; restore availability and retry with the same key.`
 }
 const PROJECT_HUMAN_WAIT_MS = 3 * 60_000
+/** Unfinished agents a Chief may have at once, running and waiting together. */
+const CHIEF_BACKLOG_MAX = 50
+
+/** What Aria is told about a Chief. */
+function chiefReceipt(chief: Chief) {
+  return {
+    chiefId: chief.id,
+    name: chief.name,
+    projectId: chief.projectId,
+    sessionId: chief.sessionId,
+    look: chief.look,
+    agent: {
+      driverKind: chief.driverKind,
+      modelId: chief.modelId,
+      effort: chief.effort,
+      permissionMode: chief.permissionMode,
+    },
+    agents: chief.agents,
+    maxAgents: chief.maxAgents,
+  }
+}
 
 /** Aria reads, waits on, asks and stops the user's bots; bots never reach each other. */
 function ariaReachesBot(caller: Session, target: Session): boolean {
   return isHelmSession(caller) && isBotSession(target)
 }
 
-/** Says who is asking, since the bot's chat is otherwise the user's. */
-function botAskText(text: string): string {
+/** Says who is asking, since a bot's or a Chief's chat is otherwise the user's. */
+function ariaAskText(text: string): string {
   return `[Aria, the user's coordinator in Ari, sends this on the user's behalf. Your final reply goes back to Aria.]\n\n${text}`
 }
 
@@ -260,6 +290,21 @@ export interface ControlHost {
   deliverCoordination?(message: CoordinationMessage): Promise<boolean>
   /** A bot's own memory and routines, answered for the bot whose session is calling. */
   bots?(callerId: string, method: BotControlMethod, params: unknown): Promise<unknown>
+  /**
+   * The projects' Chiefs. Each one comes with what its chat runs on now. The
+   * service decides who may call; these only act.
+   */
+  chiefs?: {
+    find(where: { projectId: string } | { sessionId: string }): Promise<Chief | null>
+    list(): Promise<ChiefView[]>
+    /** Fails when the Chief is gone. */
+    get(chiefId: string): Promise<Chief>
+    /** Makes sure its chat exists and is not archived. */
+    open(chiefId: string): Promise<Chief & { sessionId: string }>
+    create(input: ChiefCreate): Promise<Chief>
+    update(chiefId: string, patch: ChiefPatch): Promise<Chief>
+    remove(chiefId: string): Promise<{ removed: true; sessionId: string | null }>
+  }
   isolate(
     parent: Session,
     childId: string,
@@ -446,11 +491,11 @@ export class AgentControlService {
         const p = raw as ControlParams<'bot.create'>
         // Like a launch: Aria's own permissions unless the user chose lower.
         const permissionMode = p.permissionMode ?? caller.permissionMode
-        return call({ ...p, permissionMode, ...(await this.#botBrain(caller, p)) })
+        return call({ ...p, permissionMode, ...(await this.#catalogBrain(caller, p, 'Bot')) })
       }
       case 'bot.update': {
         const p = raw as ControlParams<'bot.update'>
-        return call({ ...p, ...(await this.#botBrain(caller, p)) })
+        return call({ ...p, ...(await this.#catalogBrain(caller, p, 'Bot')) })
       }
       case 'bot.ask': {
         const p = raw as ControlParams<'bot.ask'>
@@ -459,7 +504,7 @@ export class AgentControlService {
         const chat = (await call(p)) as { botId: string; name: string; sessionId: string }
         const target = await this.#get(chat.sessionId)
         this.#checkReachPermission(caller, target)
-        const receipt = await this.#prompt(caller, target, botAskText(p.text))
+        const receipt = await this.#prompt(caller, target, ariaAskText(p.text))
         return { botId: chat.botId, name: chat.name, ...receipt }
       }
       default:
@@ -467,10 +512,11 @@ export class AgentControlService {
     }
   }
 
-  /** A bot's provider, model, effort and permissions, checked against the catalog and Aria's cap. */
-  async #botBrain(
+  /** The provider, model, effort and permissions for a bot or a Chief, checked against the catalog and Aria's cap. */
+  async #catalogBrain(
     caller: Session,
     p: Pick<ControlParams<'bot.update'>, 'driverKind' | 'modelId' | 'effort' | 'permissionMode'>,
+    who: 'Bot' | 'Chief',
   ): Promise<Partial<Pick<Session, 'driverKind' | 'modelId' | 'effort' | 'permissionMode'>>> {
     if (
       p.permissionMode !== undefined &&
@@ -478,7 +524,7 @@ export class AgentControlService {
     )
       throw new ControlFailure(
         'scope_denied',
-        'Bot permissions cannot exceed Aria permissions. Ask the user to raise Aria permissions.',
+        `${who} permissions cannot exceed Aria permissions. Ask the user to raise Aria permissions.`,
       )
     if (!p.driverKind || !p.modelId) return {}
     const providers = await this.host.providers()
@@ -510,6 +556,137 @@ export class AgentControlService {
             )
           ).resolved
     return { driverKind: p.driverKind, modelId: model.id, effort }
+  }
+
+  /** `ari chief …`: Aria lists, creates, changes, asks and removes Chiefs, nobody else. */
+  async #chief(caller: Session, method: ChiefControlMethod, raw: unknown): Promise<unknown> {
+    const chiefs = this.host.chiefs
+    if (!chiefs) throw new ControlFailure('unsupported', 'Chiefs are unavailable in this runtime.')
+    if (!isHelmSession(caller))
+      throw new ControlFailure('scope_denied', 'Chief commands work only from Aria.')
+    if (caller.archived)
+      throw new ControlFailure('scope_denied', 'Restore Aria before managing Chiefs.')
+    try {
+      switch (method) {
+        case 'chief.list':
+          return {
+            chiefs: (await chiefs.list()).map((view) => ({
+              ...chiefReceipt(view.chief),
+              projectName: view.projectName,
+              projectAvailable: view.projectAvailable,
+              neverCodes: view.rule,
+              status: view.status,
+              work: view.counts,
+            })),
+          }
+        case 'chief.create': {
+          const { idempotencyKey: _, ...p } = raw as ControlParams<'chief.create'>
+          const project = (
+            await this.#helmProjects(caller, await this.host.store.listSessions())
+          ).find((entry) => entry.projectId === p.projectId)
+          if (!project) throw new ControlFailure('project_not_found', 'Project not found.')
+          if (!project.available)
+            throw new ControlFailure('project_unavailable', 'That project folder is missing.')
+          if (p.adoptSessionId)
+            this.#checkReachPermission(caller, await this.#get(p.adoptSessionId))
+          const { look, agents, ...rest } = p
+          return chiefReceipt(
+            await chiefs.create({
+              ...rest,
+              // Like a launch: Aria's own permissions unless the user chose lower. A
+              // session carried on keeps its own.
+              ...(p.permissionMode || p.adoptSessionId
+                ? {}
+                : { permissionMode: caller.permissionMode }),
+              ...(await this.#catalogBrain(caller, p, 'Chief')),
+              ...(look ? { look: { ...randomChiefLook(), ...look } } : {}),
+              ...(agents ? { agents: await this.#chiefAgents(caller, agents) } : {}),
+            }),
+          )
+        }
+        case 'chief.update': {
+          const { idempotencyKey: _, chiefId, ...p } = raw as ControlParams<'chief.update'>
+          const chief = await chiefs.get(chiefId)
+          this.#checkChiefPermission(caller, chief)
+          const { look, agents, effort: __, ...rest } = p
+          return chiefReceipt(
+            await chiefs.update(chiefId, {
+              ...rest,
+              ...(await this.#catalogBrain(caller, p, 'Chief')),
+              ...(look ? { look: { ...chief.look, ...look } } : {}),
+              ...(agents === undefined
+                ? {}
+                : { agents: agents && (await this.#chiefAgents(caller, agents)) }),
+            }),
+          )
+        }
+        case 'chief.ask': {
+          const p = raw as ControlParams<'chief.ask'>
+          const chief = await chiefs.open(p.chiefId)
+          const target = await this.#get(chief.sessionId)
+          this.#checkReachPermission(caller, target)
+          const receipt = await this.#prompt(caller, target, ariaAskText(p.text))
+          return { chiefId: chief.id, name: chief.name, projectId: chief.projectId, ...receipt }
+        }
+        case 'chief.remove': {
+          const { chiefId } = raw as ControlParams<'chief.remove'>
+          this.#checkChiefPermission(caller, await chiefs.get(chiefId))
+          return { chiefId, ...(await chiefs.remove(chiefId)) }
+        }
+      }
+    } catch (error) {
+      if (error instanceof ControlFailure) throw error
+      // Limits and missing ids are worded for the agent to read and act on.
+      throw new ControlFailure(
+        'invalid_request',
+        error instanceof Error ? error.message : 'The Chief command failed.',
+      )
+    }
+  }
+
+  /** Aria does not steer a Chief that may do more than Aria itself may. */
+  #checkChiefPermission(caller: Session, chief: Chief): void {
+    if (exceedsPermission(chief.permissionMode, caller.permissionMode))
+      throw new ControlFailure(
+        'scope_denied',
+        'This Chief has higher permissions than Aria. Ask the user to change it or raise Aria permissions.',
+      )
+  }
+
+  async #chiefAgents(
+    caller: Session,
+    agents: NonNullable<ControlParams<'chief.update'>['agents']>,
+  ): Promise<Chief['agents']> {
+    const { driverKind, modelId, effort } = await this.#catalogBrain(caller, agents, 'Chief')
+    return {
+      driverKind: driverKind ?? agents.driverKind,
+      modelId: modelId ?? agents.modelId,
+      effort: effort ?? null,
+    }
+  }
+
+  /** The Chief a session belongs to, or null; only a top-level lead can be one. */
+  async #chiefOf(session: Session): Promise<Chief | null> {
+    if (session.lead !== true || session.parentSessionId) return null
+    return (await this.host.chiefs?.find({ sessionId: session.id })) ?? null
+  }
+
+  /**
+   * How many children count towards the per-session limit. A Chief hands out
+   * work for as long as its project lives, so for it only unfinished work
+   * counts, against its own backlog limit; its running agents have their own cap.
+   */
+  async #childCount(caller: Session, chief: Chief | null): Promise<number> {
+    const rows = (await this.host.store.listSessions()).filter(
+      (row) => row.parentSessionId === caller.id,
+    )
+    if (chief === null) return rows.length
+    let unfinished = 0
+    for (const row of rows) {
+      const model = await this.host.store.loadOutline(row.id)
+      if (model && (model.activeTurnId !== null || model.queuedMessages.length > 0)) unfinished++
+    }
+    return unfinished < CHIEF_BACKLOG_MAX ? 0 : Number.POSITIVE_INFINITY
   }
 
   async #appNavigationCaller(caller: Session): Promise<void> {
@@ -797,6 +974,8 @@ export class AgentControlService {
             'session.switch',
             'bot.create',
             'bot.update',
+            'chief.create',
+            'chief.update',
           ].includes(method) && parsed.error.issues.some((issue) => issue.path[0] === 'modelId')
             ? 'This command requires --model. Ask the user which model to use.'
             : /^(?:theme|widget|frontend)\./.test(method)
@@ -1111,6 +1290,12 @@ export class AgentControlService {
       case 'bot.ask':
       case 'bot.delete':
         return this.#bot(caller, method, raw)
+      case 'chief.list':
+      case 'chief.create':
+      case 'chief.update':
+      case 'chief.ask':
+      case 'chief.remove':
+        return this.#chief(caller, method, raw)
       case 'image.show': {
         if (!this.host.showImages)
           throw new ControlFailure('unsupported', 'Chat images are unavailable in this runtime.')
@@ -1243,6 +1428,8 @@ export class AgentControlService {
         const root = chain.at(-1) as Session
         const policy = this.host.policy()
         const spend = this.host.treeSpend ? await this.host.treeSpend(root.id) : null
+        const chief = await this.#chiefOf(root)
+        const concurrent = chief?.maxAgents ?? policy.maxConcurrentChildren
         return {
           protocolVersion: AGENT_CONTROL_VERSION,
           ariVersion: this.host.version,
@@ -1260,11 +1447,10 @@ export class AgentControlService {
           },
           limits: {
             ...policy,
+            ...(chief ? { maxChildrenPerSession: CHIEF_BACKLOG_MAX } : {}),
+            maxConcurrentChildren: concurrent,
             delegationEnabled: policy.enabled,
-            remainingConcurrentSlots: Math.max(
-              0,
-              policy.maxConcurrentChildren - (await this.#active(root.id)),
-            ),
+            remainingConcurrentSlots: Math.max(0, concurrent - (await this.#active(root.id))),
             ...(spend === null ? {} : { spend }),
           },
           capabilities: {
@@ -1705,24 +1891,25 @@ export class AgentControlService {
 
   async #spawn(
     caller: Session,
-    p: ControlParams<'session.spawn'>,
+    requested: ControlParams<'session.spawn'>,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    const existing = await this.#existingSpawn(caller, p.idempotencyKey)
+    const existing = await this.#existingSpawn(caller, requested.idempotencyKey)
     if (existing) return existing
-    if (isCoordinatorSession(caller)) return this.#launch(caller, p, signal)
+    if (isCoordinatorSession(caller)) return this.#launch(caller, requested, signal)
+    const chief = await this.#chiefOf(caller)
+    const p = withChiefAgent(requested, chief)
     if (p.projectId !== undefined && p.projectId !== caller.projectId)
       throw new ControlFailure('scope_denied', 'Only Aria starts sessions in other projects.')
     const chain = await this.#lineage(caller)
     const root = chain.at(-1) as Session
     const policy = this.host.policy()
-    const rows = await this.host.store.listSessions()
     if (caller.archived)
       throw new ControlFailure('scope_denied', 'Restore the parent before delegating.')
     checkDelegation(
       policy,
       chain.length - 1,
-      rows.filter((s) => s.parentSessionId === caller.id).length,
+      await this.#childCount(caller, chief),
       this.host.treeSpend ? await this.host.treeSpend(root.id) : undefined,
     )
     if (!p.driverKind)
@@ -1778,8 +1965,7 @@ export class AgentControlService {
     checkDelegation(
       currentPolicy,
       chain.length - 1,
-      (await this.host.store.listSessions()).filter((row) => row.parentSessionId === caller.id)
-        .length,
+      await this.#childCount(caller, chief),
       this.host.treeSpend ? await this.host.treeSpend(root.id) : undefined,
     )
     if (currentCaller.archived || exceedsPermission(permissionMode, currentCaller.permissionMode))
@@ -2160,6 +2346,12 @@ export class AgentControlService {
     }
     if (target.id === caller.id)
       throw new ControlFailure('scope_denied', 'A session cannot destroy itself.')
+    const chief = await this.#chiefOf(target)
+    if (chief)
+      throw new ControlFailure(
+        'invalid_request',
+        `This is the chat of ${chief.name}, the project's Chief. When the user asks to remove the Chief, use ari chief remove ${chief.id} first.`,
+      )
     const rows = await this.host.store.listSessions()
     const ids = [...descendantIds(rows, target.id), target.id]
     for (const id of ids) {
@@ -2228,11 +2420,19 @@ export class AgentControlService {
         'scope_denied',
         'Session permissions cannot exceed Aria permissions.',
       )
-    for (const lead of await this.#projectLeads(rows, p.projectId)) {
+    const chief = (await this.host.chiefs?.find({ projectId: p.projectId })) ?? null
+    for (const lead of await this.#projectLeads(rows, p.projectId, chief)) {
       // Only Aria creates top-level sessions with a session creator. Its chat
       // may have been deleted; the project's lead keeps its context.
       const changingModel = p.driverKind !== undefined || p.modelId !== undefined
-      if (!changingModel && leadUsable(lead, providers) !== true) continue
+      const usable = changingModel || leadUsable(lead, providers)
+      // A project with a Chief has no other lead to fall back to or to start.
+      if (usable !== true && chief)
+        throw new ControlFailure(
+          usable,
+          `${chief.name}, this project's Chief, runs on a provider or model that is unavailable. Ask the user what it should run on, then use ari chief update ${chief.id} --agent <provider> --model <model>.`,
+        )
+      if (usable !== true) continue
       this.#checkReachPermission(caller, lead)
       const driverKind = p.driverKind ?? lead.driverKind
       const modelId = p.modelId ?? (driverKind === lead.driverKind ? lead.modelId : null)
@@ -2280,7 +2480,11 @@ export class AgentControlService {
           throw new ControlFailure('turn_refused', updated.reason ?? 'Permission update refused.')
       }
       currentLead = await this.#get(lead.id)
-      const prompted = await this.#prompt(current, currentLead, p.text)
+      const prompted = await this.#prompt(
+        current,
+        currentLead,
+        chief ? ariaAskText(p.text) : p.text,
+      )
       return {
         ...prompted,
         reused: true,
@@ -2325,7 +2529,13 @@ export class AgentControlService {
       (entry) => entry.projectId === p.projectId,
     )
     if (!project) throw new ControlFailure('project_not_found', 'Project not found.')
-    const leads = await this.#projectLeads(rows, p.projectId)
+    const chief = (await this.host.chiefs?.find({ projectId: p.projectId })) ?? null
+    if (chief && p.reset)
+      throw new ControlFailure(
+        'invalid_request',
+        `${chief.name} is this project's Chief, so its history is not reset. Change it with ari chief update ${chief.id}, or remove it with ari chief remove ${chief.id} when the user asks.`,
+      )
+    const leads = await this.#projectLeads(rows, p.projectId, chief)
     const lead = leads[0]
     if (!lead) throw new ControlFailure('session_not_found', 'This project has no live Aria lead.')
     if (p.reset) {
@@ -2348,7 +2558,13 @@ export class AgentControlService {
     return { ...switched, projectId: p.projectId, lead: switched.session }
   }
 
-  async #projectLeads(rows: readonly SessionListEntry[], projectId: string): Promise<Session[]> {
+  /** The project's Chief when it has one, else the leads Aria launched, last asked first. */
+  async #projectLeads(
+    rows: readonly SessionListEntry[],
+    projectId: string,
+    chief: Chief | null,
+  ): Promise<Session[]> {
+    if (chief) return [await this.#get((await this.host.chiefs!.open(chief.id)).sessionId)]
     const leads: Session[] = []
     for (const row of rows) {
       if (row.projectId !== projectId || !isHelmProjectLead(row) || row.archived) continue
@@ -2388,7 +2604,10 @@ export class AgentControlService {
     p: { driverKind?: Session['driverKind']; modelId?: string | null; effort?: string | null },
   ) {
     const self = caller.id === target.id && isHelmSession(target)
-    if (!isHelmSession(caller) || (!self && !isHelmProjectSession(target)))
+    if (
+      !isHelmSession(caller) ||
+      (!self && !isHelmProjectSession(target) && !(await this.#chiefOf(target)))
+    )
       throw new ControlFailure(
         'scope_denied',
         'Aria can switch only itself or the project sessions it launched.',

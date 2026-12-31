@@ -39,6 +39,7 @@
     "./cowork": "./src/cowork.ts",
     "./profile": "./src/profile.ts",
     "./bots": "./src/bots.ts",
+    "./chiefs": "./src/chiefs.ts",
     "./bot-cards": "./src/bot-cards.ts",
     "./bot-format": "./src/bot-format.ts",
     "./bot-routine-form": "./src/bot-routine-form.ts",

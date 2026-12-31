@@ -43,6 +43,22 @@ const BOT_USAGE = [
   '  ari bot delete <botId> --key <k> --json   Only when the user explicitly asks.',
   '  Add --bot <botId> to memory, remember, forget and routine commands.',
 ].join('\n')
+// In the order of the app's colour list: a look stores the position.
+const LOOK_COLOURS = ['blue', 'orange', 'pink', 'green', 'yellow', 'cyan', 'violet', 'red']
+const CHIEF_USAGE = [
+  'A Chief is the named lead of one project. Aria only:',
+  '  ari chief list --json                Every Chief: id, name, project, status, chat session, brain.',
+  '  ari chief create --project <projectId> --name "<name>" --agent <provider> --model <model> [options] --key <k> --json',
+  '  ari chief update <chiefId> [--name "<name>"] [--agent <provider> --model <model>] [options] --key <k> --json',
+  '  ari chief ask <chiefId> "<message>" [--wait] --key <k> --json   Then ari session read|wait <sessionId>.',
+  '  ari chief remove <chiefId> --key <k> --json   Only when the user explicitly asks. Its chat, agents and files stay.',
+  'Options for create and update:',
+  '  --effort <level> --permission <mode> --instructions "<standing instructions>" --max-agents <1-16>',
+  `  --shape pebble|round|block|dome|tri|hex|cloud|gem|pill|ghost --colour ${LOOK_COLOURS.join('|')}`,
+  '  --agents-agent <provider> --agents-model <model> [--agents-effort <level>]   What its agents run on; the Chief\u2019s own when unset.',
+  '  create only: --adopt <sessionId>   Turn an existing project lead into the Chief, history included.',
+  '  update only: --agents-same           Put its agents back on the Chief\u2019s own provider and model.',
+].join('\n')
 const failure = (code, message) => ({ ok: false, error: { code, message } })
 
 function parse(argv) {
@@ -63,6 +79,7 @@ function parse(argv) {
     'reset',
     'preview',
     'quiet',
+    'agents-same',
   ])
   for (let i = 0; i < argv.length; i++) {
     const item = argv[i]
@@ -91,6 +108,13 @@ function parse(argv) {
     'permission',
     'workspace',
     'instructions',
+    'max-agents',
+    'shape',
+    'colour',
+    'agents-agent',
+    'agents-model',
+    'agents-effort',
+    'adopt',
     'bot',
     'key',
     'tail',
@@ -645,6 +669,104 @@ function parse(argv) {
         }
       } else throw new Error(usage)
     } else throw new Error(usage)
+  } else if (group === 'chief') {
+    const brain = ['agent', 'model', 'effort']
+    const agents = ['agents-agent', 'agents-model', 'agents-effort']
+    const look = ['shape', 'colour']
+    const profile = [
+      'name',
+      ...brain,
+      'permission',
+      'instructions',
+      'max-agents',
+      ...look,
+      ...agents,
+    ]
+    const options = {
+      list: [],
+      create: [...profile, 'project', 'adopt'],
+      update: [...profile, 'agents-same'],
+      ask: ['wait'],
+      remove: [],
+    }
+    if (!Object.hasOwn(options, verb ?? '')) throw new Error(CHIEF_USAGE)
+    for (const name of Object.keys(flags))
+      if (!['key', 'timeout', 'json', ...options[verb]].includes(name))
+        throw new Error(`Unsupported chief ${verb} option --${name}`)
+    const given = (names) => names.some((name) => flags[name] !== undefined)
+    if (given(agents) && !(flags['agents-agent'] && flags['agents-model']))
+      throw new Error(
+        'The agents\u2019 default needs --agents-agent and --agents-model together, plus optional --agents-effort.',
+      )
+    if (flags['agents-same'] && given(agents))
+      throw new Error('Use either --agents-same or --agents-agent with --agents-model')
+    const maxAgents = flags['max-agents'] === undefined ? undefined : Number(flags['max-agents'])
+    if (maxAgents !== undefined && !(Number.isInteger(maxAgents) && maxAgents > 0))
+      throw new Error('--max-agents takes a whole number, such as 3')
+    const colour = flags.colour ? LOOK_COLOURS.indexOf(flags.colour.toLowerCase()) : undefined
+    if (colour === -1) throw new Error(`--colour takes one of ${LOOK_COLOURS.join(', ')}`)
+    const choices = {
+      ...(flags.name ? { name: flags.name.trim() } : {}),
+      ...(flags.agent ? { driverKind: flags.agent } : {}),
+      ...(flags.model ? { modelId: flags.model } : {}),
+      ...(flags.effort ? { effort: flags.effort } : {}),
+      ...(flags.permission ? { permissionMode: flags.permission } : {}),
+      ...(flags.instructions ? { instructions: flags.instructions } : {}),
+      ...(maxAgents === undefined ? {} : { maxAgents }),
+      ...(given(look)
+        ? {
+            look: {
+              ...(flags.shape ? { shape: flags.shape } : {}),
+              ...(colour === undefined ? {} : { colour }),
+            },
+          }
+        : {}),
+      ...(flags['agents-same'] ? { agents: null } : {}),
+      ...(given(agents)
+        ? {
+            agents: {
+              driverKind: flags['agents-agent'],
+              modelId: flags['agents-model'],
+              effort: flags['agents-effort'] || null,
+            },
+          }
+        : {}),
+    }
+    if (verb === 'list') {
+      if (target) throw new Error('chief list takes no arguments')
+      params = {}
+    } else if (verb === 'create') {
+      if (target) throw new Error('chief create takes options only; name the Chief with --name')
+      if (!flags.project || !flags.name?.trim())
+        throw new Error('chief create needs --project and --name')
+      if (!flags.agent || !flags.model)
+        throw new Error(
+          'chief create needs --agent and --model. Ask the user which provider and model the Chief should run on.',
+        )
+      params = {
+        projectId: flags.project,
+        ...choices,
+        ...(flags.adopt ? { adoptSessionId: flags.adopt } : {}),
+        idempotencyKey: key,
+      }
+    } else if (verb === 'ask') {
+      const text = rest.join(' ').trim()
+      if (!target || !text) throw new Error('chief ask needs a Chief id and the message, in quotes')
+      params = { chiefId: target, text, idempotencyKey: key }
+    } else {
+      if (!target || rest.length)
+        throw new Error(`chief ${verb} needs one Chief id from ari chief list`)
+      if (verb === 'update') {
+        if (given(brain) && !(flags.agent && flags.model))
+          throw new Error(
+            'chief update changes the brain with --agent and --model together, plus optional --effort. Ask the user which model to use.',
+          )
+        if (Object.keys(choices).length === 0)
+          throw new Error('chief update needs something to change; ari chief lists the options')
+      }
+      params = { chiefId: target, ...choices, idempotencyKey: key }
+    }
+    method = `chief.${verb}`
   } else if (group === 'routine') {
     if (verb === 'add') {
       if (!flags.prompt || flags.prompt.trim().length === 0)
@@ -676,7 +798,7 @@ function parse(argv) {
     } else throw new Error('Unknown routine command')
   } else
     throw new Error(
-      'Use ari env, ari agents, ari image show <path>, ari projects, ari project <command>, ari sessions, ari session <command>, ari bot <command>, ari routine <command>, ari theme <command>, ari widget <command>, ari frontend <command>, or ari --skill',
+      'Use ari env, ari agents, ari image show <path>, ari projects, ari project <command>, ari sessions, ari session <command>, ari bot <command>, ari chief <command>, ari routine <command>, ari theme <command>, ari widget <command>, ari frontend <command>, or ari --skill',
     )
   return { method, params, flags, timeoutMs }
 }
@@ -787,7 +909,9 @@ async function main(argv) {
   if (
     result.ok &&
     command.flags.wait &&
-    ['session.prompt', 'session.spawn', 'projects.ask', 'bot.ask'].includes(command.method)
+    ['session.prompt', 'session.spawn', 'projects.ask', 'bot.ask', 'chief.ask'].includes(
+      command.method,
+    )
   ) {
     const id = result.result.sessionId || result.result.child.id
     const waited = await request(

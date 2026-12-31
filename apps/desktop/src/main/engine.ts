@@ -18,13 +18,16 @@ import { decideCommand, findQueued, previewDispatch } from '@ari/engine/dispatch
 import type { DispatchIds } from '@ari/engine/dispatcher'
 import type { UnstampedEvent } from '@ari/engine/projection'
 import type { SessionStore } from '@ari/engine/session-store'
+import { chiefToolGuard } from '@ari/engine/chief-guard'
 import { resolveSessionWorkspace } from '@ari/engine/workspace'
 import {
   botSessionInstructions,
+  chiefReminder,
   controlPreamble,
   IMAGE_DISPLAY_GUIDANCE,
   SHARED_FILES_GUIDANCE,
   type BotPersona,
+  type ChiefPersona,
 } from '@ari/engine/control-preamble'
 import { isBotSession } from '@ari/contracts/bots'
 import { customizationPrompt } from '@ari/contracts/customize'
@@ -228,6 +231,11 @@ export interface EngineDeps {
    * Ari's own preamble. Null for any other session.
    */
   botPersona?: (session: Session) => Promise<BotPersona | null>
+  /**
+   * The Chief whose chat this is. Asked for top-level lead sessions at every
+   * turn; a failure stops the turn, since it would run without the Chief's limits.
+   */
+  chief?: (session: Session) => Promise<ChiefPersona | null>
   /**
    * MCP servers this session gets besides Ari's own: a bot's connections, with
    * their secrets already in place. Empty for any other session. The result
@@ -1312,6 +1320,10 @@ export class Engine {
       // thread still holds the copy from its first turn.
       const viaSystem = driver.systemInstructions === true
       const fresh = viaSystem || resumeOf === null
+      const chief =
+        session.lead === true && !session.parentSessionId
+          ? ((await this.#deps.chief?.(session)) ?? null)
+          : null
       const controlNote =
         fresh && hasControl
           ? controlPreamble(
@@ -1319,6 +1331,7 @@ export class Engine {
               await this.#parentTitle(session),
               viaSystem ? 'system' : 'prompt',
               this.#deps.deliversResults?.() ?? true,
+              chief,
             )
           : null
       // A bot's identity, instructions and memory lead; Ari's own note follows.
@@ -1354,7 +1367,14 @@ export class Engine {
       const body =
         command !== null
           ? prompt.trim()
-          : [handoff, imageHint, context, inbox?.text ?? null, customizationPrompt(prompt)]
+          : [
+              handoff,
+              imageHint,
+              chief && !(fresh && hasControl) ? chiefReminder(chief) : null,
+              context,
+              inbox?.text ?? null,
+              customizationPrompt(prompt),
+            ]
               .filter((part) => part !== null)
               .join('\n\n')
       const resolvedAttachments =
@@ -1384,6 +1404,7 @@ export class Engine {
         ...(resolvedAttachments.length > 0 ? { attachments: resolvedAttachments } : {}),
         ...(slash.kind === 'rpc' ? { command: slash.invocation } : {}),
         ...(mcpServers.length > 0 ? { mcpServers } : {}),
+        ...(chief ? { toolGuard: chiefToolGuard } : {}),
       })
       const created = await untilAborted(creating, startup.controller.signal)
       if (created === STARTUP_STOPPED) {
@@ -1973,6 +1994,11 @@ export class Engine {
       },
       () => this.#closing,
     )
+  }
+
+  /** Lets waiting work try again after something outside a turn made room for it. */
+  retryQueued(): void {
+    this.#retryCapacityBlockedQueues()
   }
 
   /** A released folder can unblock a different root's queue. */

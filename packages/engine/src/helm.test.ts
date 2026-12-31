@@ -12,6 +12,7 @@ import { providerTurnContext } from './provider-context'
 import {
   findSessions,
   helmBotsBlock,
+  helmChiefsBlock,
   helmRow,
   helmSnapshot,
   helmReportRecipient,
@@ -2083,4 +2084,13 @@ it('reports a session a bot started back to that bot, and never reroutes a botâ€
   expect(await helmReportRecipient(reads(null), work, 't1')).toBe('aria-now')
   const retired = { ...reads(null), isRetiredCoordinator: (id: string) => id === 'chat' }
   expect(await helmReportRecipient(retired, work, 't1')).toBeNull()
+})
+
+it('lists each projectâ€™s Chief for Aria, and says how many it left out', () => {
+  expect(helmChiefsBlock([])).toBeNull()
+  const row = { chiefId: 'chief_abc123', name: 'Morgan', project: 'Garden', status: 'working' }
+  const block = helmChiefsBlock([row])
+  expect(block).toContain('- Morgan (chief_abc123) leads Garden: working')
+  expect(block).toContain('ari chief ask')
+  expect(helmChiefsBlock(Array.from({ length: 27 }, () => row))).toContain('(2 more;')
 })

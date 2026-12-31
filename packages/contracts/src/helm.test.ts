@@ -24,11 +24,15 @@ it('keeps Aria outside project navigation and recognizes only its persistent pro
     null,
     { ...lead, parentSessionId: 'parent' },
     { ...lead, projectId: 'helm' },
-    { ...lead, createdBy: { kind: 'human' } },
   ]) {
     expect(isHelmProjectLead(other)).toBe(false)
     expect(canSwitchProvider(other)).toBe(other?.projectId === 'helm')
   }
+  // A lead the user started is not Aria's, but may be a Chief, whose provider can change.
+  const own = { ...lead, createdBy: { kind: 'human' } }
+  expect(isHelmProjectLead(own)).toBe(false)
+  expect(canSwitchProvider(own)).toBe(true)
+  expect(canSwitchProvider({ projectId: 'project', createdBy: { kind: 'human' } })).toBe(false)
 })
 
 it('hides every bot home, and lets bots coordinate the way Aria does', async () => {

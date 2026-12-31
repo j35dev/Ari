@@ -35,6 +35,11 @@ const ROUTINE = new Set(['add', 'list', 'ls', 'rm', 'remove'])
  */
 const BOT = new Set(['list', 'memory', 'remember', 'forget', 'create', 'update', 'ask'])
 const BOT_ROUTINE = new Set(['add', 'list', 'ls', 'pause', 'resume', 'rm', 'remove'])
+/**
+ * Reading Chiefs, or Aria managing them; the service keeps the changes to Aria.
+ * Removing one keeps the usual prompt, as deleting a bot does.
+ */
+const CHIEF = new Set(['list', 'create', 'update', 'ask'])
 const COMMAND_WORDS = new Set(['ari', 'ari.cmd', '$ARI_CLI', '"$ARI_CLI"'])
 const ORCHESTRATION = new Set([
   'view',
@@ -100,7 +105,11 @@ function isSafeInvocation(segment: string): boolean {
   const head = space === -1 ? trimmed : trimmed.slice(0, space)
   if (!COMMAND_WORDS.has(head)) return false
   const args = words(space === -1 ? '' : trimmed.slice(space + 1))
-  if (args === null) return false
+  return args !== null && isSafeControlArgs(args)
+}
+
+/** The same check for an `ari` command already split into its arguments. */
+export function isSafeControlArgs(args: readonly string[]): boolean {
   const [first, second] = args
   if (first === undefined) return false
   if (TOP_LEVEL.has(first)) return true
@@ -123,6 +132,7 @@ function isSafeInvocation(segment: string): boolean {
     return second === 'routine'
       ? args[2] !== undefined && BOT_ROUTINE.has(args[2])
       : second !== undefined && BOT.has(second)
+  if (first === 'chief') return second !== undefined && CHIEF.has(second)
   if (first === 'task' || first === 'orchestration')
     return second !== undefined && ORCHESTRATION.has(second)
   return first === 'parent' && second === 'message'

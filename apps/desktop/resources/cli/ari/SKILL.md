@@ -633,6 +633,8 @@ turn finishes with its original settings before follow-up work uses the new ones
 Changing providers requires a model. The result includes
 `reused`, `lead` and `agent`. Send lead follow-ups through `project ask`.
 `project lead --agent` switches the lead most recently assigned work for Aria.
+When the project has a Chief, `project ask` and `project lead --agent` reach the
+Chief; `project lead --reset` is refused, so its history is never thrown away.
 `project lead --reset` destroys live Aria leads in the project and their workers
 and worktrees, preserving archived leads and their workers; the next `project ask`
 creates a fresh lead. Both lead management
@@ -674,6 +676,11 @@ Aria also manages the user's bots (see Bots below for the commands). The
 model exactly as for project sessions: the one the user named, otherwise ask
 the user once, suggesting your current model. Delete a bot only when the user
 explicitly asks to delete it.
+
+A project may have a Chief: a named lead the user set up for that one project,
+listed in the `[Ari now]` block (see Chiefs below). Send that project's work to
+its Chief with `ari chief ask` instead of starting your own session there,
+unless the user asks for a separate session.
 
 ## Getting results
 
@@ -861,6 +868,44 @@ with higher permissions than its own. Bot chats are not opened with
 the bot, its chat, memory and routines, and stops the work it started. It
 cannot be undone, so unlike the other `ari bot` commands it keeps the usual
 shell permission prompt.
+
+## Chiefs
+
+A Chief is the named lead of one project. The user or Aria gives it work; it
+plans, starts agents in that project, checks their results and reports back. It
+never edits the project itself. A project has at most one Chief. These commands
+are Aria's:
+
+```sh
+ari chief list --json      # every Chief: chiefId, name, projectId, projectName, status, sessionId, agent, agents, maxAgents, work, neverCodes
+ari chief create --project PROJECT_ID --name "Marlow" --agent claude --model MODEL_ID [--effort high] [--max-agents 3] [--instructions "Keep the changelog current."] --key chief-1 --json
+ari chief create --project PROJECT_ID --name "Marlow" --agent claude --model MODEL_ID --adopt LEAD_SESSION_ID --key chief-2 --json
+ari chief update CHIEF_ID [--name ...] [--instructions ...] [--max-agents 5] [--permission ...] [--agent codex --model MODEL_ID [--effort ...]] --key chief-3 --json
+ari chief update CHIEF_ID --agents-agent codex --agents-model MODEL_ID [--agents-effort medium] --key chief-4 --json
+ari chief ask CHIEF_ID "Add a dark mode to the settings page." [--wait] --key ask-1 --json
+ari chief remove CHIEF_ID --key remove-1 --json   # only when the user explicitly asks
+```
+
+Create a Chief only when the user asks for one, on the provider and model the
+user named; otherwise ask the user once and never pick one yourself. Its agents
+run on `--agents-agent` and `--agents-model`, or on the Chief's own provider and
+model when those are unset (`--agents-same` goes back to that). `--max-agents`
+is how many of them work at the same time, 3 unless changed; more work waits in
+the queue instead of failing. `--shape` and `--colour` set its look, picked
+at random when unset. Permissions default to Aria's own and cannot exceed them.
+
+`--adopt` turns an existing project lead into the Chief: the same chat, with its
+history and its agents. `chief ask` queues a message in the Chief's chat like
+`session prompt`; the reply reports back to Aria, and
+`ari session read|wait SESSION_ID` follows it. `neverCodes` says whether Ari
+blocks the Chief's edits on its provider: `enforced`, `partial` (some ways
+around it remain) or `instructions` (it is only told).
+
+`chief remove` forgets the Chief. Its chat stays as the project's ordinary lead
+session, and its agents, their worktrees and every project file stay too.
+
+Inside a Chief's own chat, `ari session spawn` and `ari task launch` may leave
+out the provider and model: its agents have a default.
 
 ## Integrating changes
 

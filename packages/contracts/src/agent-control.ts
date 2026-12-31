@@ -6,6 +6,7 @@ import { frontendIdSchema, frontendUseSchema } from './frontends'
 import { orchestrationParams } from './orchestration'
 import { driverKindSchema, permissionModeSchema } from './common'
 import { botFactSchema, botIdSchema, botRoutineInputSchema, botSchema } from './bots'
+import { chiefBrainSchema, chiefIdSchema, chiefLookSchema, chiefSchema } from './chiefs'
 import { delegationRoleSchema, type DelegationRole } from './session'
 import type { ProjectAgent, ResolvedProjectAgent } from './project'
 import type { HelmProjectContext } from './helm'
@@ -46,6 +47,18 @@ const botTarget = { botId: botIdSchema.optional() }
 const botModelId = botSchema.shape.modelId.unwrap()
 /** `auto` and null leave effort to the provider. */
 const botEffort = botSchema.shape.effort.unwrap().nullish()
+
+/** What `ari chief create` and `ari chief update` may both set. */
+const chiefFields = {
+  /** Whatever is left out keeps its value. */
+  look: chiefLookSchema.partial().optional(),
+  instructions: chiefSchema.shape.instructions.optional(),
+  maxAgents: chiefSchema.shape.maxAgents.optional(),
+  permissionMode: permissionModeSchema.optional(),
+  effort: botEffort,
+  /** What the Chief's agents run on; null puts them back on the Chief's own. */
+  agents: chiefBrainSchema.extend({ modelId: botModelId, effort: botEffort }).nullish(),
+}
 
 /** Explicit navigation only; targets are exact existing identities. */
 export const appOpenParamsSchema = z.discriminatedUnion('view', [
@@ -464,7 +477,50 @@ export const controlParams = {
   'bot.ask': z.strictObject({ botId: botIdSchema, text, idempotencyKey: key }),
   /** Aria only, and only when the user asks: deletes the bot, its chat, memory and routines. */
   'bot.delete': z.strictObject({ botId: botIdSchema, idempotencyKey: key }),
+  'chief.list': z.strictObject({}),
+  /** Aria only, when the user asks: a Chief on the provider and model the user chose. */
+  'chief.create': z.strictObject({
+    ...chiefFields,
+    projectId: target,
+    name: chiefSchema.shape.name,
+    driverKind: driverKindSchema,
+    modelId: botModelId,
+    /** Carry on an existing project lead as the Chief. */
+    adoptSessionId: target.optional(),
+    idempotencyKey: key,
+  }),
+  'chief.update': z
+    .strictObject({
+      ...chiefFields,
+      chiefId: chiefIdSchema,
+      name: chiefSchema.shape.name.optional(),
+      driverKind: driverKindSchema.optional(),
+      modelId: botModelId.optional(),
+      idempotencyKey: key,
+    })
+    // A brain change names the provider and the model together, so both are checked.
+    .refine(
+      (p) => (p.driverKind === undefined && p.effort === undefined) || p.modelId !== undefined,
+      {
+        path: ['modelId'],
+        message: 'Changing the brain needs --agent and --model. Ask the user which model to use.',
+      },
+    )
+    .refine((p) => p.modelId === undefined || p.driverKind !== undefined, {
+      path: ['driverKind'],
+      message: 'Changing the model needs --agent too.',
+    })
+    .refine(
+      (p) => Object.keys(p).some((name) => name !== 'chiefId' && name !== 'idempotencyKey'),
+      'Name something to change.',
+    ),
+  /** Aria only: a message into the Chief's chat; its reply reports back to Aria. */
+  'chief.ask': z.strictObject({ chiefId: chiefIdSchema, text, idempotencyKey: key }),
+  /** Aria only, and only when the user asks. The chat, agents and project files stay. */
+  'chief.remove': z.strictObject({ chiefId: chiefIdSchema, idempotencyKey: key }),
 } as const
+/** The `ari chief` commands; the desktop's Chief service answers them. */
+export type ChiefControlMethod = Extract<keyof typeof controlParams, `chief.${string}`>
 /** The `ari bot` commands; the desktop's bot service answers them. */
 export type BotControlMethod = Extract<keyof typeof controlParams, `bot.${string}`>
 export type ControlMethod = keyof typeof controlParams

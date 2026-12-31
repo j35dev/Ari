@@ -52,6 +52,7 @@ import {
   registerTeamsRpc,
   TeamService,
 } from './bots'
+import { ChiefService, registerChiefsRpc } from './chiefs'
 import {
   startWebMcpServer,
   webSessionServer,
@@ -114,7 +115,7 @@ import { RunningTurnCounter } from './running-turns'
 import { SessionNotifier } from './session-notifier'
 import { ResumeSchedule, routineHost } from './resume-schedule'
 import { controlCliApproval } from '@ari/engine/control-cli'
-import { helmBotsBlock, helmSnapshot } from '@ari/engine/helm'
+import { helmBotsBlock, helmChiefsBlock, helmSnapshot } from '@ari/engine/helm'
 import { initialReadModel } from '@ari/engine/projection'
 import { modelTitleStrategy } from '@ari/engine/title'
 import type { SessionListEntry } from '@ari/engine/session-store'
@@ -1035,6 +1036,7 @@ let appUpdaterRef: UpdateController | null = null
 let agentRuntimeStarted = false
 /** Set once the bot service exists; event publication starts before it does. */
 let botsRef: BotService | null = null
+let chiefsRef: ChiefService | null = null
 let teamsRef: TeamService | null = null
 let remoteRef: RemoteService | null = null
 /** Web Push to paired phones; outlives a window, as the gateway does. */
@@ -1985,6 +1987,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       }
     },
     botPersona: async (session) => (await botsRef?.persona(session)) ?? null,
+    chief: async (session) => (await chiefsRef?.persona(session.id)) ?? null,
     sessionMcpServers: async (session) => {
       if (!isBotSession(session)) return marketplace.sessionServers(session)
       // Every chat of a bot drives that bot's own browser tab.
@@ -2021,9 +2024,20 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const roster = helmBotsBlock(
         bots.map(({ bot, status }) => ({ botId: bot.id, name: bot.name, role: bot.role, status })),
       )
+      const chiefs = await (chiefsRef?.list() ?? Promise.resolve([])).catch(() => [])
+      const leads = helmChiefsBlock(
+        chiefs
+          .filter((view) => view.projectAvailable)
+          .map(({ chief, projectName, status }) => ({
+            chiefId: chief.id,
+            name: chief.name,
+            project: projectName ?? chief.projectId,
+            status,
+          })),
+      )
       const name = (await profileRef?.name().catch(() => '')) ?? ''
-      const who = name ? `\n\nThe user's name is ${name}.` : ''
-      return roster === null ? `${snapshot}${who}` : `${snapshot}\n\n${roster}${who}`
+      const who = name ? `The user's name is ${name}.` : null
+      return [snapshot, leads, roster, who].filter((part) => part !== null).join('\n\n')
     },
     deliversResults: () => {
       const { enabled, autoDeliverResults } = getSettingsStore().current.delegation
@@ -2182,6 +2196,35 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     if (botsRef === bots) botsRef = null
     if (teamsRef === teams) teamsRef = null
   })
+  // Chiefs: one named lead per project, each an ordinary session there.
+  const chiefs = new ChiefService({
+    path: join(app.getPath('userData'), 'chiefs.json'),
+    store: getSessionStore(),
+    project: async (projectId) => {
+      await getProjectStore().load()
+      const project = getProjectStore().get(projectId)
+      return project ? { name: project.name, available: project.status === 'ok' } : null
+    },
+    createSession: (input) =>
+      createSession(sessionDeps, { ...input, lead: true, workspaceMode: 'shared' }),
+    dispatch: (command) => engine.dispatch(command),
+    rule: (kind) => driverRegistry.get(kind)?.toolGuard ?? 'instructions',
+    // Before the runtime is up nothing runs; its start announces every Chief again.
+    tasks: async (sessionId) =>
+      runtime
+        ? (await runtime.orchestration.invoke(sessionId, 'orchestration.view', { sessionId }, true))
+            .tasks
+        : [],
+    publish: (frame) => rpcRegistry.publish('chiefs.changed', frame),
+    onRoom: (sessionId) => {
+      engine.retryQueued()
+      void runtime?.orchestration.schedule(sessionId).catch(() => undefined)
+    },
+  })
+  chiefsRef = chiefs
+  shutdownTasks.push(() => {
+    if (chiefsRef === chiefs) chiefsRef = null
+  })
   // An archive follows a session's delegated children, and archived runs lose
   // their control grants.
   const cascadeArchive = async (sessionId: string, archived: boolean): Promise<void> => {
@@ -2279,6 +2322,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         projects: helmProjects,
         themes: themeLibrary,
         bots: (callerId, method, params) => bots.agentControl(callerId, method, params),
+        chiefs: chiefs.control(),
+        chiefMaxAgents: (sessionId) => chiefs.maxAgents(sessionId),
         widgets: widgetLibrary,
         ...(options.frontends ? { frontends: options.frontends } : {}),
         openApp: (callerId, target, requestId, signal) =>
@@ -2934,6 +2979,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     )
   remoteRef = remote
   registerBotsRpc(r, bots, marketplace)
+  registerChiefsRpc(r, chiefs)
   registerTeamsRpc(r, teams)
   registerMarketplaceRpc(r, marketplace)
   registerComputerRpc(r, computers)
@@ -3476,7 +3522,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('session.tasks', async ({ sessionId }) =>
     (await controlReady).service.tasks(sessionId),
   )
-  const stopOrchestrationRefresh = registerOrchestrationRpc(r, controlReady)
+  const stopOrchestrationRefresh = registerOrchestrationRpc(r, controlReady, {
+    onReady: () => chiefs.announce(),
+    onChanged: (sessionId) => chiefs.activity(sessionId),
+  })
   shutdownTasks.push(stopOrchestrationRefresh)
   contents.once('destroyed', stopOrchestrationRefresh)
 

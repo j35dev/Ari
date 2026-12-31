@@ -6,6 +6,7 @@ import { machinesRpcParams, type MachinesRpcResults } from './machines'
 import { coworkRpcParams, type CoworkRpcResults } from './cowork'
 import { profileRpcParams, type ProfileRpcResults } from './profile'
 import { botIdSchema, botsRpcParams, teamIdSchema, type BotsRpcResults } from './bots'
+import { chiefsRpcParams, type ChiefsRpcResults } from './chiefs'
 import { botComputerRpcParams, type BotComputerRpcResults } from './bot-computer'
 import { orchestrationParams, type OrchestrationResults } from './orchestration'
 import { commandSchema } from './commands'
@@ -383,6 +384,7 @@ export const streamNames = [
   'slack.updates',
   'cowork.updates',
   'profile.updates',
+  'chiefs.changed',
 ] as const
 export type StreamName = (typeof streamNames)[number]
 
@@ -1393,6 +1395,7 @@ export const rpcParams = {
   ...coworkRpcParams,
   ...profileRpcParams,
   ...botsRpcParams,
+  ...chiefsRpcParams,
   ...botComputerRpcParams,
   'remote.status': z.undefined(),
   /**
@@ -1491,6 +1494,7 @@ export interface RpcResults
     CoworkRpcResults,
     ProfileRpcResults,
     BotsRpcResults,
+    ChiefsRpcResults,
     BotComputerRpcResults,
     TriageRpcResults {
   'slack.get': SlackSnapshot

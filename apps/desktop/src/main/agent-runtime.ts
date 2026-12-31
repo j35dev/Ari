@@ -70,6 +70,9 @@ export interface AgentRuntimeOptions {
   themes?: ControlHost['themes']
   /** Answers `ari bot …` for the bot whose session calls it. */
   bots?: ControlHost['bots']
+  chiefs?: ControlHost['chiefs']
+  /** A Chief's own limit on agents working at once, or null for any other tree. */
+  chiefMaxAgents?: (rootSessionId: string) => Promise<number | null>
   widgets?: ControlHost['widgets']
   frontends?: ControlHost['frontends']
   ariaEnabled?: () => boolean
@@ -225,6 +228,7 @@ async function startControlTransport(
     providers: options.providers,
     ...(options.themes === undefined ? {} : { themes: options.themes }),
     ...(options.bots === undefined ? {} : { bots: options.bots }),
+    ...(options.chiefs === undefined ? {} : { chiefs: options.chiefs }),
     ...(options.widgets === undefined ? {} : { widgets: options.widgets }),
     ...(options.frontends === undefined ? {} : { frontends: options.frontends }),
     ...(options.effortsForModel === undefined ? {} : { effortsForModel: options.effortsForModel }),
@@ -456,8 +460,10 @@ async function startControlTransport(
         )
           active++
       }
-      if (active >= policy.maxConcurrentChildren)
-        return 'Maximum concurrent child sessions reached.'
+      const limit =
+        (await options.chiefMaxAgents?.(session.rootSessionId ?? session.id)) ??
+        policy.maxConcurrentChildren
+      if (active >= limit) return 'Maximum concurrent child sessions reached.'
       if (policy.maxTreeCostUsd !== null || policy.maxTreeTokens !== null) {
         const exceeded = budgetExceeded(policy, await spendOf(session.rootSessionId ?? session.id))
         if (exceeded !== null)
