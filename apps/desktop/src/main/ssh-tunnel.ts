@@ -55,7 +55,9 @@ export function findSsh(
   return folders.map((folder) => join(folder, name)).find(isFile) ?? null
 }
 
-export type SshReason = 'host_not_running' | 'sign_in' | 'host_key' | 'no_answer' | 'other'
+/** Waiting can fix `no_answer` and `not_ready`; a person has to fix the others. */
+export type SshReason =
+  'host_not_running' | 'sign_in' | 'host_key' | 'no_answer' | 'not_ready' | 'other'
 
 /** An SSH failure, with what a person can do about it. */
 export class SshError extends RemoteError {
@@ -95,7 +97,10 @@ export function sshFailure(
         `Ari is installed on ${target}, but its host is not running. Press Reconnect to start it.`,
       )
     if (code === 'gateway_unavailable')
-      return unreachable(`The Ari host on ${target} is not ready yet. Try again in a moment.`)
+      return new SshError(
+        'not_ready',
+        `The Ari host on ${target} is not ready yet. Try again in a moment.`,
+      )
     if (code === 'invalid_request')
       return unreachable(
         `Ari on ${target} is too old for SSH. Add it again in Settings, Machines to update it.`,
@@ -120,6 +125,12 @@ export function sshFailure(
         `SSH was refused by ${target}, or it asks for a password. Set up an SSH key, so that “${command}” signs in without a question.`,
         command,
       )
+    // A name server that is away for now is not a typing mistake.
+    if (/Could not resolve hostname(?!.*(temporary failure|try again))/i.test(exit.stderr))
+      return new SshError(
+        'other',
+        `SSH does not know the name of ${target}. Check its spelling, and your SSH config.`,
+      )
     return new SshError(
       'no_answer',
       `SSH could not connect to ${target}. Check that “${command}” works in a terminal.`,
@@ -134,7 +145,7 @@ export function sshFailure(
     return unreachable(
       `Ari is not installed on ${target}. Add it again in Settings, Machines to install it.`,
     )
-  return unreachable(`The SSH connection to ${target} ended before Ari answered.`)
+  return new SshError('not_ready', `The SSH connection to ${target} ended before Ari answered.`)
 }
 
 export interface SshTunnelDeps {

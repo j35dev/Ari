@@ -421,7 +421,7 @@ describe('the SSH client', () => {
   it.each([
     [255, 'Host key verification failed.', /does not know the host key/],
     [255, 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!', /has changed/],
-    [255, 'Could not resolve hostname', /could not connect/],
+    [255, 'Could not resolve hostname', /does not know the name of box/],
     [1, 'Error: Cannot find module', /not installed/],
   ])('exit %i with %j is named', (code, stderr, message) => {
     expect(sshFailure(parseSshAddress('ssh://box'), { code, stdout: '', stderr }).message).toMatch(
