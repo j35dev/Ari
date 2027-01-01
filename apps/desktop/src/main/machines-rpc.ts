@@ -16,8 +16,9 @@ export function registerMachinesRpc(
   registry.register('machines.add', (params) => machines.add(params.address, params.name))
   registry.register('machines.pair', (params) => machines.pair(params))
   registry.register('machines.pairStatus', (params) => machines.pairStatus(params.machineId))
-  // A person asked for this computer, so a host that stopped there may start again.
-  registry.register('machines.connect', (params) => machines.connect(params.machineId, true))
+  // A person asked for this computer, so it may wake, and a host that stopped there may start.
+  registry.register('machines.connect', (params) => machines.reach(params.machineId))
+  registry.register('machines.stopConnecting', (params) => machines.stopReaching(params.machineId))
   registry.register('machines.sshHosts', () => sshConfigHosts())
   registry.register('machines.sshCheck', (params) => machines.sshCheck(params.address))
   registry.register('machines.sshSetup', (params) => machines.sshSetup(params))

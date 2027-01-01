@@ -57,6 +57,7 @@ import {
   sessionViewKey,
   parseSessionViewKey,
   type SessionScope,
+  MachineNotReached,
 } from './session-client'
 import { useToast } from '@ari/ui/toast'
 import { Popover } from '@ari/ui/popover'
@@ -64,7 +65,7 @@ import { AriaMark } from '@ari/ui/aria-mark'
 import { chip, cx, outlineButton } from '../../lib/recipes'
 import type { ariaActivity } from '../aria/aria-activity'
 import { TranscriptView } from '../transcript'
-import { PendingMessages, type PendingMessage } from '../transcript/PendingMessages'
+import { PendingMessages, WaitingMessage, type PendingMessage } from '../transcript/PendingMessages'
 import {
   Composer,
   type ComposerDraft,
@@ -104,7 +105,16 @@ import {
   type SessionStatus,
 } from './SessionStatusCapsule'
 import { useSourceControl } from '../changes/use-source-control'
+import { MachineLine } from '../machines/MachineLine'
+import { machineLabel, reachingText } from '../machines/reaching'
 import { useMachines } from '../machines/use-machines'
+import {
+  endWaitingSend,
+  machineNotReached,
+  useSendReturned,
+  useWaitingSend,
+  waitForMachine,
+} from './waiting-send'
 import { historyJournal, type HistoryJournal } from './history-journal'
 import {
   transcriptStore,
@@ -273,8 +283,14 @@ const EMPTY_PROVIDER_CONTEXT = {
 }
 /** How long the rail keeps saying the agent reports back after its last output. */
 const REPORTING_LINGER_MS = 4000
+/** The message waited for its machine, which did not come. */
+class NotReached extends Error {}
+
 /** A load that failed, as one row in the chat column: red dot, message, retry. */
 const NOTICE_ROW = 'ari-chat-column mb-2 flex shrink-0 items-center gap-2.5 px-3 text-[13.5px]'
+
+const hasDraft = (viewKey: string): boolean =>
+  readSessionDraftText(viewKey).trim() !== '' || readSessionDraftIntent(viewKey).images.length > 0
 
 const EMPTY_TELEMETRY: Telemetry = {
   turnCount: 0,
@@ -410,7 +426,14 @@ function SessionViewContent({
   const rpc = useSessionClient()
   const viewKey = rpc.viewKey
   const remote = rpc.scope.kind === 'remote'
-  const [hostCatalog, setHostCatalog] = useState<RemoteModelCatalog | null>(null)
+  /** Its machine is only not connected: what the user does here connects it first. */
+  const asleep = remote && rpc.availability === 'offline'
+  const [readCatalog, setHostCatalog] = useState<RemoteModelCatalog | null>(null)
+  const { machines, inventories } = useMachines()
+  const hostCatalog =
+    readCatalog ??
+    (rpc.scope.kind === 'remote' ? inventories.get(rpc.scope.machineId)?.catalog : null) ??
+    null
   useEffect(() => {
     if (rpc.scope.kind !== 'remote' || rpc.readOnly) return
     let cancelled = false
@@ -435,14 +458,15 @@ function SessionViewContent({
     receiptPending = true
     receiptError = error instanceof Error ? error.message : 'Submission evidence is unreadable.'
   }
-  const hostBlocked = remote && (rpc.readOnly || receiptPending)
+  const unusable = rpc.readOnly && !asleep
+  const hostBlocked = remote && (unusable || receiptPending)
   const actionReason = (operation: string): string | null =>
     remote
       ? receiptPending
         ? 'Check the original submission receipt before another action.'
-        : rpc.readOnly
+        : unusable
           ? (rpc.capabilityReason('events.desktop.subscribe') ?? 'This host session is read-only.')
-          : rpc.capabilityReason(operation)
+          : rpc.capabilityReason(operation, true)
       : null
   const updateReason = actionReason('session.update')
   const [readAloud, setReadAloud] = useState(false)
@@ -471,6 +495,14 @@ function SessionViewContent({
   // History is loading until its replay has been applied, so the transcript
   // never paints an empty state, or animates history in, while it is in flight.
   const loading = historyReadySession !== sessionId
+  // A machine that goes away changes nothing on screen: what it asked and what ran
+  // there is still so. Once it is back, everything since then is read.
+  const [journal, setJournal] = useState({ availability: rpc.availability, reads: 0 })
+  if (journal.availability !== rpc.availability)
+    setJournal(({ reads }) => ({
+      availability: rpc.availability,
+      reads: rpc.availability === 'offline' ? reads : reads + 1,
+    }))
   const historyJournalRef = useRef<HistoryJournal | null>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
   const [running, setRunning] = useState(false)
@@ -636,17 +668,20 @@ function SessionViewContent({
   ).summary
   // Named only where there is a choice of computers: with no hosts set up,
   // "This PC" under every composer would say nothing.
-  const { machines } = useMachines()
   const clientScope = rpc.scope
   const host =
     clientScope.kind === 'remote'
       ? machines.find((item) => item.id === clientScope.machineId)
       : undefined
-  const machineLabel =
+  const hostName = host?.name ?? 'this machine'
+  const workHost = workMachine && machines.find((item) => item.id === workMachine.id)
+  const ownerLabel =
     clientScope.kind === 'remote'
-      ? `${host?.name ?? 'Remote machine'}${host?.status === 'connected' ? '' : ` · ${host?.status ?? 'unavailable'}`}`
+      ? machineLabel(host)
       : workMachine
-        ? `${workMachine.name}${machines.find((item) => item.id === workMachine.id)?.status === 'connected' ? '' : ' · offline'}`
+        ? workHost
+          ? machineLabel(workHost)
+          : `${workMachine.name} · unavailable`
         : machines.length > 0
           ? 'This PC'
           : null
@@ -1010,7 +1045,7 @@ function SessionViewContent({
       unsubscribe?.()
       retiring?.stop()
     }
-  }, [sessionId, store, rpc, rpc.availability])
+  }, [sessionId, store, rpc, journal.reads])
 
   const applyEvent = useCallback((event: JournalEvent, live: boolean) => {
     switch (event.type) {
@@ -1300,12 +1335,17 @@ function SessionViewContent({
               uncertain = true
             }
           }
-          fail(err instanceof Error ? err.message : String(err), uncertain)
+          const reason = err instanceof Error ? err.message : String(err)
+          if (err instanceof MachineNotReached && onRejected) {
+            // The line above the composer says why.
+            onRejected(reason, uncertain)
+            machineNotReached(viewKey)
+          } else fail(reason, uncertain)
           return false
         })
         .finally(() => setReceiptRevision((value) => value + 1))
     },
-    [toast, rpc, remote],
+    [toast, rpc, remote, viewKey],
   )
 
   const rememberUnsent = useCallback(
@@ -1451,7 +1491,8 @@ function SessionViewContent({
                 notes,
                 picks,
                 delivery: 'preparing',
-                autoRestore: false,
+                // Nothing has left yet: closing Ari now brings it back as a draft.
+                autoRestore: remote,
               },
             ]
           : prev.recoveries,
@@ -1480,6 +1521,10 @@ function SessionViewContent({
           }))
       }
       const prepared = (async (): Promise<DraftImage[]> => {
+        if (remote) {
+          const message = { id: receiptId, text, images: composerImages, fromComposer }
+          if (!(await waitForMachine(rpc, message))) throw new NotReached()
+        }
         // A durable ref can outlive bytes removed from disk. Verify restored refs
         // through the existing attachment reader before a prompt can use them.
         const checked = await Promise.all(
@@ -1520,6 +1565,7 @@ function SessionViewContent({
                       images: staged.slice(pickImages.length),
                       picks: stagedPicks,
                       delivery: staged.some((image) => !image.ref) ? 'preparing' : 'pending',
+                      autoRestore: false,
                     }
                   : entry,
               ),
@@ -1554,6 +1600,7 @@ function SessionViewContent({
               restoreDraft,
             ).then((accepted) => {
               if (accepted) {
+                endWaitingSend(viewKey, receiptId, true)
                 if (fromComposer && projectId) {
                   rememberProjectModel(projectId, used, provider, explicit, submittedAt)
                   if (explicit && chosenModelRef.current === chosenModel)
@@ -1577,6 +1624,8 @@ function SessionViewContent({
           (err: unknown) => {
             restoreDraft(undefined, remote && rpc.receipt() !== null)
             if (
+              // The line above the composer says why a machine was not reached.
+              !(err instanceof NotReached) &&
               viewMountedRef.current &&
               !hiddenRef.current &&
               sessionIdRef.current === sessionId
@@ -1590,6 +1639,9 @@ function SessionViewContent({
             }
           },
         )
+        .then((accepted) => {
+          if (accepted !== true) endWaitingSend(viewKey, receiptId, false)
+        })
         .finally(() => {
           setReceiptRevision((value) => value + 1)
           updateSessionDraftIntent(viewKey, (prev) =>
@@ -1842,7 +1894,13 @@ function SessionViewContent({
       void dispatch(
         switchProvider
           ? { type: 'session.provider.switch', sessionId, ...next, effort: null }
-          : { type: 'session.update', sessionId, ...next, ...effort },
+          : {
+              type: 'session.update',
+              sessionId,
+              // A machine changes the provider only through its own command.
+              ...(remote ? { modelId: next.modelId } : next),
+              ...effort,
+            },
         'Couldn’t change model',
       ).then((accepted) => {
         if (modelPicksRef.current !== picks) return
@@ -2103,6 +2161,15 @@ function SessionViewContent({
     [humanPrompts],
   )
   const transcriptEmpty = useTranscriptSelector(store, isEmpty)
+  const storedWaiting = useWaitingSend(viewKey)
+  const waitingSend = storedWaiting?.shown ? storedWaiting : null
+  const sendReturned = useSendReturned(viewKey)
+  const [sendRequest, setSendRequest] = useState(0)
+  // By now the transcript, or the list of unread messages, has the message itself.
+  const delivered = waitingSend?.sent === true && !loading ? waitingSend.id : null
+  useEffect(() => {
+    if (delivered !== null) endWaitingSend(viewKey, delivered, false)
+  }, [viewKey, delivered])
 
   const pendingPlan = useMemo(() => {
     if (pendingQuestion === null) return null
@@ -2125,7 +2192,8 @@ function SessionViewContent({
     !running &&
     !composerAttentionRequired &&
     pendingPlan === null &&
-    turnError === null
+    turnError === null &&
+    waitingSend === null
 
   // At work with no turn, as when a sub-agent's result woke it: the chat shows
   // that like any reply. Only the turn's own controls stay tied to `running`.
@@ -2163,23 +2231,56 @@ function SessionViewContent({
     () => (lastPending ? () => handleEditPending(lastPending) : undefined),
     [lastPending, handleEditPending],
   )
+  const waitingLine =
+    waitingSend === null
+      ? ''
+      : asleep || host?.reaching
+        ? reachingText(hostName, host?.reaching)
+        : 'Sending…'
   const pendingBubbles = useMemo(
     () =>
-      pendingMessages.length > 0 ? (
-        <PendingMessages
-          messages={pendingMessages}
-          running={running}
-          onSend={handleSendPending}
-          onEdit={handleEditPending}
-          onRemove={handleRemovePending}
-        />
+      pendingMessages.length > 0 || waitingSend !== null ? (
+        <>
+          <PendingMessages
+            messages={pendingMessages}
+            running={running}
+            onSend={handleSendPending}
+            onEdit={handleEditPending}
+            onRemove={handleRemovePending}
+          />
+          {waitingSend ? (
+            <WaitingMessage
+              text={waitingSend.text}
+              images={waitingSend.images}
+              status={waitingLine}
+              onCancel={asleep || host?.reaching ? waitingSend.cancel : undefined}
+            />
+          ) : null}
+        </>
+      ) : asleep && transcriptEmpty ? (
+        // Opening a chat never wakes its machine.
+        <p className="flex h-full items-center justify-center text-sm text-fg-subtle">
+          This chat is on {hostName}. Reconnect to read it.
+        </p>
       ) : null,
-    [pendingMessages, running, handleSendPending, handleEditPending, handleRemovePending],
+    [
+      pendingMessages,
+      running,
+      handleSendPending,
+      handleEditPending,
+      handleRemovePending,
+      waitingSend,
+      waitingLine,
+      asleep,
+      transcriptEmpty,
+      hostName,
+      host?.reaching,
+    ],
   )
 
   const status = useMemo<SessionStatus>(
     () => ({
-      machine: machineLabel,
+      machine: ownerLabel,
       branch: git?.branch ?? null,
       additions: git?.additions,
       deletions: git?.deletions,
@@ -2192,7 +2293,7 @@ function SessionViewContent({
       hidden: centered,
     }),
     [
-      machineLabel,
+      ownerLabel,
       git?.branch,
       git?.additions,
       git?.deletions,
@@ -2231,6 +2332,8 @@ function SessionViewContent({
         onSend={handleSend}
         onTriage={handleTriage}
         sendPending={sendPending}
+        sendNote={waitingSend === null ? undefined : null}
+        sendRequest={sendRequest}
         recoveries={recoveries}
         onRecover={recoverMessage}
         onStop={handleStop}
@@ -2434,6 +2537,8 @@ function SessionViewContent({
       handleSend,
       handleTriage,
       sendPending,
+      waitingSend,
+      sendRequest,
       recoveries,
       recoverMessage,
       handleStop,
@@ -2503,7 +2608,7 @@ function SessionViewContent({
           ['input.respond', 'Answers'],
         ] as const
       ).flatMap(([operation, label]) => {
-        const reason = rpc.capabilityReason(operation)
+        const reason = rpc.capabilityReason(operation, true)
         return reason ? [`${label}: ${reason}`] : []
       })
     : []
@@ -2541,8 +2646,9 @@ function SessionViewContent({
       >
         <ParentSessionLink parentSession={parentSession} onOpenSession={onOpenSession} />
         {/* A remote session that cannot act says why on one row in the
-            conversation column, with the one action that can fix it. */}
-        {remote && (rpc.readOnly || receiptPending) ? (
+            conversation column, with the one action that can fix it. A message
+            that is only on its way has no unknown outcome yet. */}
+        {hostBlocked && (unusable || draftIntent.pendingId === undefined) ? (
           <div
             role="status"
             className="ari-chat-column mt-3 flex items-center gap-3 rounded-xl border border-border bg-surface-1 px-3.5 py-2.5"
@@ -2616,7 +2722,9 @@ function SessionViewContent({
               readAloud={readAloud}
               sessionId={sessionId}
               store={store}
-              loading={loading || (historyFailureSession === sessionId && transcriptEmpty)}
+              loading={
+                loading || (historyFailureSession === sessionId && transcriptEmpty && !asleep)
+              }
               loadingEarlier={loadingEarlier}
               onEditUserMessage={handleEditMessage}
               onQuoteAssistant={handleQuoteAssistant}
@@ -2629,7 +2737,8 @@ function SessionViewContent({
               header={<PlanPanel sessionId={sessionId} refreshNonce={planNonce} />}
               onDiffComment={handleDiffComment}
               working={
-                running || workingAlone ? (
+                // Nobody knows what goes on there while it is not connected.
+                (running || workingAlone) && !asleep ? (
                   <WorkingGlyph
                     startedAt={running ? telemetry.startedAt : background.workingSince}
                     waiting={approvals.length > 0 || pendingQuestion !== null}
@@ -2647,7 +2756,18 @@ function SessionViewContent({
             />
           </SubagentLinksContext.Provider>
         </div>
-        {historyFailureSession === sessionId ? (
+        {asleep && waitingSend === null && clientScope.kind === 'remote' ? (
+          <MachineLine
+            machineId={clientScope.machineId}
+            className={NOTICE_ROW}
+            action={sendReturned ? 'Try again' : 'Reconnect'}
+            onAction={() => {
+              if (sendReturned && hasDraft(viewKey)) setSendRequest((count) => count + 1)
+              else void rpc.reconnect().catch(() => undefined)
+            }}
+          />
+        ) : null}
+        {historyFailureSession === sessionId && !asleep ? (
           <div role="status" className={NOTICE_ROW}>
             <span aria-hidden="true" className="ari-status" data-status="error" />
             <span className="min-w-0 flex-1 text-fg">
@@ -2663,7 +2783,7 @@ function SessionViewContent({
             </button>
           </div>
         ) : null}
-        {metadataFailureSession === sessionId ? (
+        {metadataFailureSession === sessionId && !asleep ? (
           <div role="status" className={NOTICE_ROW}>
             <span aria-hidden="true" className="ari-status" data-status="error" />
             <span className="min-w-0 flex-1 text-fg">Session details could not be loaded.</span>
@@ -2835,7 +2955,7 @@ export function useEffortControl({
         .invoke('providers.models')
         .then(apply)
         .catch(() => {
-          if (!cancelled) {
+          if (!cancelled && rpc.availability !== 'offline') {
             setOptions([])
             if (!probesModel) setLoaded(true)
           }
@@ -2948,7 +3068,8 @@ export function PermissionModeChip({
         .invoke('providers.models')
         .then(apply)
         .catch(() => {
-          if (!cancelled) setDiscovered([])
+          // What a machine offered before it went away is still what it offers.
+          if (!cancelled && rpc.availability !== 'offline') setDiscovered([])
         })
     }
     load()

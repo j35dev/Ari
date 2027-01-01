@@ -49,7 +49,7 @@ export function machineChoice(host: SelectionHost): { selectable: boolean; hint:
     // Known without asking the machine, which would only say the same.
     return !host.hasProject && host.cloneReason
       ? { selectable: false, hint: host.cloneReason }
-      : { selectable: true, hint: 'Offline. Connects when you choose it.' }
+      : { selectable: true, hint: 'Connects when you choose it.' }
   }
   if (!host.compatible || host.hasProject || host.cloneReason === undefined)
     return { selectable: false, hint: reason }

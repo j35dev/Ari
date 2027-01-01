@@ -61,6 +61,15 @@ interface Connection extends PendingRouteAttempt {
   pairing?: Promise<void>
   /** Told the confirmation code of a pairing this computer approves itself. */
   onCode?: (code: string) => void
+  /** Commands whose answer is still on its way. */
+  commands: number
+}
+/** Somebody waits for this computer, which may have to wake up first. */
+interface Reach {
+  phase: 'connecting' | 'waking'
+  stop: AbortController
+  cancelled: boolean
+  done: Promise<MachineView>
 }
 interface Subscription {
   machineId: string
@@ -69,6 +78,22 @@ interface Subscription {
   emit: (frame: MachineEventsFrame) => void
   cursor?: number
 }
+/** An open SSH connection nobody uses is closed, so that it does not keep its computer awake. */
+const IDLE_MS = 10 * 60_000
+const REACH_LIMIT_MS = 90_000
+/** A computer that is awake has answered by then. */
+const WAKING_AFTER_MS = 2000
+const NO_ANSWER = 'This computer did not answer.'
+const START_FIRST =
+  'If it is a sandbox that was paused or stopped on purpose, start it first, then try again.'
+/** What a person looks at. Everything else Ari reads by itself. */
+const READ_BY_A_PERSON = new Set([
+  'files.list',
+  'files.read',
+  'changes.turnFile',
+  'scm.desktop.diff',
+])
+
 export interface MachinesServiceDeps {
   dir: string
   /** What Ari installs on a Linux computer over SSH: its own version and no other. */
@@ -88,6 +113,9 @@ export interface MachinesServiceDeps {
   decisionTimeoutMs?: number
   precheckIntervalMs?: number
   moveBackCooldownMs?: number
+  idleMs?: number
+  reachLimitMs?: number
+  wakingAfterMs?: number
   now?: () => number
 }
 
@@ -108,8 +136,10 @@ export class MachinesService {
   readonly #subscriptions = new Map<string, Subscription>()
   readonly #walks = new Map<string, Promise<MachineView>>()
   readonly #prechecks = new Map<string, Promise<MachineView>>()
-  readonly #failures = new Map<string, unknown>()
   readonly #lastSwitch = new Map<string, number>()
+  readonly #reaching = new Map<string, Reach>()
+  readonly #failures = new Map<string, Error>()
+  readonly #lastUse = new Map<string, number>()
   readonly #precheckTimer: ReturnType<typeof setInterval>
   #disposed = false
   #discovery: Promise<MachineDiscovery[]> | null = null
@@ -482,6 +512,103 @@ export class MachinesService {
   }
 
   /**
+   * For a person who wants to use this computer now: keeps a connection that
+   * still answers, and else tries until a paused computer has woken up. Only
+   * this, and adding a computer, may start an SSH process.
+   */
+  async reach(machineId: string): Promise<MachineView> {
+    this.#assertOpen()
+    this.#lastUse.set(machineId, this.#now())
+    const open = this.#connections.get(machineId)
+    if (open?.session.usable === true) {
+      const alive = await this.#network.alive(open.route, open.commands > 0)
+      this.#assertOpen()
+      if (alive && this.#active(machineId, open)) return this.#view(this.#registry.get(machineId))
+    }
+    return (this.#reaching.get(machineId) ?? this.#reach(machineId)).done
+  }
+  #reach(machineId: string): Reach {
+    const overSsh = this.#overSsh(machineId)
+    const stop = new AbortController()
+    let refusal: unknown = null
+    const wakes = (): void => {
+      if (!overSsh || reach.phase === 'waking') return
+      reach.phase = 'waking'
+      this.#changed()
+    }
+    const slow = setTimeout(wakes, this.#deps.wakingAfterMs ?? WAKING_AFTER_MS)
+    const limitMs = this.#deps.reachLimitMs ?? REACH_LIMIT_MS
+    const limit = setTimeout(() => this.#cutReach(machineId), limitMs)
+    const run = async (): Promise<MachineView> => {
+      try {
+        return await retryRefused(
+          async () => {
+            // Every saved route gets its turn before the next pause.
+            const view = await this.connect(machineId, true)
+            if (view.status !== 'offline') return view
+            const failure =
+              this.#failures.get(machineId) ?? new RemoteError('unreachable', NO_ANSWER)
+            // One that was cut short says nothing about the computer.
+            if (!stop.signal.aborted) refusal = failure
+            throw failure
+          },
+          { signal: stop.signal, limitMs, onRefused: wakes },
+        )
+      } catch (error) {
+        // An attempt that was cut short ends first, so that it has no last word.
+        await this.#walks.get(machineId)?.catch(() => undefined)
+        const view = this.#view(this.#registry.get(machineId))
+        if (view.status !== 'offline') return view
+        const failure = stop.signal.aborted ? refusal : error
+        this.#set(
+          machineId,
+          'offline',
+          reach.cancelled
+            ? null
+            : [
+                failure === null ? NO_ANSWER : publicFailure(failure),
+                ...(overSsh && (failure === null || waitingHelps(failure)) ? [START_FIRST] : []),
+              ].join(' '),
+        )
+        return this.#view(this.#registry.get(machineId))
+      } finally {
+        clearTimeout(slow)
+        clearTimeout(limit)
+        this.#reaching.delete(machineId)
+        if (!this.#disposed) this.#changed()
+      }
+    }
+    const reach: Reach = {
+      phase: 'connecting',
+      stop,
+      cancelled: false,
+      done: Promise.resolve() as never,
+    }
+    this.#reaching.set(machineId, reach)
+    reach.done = run().then(() => this.#view(this.#registry.get(machineId)))
+    this.#changed()
+    return reach
+  }
+  /** Nobody waits for this computer any more. */
+  stopReaching(machineId: string): void {
+    const reach = this.#reaching.get(machineId)
+    if (reach === undefined) return
+    reach.cancelled = true
+    this.#cutReach(machineId)
+  }
+  #cutReach(machineId: string): void {
+    this.#reaching.get(machineId)?.stop.abort()
+    for (const attempt of [...this.#pendingRouteAttempts, ...this.#pendingConnections])
+      if (attempt.machineId === machineId) {
+        attempt.controller.abort()
+        this.#closeTunnel(attempt.route)
+      }
+  }
+  #overSsh(machineId: string): boolean {
+    return this.#registry.get(machineId).routes.some((route) => route.kind === 'ssh')
+  }
+
+  /**
    * `start` is for a person who asked for this computer: an Ari that is
    * installed there but stopped is started again. Nothing else starts one.
    */
@@ -516,7 +643,7 @@ export class MachinesService {
       try {
         // SSH can outlive the host behind it, and only a new tunnel finds that out.
         if (start && !this.#settingUp.has(route.origin)) this.#network.release(route)
-        connection = await this.#createConnection(machineId, route, start).catch(
+        connection = await this.#createConnection(machineId, route).catch(
           async (error: unknown) => {
             if (!start || !(error instanceof SshError) || error.reason !== 'host_not_running')
               throw error
@@ -550,10 +677,13 @@ export class MachinesService {
         }
         return this.#view(this.#registry.get(machineId))
       } catch (error) {
-        lastFailure = error
+        if (weightOf(error) >= weightOf(lastFailure)) lastFailure = error
         if (connection !== undefined) this.#drop(machineId, connection, true)
+        // A tunnel that led nowhere would only keep the computer awake.
+        this.#closeTunnel(route)
         if (this.#disposed || !this.#registry.list().some((record) => record.id === machineId))
           throw error
+        if (this.#reaching.get(machineId)?.stop.signal.aborted === true) break
         if (error instanceof RemoteError && error.code === 'unsupported_version') break
       }
     }
@@ -570,9 +700,10 @@ export class MachinesService {
         withoutSandbox: false,
       })
     } catch (error) {
-      if (!(error instanceof SshSetupError)) throw error
-      throw new RemoteError(
-        'unreachable',
+      // Never `no_answer`: what the script did is unknown, so nothing may run it again.
+      if (!(error instanceof SshSetupError)) throw new SshError('other', publicFailure(error))
+      throw new SshError(
+        'other',
         error.command === null ? error.message : `${error.message} ${error.command}`,
       )
     } finally {
@@ -671,9 +802,8 @@ export class MachinesService {
   }
   /**
    * Called for one computer on request, and for all of them every minute. The
-   * minute check leaves a disconnected SSH computer alone: its ProxyCommand may
-   * start a paid machine that was stopped on purpose, so only a person or an
-   * operation reconnects it.
+   * minute check leaves a disconnected SSH computer alone: connecting wakes a
+   * paused one and its ProxyCommand may start a paid one, so only a person does.
    */
   async precheck(machineId?: string): Promise<MachineView[]> {
     this.#assertOpen()
@@ -692,8 +822,31 @@ export class MachinesService {
         this.#prechecks.set(row.id, checking)
       }
       await checking
+      if (machineId === undefined) await this.#closeIdle(row.id)
     }
     return this.list()
+  }
+  /** Ends an SSH connection that nobody used for a while and that the user hears nothing from. */
+  async #closeIdle(machineId: string): Promise<void> {
+    const connection = this.#connections.get(machineId)
+    const idle = (): boolean =>
+      connection !== undefined &&
+      this.#active(machineId, connection) &&
+      connection.pairing === undefined &&
+      connection.commands === 0 &&
+      this.#now() - (this.#lastUse.get(machineId) ?? 0) >= (this.#deps.idleMs ?? IDLE_MS)
+    if (connection?.route.kind !== 'ssh' || !idle()) return
+    if (connection.session.usable) {
+      const sessions = await connection.session.query('session.list').catch(() => null)
+      if (Array.isArray(sessions) && sessions.some(isOpen)) {
+        this.#lastUse.set(machineId, this.#now())
+        return
+      }
+      if (!idle()) return
+    }
+    this.#drop(machineId, connection, true)
+    this.#closeTunnel(connection.route)
+    this.#set(machineId, 'offline', null)
   }
   async #precheck(machineId: string): Promise<MachineView> {
     const active = this.#connections.get(machineId)
@@ -716,7 +869,8 @@ export class MachinesService {
         (this.#deps.moveBackCooldownMs ?? 60_000)
     )
       return this.#view(row)
-    for (const route of row.routes.slice(0, index)) {
+    // Trying an SSH route starts a process, which the minute check never does.
+    for (const route of row.routes.slice(0, index).filter(({ kind }) => kind !== 'ssh')) {
       let candidate: Connection | undefined
       try {
         candidate = await this.#createConnection(machineId, route)
@@ -857,6 +1011,7 @@ export class MachinesService {
     connection?.controller.abort()
     connection?.session.disconnect()
     const removed = this.#registry.remove(machineId)
+    this.stopReaching(machineId)
     this.#views.delete(machineId)
     this.#failures.delete(machineId)
     this.#pairing.delete(machineId)
@@ -867,6 +1022,10 @@ export class MachinesService {
     return { removed }
   }
 
+  /** Setting a computer up runs over SSH too, and is left alone. */
+  #closeTunnel(route: MachineRoute): void {
+    if (!this.#disposed && !this.#settingUp.has(route.origin)) this.#network.release(route)
+  }
   /** Ends an SSH process that no saved computer uses any more. */
   #releaseRoute(route: MachineRoute): void {
     if (
@@ -923,6 +1082,8 @@ export class MachinesService {
     try {
       const result = await connection.session.query(op, params)
       this.#ensureActive(machineId, connection)
+      if (READ_BY_A_PERSON.has(op) || (op === 'terminal.read' && hasOutput(result)))
+        this.#lastUse.set(machineId, this.#now())
       return result
     } catch (error) {
       this.#operationFailed(machineId, connection, error)
@@ -931,7 +1092,14 @@ export class MachinesService {
   }
   async command(machineId: string, rawCommand: RemoteCommand): Promise<unknown> {
     const command = remoteCommandEnvelopeSchema.parse(rawCommand)
-    const connection = await this.#ready(machineId, command.op)
+    this.#lastUse.set(machineId, this.#now())
+    const connection = await this.#ready(machineId, command.op).catch((error: unknown) => {
+      // The command never left, so the caller need not ask what became of it.
+      throw error instanceof RemoteError && error.code === 'unreachable'
+        ? new RemoteError('unauthenticated', error.message)
+        : error
+    })
+    connection.commands++
     try {
       // A lost response is uncertain: preserve the caller's keys and let its
       // machine-scoped command.status receipt resolve it. Never auto-resubmit.
@@ -941,6 +1109,8 @@ export class MachinesService {
     } catch (error) {
       this.#operationFailed(machineId, connection, error)
       throw error
+    } finally {
+      connection.commands--
     }
   }
 
@@ -1032,6 +1202,7 @@ export class MachinesService {
   dispose(): void {
     this.#disposed = true
     clearInterval(this.#precheckTimer)
+    for (const reach of this.#reaching.values()) reach.stop.abort()
     this.clearSubscriptions()
     for (const connection of this.#connections.values()) {
       connection.controller.abort()
@@ -1072,12 +1243,7 @@ export class MachinesService {
     this.#pendingConnections.delete(connection)
     return connection
   }
-  async #createConnection(
-    machineId: string,
-    route: MachineRoute,
-    /** Wait for a computer that refuses SSH while it wakes up. */
-    wait = false,
-  ): Promise<Connection> {
+  async #createConnection(machineId: string, route: MachineRoute): Promise<Connection> {
     this.#assertOpen()
     const row = this.#registry.get(machineId)
     const controller = new AbortController()
@@ -1091,9 +1257,7 @@ export class MachinesService {
     this.#pendingRouteAttempts.add(attempt)
     let connection: Connection | undefined
     try {
-      const { signal } = controller
-      const open = () => this.#routeOptions(row, route, signal)
-      const options = await (wait ? retryRefused(open, { signal }) : open())
+      const options = await this.#routeOptions(row, route, controller.signal)
       this.#ensureRouteAttempt(attempt)
       const credential = new DesktopMachineCredential(
         machineId,
@@ -1137,7 +1301,7 @@ export class MachinesService {
             this.#set(
               machineId,
               machineStatus(state),
-              state === 'connected' ? null : stateError(state),
+              rests(route, machineStatus(state)) ? null : stateError(state),
               session.allowTerminal,
             )
           }
@@ -1151,7 +1315,7 @@ export class MachinesService {
           }
         },
       })
-      connection = { ...attempt, client, credential, session, pin: this.#pin(row) }
+      connection = { ...attempt, client, credential, session, pin: this.#pin(row), commands: 0 }
       this.#pendingConnections.add(connection)
       // Failed unlocks and removed/re-added routes never install stale credentials.
       await credential.load()
@@ -1338,7 +1502,12 @@ export class MachinesService {
     this.#assertOpen()
     let connection = this.#connections.get(machineId)
     if (connection === undefined || !connection.session.usable) {
-      const view = await this.connect(machineId)
+      // Polls, event streams and cached chats all come here, and none of them may wake a
+      // computer. One that is being connected right now is worth waiting for.
+      const view =
+        this.#overSsh(machineId) && !this.#walks.has(machineId)
+          ? this.#view(this.#registry.get(machineId))
+          : await this.connect(machineId)
       if (view.status !== 'connected')
         throw new RemoteError(
           view.status === 'incompatible'
@@ -1397,6 +1566,7 @@ export class MachinesService {
       projectIds: connected ? [...connection.session.projectIds] : [],
       autoPreference: this.#registry.preferences().hostTiers[row.id] ?? 'normal',
       allProjects: connected && connection.session.allProjects === true,
+      ...(this.#reaching.has(row.id) ? { reaching: this.#reaching.get(row.id)!.phase } : {}),
       ...(row.routes.some((route) => route.kind === 'ssh') &&
       isOlder(row.identity?.ariVersion, this.#deps.ariVersion ?? '')
         ? { sshUpdate: true }
@@ -1422,7 +1592,7 @@ export class MachinesService {
             (error.code === 'access_revoked' || error.code === 'invalid_signature')
           ? 'revoked'
           : 'offline'
-    this.#failures.set(id, error)
+    this.#failures.set(id, error instanceof Error ? error : new Error(NO_ANSWER))
     this.#set(id, status, publicFailure(error))
   }
   #operationFailed(id: string, connection: Connection, error: unknown): void {
@@ -1445,7 +1615,10 @@ export class MachinesService {
           error.code === 'authentication_expired' ||
           error.code === 'unauthenticated',
       )
+      // Left open, it would go on talking to a computer that Ari calls offline.
+      this.#closeTunnel(connection.route)
       this.#failed(id, error)
+      if (rests(connection.route, this.#views.get(id)?.status)) this.#set(id, 'offline', null)
     }
   }
   #closeSubscriptions(id: string): void {
@@ -1499,6 +1672,23 @@ export class MachinesService {
   }
 }
 
+/**
+ * An SSH connection that ends while nobody waits for it is how a computer goes
+ * to sleep. That is not a failure: the next message connects it again.
+ */
+const rests = (route: MachineRoute, status: MachineView['status'] | undefined): boolean =>
+  route.kind === 'ssh' && status === 'offline'
+/** The statuses a session moves on from by itself or once the user answers. */
+const OPEN_STATUSES: readonly unknown[] = ['queued', 'running', 'waiting-approval', 'waiting-input']
+/** Whether the user still has something to hear from this `session.list` row. */
+const isOpen = (session: unknown): boolean => {
+  const row = session as { status?: unknown; live?: unknown; background?: unknown } | null
+  if (row?.background === true) return true
+  // A turn that a crashed provider left behind is not working.
+  return OPEN_STATUSES.includes(row?.status) && row?.live !== false
+}
+const hasOutput = (read: unknown): boolean => !!(read as { data?: unknown } | null)?.data
+
 function registryUnavailable(): RemoteError {
   return new RemoteError(
     'internal_error',
@@ -1506,6 +1696,18 @@ function registryUnavailable(): RemoteError {
   )
 }
 
+/**
+ * Which of the failures of several routes to go by: a host that took the access
+ * away, then SSH, which knows whether the computer may only be asleep.
+ */
+const weightOf = (error: unknown): number =>
+  error instanceof SshError
+    ? 2
+    : !(error instanceof RemoteError) || error.code === 'unreachable'
+      ? 0
+      : error.code === 'access_revoked'
+        ? 3
+        : 1
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : 'This address could not be read.'
 

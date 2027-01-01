@@ -1968,7 +1968,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       query: async (machineId, query) => machinesRef!.query(machineId, query),
       command: async (machineId, command) => machinesRef!.command(machineId, command),
       mayAnswerLater: (machineId) => machinesRef?.mayAnswerLater(machineId) ?? true,
-      reach: async (machineId) => machinesRef!.connect(machineId, true),
+      reach: async (machineId) => machinesRef!.reach(machineId),
     },
     store: getSessionStore(),
     workspaces,
@@ -2187,23 +2187,18 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     },
   })
   engineRef = engine
+  const hasBackgroundWork = (id: string): boolean =>
+    claudeSessionPool.hasBackgroundWork(id) ||
+    qoderSessionPool.hasBackgroundWork(id) ||
+    acpSessionPool.hasBackgroundWork(id)
   providerUpdatesRef = new ProviderUpdates({
     ...providerUpdateSessions({
       list: () => getSessionStore().listSessions(),
       liveTurn: (id) => engine.hasLiveTurn(id),
-      backgroundWork: (id) =>
-        claudeSessionPool.hasBackgroundWork(id) ||
-        qoderSessionPool.hasBackgroundWork(id) ||
-        acpSessionPool.hasBackgroundWork(id),
+      backgroundWork: hasBackgroundWork,
       probesBusy: (kind) => providerProbes.busy(kind),
       release: async (id) => {
-        if (
-          engine.hasLiveTurn(id) ||
-          claudeSessionPool.hasBackgroundWork(id) ||
-          qoderSessionPool.hasBackgroundWork(id) ||
-          acpSessionPool.hasBackgroundWork(id)
-        )
-          return false
+        if (engine.hasLiveTurn(id) || hasBackgroundWork(id)) return false
         await releaseProviderConnections(id)
         return true
       },
@@ -3053,6 +3048,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
             .list()
             .map((project) => ({ id: project.id, name: project.name }))
         },
+        backgroundWork: (id) => hasBackgroundWork(id) || resumeSchedule.pending(id),
         listModels: async () => {
           void catalogService.refreshIfStale()
           const [detections, endpoints] = await Promise.all([

@@ -9,6 +9,7 @@ import {
   tab as tabClass,
   tabSelected,
 } from '../../lib/recipes'
+import { MachineLine } from '../machines/MachineLine'
 import { useToolSessionClient } from './tool-session-client'
 import { createTerminalSessionAdapter } from './terminal-session-adapter'
 import { sessionMachine } from '../session/session-machine-access'
@@ -89,6 +90,7 @@ export function TerminalDock({
         ? 'Grant terminal access on the owning machine to open a shell.'
         : rpc.capabilityReason('terminal.create')
     : null
+  const asleep = remote && rpc.availability === 'offline'
   const launchCwd = remote ? '.' : cwd
   const canOpen = !unavailableReason && launchCwd !== undefined
   const dock = useSyncExternalStore(subscribeTerminalDock, terminalDockState)
@@ -232,7 +234,9 @@ export function TerminalDock({
     ? [SHELL_PRESET]
     : PRESETS.filter((p) => p.kind === undefined || installedKinds.has(p.kind))
   const activeTitle = tabs.find((tab) => tab.id === activeId)?.title ?? 'none'
-  const activeError = activeId !== null ? (errorByTab[activeId] ?? null) : null
+  // While the machine is away its own line says so, and each pane starts over afterwards.
+  useEffect(() => (asleep ? () => setErrorByTab({}) : undefined), [asleep])
+  const activeError = activeId !== null && !asleep ? (errorByTab[activeId] ?? null) : null
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
@@ -260,7 +264,7 @@ export function TerminalDock({
                 <button
                   type="button"
                   aria-label={`Close ${tab.title}`}
-                  disabled={remote && rpc.readOnly}
+                  disabled={remote && rpc.readOnly && !asleep}
                   onClick={() => closeTab(tab.id)}
                   className={cx(
                     rowAction,
@@ -302,7 +306,14 @@ export function TerminalDock({
       ) : null}
 
       <TerminalA11y title={activeTitle} />
-      {unavailableReason ? (
+      {asleep && rpc.scope.kind === 'remote' ? (
+        <MachineLine
+          machineId={rpc.scope.machineId}
+          className="flex items-center gap-2 border-b border-border py-1 pl-3 pr-2 text-xs"
+          action="Reconnect"
+          onAction={() => void rpc.reconnect().catch(() => undefined)}
+        />
+      ) : unavailableReason ? (
         <p role="status" className="border-b border-border px-3 py-2 text-xs text-fg-muted">
           {unavailableReason}
         </p>

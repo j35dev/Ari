@@ -156,6 +156,50 @@ describe('Machines settings', () => {
     })
     await waitFor(() => expect(row).toBeChecked())
   })
+  it('says that a computer is waking up after Reconnect, and can stop that', async () => {
+    const user = userEvent.setup()
+    const offline = {
+      ...machineFixture(),
+      name: 'Sandbox',
+      status: 'offline' as const,
+      error: 'SSH could not connect to sandbox.',
+    }
+    let host: object = offline
+    let end: (view: object) => void = () => undefined
+    mocks.invoke.mockImplementation(async (method) => {
+      if (method === 'machines.list') return [host]
+      if (method === 'machines.sshHosts') return []
+      if (method === 'machines.connect') {
+        host = { ...offline, reaching: 'waking' }
+        for (const [topic, , listener] of mocks.subscribe.mock.calls as unknown as [
+          string,
+          object,
+          (rows: unknown) => void,
+        ][])
+          if (topic === 'machines.updates') listener([host])
+        return new Promise((resolve) => (end = resolve))
+      }
+      if (method === 'machines.stopConnecting') {
+        host = { ...offline, error: null }
+        end(host)
+      }
+      return undefined
+    })
+    render(
+      <MachinesProvider>
+        <MachinesSettings />
+      </MachinesProvider>,
+    )
+    // One that sleeps is not an alarm.
+    expect(await screen.findByText(offline.error)).not.toHaveClass('text-danger')
+    await user.click(screen.getByRole('button', { name: 'Reconnect' }))
+    expect(await screen.findByText('Waking up Sandbox…')).toBeInTheDocument()
+    expect(screen.queryByText(offline.error)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(mocks.invoke).toHaveBeenCalledWith('machines.stopConnecting', { machineId: 'host-a' })
+    expect(await screen.findByRole('button', { name: 'Reconnect' })).toBeEnabled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
   it('renames and reconnects the selected machine, and removes only after a concrete confirmation', async () => {
     const host = machineFixture()
     const user = userEvent.setup()

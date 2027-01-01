@@ -222,6 +222,13 @@ it('rejects a repeat interval under the floor, an empty prompt, and an archived 
   )
 })
 
+it('knows which sessions still have something coming', async () => {
+  const routine = await schedule.add({ sessionId: 's', prompt: 'Look again', at: 5_000 })
+  expect([schedule.pending('s'), schedule.pending('other')]).toEqual([true, false])
+  await schedule.remove(routine.id)
+  expect(schedule.pending('s')).toBe(false)
+})
+
 it('removes one routine by id and leaves the others', async () => {
   const first = await schedule.add({ sessionId: 's', prompt: 'first', at: 5_000 })
   const second = await schedule.add({ sessionId: 's', prompt: 'second', at: 6_000 })

@@ -16,6 +16,7 @@ beforeEach(async () => {
   bridge.invoke.mockReset()
   bridge.invoke.mockImplementation(async (method, params) => {
     if (method === 'machines.list') return [desktopMachineFixture()]
+    if (method === 'machines.connect') return desktopMachineFixture()
     if (method === 'machines.command') return success(params.command.op === 'session.desktop.create' ? { sessionId: 'sess_created' } : { accepted: true })
     throw new Error(`Unexpected local call ${method}`)
   })
@@ -62,6 +63,7 @@ describe('first-send host draft facade', () => {
     const draft = createHostDraftClient('host-a', 'lost-draft')
     bridge.invoke.mockImplementation(async (method) => {
       if (method === 'machines.list') return [desktopMachineFixture()]
+      if (method === 'machines.connect') return desktopMachineFixture()
       if (method === 'machines.command') throw new Error('completion lost')
       return { ok: false, error: { code: 'not_found', message: 'not retained' } }
     })
@@ -75,6 +77,7 @@ describe('first-send host draft facade', () => {
     const scope = await draft.checkCreation()
     bridge.invoke.mockImplementation(async (method) => {
       if (method === 'machines.list') return [desktopMachineFixture()]
+      if (method === 'machines.connect') return desktopMachineFixture()
       if (method === 'machines.command') throw new Error('prompt lost')
       return { ok: false, error: { code: 'not_found', message: 'not retained' } }
     })

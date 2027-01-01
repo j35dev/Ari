@@ -437,6 +437,7 @@ export async function pcAndMachine(root: string, options: FixtureOptions = {}) {
       network,
       allowLoopback: true,
       decisionPollMs: 2,
+      reachLimitMs: 1000,
       allowsAgents: (id) => saved.allows(id),
       onChange: (views) => agents?.changed(views),
     })
@@ -459,7 +460,7 @@ export async function pcAndMachine(root: string, options: FixtureOptions = {}) {
             mayAnswerLater: (id) => service.mayAnswerLater(id),
             reach: (id) => {
               reached.push(id)
-              return service.connect(id, true)
+              return service.reach(id)
             },
           },
           store: self.store,

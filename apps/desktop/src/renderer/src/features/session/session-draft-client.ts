@@ -3,6 +3,7 @@ import {
   type remoteDesktopCommandSchema, remoteDesktopCommandResultSchemas, remoteDesktopQueryResultSchemas,
   remoteModelCatalogSchema, type RemoteModelCatalog, type RemoteProjectCatalog, type RemoteProjectWorkspaces,
 } from '@ari/contracts/remote'
+import { connectMachine } from '../machines/reaching'
 import { remoteQuery, sendRemote, readReceipt, resolveReceipt, type RemoteReceipt } from '../machines/remote-client'
 import { assertMachineOperation, machineEpoch } from './session-machine-access'
 import { createSessionClient, type SessionScope } from './session-client'
@@ -61,6 +62,7 @@ export function createHostDraftClient(machineId: string, draftId: string): HostD
     async create(selection: HostDraftSelection) {
       const state = readState()
       if (state) return sessionScope({ sessionId: state.sessionId })
+      await connectMachine(machineId)
       await assertMachineOperation(machineId, 'session.desktop.create')
       return sessionScope(await sendRemote(machineId, receiptScope, { op: 'session.desktop.create', ...selection }, persistCreation))
     },
@@ -76,6 +78,7 @@ export function createHostDraftClient(machineId: string, draftId: string): HostD
       const state = readState()
       if (state?.sessionId !== scope.sessionId) throw new Error('This session was not created by the current draft.')
       if (state.prompted) return { accepted: true }
+      await connectMachine(machineId)
       await assertMachineOperation(machineId, 'session.prompt')
       return sendRemote(machineId, scope.sessionId, { op: 'session.prompt', sessionId: scope.sessionId, text, attachmentIds },
         () => localStorage.setItem(stateKey, JSON.stringify({ ...state, prompted: true })))

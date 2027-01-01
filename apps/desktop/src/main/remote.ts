@@ -110,6 +110,7 @@ export interface RemoteServiceDeps {
   /** Providers this desktop can run, with their catalog models. */
   listModels: () => Promise<RemoteModelCatalog['providers']>
   effortsForModel?: RemoteHostDeps['effortsForModel']
+  backgroundWork?: RemoteHostDeps['backgroundWork']
   allowance?: RemoteHostDeps['allowance']
   redeemReset?: RemoteHostDeps['redeemReset']
   accounts?: RemoteHostDeps['accounts']
@@ -303,6 +304,9 @@ export class RemoteService {
       integration: this.#integration,
       ...(this.#deps.fork === undefined ? {} : { fork: this.#deps.fork }),
       ...(this.#deps.tasks === undefined ? {} : { tasks: this.#deps.tasks }),
+      ...(this.#deps.backgroundWork === undefined
+        ? {}
+        : { backgroundWork: this.#deps.backgroundWork }),
       ...(this.#deps.effortsForModel === undefined
         ? {}
         : { effortsForModel: this.#deps.effortsForModel }),
@@ -542,6 +546,9 @@ export class RemoteService {
           integration: this.#integration,
           ...(this.#deps.fork === undefined ? {} : { fork: this.#deps.fork }),
           ...(this.#deps.tasks === undefined ? {} : { tasks: this.#deps.tasks }),
+          ...(this.#deps.backgroundWork === undefined
+            ? {}
+            : { backgroundWork: this.#deps.backgroundWork }),
           ...(this.#deps.effortsForModel === undefined
             ? {}
             : { effortsForModel: this.#deps.effortsForModel }),

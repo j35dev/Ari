@@ -2,6 +2,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { rmSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
@@ -14,7 +15,7 @@ import { HostActivity } from './host/host-activity'
 import { runHostCommand, startHostControl } from './host/host-control'
 import { MachineNetwork } from './machines-network'
 import { MachinesRegistry } from './machines-registry'
-import { MachinesService } from './machines'
+import { MachinesService, type MachinesServiceDeps } from './machines'
 import { RemoteService } from './remote'
 import { aesGcmSecretBox, hostSecretBox } from './secret-box'
 import { findSsh, sshFailure, SshTunnels, type SshTunnelDeps } from './ssh-tunnel'
@@ -29,12 +30,13 @@ afterEach(async () => {
 
 /** A real gateway, signing identity and control channel, reached only as a host is. */
 async function host(dir = tempDir('ari-ssh-host-')) {
+  const origins: string[] = [SSH_ROUTE_AUDIENCE]
   const remote = new RemoteService(
     {
       engine: {} as Engine,
       store: {
         load: async () => ({ session: null, messages: [], lastSeq: -1 }),
-        listSessions: async () => [],
+        listSessions: async () => box.sessions(),
         subscribe: () => () => {},
       } as unknown as SessionStore,
       dir: join(dir, 'remote'),
@@ -46,10 +48,10 @@ async function host(dir = tempDir('ari-ssh-host-')) {
       listModels: async () => [],
       mintSessionId: () => 'sess_1',
       clientOrigin: () => null,
-      allowedOrigins: () => [SSH_ROUTE_AUDIENCE],
+      allowedOrigins: () => origins,
       routeSigning: {
         secretBox: () => hostSecretBox(dir),
-        servedOrigins: () => [SSH_ROUTE_AUDIENCE],
+        servedOrigins: () => origins,
       },
     },
     { port: 0 },
@@ -69,7 +71,9 @@ async function host(dir = tempDir('ari-ssh-host-')) {
     process.platform === 'win32' ? { path: `\\\\.\\pipe\\ari-host-${randomUUID()}` } : {},
   )
   const box = {
+    sessions: (): unknown[] => [],
     dir,
+    origins,
     remote,
     run,
     endpoint: control.path,
@@ -86,7 +90,7 @@ async function host(dir = tempDir('ari-ssh-host-')) {
 }
 
 function fakeSsh(
-  target: () => { mode?: string; endpoint?: string },
+  target: () => { mode?: string; endpoint?: string; pause?: string },
   /** Sees each script before the computer does. */
   onScript: (script: string) => unknown = () => undefined,
 ) {
@@ -96,14 +100,13 @@ function fakeSsh(
   const deps: SshTunnelDeps = {
     ssh: () => '/usr/bin/ssh',
     spawn: (_file, args) => {
-      const { mode = 'run', endpoint = '' } = target()
+      const { mode = 'run', endpoint = '', pause = '' } = target()
       calls.push(args)
-      const child = spawn(process.execPath, [
-        join(import.meta.dirname, 'testing', 'fake-ssh.cjs'),
-        mode,
-        endpoint,
-        ...args,
-      ])
+      const child = spawn(
+        process.execPath,
+        [join(import.meta.dirname, 'testing', 'fake-ssh.cjs'), mode, endpoint, ...args],
+        { env: { ...process.env, ARI_TEST_PAUSE: pause } },
+      )
       children.push(child)
       if (args.at(-1) === 'sh -s') {
         const end = child.stdin.end.bind(child.stdin)
@@ -119,13 +122,19 @@ function fakeSsh(
   return { deps, children, calls, scripts }
 }
 
-function client(tunnels: SshTunnelDeps, dir = tempDir('ari-ssh-client-')) {
+function client(
+  tunnels: SshTunnelDeps,
+  dir = tempDir('ari-ssh-client-'),
+  deps: Partial<MachinesServiceDeps> = {},
+  network: ConstructorParameters<typeof MachineNetwork>[0] = {},
+) {
   const box = aesGcmSecretBox(randomBytes(32))
   const machines = new MachinesService({
     dir,
     secretBox: () => box,
-    network: new MachineNetwork({ tunnels: new SshTunnels(tunnels) }),
+    network: new MachineNetwork({ tunnels: new SshTunnels(tunnels), ...network }),
     decisionPollMs: 5,
+    ...deps,
   })
   cleanups.push(() => machines.dispose())
   return { machines, dir }
@@ -266,8 +275,11 @@ describe('computers over SSH', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     stdout.end()
     await new Promise((resolve) => setTimeout(resolve, 0))
+    // Node takes the process down if anything is written to a socket that is ending.
+    const late = expect(tunnels.connect('ssh://box')).rejects.toThrow()
+    await new Promise((resolve) => setTimeout(resolve, 20))
     child.emit('close', 0)
-    await lost
+    await Promise.all([lost, late])
     await vi.waitFor(() => expect(child.kill).toHaveBeenCalled())
   })
 
@@ -292,6 +304,7 @@ describe('computers over SSH', () => {
       gateway.close()
       return control.close()
     })
+    await tunnels.open('ssh://box')
     const stream = await tunnels.connect('ssh://box')
     const received = text(stream)
     stream.write('GET / HTTP/1.1\r\n\r\n')
@@ -423,7 +436,7 @@ describe('setting up a computer over SSH', () => {
     expect(await machines.connect(id)).toMatchObject({ status: 'offline' })
     expect(machines.mayAnswerLater(id)).toBe(true)
     refusals = 2
-    expect(await machines.connect(id, true)).toMatchObject({ status: 'connected' })
+    expect(await machines.reach(id)).toMatchObject({ status: 'connected' })
   }, 40_000)
 
   it('ends a check that is cancelled, and its SSH process', async () => {
@@ -470,4 +483,303 @@ describe('the SSH client', () => {
       message,
     )
   })
+})
+
+describe('a computer that is asleep', () => {
+  /** Paired and connected, with a switch for what SSH does next. */
+  async function paired(
+    deps: Partial<MachinesServiceDeps> = {},
+    tunnel: SshTunnelDeps = {},
+    network: Parameters<typeof client>[3] = {},
+  ) {
+    const box = await host()
+    const pause = join(tempDir('ari-ssh-pause-'), 'paused')
+    const modes: string[] = []
+    const ssh = fakeSsh(() => ({ endpoint: box.endpoint, pause, mode: modes.shift() ?? 'run' }))
+    const phases: (string | undefined)[] = []
+    const { machines, dir } = client(
+      { ...ssh.deps, heardMs: 0, ...tunnel },
+      undefined,
+      {
+        wakingAfterMs: 60_000,
+        onChange: ([view]) => {
+          if (phases.at(-1) !== view?.reaching) phases.push(view?.reaching)
+        },
+        ...deps,
+      },
+      network,
+    )
+    const { id } = await machines.add('ssh://my-box')
+    const pending = await vi.waitFor(() => {
+      expect(box.remote.state().pending).not.toBeNull()
+      return box.remote.state().pending!
+    })
+    box.remote.approve(pending.invitationId, pending.confirmationCode)
+    await vi.waitFor(() => expect(machines.list()[0]?.versionReady).toBe(true))
+    await machines.query(id, { op: 'project.list' })
+    // The key of the host is learned right after that, and a second address needs it.
+    await vi.waitFor(() =>
+      expect(new MachinesRegistry(join(dir, 'machines.json')).get(id).hostKey).not.toBeNull(),
+    )
+    const tunnels = () => ssh.calls.filter((args) => args.at(-1)?.endsWith(' bridge')).length
+    /** What a sandbox that paused itself a while ago looks like: SSH gave up on it. */
+    const sleep = async () => {
+      for (const child of ssh.children) child.kill()
+      await Promise.all(ssh.children.map(ended))
+      await machines.query(id, { op: 'project.list' }).catch(() => undefined)
+      expect(machines.list()[0]?.status).toBe('offline')
+      phases.length = 0
+    }
+    return {
+      ...{ box, id, machines, modes, phases, sleep, ssh, tunnels },
+      pause: async () => {
+        writeFileSync(pause, '')
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      },
+      resume: () => rmSync(pause, { force: true }),
+    }
+  }
+
+  it('is connected after the attempts it refuses while it wakes up', async () => {
+    const { id, machines, modes, phases, sleep } = await paired()
+    await sleep()
+    modes.push('asleep', 'asleep')
+    const both = [machines.reach(id), machines.reach(id)]
+    expect(machines.list()[0]).toMatchObject({ status: 'offline', reaching: 'connecting' })
+    for (const view of await Promise.all(both))
+      expect(view).toMatchObject({ status: 'connected', error: null })
+    expect(machines.list()[0]).not.toHaveProperty('reaching')
+    expect(phases).toEqual(['connecting', 'waking', undefined])
+    expect(modes).toEqual([])
+    expect(await machines.query(id, { op: 'project.list' })).toHaveLength(1)
+  }, 30_000)
+
+  it('is called waking up once it takes longer than one that is awake', async () => {
+    const { id, machines, phases, pause, resume, sleep } = await paired({ wakingAfterMs: 50 })
+    await sleep()
+    await pause()
+    const reached = machines.reach(id)
+    await vi.waitFor(() => expect(phases).toEqual(['connecting', 'waking']))
+    resume()
+    expect(await reached).toMatchObject({ status: 'connected' })
+  }, 30_000)
+
+  it('is noticed behind a tunnel that hangs, before anything is sent over it', async () => {
+    const { id, machines, pause, resume, ssh, tunnels } = await paired({}, { pingTimeoutMs: 200 })
+    expect(await machines.reach(id)).toMatchObject({ status: 'connected' })
+    const before = tunnels()
+    const hung = ssh.children.findLast((child) => child.exitCode === null)!
+    await pause()
+    const reached = machines.reach(id)
+    await ended(hung)
+    resume()
+    expect(await reached).toMatchObject({ status: 'connected' })
+    expect(tunnels()).toBe(before + 1)
+  }, 30_000)
+
+  it('is not asked again right after it answered, and a tunnel that answers is kept', async () => {
+    const { id, machines, pause, resume, tunnels } = await paired(
+      {},
+      { heardMs: 60_000, pingTimeoutMs: 100 },
+    )
+    const before = tunnels()
+    await pause()
+    expect(await machines.reach(id)).toMatchObject({ status: 'connected' })
+    resume()
+    expect(tunnels()).toBe(before)
+  }, 30_000)
+
+  it.each([
+    ['refused', /SSH was refused/],
+    ['missing', /not installed/],
+  ])(
+    'fails at once when waiting cannot help: %s',
+    async (mode, message) => {
+      const { id, machines, modes, sleep } = await paired()
+      await sleep()
+      modes.push(mode, 'asleep')
+      const view = await machines.reach(id)
+      expect(view.status).toBe('offline')
+      expect(view.error).toMatch(message)
+      expect(view.error).not.toMatch(/sandbox/)
+      expect(modes).toEqual(['asleep'])
+    },
+    30_000,
+  )
+
+  describe('that has a second address', () => {
+    async function paired2() {
+      let down = false
+      const asleep = await paired(
+        { allowLoopback: true },
+        {},
+        {
+          allowLoopback: true,
+          resolve: async () => {
+            if (down) throw new Error('This address leads nowhere.')
+            return [{ address: '127.0.0.1', family: 4 }]
+          },
+        },
+      )
+      const origin = asleep.box.remote.state().origin!.replace('127.0.0.1', 'localhost')
+      // A host signs for one address at a time.
+      const servedAt = (address: string) => void asleep.box.origins.splice(0, 1, address)
+      servedAt(origin)
+      await asleep.machines.addRoute(asleep.id, origin)
+      servedAt(SSH_ROUTE_AUDIENCE)
+      down = true
+      await asleep.sleep()
+      const answers = () => {
+        servedAt(origin)
+        down = false
+      }
+      return { ...asleep, origin, answers }
+    }
+
+    it('is reached there before Ari waits for SSH', async () => {
+      const { answers, id, machines, modes, origin } = await paired2()
+      answers()
+      modes.push('asleep', 'asleep', 'asleep')
+      expect(await machines.reach(id)).toMatchObject({
+        status: 'connected',
+        effectiveRoute: origin,
+      })
+      expect(modes).toHaveLength(2)
+    }, 30_000)
+
+    it('is woken over SSH when that one does not answer', async () => {
+      const { id, machines, modes, phases } = await paired2()
+      modes.push('asleep', 'asleep')
+      expect(await machines.reach(id)).toMatchObject({
+        status: 'connected',
+        effectiveRoute: 'ssh://my-box',
+      })
+      expect(phases).toEqual(['connecting', 'waking', undefined])
+    }, 30_000)
+
+    it('fails at once when SSH says that waiting cannot help', async () => {
+      const { id, machines, modes } = await paired2()
+      modes.push('refused', 'asleep')
+      const view = await machines.reach(id)
+      expect(view).toMatchObject({ status: 'offline' })
+      expect(view.error).toMatch(/SSH was refused/)
+      expect(modes).toEqual(['asleep'])
+    }, 30_000)
+  })
+
+  it('is given up after the limit, with what to check', async () => {
+    const { id, machines, modes, sleep, ssh } = await paired({ reachLimitMs: 2500 })
+    await sleep()
+    modes.push('asleep', ...Array<string>(9).fill('silent'))
+    const started = Date.now()
+    const view = await machines.reach(id)
+    expect(Date.now() - started).toBeLessThan(6000)
+    expect(view.status).toBe('offline')
+    expect(view.error).toMatch(/could not connect to my-box.*paused or stopped on purpose/)
+    await Promise.all(ssh.children.map(ended))
+  }, 30_000)
+
+  it('is left alone once nobody waits for it', async () => {
+    const { id, machines, modes, sleep, ssh, tunnels } = await paired()
+    await sleep()
+    modes.push('silent')
+    const reached = machines.reach(id)
+    await vi.waitFor(() => expect(modes).toEqual([]))
+    machines.stopReaching(id)
+    expect(await reached).toMatchObject({ status: 'offline', error: null })
+    await Promise.all(ssh.children.map(ended))
+    const before = tunnels()
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    expect(tunnels()).toBe(before)
+  }, 30_000)
+
+  it('is never woken by what Ari does by itself', async () => {
+    const { id, machines, sleep, ssh } = await paired()
+    const frames: unknown[] = []
+    await sleep()
+    const before = ssh.calls.length
+    await machines.precheck()
+    for (const query of [
+      { op: 'session.list' },
+      { op: 'models.list' },
+      { op: 'session.desktop.get', sessionId: 'sess_1' },
+    ] as const)
+      await expect(machines.query(id, query)).rejects.toMatchObject({ code: 'unauthenticated' })
+    await expect(
+      machines.subscribe('sub', { machineId: id, sessionId: 'sess_1', desktop: true }, (frame) =>
+        frames.push(frame),
+      ),
+    ).rejects.toMatchObject({ code: 'unauthenticated' })
+    machines.list()
+    expect(ssh.calls).toHaveLength(before)
+  }, 30_000)
+
+  it('is not woken through a tunnel that broke a moment ago either', async () => {
+    const { id, machines, ssh } = await paired()
+    const before = ssh.calls.length
+    for (const child of ssh.children) child.kill()
+    await Promise.all(ssh.children.map(ended))
+    // Ari still believes it is connected here.
+    expect(machines.list()[0]?.status).toBe('connected')
+    await expect(machines.query(id, { op: 'session.list' })).rejects.toThrow()
+    expect(ssh.calls).toHaveLength(before)
+    // That is how a computer falls asleep, so nothing went wrong.
+    expect(machines.list()[0]).toMatchObject({ status: 'offline', error: null })
+  }, 30_000)
+
+  it('says that a command never left when the tunnel was gone before it', async () => {
+    const { id, machines, ssh } = await paired()
+    for (const child of ssh.children) child.kill()
+    await Promise.all(ssh.children.map(ended))
+    await expect(
+      machines.command(id, {
+        op: 'session.prompt',
+        sessionId: 'sess_1',
+        text: 'Hello',
+        clientCommandId: randomUUID(),
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: 'unauthenticated' })
+  }, 30_000)
+
+  it('is let go once nobody used it for a while, unless something runs there', async () => {
+    let now = 1_000_000
+    let sessions: unknown[] = [session('running')]
+    const { box, id, machines, ssh } = await paired({ now: () => now, idleMs: 600_000 })
+    box.sessions = () => sessions
+    await machines.reach(id)
+    now += 599_000
+    await machines.precheck()
+    expect(machines.list()[0]?.status).toBe('connected')
+    now += 2000
+    await machines.precheck()
+    expect(machines.list()[0]?.status).toBe('connected')
+    // It waits for the user, or has more to say although its turn is over.
+    for (const row of [
+      session('waiting-input'),
+      session('waiting-approval'),
+      session('queued'),
+      { ...session('settled'), background: true },
+    ]) {
+      sessions = [session('idle'), row]
+      now += 601_000
+      await machines.precheck()
+      expect(machines.list()[0]?.status).toBe('connected')
+    }
+    sessions = [session('idle'), session('settled'), session('error')]
+    now += 601_000
+    await machines.precheck()
+    expect(machines.list()[0]).toMatchObject({ status: 'offline', error: null })
+    await Promise.all(ssh.children.map(ended))
+    expect(await machines.reach(id)).toMatchObject({ status: 'connected' })
+  }, 30_000)
+})
+
+const session = (status: string) => ({
+  id: 'sess_1',
+  projectId: 'proj_1',
+  title: 'Work',
+  updatedAt: 1,
+  messageCount: 1,
+  status,
 })

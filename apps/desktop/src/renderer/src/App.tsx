@@ -283,6 +283,16 @@ export interface SessionDefaults {
   workspaceMode?: 'auto' | 'isolated' | 'shared'
 }
 
+/** Opening the terminal of the chat on screen is using its machine, so one that sleeps wakes up. */
+function connectForTerminal(): void {
+  const key = activeSessionOf(splitLayoutSnapshot())
+  const scope = key === null ? null : parseSessionViewKey(key)
+  if (scope?.kind !== 'remote') return
+  const client = createSessionClient(scope)
+  // The terminal itself says what came of it.
+  if (client.availability === 'offline') void client.reconnect().catch(() => undefined)
+}
+
 function Shell({
   onOpenSetup,
   setupCovered,
@@ -663,8 +673,9 @@ function Shell({
   const toggleTerminal = useCallback(() => {
     leaveWorkspaceTool()
     setFullPage(null)
+    if (inspector !== 'terminal') connectForTerminal()
     setInspector((prev) => (prev === 'terminal' ? null : 'terminal'))
-  }, [leaveWorkspaceTool])
+  }, [leaveWorkspaceTool, inspector])
 
   // Closing the browser is a visibility preference, not a pause in agent work.
   // Only an explicit user open enables navigation-driven reveals again.
@@ -1289,6 +1300,7 @@ function Shell({
         setHubOpen(false)
         setWorkspaceDialog(null)
         setFullPage(null)
+        connectForTerminal()
         setInspector('terminal')
       } else if (view === 'browser') {
         setHubOpen(false)
@@ -2095,6 +2107,7 @@ function Shell({
       }
       setFullPage(null)
       if (id === 'browser') setBrowserAutoReveal(inspector !== 'browser')
+      if (id === 'terminal' && inspector !== 'terminal') connectForTerminal()
       setInspector((prev) => (prev === id ? null : id))
     },
     [openSourceControl, openUsage, remoteActive, toast, inspector, setBrowserAutoReveal],
@@ -2477,8 +2490,10 @@ function Shell({
     return (
       scope !== null &&
       (scope.kind === 'local' ||
-        machines.find((machine) => machine.id === scope.machineId)?.allowTerminal === true) &&
-      createSessionClient(scope).capabilityReason('terminal.create') === null
+        machines.find((machine) => machine.id === scope.machineId)?.allowTerminal === true ||
+        // Only a connected machine says whether it allows one.
+        machines.find((machine) => machine.id === scope.machineId)?.status === 'offline') &&
+      createSessionClient(scope).capabilityReason('terminal.create', true) === null
     )
   }
   const openTerminalInPane = useCallback(
@@ -2492,13 +2507,14 @@ function Shell({
       const scope = key === null ? null : parseSessionViewKey(key)
       if (key !== null && scope === null) return
       const client = scope === null ? null : createSessionClient(scope)
-      const reason = client?.capabilityReason('terminal.create')
+      const reason = client?.capabilityReason('terminal.create', true)
       if (reason) {
         toast({ tone: 'info', title: reason })
         return
       }
       void (async () => {
         try {
+          await client?.reconnect()
           let cwd = defaultTerminalRoot
           if (scope?.kind === 'remote') cwd = '.'
           if (scope?.kind === 'local') {
@@ -2536,7 +2552,7 @@ function Shell({
           toast({
             tone: 'danger',
             title: 'Could not open the terminal',
-            description: String(error),
+            description: error instanceof Error ? error.message : String(error),
           })
         }
       })()
@@ -2624,6 +2640,7 @@ function Shell({
         setFullPage(null)
         if (next === 'changes') setSourceControlTab('changes')
         if (next === 'browser') setBrowserAutoReveal(true)
+        if (next === 'terminal') connectForTerminal()
         setInspector(next)
       }
   togglePanelRef.current = togglePanel
@@ -3407,6 +3424,7 @@ function Shell({
                       if (id === 'changes') setSourceControlTab('changes')
                       if (id === 'browser' || inspector === 'browser')
                         setBrowserAutoReveal(id === 'browser')
+                      if (id === 'terminal') connectForTerminal()
                       setInspector(id)
                     }}
                     onClose={() => {
