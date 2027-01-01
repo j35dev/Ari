@@ -7,6 +7,7 @@ import {
   chiefBrainSchema,
   chiefLookSchema,
   chiefSchema,
+  type ChiefPatch,
 } from '@ari/contracts/chiefs'
 import { ChiefStore } from './chiefs'
 
@@ -89,7 +90,8 @@ it('saves Chiefs that Ari 0.6.0 can read, and gives its models for their agents 
   await writeFile(path, JSON.stringify([{ ...made, agents: sentBy060 }]))
   const store = new ChiefStore({ path, now: () => made.updatedAt })
   expect(await store.list()).toEqual([made])
-  expect(await store.update(made.id, { agents: sentBy060 })).toEqual(made)
+  const patch: ChiefPatch = { agents: sentBy060 }
+  expect(await store.update(made.id, patch)).toEqual(made)
   expect(await saved()).toEqual([{ ...made, agents: null }])
 })
 
