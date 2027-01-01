@@ -2,7 +2,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { rmSync, writeFileSync } from 'node:fs'
+import { readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
@@ -557,7 +557,7 @@ describe('a computer that is asleep', () => {
       phases.length = 0
     }
     return {
-      ...{ box, id, machines, modes, phases, sleep, ssh, tunnels },
+      ...{ box, dir, id, machines, modes, phases, sleep, ssh, tunnels },
       pause: async () => {
         writeFileSync(pause, '')
         await new Promise((resolve) => setTimeout(resolve, 200))
@@ -740,6 +740,10 @@ describe('a computer that is asleep', () => {
       await h.sleep()
       await h.machines.reach(h.id)
       await h.machines.query(h.id, read)
+      const chat = { op: 'session.desktop.snapshot', sessionId: 'sess_1', limit: 40 } as const
+      await h.machines.query(h.id, chat)
+      const memory = () => readdirSync(join(h.dir, 'memory'), { recursive: true })
+      await vi.waitFor(() => expect(memory().join()).toContain('.page.json'))
       vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
       cleanups.push(() => vi.useRealTimers())
       statuses.clear()
@@ -747,8 +751,10 @@ describe('a computer that is asleep', () => {
       return {
         ...h,
         statuses,
+        memory,
         runOut: () => vi.setSystemTime(Date.now() + 61_000),
-        stays: () => {
+        stays: async () => {
+          expect(await h.machines.remembered(h.id, chat)).not.toBeNull()
           expect(h.machines.list()[0]).toMatchObject({ status: 'connected', error: null })
           expect([...statuses].filter((status) => status !== 'connected')).toEqual([])
           expect(h.tunnels()).toBe(before)
@@ -762,7 +768,7 @@ describe('a computer that is asleep', () => {
       expect(await machines.query(id, read)).toMatchObject({ last: -1 })
       expect(await machines.command(id, command())).toMatchObject({ accepted: true })
       expect(box.carriedOut).toBe(1)
-      stays()
+      await stays()
     }, 30_000)
 
     it('stays connected when a command or a chat begins with a token that ran out', async () => {
@@ -773,7 +779,7 @@ describe('a computer that is asleep', () => {
       runOut()
       await machines.subscribe('chat', { machineId: id, sessionId, desktop: true }, () => undefined)
       await vi.waitFor(() => expect(box.streams).toBe(1))
-      stays()
+      await stays()
     }, 30_000)
 
     it('stays connected to a host of Ari 0.6.0, which calls that revoked', async () => {
@@ -786,11 +792,11 @@ describe('a computer that is asleep', () => {
         holder.mockReturnValueOnce(undefined)
       }
       expect(await machines.query(id, read)).toMatchObject({ last: -1 })
-      stays()
+      await stays()
     }, 30_000)
 
     it.each(['read', 'command'])('is called revoked when it is, during a %s', async (what) => {
-      const { box, id, machines } = await connected()
+      const { box, id, machines, memory } = await connected()
       const [device] = box.remote.state().devices
       box.onRead = () => void box.remote.revokeDevice(device!.deviceId)
       await expect(
@@ -799,6 +805,7 @@ describe('a computer that is asleep', () => {
       if (what === 'command')
         await expect(machines.query(id, read)).rejects.toMatchObject({ code: 'access_revoked' })
       expect(machines.list()[0]?.status).toBe('revoked')
+      await vi.waitFor(() => expect(memory()).toEqual([]))
     }, 30_000)
   })
 
