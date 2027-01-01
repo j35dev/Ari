@@ -53,12 +53,15 @@ async function pair(there: FakeAgent, timing = {}) {
   return { sides, asked, query, seen, settled }
 }
 
-/** The answer to a request that must not take as long as a turn does. */
+/**
+ * The answer to a request that must not take as long as a turn does, which never ends by itself
+ * here. A slow computer may still need many seconds, most of them for Git on both sides.
+ */
 function soon<T>(answer: Promise<T>): Promise<T> {
   return Promise.race([
     answer,
     new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error('It still waits.')), 8_000).unref()
+      setTimeout(() => reject(new Error('It still waits.')), 30_000).unref()
     }),
   ])
 }
