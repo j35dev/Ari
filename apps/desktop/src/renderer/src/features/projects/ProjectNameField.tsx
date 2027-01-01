@@ -37,6 +37,8 @@ export function ProjectNameField({
   picking,
   onPicking,
   invalid = false,
+  maxLength = 100,
+  placeholder = 'Name your project',
   trailing,
 }: {
   value: ProjectNaming
@@ -46,6 +48,8 @@ export function ProjectNameField({
   picking: boolean
   onPicking: (open: boolean) => void
   invalid?: boolean
+  maxLength?: number
+  placeholder?: string
   trailing?: ReactNode
 }) {
   return (
@@ -75,8 +79,8 @@ export function ProjectNameField({
         aria-label="Project name"
         aria-invalid={invalid || undefined}
         value={value.text}
-        maxLength={100}
-        placeholder="Name your project"
+        maxLength={maxLength}
+        placeholder={placeholder}
         spellCheck={false}
         autoComplete="off"
         onFocus={() => onPicking(false)}

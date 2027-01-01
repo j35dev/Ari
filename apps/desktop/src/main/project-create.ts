@@ -39,7 +39,10 @@ export function defaultProjectsFolder(
   projects: readonly { id: string; path: string }[],
   home: string,
 ): string {
-  const folders = projects.filter((project) => !isHiddenProjectId(project.id))
+  // The home folder itself may be a project. Its neighbours are other people's homes.
+  const folders = projects.filter(
+    (project) => !isHiddenProjectId(project.id) && !inside(resolve(home), resolve(project.path)),
+  )
   const counts = new Map<string, { path: string; count: number }>()
   for (const project of folders) {
     const parent = dirname(resolve(project.path))
@@ -99,7 +102,7 @@ async function safePath(deps: ProjectCreateDeps, path: string): Promise<string> 
   return checkPath(deps, await physicalPath(path))
 }
 
-async function checkPath(deps: ProjectCreateDeps, folder: string): Promise<string> {
+export async function checkPath(deps: ProjectCreateDeps, folder: string): Promise<string> {
   if (folder.length > 32_767)
     throw new ControlFailure('invalid_request', 'Project path is too long.')
   const [home, userData, ...systems] = await Promise.all(
@@ -140,7 +143,7 @@ async function makeFolder(folder: string): Promise<boolean> {
 }
 
 /** The folder a new project goes in, checked, and the plain name of its own folder. */
-async function choosePlace(
+export async function choosePlace(
   deps: ProjectCreateDeps,
   input: { name: string; parent?: string },
 ): Promise<{ parent: string; slug: string }> {
@@ -163,7 +166,7 @@ async function choosePlace(
   }
 }
 
-const numbered = (slug: string, suffix: number): string =>
+export const numbered = (slug: string, suffix: number): string =>
   suffix === 1 ? slug : `${slug}-${suffix}`
 
 /** Where `createProject` would put a project of this name. Makes nothing. */

@@ -55,6 +55,13 @@ import {
   type RemoteTranscriptOperation,
 } from './remote-transcript'
 export * from './remote-transcript'
+import {
+  remoteProjectCommandSchema,
+  remoteProjectOperationSchema,
+  remoteProjectQuerySchema,
+  type RemoteProjectOperation,
+} from './remote-projects'
+export * from './remote-projects'
 
 /**
  * The remote surface is an allowlist, not a filter.
@@ -167,6 +174,7 @@ export type RemoteOperation =
   | RemoteSharedFileOperation
   | RemoteArchiveOperation
   | RemoteTranscriptOperation
+  | RemoteProjectOperation
 
 export const REMOTE_OPERATIONS = remoteOperationSchema.options
 
@@ -351,6 +359,7 @@ export const remoteCommandEnvelopeSchema = z.discriminatedUnion('op', [
   ...remoteBotCommandSchema.options,
   ...remoteChiefCommandSchema.options,
   ...remoteArchiveCommandSchema.options,
+  ...remoteProjectCommandSchema.options,
   // A paired phone chooses effort and permission mode as the desktop composer
   // does; left out, the session takes the desktop's defaults.
   envelope({
@@ -483,6 +492,7 @@ export const remoteQuerySchema = z.discriminatedUnion('op', [
   ...remoteDesktopQuerySchema.options,
   ...remoteBotQuerySchema.options,
   ...remoteChiefQuerySchema.options,
+  ...remoteProjectQuerySchema.options,
   remoteSharedFileQuerySchema,
   remoteTranscriptQuerySchema,
   z.object({ op: z.literal('gateway.info') }),
@@ -788,6 +798,11 @@ export const gatewayInfoSchema = z.object({
       version: z.literal(1),
       operations: z.array(remoteTranscriptOperationSchema).max(50),
     })
+    .strict()
+    .optional(),
+  /** Putting a project on this machine, kept apart for the same reason. */
+  projectsExtension: z
+    .object({ version: z.literal(1), operations: z.array(remoteProjectOperationSchema).max(50) })
     .strict()
     .optional(),
   /**

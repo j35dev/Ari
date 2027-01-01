@@ -3,6 +3,7 @@ import { LOCAL_VOICE_IDS, type LocalVoiceId } from './aria-voices'
 import { triageRpcParams, type TriageRpcResults } from './triage'
 import { slackConfigureSchema, type SlackSnapshot, type SlackMutationResult } from './slack'
 import { machinesRpcParams, type MachinesRpcResults } from './machines'
+import { cloneIdSchema, type CloneSource, type ProjectClone } from './remote-projects'
 import { coworkRpcParams, type CoworkRpcResults } from './cowork'
 import { profileRpcParams, type ProfileRpcResults } from './profile'
 import { botIdSchema, botsRpcParams, teamIdSchema, type BotsRpcResults } from './bots'
@@ -1177,6 +1178,18 @@ export const rpcParams = {
   'project.create': projectPlaceSchema,
   /** Where `project.create` would put that project, without making anything. */
   'project.place': projectPlaceSchema,
+  /** The same clone another machine can be asked for (`remote-projects.ts`), on this one. */
+  'project.clone': z
+    .object({
+      cloneId: cloneIdSchema,
+      url: z.string().min(1).max(2048),
+      name: z.string().trim().min(1).max(120).optional(),
+    })
+    .strict(),
+  'project.clone.get': z.object({ cloneId: cloneIdSchema }).strict(),
+  'project.clone.cancel': z.object({ cloneId: cloneIdSchema }).strict(),
+  /** Where another machine could clone this project from, without this PC's sign-in. */
+  'project.cloneSource': z.object({ id: z.string().min(1) }).strict(),
   'project.rename': z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(120) }),
   'project.close': z.object({ id: z.string().min(1) }),
   'project.setDefaultAgent': z.object({
@@ -1827,6 +1840,10 @@ export interface RpcResults
   'project.open': Project
   'project.create': CreatedProject
   'project.place': ProjectPlace
+  'project.clone': ProjectClone
+  'project.clone.get': ProjectClone | null
+  'project.clone.cancel': { cancelled: boolean }
+  'project.cloneSource': CloneSource
   'project.rename': Project | null
   'project.close': Project | null
   'project.setDefaultAgent': Project | null

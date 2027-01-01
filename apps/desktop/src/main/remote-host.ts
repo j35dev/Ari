@@ -20,6 +20,7 @@ import type {
   RemoteModelCatalog,
   RemoteOperation,
   RemoteProject,
+  RemoteProjectCommand,
   RemoteWorker,
   RemotePushSubscription,
   RemoteRedeem,
@@ -32,7 +33,11 @@ import { isChatProjectId, LOOSE_PROJECT_ID } from '@ari/contracts/loose'
 import { runningBackgroundTasks } from '@ari/contracts/background-task'
 import { withChatFolder, type ChatFolders } from './chat-folders'
 import { descendantIds } from './subtree-ids'
-import { REMOTE_BOT_OPERATIONS, REMOTE_CHIEF_OPERATIONS } from '@ari/contracts/remote'
+import {
+  REMOTE_BOT_OPERATIONS,
+  REMOTE_CHIEF_OPERATIONS,
+  REMOTE_PROJECT_OPERATIONS,
+} from '@ari/contracts/remote'
 import type { ResetChoice } from '@ari/contracts/usage-reset'
 import {
   executeRemoteBot,
@@ -47,6 +52,13 @@ import {
   type ChiefAccess,
   type RemoteChiefsHost,
 } from './remote-chiefs'
+import {
+  executeRemoteProject,
+  isRemoteProjectCommand,
+  isRemoteProjectOperation,
+  queryRemoteProjects,
+  type RemoteProjectsHost,
+} from './remote-projects'
 import type {
   ProviderAccountsResult,
   ProviderAllowance,
@@ -94,7 +106,7 @@ import {
 import {
   HostResourceSampler,
   RemoteWorkspaceSelections,
-  RepositoryIdentities,
+  repositoryIdentities,
 } from './remote-host-metadata'
 import {
   indexRemoteFiles,
@@ -313,6 +325,8 @@ export interface RemoteHostDeps {
   bots?: () => RemoteBotsHost | null
   /** Chiefs. Each belongs to a project, and only a device granted that project reaches it. */
   chiefs?: () => RemoteChiefsHost | null
+  /** Cloning, adding and making projects here, for a device approved for all of them. */
+  projects?: RemoteProjectsHost
   /**
    * Web Push to a phone that asked for it. The subscription is filed under the
    * calling device, with what that device could reach when it subscribed.
@@ -381,7 +395,6 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     deps.attachments === undefined ? null : new RemoteAttachments(deps.attachments)
   const workspaces = new RemoteWorkspaceSelections()
   const reviews = new Map<string, { workspace: string; manifest: GitReviewManifest }>()
-  const identities = new RepositoryIdentities()
   const currentCaller = (caller: RemoteCaller): RemoteCaller | undefined =>
     caller.revalidate ? caller.revalidate() : caller
 
@@ -397,7 +410,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const sessions = await store.listSessions()
     const listed = projects.slice(0, 512)
     const identityOf = (project: (typeof listed)[number]) =>
-      project.status === 'ok' && project.path ? identities.read(project.path) : null
+      project.status === 'ok' && project.path ? repositoryIdentities.read(project.path) : null
     // All at once: the window's first page waits for this list, however many projects there are.
     for (const project of listed) if (granted(caller, project.id)) void identityOf(project)
     const rows = []
@@ -1058,6 +1071,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       ...(deps.aria?.enabled() === true ? (['aria.open', 'aria.newChat'] as const) : []),
       ...(deps.bots === undefined ? [] : REMOTE_BOT_OPERATIONS),
       ...(deps.chiefs === undefined ? [] : REMOTE_CHIEF_OPERATIONS),
+      ...(deps.projects === undefined ? [] : REMOTE_PROJECT_OPERATIONS),
       ...(deps.push === undefined
         ? []
         : (['push.key', 'push.subscribe', 'push.unsubscribe'] as const)),
@@ -1100,6 +1114,10 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         if (chiefs === null) return op === 'chiefs.list' ? [] : null
         return queryRemoteChiefs(chiefs, op, params, chiefAccess(caller))
       }
+      if (isRemoteProjectOperation(op))
+        return deps.projects === undefined
+          ? null
+          : queryRemoteProjects(deps.projects, currentCaller(caller), op, params)
       if (op === 'session.desktop.get') return desktopQuery(caller, op, params)
       if (op in remoteDesktopQueryResultSchemas) {
         const result = await desktopQuery(caller, op, params)
@@ -1332,11 +1350,19 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         }
       }
     }
+    if (isRemoteProjectCommand(command))
+      return deps.projects === undefined
+        ? {
+            ok: false,
+            code: 'unsupported_capability',
+            message: 'Projects cannot be added on this machine.',
+          }
+        : executeRemoteProject(deps.projects, currentCaller(caller), command)
     return executeLegacy(
       caller,
       command as Exclude<
         RemoteCommand,
-        RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand
+        RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand | RemoteProjectCommand
       >,
     )
   }
@@ -1599,7 +1625,10 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
 
   async function executeLegacy(
     caller: RemoteCaller,
-    command: Exclude<RemoteCommand, RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand>,
+    command: Exclude<
+      RemoteCommand,
+      RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand | RemoteProjectCommand
+    >,
   ): Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }> {
     if (command.op === 'session.create') return createSession(caller, command)
     if (command.op === 'session.emptyArchive') return emptyArchive(caller, command.sessionIds)
@@ -1983,7 +2012,10 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
  */
 function commandToEngine(
   command: Exclude<
-    Exclude<RemoteCommand, RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand>,
+    Exclude<
+      RemoteCommand,
+      RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand | RemoteProjectCommand
+    >,
     {
       op:
         | 'session.create'

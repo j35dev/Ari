@@ -29,12 +29,22 @@ import { ModeMark } from '../session/mode-mark'
 import { modeEntries, modeEntryKey, selectedModeEntry } from '../session/permission-modes'
 import { checkoutChoices, type RepositoryGroup } from './repository-groups'
 import {
+  machineChoice,
   manualEligibility,
   selectAutoHost,
   validateSelection,
   type SelectionHost,
 } from './machine-policy'
 import { messageOf } from './remote-client'
+import {
+  endMachineSetup,
+  holdMessage,
+  machineSetupDone,
+  releaseMessage,
+  startMachineSetup,
+  type MachineSetup,
+} from './machine-setup'
+import { MachineSetupFailure, MachineSetupLine } from './MachineSetupLine'
 
 /** The session owner's draft facade supplies these narrow operations. */
 export interface ProjectDraftClient {
@@ -116,15 +126,87 @@ function offersSpeed(
   return model?.speeds?.some((option) => option.id === speed) ?? false
 }
 
+/** Stands for a project that a machine is still getting, so its agent can be chosen meanwhile. */
+const COMING_PROJECT = 'ari:project-on-its-way'
+
+function readAttempt(draftId: string, groupId: string): Attempt | null {
+  const raw = localStorage.getItem(attemptKey(draftId))
+  if (!raw) return null
+  const attempt = attemptSchema.parse(JSON.parse(raw))
+  if (attempt.draftId !== draftId || attempt.groupId !== groupId)
+    throw new Error('Wrong draft scope')
+  return attempt
+}
+
 /** The agent the composer proposed by itself, and the place it was proposed for. */
 type Offer = NonNullable<z.infer<typeof choiceSchema>['offer']>
 
 /** What is saved for a project. The driver is null when nobody has chosen one. */
 export type SavedAgent = Omit<ProjectAgent, 'driverKind'> & { driverKind: DriverKind | null }
 
+interface AgentHints {
+  preference: ReturnType<typeof readProjectModels>
+  saved: SavedAgent | null
+}
+type AgentRow = RemoteModelCatalog['providers'][number]
+
+function suggestModel(
+  available: readonly AgentRow[],
+  { preference, saved }: AgentHints,
+  kind: ProjectAgent['driverKind'],
+): string | null {
+  const row = available.find((provider) => provider.driverKind === kind)
+  if (!row) return null
+  const modelId =
+    preference?.models[kind]?.modelId ?? (saved?.driverKind === kind ? saved.modelId : null)
+  return (modelId && projectModelOffered(row, modelId)) || projectProviderDefault(row)
+}
+
+/** The agent a project's messages go to while nobody has chosen one. */
+function proposeAgent(
+  available: readonly AgentRow[],
+  configured: RemoteModelCatalog['defaults'],
+  hints: AgentHints & { setupAgent: DriverKind | null },
+): Offer['agent'] | null {
+  const { preference, saved, setupAgent } = hints
+  const provider =
+    available.find((row) => row.driverKind === setupAgent) ??
+    available.find((row) => row.driverKind === preference?.driverKind) ??
+    available.find((row) => row.driverKind === saved?.driverKind) ??
+    available.find((row) => row.driverKind === configured?.driverKind) ??
+    available[0]
+  if (!provider) return null
+  const modelId = suggestModel(available, hints, provider.driverKind)
+  const model = provider.models.find((row) => row.id === modelId)
+  const previous = preference?.models[provider.driverKind]
+  const savedEffort =
+    saved?.driverKind === provider.driverKind &&
+    (saved.modelId === null ||
+      (modelId !== null && projectModelOffered(provider, saved.modelId) === modelId))
+      ? saved.effort
+      : null
+  const remembered =
+    previous &&
+    (previous.modelId === null
+      ? modelId === null
+      : modelId !== null && projectModelOffered(provider, previous.modelId) === modelId)
+  const effort = remembered ? previous.effort : savedEffort
+  return {
+    driverKind: provider.driverKind,
+    modelId,
+    effort: (model?.efforts ?? provider.efforts ?? []).some((row) => row.id === effort)
+      ? effort
+      : null,
+    ...(remembered && previous.speed && offersSpeed(model, previous.speed)
+      ? { speed: previous.speed }
+      : {}),
+  }
+}
+
 export function ProjectDraft({
   draftId,
   setup = null,
+  machineSetup = null,
   group,
   hosts,
   initialHostId,
@@ -147,6 +229,8 @@ export function ProjectDraft({
   draftId: string
   /** The setup finished last in this window; a new one brings its agent to an open draft. */
   setup?: { driverKind: DriverKind | null } | null
+  /** What is being done on the chosen machine before it can run this draft. */
+  machineSetup?: MachineSetup | null
   group: RepositoryGroup
   /** Every project this draft could move to, the current one included. */
   projectChoices?: readonly { id: string; name: string }[]
@@ -176,12 +260,7 @@ export function ProjectDraft({
   const loose = isLooseGroup(group.id)
   const [restored] = useState(() => {
     try {
-      const raw = localStorage.getItem(attemptKey(draftId))
-      if (!raw) return { attempt: null, error: null }
-      const attempt = attemptSchema.parse(JSON.parse(raw))
-      if (attempt.draftId !== draftId || attempt.groupId !== group.id)
-        throw new Error('Wrong draft scope')
-      return { attempt, error: null }
+      return { attempt: readAttempt(draftId, group.id), error: null }
     } catch {
       return {
         attempt: null,
@@ -227,7 +306,25 @@ export function ProjectDraft({
       reason: `${hosts.find((host) => host.id === hostId)?.name ?? 'This PC'} runs this draft.`,
     }
   })
-  const selectedHost = hosts.find((host) => host.id === selection.hostId)
+  // One that began for another project or machine is not this choice's.
+  const machine =
+    machineSetup?.groupId === group.id && machineSetup.hostId === selection.hostId
+      ? machineSetup
+      : null
+  const listedHost = hosts.find((host) => host.id === selection.hostId)
+  // The machine has just said that the project is there; its lists follow in a moment.
+  const selectedHost =
+    listedHost && machine?.status === 'ready'
+      ? { ...listedHost, hasProject: true, usableCatalog: true }
+      : listedHost
+  /** The chosen machine cannot run this yet, but it is being set up, or will be at Send. */
+  const preparing =
+    machine !== null
+      ? machine.status !== 'ready'
+      : selection.mode === 'manual' &&
+        selectedHost !== undefined &&
+        manualEligibility(selectedHost) !== null &&
+        machineChoice(selectedHost).selectable
   const hostsRef = useRef(hosts)
   hostsRef.current = hosts
   const choices = checkoutChoices(group, selection.hostId ?? '')
@@ -239,8 +336,12 @@ export function ProjectDraft({
       ? checkoutId
       : choices.length === 1
         ? choices[0]!.projectId
-        : null
-  const [catalog, setCatalog] = useState<RemoteModelCatalog | null>(null)
+        : machine?.projectId && choices.some((row) => row.projectId === machine.projectId)
+          ? machine.projectId
+          : null
+  const [listed, setListed] = useState<{ hostId: string; catalog: RemoteModelCatalog } | null>(null)
+  // Another machine's agents must not be proposed in the moment after switching.
+  const catalog = listed?.hostId === selection.hostId ? listed.catalog : null
   const [catalogFailed, setCatalogFailed] = useState(false)
   // Setup may have connected an agent since the catalog was read.
   const [setupRuns, setSetupRuns] = useState(0)
@@ -266,7 +367,7 @@ export function ProjectDraft({
     // Finishing setup is a choice, so its agent takes the place of the proposed one.
     setSetupAgent(setup.driverKind)
     setOffer(null)
-    setCatalog(null)
+    setListed(null)
     setSetupRuns((n) => n + 1)
   }, [setup])
   // With another machine to choose, the picker below the composer has to stay.
@@ -294,6 +395,7 @@ export function ProjectDraft({
   const [handingOff, setHandingOff] = useState(false)
   const [autoSampling, setAutoSampling] = useState(false)
   const pendingRef = useRef(false)
+  const waiting = pending || machine?.held === true
   const autoGeneration = useRef(0)
   const defaultAutoHandled = useRef(
     Boolean(initialHostId || restored.attempt || savedChoice || restored.error),
@@ -307,75 +409,47 @@ export function ProjectDraft({
   const [failure, setFailure] = useState<string | null>(restored.error)
   const handOff: typeof onCreated = (...args) => {
     onCreated(...args)
+    endMachineSetup(draftId)
     setHandingOff(true)
   }
+  // A message that was held may have been sent by an earlier view of this draft.
+  const sendError = machine?.held === false ? machine.sendError : null
+  const wasHeld = useRef(machine?.held === true)
+  useEffect(() => {
+    const ended = wasHeld.current && machine?.held !== true
+    wasHeld.current = machine?.held === true
+    if (!ended || pendingRef.current) return
+    if (sendError) setFailure(sendError)
+    try {
+      attemptRef.current = readAttempt(draftId, group.id)
+      setAttempt(attemptRef.current)
+    } catch (error) {
+      setFailure(messageOf(error))
+    }
+  }, [draftId, group.id, machine?.held, sendError])
   const canvasRef = useRef<HTMLDivElement>(null)
   const client = useMemo(
     () => (selection.hostId ? clientFor(selection.hostId) : null),
     [clientFor, selection.hostId],
   )
   const locked = workspaceLocked || attempt !== null || restored.error !== null
+  const place = projectId ?? (preparing ? COMING_PROJECT : null)
   const saved = selection.hostId && projectId ? defaultFor(selection.hostId, projectId) : null
-  const preference = projectId ? readProjectModels(group.id) : null
+  const preference = place ? readProjectModels(group.id) : null
   const available = catalog?.providers.filter(readyProjectProvider) ?? []
   const configured = catalog?.defaults
-  const defaultProvider =
-    available.find((row) => row.driverKind === setupAgent) ??
-    available.find((row) => row.driverKind === preference?.driverKind) ??
-    available.find((row) => row.driverKind === saved?.driverKind) ??
-    available.find((row) => row.driverKind === configured?.driverKind) ??
-    available[0]
-  const suggestedModelFor = (kind: ProjectAgent['driverKind']) => {
-    const row = available.find((provider) => provider.driverKind === kind)
-    if (!row) return null
-    const modelId =
-      preference?.models[kind]?.modelId ?? (saved?.driverKind === kind ? saved.modelId : null)
-    return (modelId && projectModelOffered(row, modelId)) || projectProviderDefault(row)
-  }
-  const defaultModel = defaultProvider ? suggestedModelFor(defaultProvider.driverKind) : null
-  const previous = defaultProvider && preference?.models[defaultProvider.driverKind]
-  const savedEffort =
-    saved &&
-    defaultProvider &&
-    saved.driverKind === defaultProvider.driverKind &&
-    (saved.modelId === null ||
-      (defaultModel !== null &&
-        projectModelOffered(defaultProvider, saved.modelId) === defaultModel))
-      ? saved.effort
-      : null
-  const rememberedMatches =
-    previous &&
-    defaultProvider &&
-    (previous.modelId === null
-      ? defaultModel === null
-      : projectModelOffered(defaultProvider, previous.modelId) === defaultModel &&
-        defaultModel !== null)
-  const defaultEffort = rememberedMatches ? previous.effort : savedEffort
-  const defaultEfforts =
-    defaultProvider?.models.find((row) => row.id === defaultModel)?.efforts ??
-    defaultProvider?.efforts ??
-    []
+  const suggestedModelFor = (kind: ProjectAgent['driverKind']) =>
+    suggestModel(available, { preference, saved }, kind)
   const held =
-    offer && offer.hostId === selection.hostId && offer.projectId === projectId ? offer.agent : null
+    offer &&
+    offer.hostId === selection.hostId &&
+    (offer.projectId === place || offer.projectId === COMING_PROJECT)
+      ? offer.agent
+      : null
   const proposed =
-    held ??
-    (projectId && defaultProvider
-      ? {
-          driverKind: defaultProvider.driverKind,
-          modelId: defaultModel,
-          effort: defaultEfforts.some((row) => row.id === defaultEffort) ? defaultEffort : null,
-          ...(rememberedMatches &&
-          previous.speed &&
-          offersSpeed(
-            defaultProvider.models.find((row) => row.id === defaultModel),
-            previous.speed,
-          )
-            ? { speed: previous.speed }
-            : {}),
-        }
-      : null)
-  if (!held && !chosenPick && proposed && projectId && selection.hostId)
-    setOffer({ hostId: selection.hostId, projectId, agent: proposed })
+    held ?? (place ? proposeAgent(available, configured, { preference, saved, setupAgent }) : null)
+  if (!held && !chosenPick && proposed && place && selection.hostId)
+    setOffer({ hostId: selection.hostId, projectId: place, agent: proposed })
   const pick =
     chosenPick ??
     (proposed && {
@@ -451,13 +525,14 @@ export function ProjectDraft({
 
   useEffect(() => {
     let alive = true
-    setCatalog(null)
+    const hostId = selection.hostId
+    setListed(null)
     setCatalogFailed(false)
-    if (!client || !selectedHost?.connected || !selectedHost.compatible) return
+    if (!client || !hostId || !selectedHost?.connected || !selectedHost.compatible) return
     void client
       .catalog()
       .then((next) => {
-        if (alive) setCatalog(next)
+        if (alive) setListed({ hostId, catalog: next })
       })
       .catch((error) => {
         if (!alive) return
@@ -467,7 +542,7 @@ export function ProjectDraft({
     return () => {
       alive = false
     }
-  }, [client, selectedHost?.connected, selectedHost?.compatible, setupRuns])
+  }, [client, selection.hostId, selectedHost?.connected, selectedHost?.compatible, setupRuns])
   useEffect(() => {
     let alive = true
     setWorkspaces(null)
@@ -532,63 +607,153 @@ export function ProjectDraft({
         'The creation result belongs to a different machine. Check the original submission.',
       )
   }
+  const setUpMachine = (hostId: string) =>
+    startMachineSetup(draftId, {
+      hostId,
+      hostName: hosts.find((host) => host.id === hostId)?.name ?? 'this machine',
+      groupId: group.id,
+      localProjectId: group.checkouts.find((checkout) => checkout.local)?.projectId ?? null,
+    })
+  /** What a message goes to that was sent before the machine had named its agents. */
+  const agentOf = async (from: ProjectDraftClient, hostId: string, project: string) => {
+    const { providers, defaults } = await from.catalog()
+    const ready = providers.filter(readyProjectProvider)
+    const usual = defaultFor(hostId, project)
+    const agent = proposeAgent(ready, defaults, {
+      preference: readProjectModels(group.id),
+      saved: usual,
+      setupAgent,
+    })
+    if (!agent) throw new Error('No agent is ready on this machine yet. Set one up there first.')
+    return {
+      pick: {
+        ...agent,
+        permissionMode:
+          usual?.permissionMode ?? defaults?.permissionMode ?? DEFAULT_PERMISSION_MODE,
+      },
+      provider: ready.find((row) => row.driverKind === agent.driverKind),
+    }
+  }
+  const chooseHost = (id: string) => {
+    const host = hosts.find((row) => row.id === id)
+    autoGeneration.current++
+    defaultAutoHandled.current = true
+    endMachineSetup(draftId)
+    setCheckoutId(null)
+    setChosenPick(null)
+    setModelSelected(false)
+    setNativeModeId(null)
+    setWorkspaceToken(undefined)
+    setFailure(null)
+    if (id === 'auto') {
+      chooseAuto()
+      return
+    }
+    setAutoSampling(false)
+    setSelection({
+      mode: 'manual',
+      hostId: id,
+      reason: `${host?.name ?? id} runs this draft.`,
+    })
+    if (host && manualEligibility(host) !== null && machineChoice(host).selectable) setUpMachine(id)
+    onRememberHost(id)
+  }
+  const localHost = hosts.find((host) => host.id === 'local')
+  const localReady = localHost !== undefined && manualEligibility(localHost) === null
+  const stopSetup = () => {
+    if (localReady) {
+      chooseHost('local')
+      return
+    }
+    endMachineSetup(draftId)
+    setSelection({ mode: 'manual', hostId: null, reason: 'Choose a machine for this draft.' })
+  }
   const send = (text: string, files: File[]) => {
     if (pendingRef.current || handingOff || autoSampling || attemptRef.current || restored.error)
       return false
-    const reason =
-      validateSelection(selectedHost, false) ??
-      pickReason ??
-      (!projectId ? 'Choose the checkout on this machine.' : null)
-    if (reason || !client || !pick || !projectId || !selection.hostId) {
+    const reason = preparing
+      ? // Nothing to say about an agent before the machine has named its own.
+        catalog && pickReason
+      : (validateSelection(selectedHost, false) ??
+        pickReason ??
+        (!projectId ? 'Choose the checkout on this machine.' : null))
+    const hostId = selection.hostId
+    if (reason || !client || !hostId || (!preparing && (!pick || !projectId))) {
       setFailure(reason)
       return false
     }
-    const hostId = selection.hostId
     // A machine whose model lacks the chosen speed runs at standard, and is not sent it.
-    const frozenPick = {
+    const chosen = pick && {
       ...pick,
       speed: pick.speed && offersSpeed(model, pick.speed) ? pick.speed : undefined,
     }
     const option = workspaces?.options.find((item) => item.token === workspaceToken)
-    const started: Attempt = {
-      draftId,
-      groupId: group.id,
-      hostId,
-      projectId,
-      text,
-      pick: frozenPick,
-      modelSelected,
-      phase: 'create',
-      scope: null,
+    if (preparing) {
+      if (machine === null || machine.status === 'failed') setUpMachine(hostId)
+      holdMessage(draftId)
     }
     pendingRef.current = true
     setPending(true)
     setFailure(null)
     void (async () => {
+      let refused: string | null = null
       try {
+        const readyProject = preparing ? await machineSetupDone(draftId) : projectId
+        // The setup says by itself why it failed. The message stays where it was typed.
+        if (readyProject === null) return
+        const agent = chosen
+          ? { pick: chosen, provider }
+          : await agentOf(client, hostId, readyProject)
+        const frozenPick = agent.pick
+        const started: Attempt = {
+          draftId,
+          groupId: group.id,
+          hostId,
+          projectId: readyProject,
+          text,
+          pick: frozenPick,
+          modelSelected,
+          phase: 'create',
+          scope: null,
+        }
         // The original Auto host alone is re-sampled. Refusal precedes any durable effect.
         const freshHost =
           selection.mode === 'auto'
             ? (await refreshHosts([hostId])).find((host) => host.id === hostId)
             : selectedHost
         const currentHost = () => {
+          // This view may be gone since the message was sent, and with it what it knew.
+          if (preparing && listedHost)
+            return {
+              ...listedHost,
+              connected: true,
+              compatible: true,
+              hasProject: true,
+              usableCatalog: true,
+            }
           const current = hostsRef.current.find((host) => host.id === hostId)
-          return current && { ...current, resources: freshHost?.resources ?? null }
+          return (
+            current && {
+              ...current,
+              resources: freshHost?.resources ?? null,
+              ...(machine?.status === 'ready' ? { hasProject: true, usableCatalog: true } : {}),
+            }
+          )
         }
         const beforeCreate = validateSelection(currentHost(), selection.mode === 'auto')
         if (beforeCreate) {
-          setFailure(beforeCreate)
+          refused = beforeCreate
           return
         }
         try {
           rememberAttempt(started)
         } catch {
-          setFailure('Save the draft receipt before sending. Free browser storage and try again.')
+          refused = 'Save the draft receipt before sending. Free browser storage and try again.'
           return
         }
         const scope = await client.create({
           draftId,
-          projectId,
+          projectId: readyProject,
           title: text.trim().slice(0, 120) || 'New session',
           pick: frozenPick,
           workspaceToken,
@@ -604,16 +769,16 @@ export function ProjectDraft({
         const submittedAt = Date.now()
         rememberAttempt({ ...started, scope, phase: 'prompt', submittedAt })
         await client.prompt(scope, { draftId, text, attachmentIds })
-        rememberProjectModel(group.id, frozenPick, provider, modelSelected, submittedAt)
+        rememberProjectModel(group.id, frozenPick, agent.provider, modelSelected, submittedAt)
         localStorage.removeItem(attemptKey(draftId))
         handOff(scope, undefined, frozenPick)
       } catch (error) {
-        setFailure(
-          attemptRef.current
-            ? `${messageOf(error)} Check the original submission; it will not be sent again.`
-            : `${messageOf(error)} Select a machine manually.`,
-        )
+        refused = attemptRef.current
+          ? `${messageOf(error)} Check the original submission; it will not be sent again.`
+          : `${messageOf(error)} Select a machine manually.`
       } finally {
+        if (refused !== null) setFailure(refused)
+        if (preparing) releaseMessage(draftId, refused)
         pendingRef.current = false
         setPending(false)
       }
@@ -718,7 +883,7 @@ export function ProjectDraft({
                 // The list has the name as it is now; the draft kept the one it began with.
                 current={projectChoices.find((choice) => choice.id === group.id) ?? group}
                 choices={projectChoices}
-                disabled={locked || pending}
+                disabled={locked || waiting}
                 onSwitch={onSwitchProject}
                 onNewProject={onNewProject}
               />
@@ -732,15 +897,34 @@ export function ProjectDraft({
         onStart={(text) => setIdea({ text, nonce: Date.now() })}
         instead={agentNeeded ? <AgentNeeded /> : undefined}
         blank={loose || empty}
-        recents={pending || handingOff || attempt ? [] : recents}
+        recents={waiting || handingOff || attempt ? [] : recents}
         onOpenRecent={onOpenRecent}
       >
-        {(pending || handingOff) && (
+        {machine && preparing && machine.status !== 'failed' && (
+          <MachineSetupLine setup={machine} onCancel={stopSetup} />
+        )}
+        {machine?.status === 'ready' && !waiting && <MachineSetupLine setup={machine} />}
+        {/* A choice kept from before: nothing starts on that machine until the user sends. */}
+        {preparing && machine === null && selectedHost && !waiting && !attempt && (
+          <p className="mb-3 px-1 text-[13px] text-fg-subtle">
+            {selectedHost.connected
+              ? `The project is cloned on ${selectedHost.name} when you send.`
+              : `${selectedHost.name} is offline. Ari connects it when you send.`}
+          </p>
+        )}
+        {machine?.status === 'failed' && !waiting && (
+          <MachineSetupFailure
+            setup={machine}
+            onRetry={() => setUpMachine(machine.hostId)}
+            onUseThisPc={localReady ? stopSetup : undefined}
+          />
+        )}
+        {(handingOff || (waiting && !preparing)) && (
           <p role="status" className="mb-3 px-1 text-[13px] text-fg-subtle">
             {handingOff ? 'Opening session…' : checking ? 'Checking session…' : 'Starting session…'}
           </p>
         )}
-        {!pending && !handingOff && (failure || attempt) && (
+        {!waiting && !handingOff && (failure || attempt) && (
           <div className="mb-3 flex items-start gap-3 rounded-xl border border-border bg-surface-1 px-3.5 py-3">
             <span aria-hidden className="ari-status mt-[3px]" data-status="attention" />
             <div className="min-w-0 flex-1">
@@ -774,10 +958,10 @@ export function ProjectDraft({
           remoteInput={selection.hostId !== 'local'}
           centered
           disabled={
-            pending || handingOff || autoSampling || attempt !== null || restored.error !== null
+            waiting || handingOff || autoSampling || attempt !== null || restored.error !== null
           }
-          sendPending={pending || handingOff || finding}
-          sendNote={finding ? (pick ? 'Finding your agents…' : null) : undefined}
+          sendPending={waiting || handingOff || (finding && !preparing)}
+          sendNote={preparing ? null : finding ? (pick ? 'Finding your agents…' : null) : undefined}
           onSend={send}
           placeholder={
             loose
@@ -786,7 +970,7 @@ export function ProjectDraft({
           }
           leading={
             <div className="ari-picker-group">
-              {finding && !pick ? (
+              {(finding || (preparing && machine?.status !== 'failed')) && !pick ? (
                 <span
                   role="status"
                   className="inline-flex h-[30px] items-center px-2.5 text-[12.5px] text-fg-muted"
@@ -798,8 +982,8 @@ export function ProjectDraft({
                   driverKind={pick?.driverKind ?? 'ari-core'}
                   modelId={pick?.modelId ?? null}
                   hostCatalog={catalog}
-                  suggestedModelFor={projectId ? suggestedModelFor : undefined}
-                  disabled={attempt !== null || pending}
+                  suggestedModelFor={place ? suggestedModelFor : undefined}
+                  disabled={attempt !== null || waiting}
                   onChange={(next) => {
                     if (attemptRef.current) return
                     // The reasoning level carries over within one agent, as in a
@@ -836,7 +1020,7 @@ export function ProjectDraft({
                       if (pick && !attemptRef.current)
                         setChosenPick({ ...pick, speed: speed ?? undefined })
                     },
-                    disabled: attempt !== null || pending,
+                    disabled: attempt !== null || waiting,
                   }}
                   effort={
                     pick && (efforts.length > 0 || pick.effort !== null)
@@ -846,7 +1030,7 @@ export function ProjectDraft({
                           label: pick.effort ? sentenceCase(pick.effort) : 'Agent default',
                           onChange: (effort) => setChosenPick({ ...pick, effort }),
                           resettable: true,
-                          disabled: attempt !== null || pending,
+                          disabled: attempt !== null || waiting,
                         }
                       : null
                   }
@@ -855,7 +1039,7 @@ export function ProjectDraft({
               {pick && (
                 <TextPicker
                   label="Permission mode"
-                  disabled={attempt !== null || pending}
+                  disabled={attempt !== null || waiting}
                   value={modeEntryKey(
                     selectedModeEntry(permissionEntries, pick.permissionMode, nativeModeId),
                   )}
@@ -884,27 +1068,9 @@ export function ProjectDraft({
               <MachinePicker
                 hosts={hosts}
                 selection={selection}
-                locked={locked || pending}
+                locked={locked || waiting}
                 onSelect={(id) => {
-                  if (locked || pendingRef.current) return
-                  defaultAutoHandled.current = true
-                  setCheckoutId(null)
-                  setChosenPick(null)
-                  setModelSelected(false)
-                  setNativeModeId(null)
-                  setWorkspaceToken(undefined)
-                  setFailure(null)
-                  if (id === 'auto') chooseAuto()
-                  else {
-                    autoGeneration.current++
-                    setAutoSampling(false)
-                    setSelection({
-                      mode: 'manual',
-                      hostId: id,
-                      reason: `${hosts.find((host) => host.id === id)?.name ?? id} runs this draft.`,
-                    })
-                    onRememberHost(id)
-                  }
+                  if (!locked && !waiting) chooseHost(id)
                 }}
               >
                 {choices.length > 1 && (
@@ -929,7 +1095,7 @@ export function ProjectDraft({
                   <TextPicker
                     label="Project workspace"
                     value={workspaceToken ?? ''}
-                    disabled={locked || pending || autoSampling}
+                    disabled={locked || waiting || autoSampling}
                     onChange={(value) => {
                       const token = value || undefined
                       setWorkspaceToken(token)

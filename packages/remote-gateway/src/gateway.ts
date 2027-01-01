@@ -24,6 +24,7 @@ import {
   remoteSharedFileOperationSchema,
   remoteArchiveOperationSchema,
   remoteTranscriptOperationSchema,
+  remoteProjectOperationSchema,
   type RemoteBotCommand,
   type RemoteCommand,
   type RemoteErrorCode,
@@ -182,6 +183,14 @@ function scopeOf(command: RemoteCommand): Omit<RecordedOutcome, 'reply'> {
   if (command.op === 'chiefs.open' || command.op === 'chiefs.update' || command.op === 'chiefs.remove') return { account: true }
   // A push subscription is the calling device's own, and so is its receipt.
   if (command.op === 'push.subscribe' || command.op === 'push.unsubscribe') return { account: true }
+  // A project being put on the computer; the host admits only a device approved for all of them.
+  if (
+    command.op === 'project.clone' ||
+    command.op === 'project.clone.cancel' ||
+    command.op === 'project.found.add' ||
+    command.op === 'project.new'
+  )
+    return { account: true }
   // A deleted session is no longer there to be visible; the device that deleted it reads the outcome.
   if (command.op === 'session.destroy' || command.op === 'session.emptyArchive') return { account: true }
   return { sessionId: command.sessionId }
@@ -724,6 +733,10 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       const parsed = remoteTranscriptOperationSchema.safeParse(operation)
       return parsed.success ? [parsed.data] : []
     })
+    const projectOperations = host.capabilities().flatMap((operation) => {
+      const parsed = remoteProjectOperationSchema.safeParse(operation)
+      return parsed.success ? [parsed.data] : []
+    })
     return {
       ...(identity === undefined
         ? {}
@@ -745,6 +758,9 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
         : {}),
       ...(transcriptOperations.length
         ? { transcriptExtension: { version: 1 as const, operations: transcriptOperations } }
+        : {}),
+      ...(projectOperations.length
+        ? { projectsExtension: { version: 1 as const, operations: projectOperations } }
         : {}),
       ...(host.looseChats ? { looseChats: true } : {}),
     }
