@@ -1,3 +1,4 @@
+import { ControlFailure } from '@ari/contracts/agent-control'
 import type { Session, SessionWorkspace } from '@ari/contracts/session'
 import type { LaunchEffortOption } from './launch-effort'
 import type { ProjectAgentProvider } from './projects'
@@ -19,6 +20,13 @@ export type MachineSession = Session & { machine: NonNullable<Session['machine']
 export function onMachine(session: Session | null | undefined): session is MachineSession {
   return session?.machine !== undefined
 }
+
+/** There is no code to take from a child while a turn of it runs. */
+export const childAtWork = (): ControlFailure =>
+  new ControlFailure(
+    'invalid_request',
+    'Wait for the child to settle before inspecting its snapshot.',
+  )
 
 /** The paired machines sessions of this PC may start agents on. */
 export interface ControlMachines {
@@ -48,8 +56,9 @@ export interface ControlMachines {
   /** Reaches the machine and brings the chat up to date. */
   refresh(session: MachineSession): Promise<void>
   /**
-   * Makes sure the code here is that of the last turn. Without `reach` it takes
-   * what is here or can be fetched now, and fails otherwise.
+   * Makes sure the code here is that of the last turn. With `reach` it looks at
+   * the agent first, and refuses one that is at work. Without, it takes what is
+   * here or can be fetched now, and fails otherwise.
    */
   sync(session: MachineSession, reach: boolean): Promise<void>
   /** Whether what is left of a deleted session there waits until the machine is connected again. */

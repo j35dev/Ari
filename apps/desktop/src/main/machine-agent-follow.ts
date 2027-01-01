@@ -63,6 +63,8 @@ export class MachineAgentFollower {
   readonly #cursors = new Map<string, number>()
   /** Sessions whose copy is complete as far as their machine has told. */
   readonly #current = new Set<string>()
+  /** Sessions that get entries at this moment, which `#current` does not tell. */
+  readonly #copying = new Set<string>()
   readonly #waiting = new Map<string, ((complete: boolean) => void)[]>()
   /** How often each agent turned to its parent since this PC last wrote to it. */
   readonly #unasked = new Map<string, number>()
@@ -89,6 +91,7 @@ export class MachineAgentFollower {
       .then(() => {
         this.#runs.delete(sessionId)
         this.#current.delete(sessionId)
+        this.#copying.delete(sessionId)
         this.#release(sessionId, false)
         if (this.#again.delete(sessionId) && !stop.signal.aborted) this.follow(sessionId)
       })
@@ -104,9 +107,13 @@ export class MachineAgentFollower {
     return (this.#unasked.get(sessionId) ?? 0) > MAX_UNASKED
   }
 
-  /** Waits until everything the machine has now is here; false if it is not after `limitMs`. */
-  async catchUp(sessionId: string, limitMs: number): Promise<boolean> {
-    if (this.#current.has(sessionId)) return true
+  /**
+   * Waits until everything the machine has now is here; false if it is not after
+   * `limitMs`. With `entries` that includes those it gets at this moment, such as
+   * the end of a turn, which waits for the code of it.
+   */
+  async catchUp(sessionId: string, limitMs: number, entries = false): Promise<boolean> {
+    if (this.#current.has(sessionId) && !(entries && this.#copying.has(sessionId))) return true
     if (this.#muted(sessionId)) return false
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => resolve(false), limitMs)
@@ -181,7 +188,9 @@ export class MachineAgentFollower {
         if (open) this.host.lost(session)
         return
       }
+      if (answer.events.length > 0) this.#copying.add(sessionId)
       for (const raw of answer.events) if (!(await this.#copy(session, raw, answer.last, signal))) return
+      this.#copying.delete(sessionId)
       this.host.heard(session)
       const brought = (await this.cursor(sessionId)) > after
       this.#cursors.set(sessionId, answer.last)
