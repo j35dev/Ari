@@ -416,9 +416,12 @@ describe('Chiefs for a paired phone', () => {
     lineAt: null,
     counts: { planned: 0, working: 0, 'needs-you': 0, done: 0 },
   } as const
+  const mark = { id: chief.id, name: chief.name, look: chief.look }
   const remove = vi.fn(async () => ({ removed: true as const, sessionId: 'chiefchat' }))
   const chiefs = {
     list: async () => [view],
+    mark: async (rows: { id: string }[]) =>
+      rows.map((row) => (row.id === 'chiefchat' ? { ...row, chief: mark } : row)),
     board: async () => ({ planned: [], working: [], 'needs-you': [], done: [] }),
     remove,
   } as unknown as NonNullable<ReturnType<NonNullable<RemoteHostDeps['chiefs']>>>
@@ -437,8 +440,10 @@ describe('Chiefs for a paired phone', () => {
     expect(await host.execute(STRANGER, removal)).toMatchObject({ ok: false, code: 'not_found' })
     expect(remove).not.toHaveBeenCalled()
     expect(await host.execute(CALLER, removal)).toMatchObject({ ok: true })
-    // An older phone knows nothing of Chiefs, and still finds the chat in its list.
-    expect(await host.query(CALLER, 'session.list', {})).toMatchObject([{ id: 'chiefchat' }])
+    // The list says whose chat it is; an older phone ignores that and still finds it.
+    expect(await host.query(CALLER, 'session.list', {})).toMatchObject([
+      { id: 'chiefchat', chief: mark },
+    ])
   })
 
   it('refuses a model the computer does not offer before anything is made', async () => {

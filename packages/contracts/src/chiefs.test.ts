@@ -1,3 +1,4 @@
+import { sessionSummarySchema } from './session'
 import { expect, it } from 'vitest'
 import type { ChildTask } from './agent-control'
 import {
@@ -189,4 +190,12 @@ it('never calls work done that a restart cut off, unless somebody stopped or acc
     ['stopped', 'Stopped'],
     ['accepted', 'Accepted'],
   ])
+})
+
+it('reads a session list whose Chief mark is from a newer Ari, without the mark', () => {
+  const row = { id: 's', projectId: 'p', title: 't', updatedAt: 1, messageCount: 0 }
+  const chief = { id: 'chief_abc123', name: 'Rhea', look: { shape: 'gem', colour: 1 } }
+  expect(sessionSummarySchema.parse({ ...row, chief })).toEqual({ ...row, chief })
+  const newer = { ...chief, look: { shape: 'not-drawn-yet', colour: 1 } }
+  expect(sessionSummarySchema.parse({ ...row, chief: newer }).chief).toBeUndefined()
 })

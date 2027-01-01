@@ -1,6 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChiefMark } from '@ari/contracts/chiefs'
 import { ChiefsSection } from './ChiefsSection'
 import { openChiefsPage, resetChiefsStore, useChiefs } from './chiefs-store'
 import { chiefViewFixture } from './test-fixtures'
@@ -32,8 +33,16 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-function show(query = '', activeSessionId: string | null = null, onOpen = vi.fn()) {
-  render(<ChiefsSection activeSessionId={activeSessionId} query={query} onOpen={onOpen} />)
+const NO_CHATS = new Map<string, ChiefMark>()
+function show(
+  query = '',
+  activeSessionId: string | null = null,
+  onOpen = vi.fn(),
+  chats: ReadonlyMap<string, ChiefMark> = NO_CHATS,
+) {
+  render(
+    <ChiefsSection activeSessionId={activeSessionId} query={query} chats={chats} onOpen={onOpen} />,
+  )
   return onOpen
 }
 
@@ -56,6 +65,18 @@ describe('ChiefsSection', () => {
     ).toHaveAttribute('aria-current', 'page')
     await userEvent.click(first)
     expect(onOpen).toHaveBeenCalledWith(rhea)
+  })
+
+  it('has its tiles from the chats alone, and keeps them when the Chiefs cannot be read', async () => {
+    let fail: (error: Error) => void = () => undefined
+    invoke.mockReturnValue(new Promise((_resolve, reject) => (fail = reject)))
+    const { id, name, look } = rhea.chief
+    const onOpen = show('', null, vi.fn(), new Map([['sess_rhea', { id, name, look }]]))
+    const tile = screen.getByRole('button', { name: 'Rhea, Chief' })
+    expect(tile.querySelector('[data-dot]')).toBeNull()
+    await act(async () => fail(new Error('unreadable')))
+    await userEvent.click(screen.getByRole('button', { name: 'Rhea, Chief' }))
+    expect(onOpen).toHaveBeenCalledWith({ chief: { id, name, look, sessionId: 'sess_rhea' } })
   })
 
   it('offers to set one up when there is none', async () => {
@@ -83,12 +104,24 @@ describe('ChiefsSection', () => {
   it('narrows to what a search finds, by name or project, and steps aside otherwise', async () => {
     invoke.mockResolvedValue([rhea, otto])
     const { rerender } = render(
-      <ChiefsSection activeSessionId={null} query="recipe" onOpen={() => undefined} />,
+      <ChiefsSection
+        activeSessionId={null}
+        query="recipe"
+        chats={NO_CHATS}
+        onOpen={() => undefined}
+      />,
     )
     const section = await screen.findByRole('region', { name: 'Chiefs' })
     expect(within(section).queryByRole('button', { name: /Rhea/ })).toBeNull()
     expect(within(section).getByRole('button', { name: /Otto/ })).toBeInTheDocument()
-    rerender(<ChiefsSection activeSessionId={null} query="nobody" onOpen={() => undefined} />)
+    rerender(
+      <ChiefsSection
+        activeSessionId={null}
+        query="nobody"
+        chats={NO_CHATS}
+        onOpen={() => undefined}
+      />,
+    )
     expect(screen.queryByRole('region', { name: 'Chiefs' })).toBeNull()
   })
 

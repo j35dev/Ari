@@ -96,7 +96,10 @@ export function HomeScreen({
     const chats = new Set(app.chiefs.map((chief) => chief.sessionId))
     return everything.map((shelf) => ({
       ...shelf,
-      rows: shelf.rows.filter((row) => !chats.has(row.session.id)),
+      // The list marks them itself, which a computer from before that leaves to `chiefs.list`.
+      rows: shelf.rows.filter(
+        ({ session }) => session.chief === undefined && !chats.has(session.id),
+      ),
     }))
   }, [everything, app.chiefs])
   const rowsOf = (id: Shelf['id']): ShelfRow[] =>

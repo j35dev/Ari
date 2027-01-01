@@ -754,7 +754,8 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const rows = (await listSessions(caller)).filter((entry) => !isBotProjectId(entry.projectId))
     for (const id of idleSince.keys())
       if (!rows.some((entry) => entry.id === id && entry.status === 'running')) idleSince.delete(id)
-    return rows.map((entry) =>
+    const marked = (await deps.chiefs?.()?.mark(rows)) ?? rows
+    return marked.map((entry) =>
       entry.status === 'running' ? { ...entry, live: executing(entry) } : entry,
     )
   }

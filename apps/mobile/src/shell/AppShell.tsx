@@ -196,7 +196,9 @@ function Shell(): ReactNode {
         ? step.destination === 'chief'
           ? (step.chiefId ?? null)
           : null
-        : (app.chiefs.find((chief) => chief.sessionId === step.sessionId)?.id ?? null)
+        : (app.chiefs.find((chief) => chief.sessionId === step.sessionId)?.id ??
+          app.sessions.find((session) => session.id === step.sessionId)?.chief?.id ??
+          null)
     if (chiefId !== null)
       return {
         id: `chief:${chiefId}`,

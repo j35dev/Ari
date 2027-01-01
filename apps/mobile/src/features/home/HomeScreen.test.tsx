@@ -150,6 +150,21 @@ describe('Chiefs on home', () => {
     expect(screen.getByRole('heading', { name: '1 needs you, 1 working' })).toBeTruthy()
   })
 
+  it('gives a Chief’s chat no row while the Chiefs are still being read', async () => {
+    app.sessions = app.sessions.map((session) =>
+      session.id === 'Refactor shell'
+        ? {
+            ...session,
+            chief: { id: 'chief_tile01', name: 'Chief 1', look: { shape: 'gem', colour: 1 } },
+          }
+        : session,
+    )
+    render(<HomeScreen {...handlers} />)
+    await screen.findByRole('region', { name: 'Needs you' })
+    expect(screen.getByText('Landing page')).toBeTruthy()
+    expect(screen.queryByText('Refactor shell')).toBeNull()
+  })
+
   it('keeps many to two rows and says when a hidden one needs the user', () => {
     app.chiefsOffered = true
     app.chiefs = Array.from({ length: 11 }, (_, index) =>

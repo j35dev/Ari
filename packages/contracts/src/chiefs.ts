@@ -12,7 +12,8 @@ import { presentChildTask, type WorkState } from './orchestration-presentation'
  *
  * A Chief is this record plus one ordinary top-level session in its project
  * that carries the `lead` flag. The record's `sessionId` is what makes that
- * session a Chief's; the session itself has no extra field.
+ * session a Chief's; the session itself has no extra field. A session list
+ * marks the chat from the record, so nothing has to draw it as a plain session.
  */
 export const CHIEF_ID_PREFIX = 'chief_'
 export const chiefIdSchema = z.string().regex(/^chief_[a-z0-9]{6,40}$/)
@@ -73,6 +74,10 @@ export const chiefSchema = z.object({
   updatedAt: timestampSchema,
 })
 export type Chief = z.output<typeof chiefSchema>
+
+/** Who a Chief is, as the session list marks its chat. */
+export const chiefMarkSchema = chiefSchema.pick({ id: true, name: true, look: true })
+export type ChiefMark = z.infer<typeof chiefMarkSchema>
 
 export const chiefCreateSchema = z.strictObject({
   projectId: chiefSchema.shape.projectId,

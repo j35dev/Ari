@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import type { Chief, ChiefBoard, ChiefsChangedFrame, ChiefView } from '@ari/contracts/chiefs'
+import type {
+  Chief,
+  ChiefBoard,
+  ChiefMark,
+  ChiefsChangedFrame,
+  ChiefView,
+} from '@ari/contracts/chiefs'
+import type { SessionSummary } from '@ari/contracts/session'
 import { rpc } from '../../lib/rpc'
 
 /** The Chief page that has the stage; null while the stage shows something else. */
@@ -81,19 +88,28 @@ export function useChiefs(): ChiefsState {
   return useSyncExternalStore(subscribe, () => state)
 }
 
-type ChiefIdentity = Pick<Chief, 'name' | 'look'>
+/** A Chief known from its chat alone: how it is doing has not been read yet. */
+export interface UnreadChief {
+  chief: Pick<Chief, 'id' | 'name' | 'look' | 'sessionId'>
+}
 
 /**
- * Who each Chief's chat belongs to, by session. The same map stands until a
- * Chief, a name or a look changes, so the work under them redraws no chat.
+ * Who each Chief's chat belongs to, by session. The session list says so
+ * itself, long before the Chiefs are read; what was read since is newer. The
+ * same map stands until a Chief, a name or a look changes, so the work under
+ * them redraws no chat.
  */
-export function useChiefChats(chiefs: ChiefView[] | null): ReadonlyMap<string, ChiefIdentity> {
-  const key = JSON.stringify(
-    (chiefs ?? []).flatMap(({ chief: { sessionId, name, look } }) =>
-      sessionId ? [[sessionId, { name, look }]] : [],
-    ),
-  )
-  return useMemo(() => new Map(JSON.parse(key) as [string, ChiefIdentity][]), [key])
+export function useChiefChats(
+  sessions: readonly SessionSummary[],
+  chiefs: ChiefView[] | null,
+): ReadonlyMap<string, ChiefMark> {
+  const chats = new Map<string, ChiefMark>()
+  for (const { id, chief } of sessions) if (chief) chats.set(id, chief)
+  for (const { chief } of chiefs ?? [])
+    if (chief.sessionId)
+      chats.set(chief.sessionId, { id: chief.id, name: chief.name, look: chief.look })
+  const key = JSON.stringify([...chats])
+  return useMemo(() => new Map(JSON.parse(key) as [string, ChiefMark][]), [key])
 }
 
 /** A Chief's work, read again whenever any of it moves. Null until the first answer. */

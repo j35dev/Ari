@@ -5,6 +5,7 @@ import {
   type Chief,
   type ChiefBoard,
   type ChiefCreate,
+  type ChiefMark,
   type ChiefPatch,
   type ChiefRule,
   type ChiefsChangedFrame,
@@ -13,7 +14,7 @@ import {
 } from '@ari/contracts/chiefs'
 import type { Command } from '@ari/contracts/commands'
 import type { OrchestrationTask } from '@ari/contracts/orchestration'
-import type { Session } from '@ari/contracts/session'
+import type { Session, SessionSummary } from '@ari/contracts/session'
 import type { ControlHost } from '@ari/engine/agent-control'
 import { ChiefStore } from '@ari/engine/chiefs'
 import type { ChiefPersona } from '@ari/engine/control-preamble'
@@ -110,6 +111,30 @@ export class ChiefService {
 
   async list(): Promise<ChiefView[]> {
     return Promise.all((await this.chiefs.list()).map((chief) => this.#view(chief)))
+  }
+
+  /**
+   * A session list with the Chiefs' chats marked. The records alone say whose
+   * chat is whose, so this never waits for a status or a board.
+   */
+  async mark<T extends SessionSummary>(rows: T[]): Promise<T[]> {
+    let chiefs: Chief[]
+    try {
+      chiefs = await this.chiefs.list()
+    } catch (error) {
+      log.warn('chief records could not be read', { error: String(error) })
+      // Any project lead could be a Chief then. They wait for the next list
+      // rather than show a Chief as an ordinary chat; no lead can run a turn
+      // until the records are back either.
+      return rows.filter((row) => row.lead !== true || Boolean(row.parentSessionId))
+    }
+    const marks = new Map<string, ChiefMark>()
+    for (const { id, name, look, sessionId } of chiefs)
+      if (sessionId) marks.set(sessionId, { id, name, look })
+    return rows.map((row) => {
+      const chief = marks.get(row.id)
+      return chief ? { ...row, chief } : row
+    })
   }
 
   /** One Chief, with its chat opened again if it was deleted. */

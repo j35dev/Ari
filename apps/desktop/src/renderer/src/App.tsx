@@ -106,9 +106,9 @@ import { UsageDialog } from './features/usage'
 import { ProviderUsagePill } from './features/usage/ProviderUsagePill'
 import { FileExplorer } from './features/files/FileExplorer'
 import { CommandPalette } from './features/palette/CommandPalette'
-import type { ChiefView } from '@ari/contracts/chiefs'
+import type { ChiefsChangedFrame, ChiefView } from '@ari/contracts/chiefs'
 import { ChiefForm, type ChiefProject } from './features/chiefs/ChiefForm'
-import { ChiefPanel } from './features/chiefs/ChiefPanel'
+import { CHIEF_PANEL_CLASS, ChiefPanel, ChiefPanelHeader } from './features/chiefs/ChiefPanel'
 import { chiefOf } from '@ari/ui/chief-status'
 import {
   closeChiefsPage,
@@ -117,6 +117,7 @@ import {
   upsertChief,
   useChiefChats,
   useChiefs,
+  type UnreadChief,
 } from './features/chiefs/chiefs-store'
 import { TriageStart } from './features/triage/TriageStart'
 import { TRIAGE_GROUP_ID } from './features/triage/triage-group'
@@ -342,7 +343,7 @@ function Shell({
   const [projectsLoaded, setProjectsLoaded] = useState(false)
   const navigation = useMachineProjects(projects, sessions)
   const { chiefs, page: chiefsPage, boardOpen: chiefBoardOpen } = useChiefs()
-  const chiefChats = useChiefChats(chiefs)
+  const chiefChats = useChiefChats(sessions, chiefs)
   /** What the sidebar lists. A Chief's chat is its tile, so only its agents are rows. */
   const listedBesideChiefs = useMemo(() => {
     return chiefChats.size === 0
@@ -1022,6 +1023,15 @@ function Shell({
       unsubscribe()
     }
   }, [refreshSessions])
+
+  // A Chief that was made, renamed or removed marks the list differently.
+  useEffect(
+    () =>
+      rpc.subscribe('chiefs.changed', {}, (payload) => {
+        if ((payload as ChiefsChangedFrame).reason !== 'activity') refreshSessions()
+      }),
+    [refreshSessions],
+  )
 
   useEffect(() => {
     void rpc
@@ -2053,23 +2063,27 @@ function Shell({
     if (!ariaActive) setInspector((current) => (current === 'overview' ? null : current))
   }, [ariaActive])
   const ariaNote = ariaActive ? ariaSummary(ariaStatus) : null
-  /** Whose chat has the stage, when it is a Chief's. */
-  const activeChief =
-    chiefs?.find(({ chief }) => chief.sessionId !== null && chief.sessionId === activeSessionId) ??
+  /** Whose chat has the stage, when it is a Chief's. Known as soon as the chats are listed. */
+  const activeChief = (activeSessionId !== null && chiefChats.get(activeSessionId)) || null
+  const activeChiefId = activeChief?.id ?? null
+  /** How that Chief is doing; null until the Chiefs are read. */
+  const activeChiefView = chiefs?.find(({ chief }) => chief.id === activeChiefId) ?? null
+  const activeChiefProject =
+    activeChiefView?.projectName ??
+    projects.find((project) => project.id === activeSession?.projectId)?.name ??
     null
-  const activeChiefId = activeChief?.chief.id ?? null
   // A Chief's board comes and goes with its chat, unless the user put it away.
   useEffect(() => {
     if (activeChiefId === null) setInspector((current) => (current === 'chief' ? null : current))
     else if (chiefBoardOpen) setInspector((current) => current ?? 'chief')
   }, [activeChiefId, chiefBoardOpen])
-  const openChief = (view: ChiefView): void => {
+  const openChief = (view: ChiefView | UnreadChief): void => {
     const { id, name, sessionId } = view.chief
     if (sessionId && sessions.some((session) => session.id === sessionId && !session.archived)) {
       selectSession(sessionId)
       return
     }
-    if (!view.projectAvailable) {
+    if ('projectAvailable' in view && !view.projectAvailable) {
       toast({
         tone: 'warning',
         title: `${name}’s project folder is missing`,
@@ -2372,7 +2386,7 @@ function Shell({
         onSetUpAgent={onOpenSetup}
         empty={entry.group.checkouts.some((checkout) => madeProjects.has(checkout.projectId))}
         onSwitchProject={(groupId) => switchDraftProject(entry.id, groupId)}
-        recents={navigation.sessions
+        recents={listedBesideChiefs
           .filter((session) => session.projectId === entry.groupId && !session.archived)
           .filter((session) => !session.parentSessionId)
           .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -2605,7 +2619,7 @@ function Shell({
                     : ariaActive
                       ? ['Aria']
                       : activeChief
-                        ? [activeChief.chief.name]
+                        ? [activeChief.name]
                         : undefined
         }
         placeNote={
@@ -2617,7 +2631,7 @@ function Shell({
               }
             : activeChief !== null && !workspaceToolOpen && !placeShown
               ? {
-                  text: chiefOf(activeChief.projectName),
+                  text: chiefOf(activeChiefProject),
                   attention: false,
                   onOpen: () => {
                     setChiefBoardOpen(true)
@@ -2806,6 +2820,7 @@ function Shell({
                   const id = localProjectIdFor(groupId)
                   if (id) locateProject(id)
                 }}
+                chiefChats={chiefChats}
                 onOpenChief={(view) => {
                   openChief(view)
                   tuckSidebar()
@@ -3349,16 +3364,24 @@ function Shell({
                   ) : inspector === 'chief' ? (
                     <div className="min-h-0 flex-1">
                       <ErrorBoundary label="Board">
-                        {activeChief ? (
+                        {activeChiefView ? (
                           <ChiefPanel
-                            key={activeChief.chief.id}
-                            view={activeChief}
+                            key={activeChiefView.chief.id}
+                            view={activeChiefView}
                             onOpen={(id) =>
                               sessions.some((session) => session.id === id)
                                 ? selectSession(id)
                                 : openStartedSession(id)
                             }
                           />
+                        ) : activeChief ? (
+                          <div className={CHIEF_PANEL_CLASS}>
+                            <ChiefPanelHeader
+                              chief={activeChief}
+                              projectName={activeChiefProject}
+                              state={null}
+                            />
+                          </div>
                         ) : null}
                       </ErrorBoundary>
                     </div>

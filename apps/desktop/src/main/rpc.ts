@@ -3210,7 +3210,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   // surface built on it (sidebar, palette, search, archive) stays free of them.
   // The Bots space reads a bot's chat by the session id on its record.
   r.register('session.list', async () =>
-    (await getSessionStore().listSessions()).filter((row) => !isBotSession(row)),
+    chiefs.mark((await getSessionStore().listSessions()).filter((row) => !isBotSession(row))),
   )
 
   r.register('session.create', async (params) => {

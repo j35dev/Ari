@@ -30,7 +30,7 @@ import { AriaMark } from '@ari/ui/aria-mark'
 import { visibleProjects, visibleSessions } from '../features/aria/visibility'
 import { transitions } from '@ari/ui/motion'
 import { projectLabel, type ProjectStatus } from '@ari/contracts/project'
-import type { ChiefView } from '@ari/contracts/chiefs'
+import type { ChiefMark, ChiefView } from '@ari/contracts/chiefs'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import { SessionActivityMark, useTickingText } from '../features/moment'
 import {
@@ -76,6 +76,7 @@ import {
 import { resolveChord } from '../lib/chord'
 import { setBotsRoute } from '../features/bots/bots-store'
 import { ChiefsSection } from '../features/chiefs/ChiefsSection'
+import type { UnreadChief } from '../features/chiefs/chiefs-store'
 import {
   archiveTargetIds,
   childIndex,
@@ -1739,6 +1740,8 @@ function DraggableProjectGroup({
   )
 }
 
+const NO_CHATS: ReadonlyMap<string, ChiefMark> = new Map()
+
 type SessionsUnderProjectsProps = SessionRowHandlers &
   ProjectActions & {
     sessions: SessionSummary[]
@@ -1756,7 +1759,9 @@ type SessionsUnderProjectsProps = SessionRowHandlers &
     searchQuery?: string
     onSearchQueryChange?: (query: string) => void
     /** Opens a Chief's chat. Absent where Chiefs are not offered. */
-    onOpenChief?: (view: ChiefView) => void
+    onOpenChief?: (view: ChiefView | UnreadChief) => void
+    /** Whose chat each Chief's session is. Those sessions are left out of `sessions`. */
+    chiefChats?: ReadonlyMap<string, ChiefMark>
   }
 
 /**
@@ -1797,6 +1802,7 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
   searchQuery,
   onSearchQueryChange,
   onOpenChief,
+  chiefChats = NO_CHATS,
   knownProjectNames,
   ...actions
 }: SessionsUnderProjectsProps) {
@@ -2335,7 +2341,12 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
             </button>
           </div>
           {onOpenChief ? (
-            <ChiefsSection activeSessionId={activeSessionId} query={trimmed} onOpen={onOpenChief} />
+            <ChiefsSection
+              activeSessionId={activeSessionId}
+              query={trimmed}
+              chats={chiefChats}
+              onOpen={onOpenChief}
+            />
           ) : null}
           {/* The list's shape and the one way to grow it. The switch steps aside
               while a search flattens the list; Bots has no project to add. */}

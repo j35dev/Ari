@@ -541,3 +541,63 @@ it('opens a new chat for a Chief whose chat was deleted, and restores an archive
   expect(again.chief.sessionId).not.toBe(chief.sessionId)
   expect((await app.store.load(again.chief.sessionId!)).session).toMatchObject({ lead: true })
 })
+
+it('marks a Chief’s chat in the session list without reading a single chat', async () => {
+  const look = { shape: 'gem', colour: 2 } as const
+  const record = {
+    id: 'chief_atlas1',
+    projectId: 'shop',
+    name: 'Atlas',
+    look,
+    driverKind: 'claude',
+    modelId: null,
+    effort: null,
+    agents: null,
+    permissionMode: 'full',
+    instructions: '',
+    maxAgents: 3,
+    sessionId: 'sess_chief',
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  const path = join(dir, 'marked.json')
+  await writeFile(path, JSON.stringify([record]))
+  const refuse = (): never => {
+    throw new Error('the list must not wait for this')
+  }
+  const chiefs = (file: string) =>
+    new ChiefService({
+      path: file,
+      store: { loadExisting: refuse },
+      project: refuse,
+      createSession: refuse,
+      defaultPermissionMode: refuse,
+      dispatch: refuse,
+      rule: refuse,
+      tasks: refuse,
+      publish: refuse,
+    })
+  const row = (id: string, fields: object = {}) => ({
+    id,
+    projectId: 'shop',
+    title: id,
+    updatedAt: 1,
+    messageCount: 1,
+    lead: true,
+    ...fields,
+  })
+  const rows = [
+    row('sess_chief'),
+    row('sess_lead'),
+    row('sess_agent', { parentSessionId: 'sess_chief' }),
+    row('sess_plain', { lead: false }),
+  ]
+  expect(await chiefs(path).mark(rows)).toEqual([
+    { ...rows[0], chief: { id: 'chief_atlas1', name: 'Atlas', look } },
+    rows[1],
+    rows[2],
+    rows[3],
+  ])
+  // A folder cannot be read as a file: nobody knows who is a Chief, so no lead is shown as plain.
+  expect((await chiefs(dir).mark(rows)).map(({ id }) => id)).toEqual(['sess_agent', 'sess_plain'])
+})

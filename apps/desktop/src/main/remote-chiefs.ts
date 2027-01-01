@@ -10,7 +10,7 @@ import type { ChiefService } from './chiefs/service'
 /** The Chief service, narrowed to what a paired phone may do with it. */
 export type RemoteChiefsHost = Pick<
   ChiefService,
-  'list' | 'board' | 'open' | 'create' | 'update' | 'remove'
+  'mark' | 'list' | 'board' | 'open' | 'create' | 'update' | 'remove'
 >
 
 type Refusal = { ok: false; code: string; message: string }

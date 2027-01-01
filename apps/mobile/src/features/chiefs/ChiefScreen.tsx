@@ -42,6 +42,8 @@ export function ChiefScreen({
   const [editing, setEditing] = useState(false)
   const listed = app.chiefs.find((entry) => entry.id === chiefId) ?? null
   const chief = details?.chief ?? listed
+  // The session list knows who it is before the Chiefs are read.
+  const mark = chief ?? app.sessions.find((entry) => entry.chief?.id === chiefId)?.chief ?? null
   const connected = connection === 'connected'
   /** Counts reads, so one that comes back late never covers a newer one. */
   const reads = useRef(0)
@@ -123,11 +125,11 @@ export function ChiefScreen({
             <ChevronLeft size={24} />
           </button>
           <h1 className="min-w-0 truncate text-[16px] font-semibold tracking-tight">
-            {chief?.name ?? 'Chief'}
+            {mark?.name ?? 'Chief'}
           </h1>
         </header>
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-8 text-center">
-          {chief !== null && <ChiefAvatar look={chief.look} size={64} />}
+          {mark !== null && <ChiefAvatar look={mark.look} size={64} />}
           {missing ? (
             <p role="alert" className="text-sm text-fg-muted">
               This Chief is no longer on your computer.

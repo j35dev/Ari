@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { fireEvent } from '@testing-library/react'
-import { settingsSchema } from '@ari/contracts/settings'
+import { defaultSettings, settingsSchema } from '@ari/contracts/settings'
 import { useEngineSettings } from './features/settings/useEngineSettings'
 import { AppProviders, App } from './App'
 import { ParentSessionLink } from './features/session/ParentSessionLink'
@@ -388,6 +388,73 @@ describe('Shell session navigation keys', () => {
     resetChiefsStore()
   })
 
+  it('never lists a Chief’s chat as a session while the Chiefs are still being read', async () => {
+    resetChiefsStore()
+    const base = invokeMock.getMockImplementation()!
+    let answer: (chiefs: unknown[]) => void = () => undefined
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'settings.get') return defaultSettings
+      if (method === 'chiefs.list')
+        return new Promise((resolve) => {
+          answer = resolve
+        })
+      if (method === 'chiefs.board') return { planned: [], working: [], 'needs-you': [], done: [] }
+      const result = await base(method, params)
+      if (method !== 'session.list') return result
+      const look = { shape: 'round', colour: 7 }
+      return (result as SessionSummary[]).map((row) =>
+        row.id === 'sess_alpha'
+          ? { ...row, title: 'Rhea', chief: { id: 'chief_rhea01', name: 'Rhea', look } }
+          : row,
+      )
+    })
+    // Ari was closed with the Chief on the stage.
+    splitLayoutActions.assign(splitLayoutSnapshot().focusedPaneId, 'sess_alpha')
+    render(<App />)
+    const list = await screen.findByRole('navigation', { name: 'Sessions' })
+    expect(await within(list).findByText('Beta')).toBeInTheDocument()
+    expect(invokeMock).toHaveBeenCalledWith('chiefs.list')
+    expect(within(list).queryByText('Rhea')).toBeNull()
+    const tiles = screen.getByRole('region', { name: 'Chiefs' })
+    expect(within(tiles).getByRole('button', { name: 'Rhea, Chief' })).toBeInTheDocument()
+    // The chat is already the Chief's: its name, its face and its board.
+    expect(await screen.findByPlaceholderText('Message Rhea')).toBeInTheDocument()
+    expect(await screen.findByRole('complementary', { name: 'Board' })).toBeInTheDocument()
+    await act(async () =>
+      answer([chiefViewFixture({ status: 'working' }, { sessionId: 'sess_alpha' })]),
+    )
+    expect(
+      within(tiles).getByRole('button', { name: 'Rhea, Chief of Ari: Working' }),
+    ).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('complementary', { name: 'Board' })).toBeInTheDocument()
+    resetChiefsStore()
+  })
+
+  it('keeps a Chief’s chat out of the list when the Chiefs cannot be read', async () => {
+    resetChiefsStore()
+    const base = invokeMock.getMockImplementation()!
+    invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'settings.get') return defaultSettings
+      if (method === 'chiefs.list') throw new Error('unreadable')
+      const result = await base(method, params)
+      if (method !== 'session.list') return result
+      const look = { shape: 'round', colour: 7 }
+      return (result as SessionSummary[]).map((row) =>
+        row.id === 'sess_alpha'
+          ? { ...row, title: 'Rhea', chief: { id: 'chief_rhea01', name: 'Rhea', look } }
+          : row,
+      )
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    const list = await screen.findByRole('navigation', { name: 'Sessions' })
+    expect(await within(list).findByText('Beta')).toBeInTheDocument()
+    expect(within(list).queryByText('Rhea')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Rhea, Chief' }))
+    expect(JSON.stringify(splitLayoutSnapshot())).toContain('sess_alpha')
+    resetChiefsStore()
+  })
+
   it('cleans durable draft entries only after confirmed session deletion', async () => {
     const user = userEvent.setup()
     const first = render(<Composer sessionId="sess_alpha" onSend={vi.fn()} />)
@@ -644,7 +711,9 @@ describe('Shell session navigation keys', () => {
     // The palette leaves out the chat already on screen.
     fireEvent.click(screen.getByText('Alpha'))
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Search commands' }), { target: { value: 'aria' } })
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Search commands' }), {
+      target: { value: 'aria' },
+    })
     const names = (await screen.findAllByRole('option')).map((option) => option.textContent)
     const date = new Date(2026, 2, 9).toLocaleDateString(undefined, { dateStyle: 'medium' })
     expect(names).toContain('Aria')
