@@ -79,6 +79,59 @@ it('stops listening to an agent that turns to its parent again and again, until 
   await follower.close()
 })
 
+it('asks a machine again that does not answer, for as long as somebody waits for a look', async () => {
+  let answers = false
+  const { asked, follower, id, host } = follow((after) => {
+    if (!answers) throw new Error('No answer.')
+    return { events: [], last: after, more: false }
+  })
+  expect(await follower.catchUp(id, 900)).toBe(false)
+  const times = asked.mock.calls.length
+  expect(times).toBeGreaterThan(1)
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  expect(asked.mock.calls.length).toBeLessThanOrEqual(times + 1)
+  const look = follower.catchUp(id, 10_000)
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  answers = true
+  expect(await look).toBe(true)
+  expect(host.lost).toHaveBeenCalled()
+  await follower.close()
+})
+
+it('asks nothing for a look while the machine is not connected, and sees when it is', async () => {
+  let connected = false
+  const { asked, follower, id } = follow((after) => ({ events: [], last: after, more: false }), {
+    connected: () => connected,
+  })
+  const look = follower.catchUp(id, 10_000)
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  expect(asked).not.toHaveBeenCalled()
+  connected = true
+  expect(await look).toBe(true)
+  await follower.close()
+})
+
+it.each(['stopped', 'gone'])('ends a look at once at an agent that is %s', async (why) => {
+  const { asked, follower, id } = follow(
+    () => {
+      if (why === 'gone') return null as never
+      throw new Error('No answer.')
+    },
+    { gone: async () => undefined },
+  )
+  const look = follower.catchUp(id, 60_000)
+  if (why === 'stopped') {
+    // Between two requests, when none is there to end.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await follower.stop(id)
+  }
+  expect(await look).toBe(false)
+  // The follow before the look and the look itself, and nothing by itself after that.
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  expect(asked.mock.calls.length).toBeLessThanOrEqual(2)
+  await follower.close()
+})
+
 it('can be stopped while a message waits for the parent, which may be deleting the agent', async () => {
   const tell = vi.fn(() => new Promise<void>(() => undefined))
   const { follower, id } = follow((after) => ({ events: [note(after + 1)], last: after + 1, more: false }), {

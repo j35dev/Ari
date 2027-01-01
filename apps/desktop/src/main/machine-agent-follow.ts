@@ -14,6 +14,8 @@ const log = createLogger('desktop:machine-agent-follow')
 const MAX_UNASKED = 25
 /** The shortest time between two questions when the last one brought nothing. */
 const PACE_MS = 1000
+/** Before a machine that did not answer is asked again, for somebody who waits. */
+const AGAIN_MS = 500
 
 export interface FollowHost {
   store: Pick<SessionStore, 'loadExisting' | 'openJournal'>
@@ -65,7 +67,7 @@ export class MachineAgentFollower {
   readonly #current = new Set<string>()
   /** Sessions that get entries at this moment, which `#current` does not tell. */
   readonly #copying = new Set<string>()
-  readonly #waiting = new Map<string, ((complete: boolean) => void)[]>()
+  readonly #waiting = new Map<string, Set<(complete: boolean) => void>>()
   /** How often each agent turned to its parent since this PC last wrote to it. */
   readonly #unasked = new Map<string, number>()
   #closed = false
@@ -88,12 +90,16 @@ export class MachineAgentFollower {
         if (model && onMachine(model.session) && hasOpenWork(model)) this.host.lost(model.session)
       })
       .catch(() => undefined)
-      .then(() => {
+      .then((over) => {
         this.#runs.delete(sessionId)
         this.#current.delete(sessionId)
         this.#copying.delete(sessionId)
-        this.#release(sessionId, false)
+        if (over || stop.signal.aborted) this.#release(sessionId, false)
         if (this.#again.delete(sessionId) && !stop.signal.aborted) this.follow(sessionId)
+        else if (this.#waiting.has(sessionId))
+          setTimeout(() => {
+            if (this.#waiting.has(sessionId)) this.follow(sessionId)
+          }, AGAIN_MS)
       })
     this.#runs.set(sessionId, { stop, done })
   }
@@ -109,20 +115,23 @@ export class MachineAgentFollower {
 
   /**
    * Waits until everything the machine has now is here; false if it is not after
-   * `limitMs`. With `entries` that includes those it gets at this moment, such as
-   * the end of a turn, which waits for the code of it.
+   * `limitMs`. Until then a machine that does not answer is asked again, but never
+   * connected. With `entries` that includes those the session gets at this moment,
+   * such as the end of a turn, which waits for the code of it.
    */
   async catchUp(sessionId: string, limitMs: number, entries = false): Promise<boolean> {
     if (this.#current.has(sessionId) && !(entries && this.#copying.has(sessionId))) return true
     if (this.#muted(sessionId)) return false
     return new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), limitMs)
-      const waiting = this.#waiting.get(sessionId) ?? []
-      waiting.push((complete) => {
+      const waiting = this.#waiting.get(sessionId) ?? new Set()
+      const done = (complete: boolean): void => {
         clearTimeout(timer)
+        waiting.delete(done)
+        if (waiting.size === 0) this.#waiting.delete(sessionId)
         resolve(complete)
-      })
-      this.#waiting.set(sessionId, waiting)
+      }
+      const timer = setTimeout(done, limitMs, false)
+      this.#waiting.set(sessionId, waiting.add(done))
       this.follow(sessionId)
     })
   }
@@ -132,6 +141,7 @@ export class MachineAgentFollower {
     const run = this.#runs.get(sessionId)
     run?.stop.abort()
     await run?.done
+    this.#release(sessionId, false)
     this.#cursors.delete(sessionId)
     this.#unasked.delete(sessionId)
   }
@@ -152,19 +162,19 @@ export class MachineAgentFollower {
 
   async close(): Promise<void> {
     this.#closed = true
-    await Promise.all([...this.#runs.keys()].map((id) => this.stop(id)))
+    await Promise.all([...this.#runs.keys(), ...this.#waiting.keys()].map((id) => this.stop(id)))
   }
 
   #release(sessionId: string, complete: boolean): void {
-    for (const resolve of this.#waiting.get(sessionId) ?? []) resolve(complete)
-    this.#waiting.delete(sessionId)
+    for (const done of [...(this.#waiting.get(sessionId) ?? [])]) done(complete)
   }
 
-  async #run(sessionId: string, signal: AbortSignal): Promise<void> {
+  /** True when asking again cannot bring more. */
+  async #run(sessionId: string, signal: AbortSignal): Promise<boolean | undefined> {
     for (let caughtUp = false; ;) {
       const model = await this.host.store.loadExisting(sessionId)
       const session = model?.session
-      if (signal.aborted || !model || !onMachine(session) || session.archived) return
+      if (signal.aborted || !model || !onMachine(session) || session.archived) return true
       const open = hasOpenWork(model)
       if (caughtUp && !open) return
       if (!this.host.connected(session.machine.id)) {
@@ -182,14 +192,18 @@ export class MachineAgentFollower {
         return undefined
       })
       if (signal.aborted) return
-      if (answer === null) return this.host.gone(session)
+      if (answer === null) {
+        await this.host.gone(session)
+        return true
+      }
       // An answer that says there is more and moves nowhere would be asked for without end.
       if (answer === undefined || answer.last < after || (answer.more && answer.last === after)) {
         if (open) this.host.lost(session)
         return
       }
       if (answer.events.length > 0) this.#copying.add(sessionId)
-      for (const raw of answer.events) if (!(await this.#copy(session, raw, answer.last, signal))) return
+      for (const raw of answer.events)
+        if (!(await this.#copy(session, raw, answer.last, signal))) return true
       this.#copying.delete(sessionId)
       this.host.heard(session)
       const brought = (await this.cursor(sessionId)) > after
@@ -268,7 +282,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /** Ends the wait for `work`, and not the work itself, when `signal` does. */
 export function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
-    const stop = (): void => reject(new Error('stopped'))
+    const stop = (): void => reject(signal.reason as Error)
     if (signal.aborted) {
       work.catch(() => undefined)
       return stop()
