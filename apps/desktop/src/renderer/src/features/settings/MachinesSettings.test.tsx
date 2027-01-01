@@ -29,7 +29,7 @@ describe('Machines settings', () => {
       </MachinesProvider>,
     )
     await user.type(
-      screen.getByRole('textbox', { name: 'Tailnet URL, pairing link or SSH address' }),
+      screen.getByRole('textbox', { name: 'SSH host, tailnet URL or pairing link' }),
       'https://host-a.example.ts.net/#pair=invitation',
     )
     await user.click(screen.getByRole('button', { name: 'Add computer' }))
@@ -85,7 +85,7 @@ describe('Machines settings', () => {
     })
     expect(mocks.invoke.mock.calls.some(([method]) => method === 'remote.approve')).toBe(false)
   })
-  it('explains an SSH address, and pairs an SSH computer without a code to type', async () => {
+  it('checks an SSH host before anything else, and offers the names of the SSH config', async () => {
     const user = userEvent.setup()
     const host = {
       ...machineFixture(),
@@ -94,8 +94,17 @@ describe('Machines settings', () => {
     }
     mocks.invoke.mockImplementation(async (method) => {
       if (method === 'machines.list') return [host]
-      if (method === 'machines.add')
-        throw new Error('SSH was refused by other. Check that “ssh other” signs in.')
+      if (method === 'machines.sshHosts') return ['my-server', 'build-box', 'web']
+      if (method === 'machines.sshCheck')
+        return {
+          ok: false,
+          failure: {
+            step: 'connect',
+            message: 'SSH was refused.',
+            command: 'ssh build-box',
+            sandbox: false,
+          },
+        }
       throw new Error('unexpected RPC')
     })
     render(
@@ -103,22 +112,35 @@ describe('Machines settings', () => {
         <MachinesSettings />
       </MachinesProvider>,
     )
+    // Over SSH there is no code to type, and a saved computer is not offered again.
     await screen.findByRole('button', { name: 'Request pairing' })
     expect(screen.queryByRole('textbox', { name: 'Pairing code from host' })).toBeNull()
-    expect(screen.queryByText(/your own SSH settings/)).toBeNull()
-    await user.type(
-      screen.getByRole('textbox', { name: 'Tailnet URL, pairing link or SSH address' }),
-      'ssh://other',
-    )
-    expect(screen.getByText(/your own SSH settings/)).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'build-box' }))
+    expect(screen.queryByRole('button', { name: 'my-server' })).toBeNull()
+    expect(mocks.invoke.mock.calls.some(([method]) => method === 'machines.sshCheck')).toBe(false)
     await user.click(screen.getByRole('button', { name: 'Add computer' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('SSH was refused by other')
+    expect(await screen.findByRole('alert')).toHaveTextContent('SSH was refused.')
+    expect(mocks.invoke).toHaveBeenCalledWith('machines.sshCheck', { address: 'build-box' })
+    expect(mocks.invoke.mock.calls.some(([method]) => method === 'machines.add')).toBe(false)
+  })
+  it('offers an update only for an older Ari that was reached over SSH', async () => {
+    const host = { ...machineFixture(), sshUpdate: true, status: 'incompatible' as const }
+    mocks.invoke.mockImplementation(async (method) => (method === 'machines.list' ? [host] : null))
+    render(
+      <MachinesProvider>
+        <MachinesSettings />
+      </MachinesProvider>,
+    )
+    expect(await screen.findByRole('button', { name: 'Update Ari there' })).toBeEnabled()
+    expect(screen.queryByText(/Update Ari on the host/)).toBeNull()
   })
   it('renames and reconnects the selected machine, and removes only after a concrete confirmation', async () => {
     const host = machineFixture()
     const user = userEvent.setup()
     const onOpen = vi.fn()
-    mocks.invoke.mockImplementation(async (method) => (method === 'machines.list' ? [host] : host))
+    mocks.invoke.mockImplementation(async (method) =>
+      method === 'machines.list' ? [host] : method === 'machines.sshHosts' ? [] : host,
+    )
     render(
       <MachinesProvider>
         <MachinesSettings onOpenMachine={onOpen} />

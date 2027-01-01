@@ -13,7 +13,9 @@ import {
   parseSshAddress,
   REMOTE_BRIDGE,
   REMOTE_PAIR,
+  REMOTE_SCRIPT,
   sshArguments,
+  sshCommand,
   type SshAddress,
 } from './ssh-address'
 
@@ -53,7 +55,23 @@ export function findSsh(
   return folders.map((folder) => join(folder, name)).find(isFile) ?? null
 }
 
-const unreachable = (message: string): RemoteError => new RemoteError('unreachable', message)
+/** Waiting can fix `no_answer` and `not_ready`; a person has to fix the others. */
+export type SshReason =
+  'host_not_running' | 'sign_in' | 'host_key' | 'no_answer' | 'not_ready' | 'other'
+
+/** An SSH failure, with what a person can do about it. */
+export class SshError extends RemoteError {
+  constructor(
+    readonly reason: SshReason,
+    message: string,
+    /** What to run in a terminal on this computer. */
+    readonly command: string | null = null,
+  ) {
+    super('unreachable', message)
+  }
+}
+
+const unreachable = (message: string): SshError => new SshError('other', message)
 
 /**
  * Names what went wrong. SSH's own words stay here: they can hold user names,
@@ -62,8 +80,9 @@ const unreachable = (message: string): RemoteError => new RemoteError('unreachab
 export function sshFailure(
   address: SshAddress,
   exit: { code: number | null; stdout: string; stderr: string },
-): RemoteError {
+): SshError {
   const target = address.origin.slice('ssh://'.length)
+  const command = sshCommand(address)
   // A login shell can print before the command, so the answer is a line, not the whole output.
   for (const line of exit.stdout.split('\n').reverse()) {
     let code: unknown
@@ -73,35 +92,60 @@ export function sshFailure(
       continue
     }
     if (code === 'host_not_running')
-      return unreachable(
-        `Ari is installed on ${target}, but its host is not running. Start the host there, then try again.`,
+      return new SshError(
+        'host_not_running',
+        `Ari is installed on ${target}, but its host is not running. Press Reconnect to start it.`,
       )
     if (code === 'gateway_unavailable')
-      return unreachable(`The Ari host on ${target} is not ready yet. Try again in a moment.`)
+      return new SshError(
+        'not_ready',
+        `The Ari host on ${target} is not ready yet. Try again in a moment.`,
+      )
     if (code === 'invalid_request')
-      return unreachable(`Ari on ${target} is too old for SSH. Update it there, then try again.`)
+      return unreachable(
+        `Ari on ${target} is too old for SSH. Add it again in Settings, Machines to update it.`,
+      )
     if (code !== undefined) return unreachable(`The Ari host on ${target} refused the request.`)
   }
   if (exit.code === 255) {
     if (/REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(exit.stderr))
-      return unreachable(
+      return new SshError(
+        'host_key',
         `The SSH host key of ${target} has changed, so SSH refused to connect. Check why before you accept the new key.`,
       )
     if (/Host key verification failed/i.test(exit.stderr))
-      return unreachable(
-        `SSH does not know the host key of ${target} yet. Connect once with “ssh ${target}” in a terminal to check and accept it.`,
+      return new SshError(
+        'host_key',
+        `SSH does not know the host key of ${target} yet. Connect once with “${command}” in a terminal to check and accept it.`,
+        command,
       )
     if (/Permission denied|Too many authentication failures/i.test(exit.stderr))
-      return unreachable(
-        `SSH was refused by ${target}. Check that “ssh ${target}” signs in without asking for a password.`,
+      return new SshError(
+        'sign_in',
+        `SSH was refused by ${target}, or it asks for a password. Set up an SSH key, so that “${command}” signs in without a question.`,
+        command,
       )
-    return unreachable(
-      `SSH could not connect to ${target}. Check that “ssh ${target}” works in a terminal.`,
+    // A name server that is away for now is not a typing mistake.
+    if (/Could not resolve hostname(?!.*(temporary failure|try again))/i.test(exit.stderr))
+      return new SshError(
+        'other',
+        `SSH does not know the name of ${target}. Check its spelling, and your SSH config.`,
+      )
+    return new SshError(
+      'no_answer',
+      `SSH could not connect to ${target}. Check that “${command}” works in a terminal.`,
+      command,
     )
   }
+  if (/error while loading shared libraries/i.test(exit.stderr))
+    return unreachable(
+      `Ari cannot start on ${target}, because system libraries are missing. Add it again in Settings, Machines to see which.`,
+    )
   if (exit.code === 126 || exit.code === 127 || /Cannot find module/i.test(exit.stderr))
-    return unreachable(`Ari is not installed on ${target}. Install the Ari .deb there first.`)
-  return unreachable(`The SSH connection to ${target} ended before Ari answered.`)
+    return unreachable(
+      `Ari is not installed on ${target}. Add it again in Settings, Machines to install it.`,
+    )
+  return new SshError('not_ready', `The SSH connection to ${target} ended before Ari answered.`)
 }
 
 export interface SshTunnelDeps {
@@ -183,6 +227,35 @@ export class SshTunnels {
     throw sshFailure(address, exit)
   }
 
+  /**
+   * Runs a shell script there from standard input, and reports each line it
+   * prints. Resolves with the exit, whatever it was, unless SSH itself failed.
+   */
+  async run(
+    origin: string,
+    script: string,
+    options: { onLine?: (line: string) => void; timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<{ code: number | null; stdout: string; stderr: string }> {
+    const address = parseSshAddress(origin)
+    const child = this.#spawn(address, REMOTE_SCRIPT)
+    let partial = ''
+    child.stdout.on('data', (chunk: Buffer) => {
+      const lines = (partial + chunk.toString('utf8')).split('\n')
+      partial = lines.pop()!.slice(-MAX_OUTPUT_BYTES)
+      for (const line of lines) options.onLine?.(line)
+    })
+    const stop = (): void => void child.kill()
+    options.signal?.addEventListener('abort', stop)
+    child.stdin.end(script)
+    const exit = await this.#finished(address, child, options.timeoutMs).finally(() =>
+      options.signal?.removeEventListener('abort', stop),
+    )
+    options.signal?.throwIfAborted()
+    // 255 is SSH's own; the scripts sent here never use it.
+    if (exit.code === 255) throw sshFailure(address, { ...exit, stdout: '' })
+    return exit
+  }
+
   release(origin: string): void {
     this.#open.delete(origin)
     for (const [child, owner] of this.#children) if (owner === origin) child.kill()
@@ -254,13 +327,14 @@ export class SshTunnels {
   #finished(
     address: SshAddress,
     child: ChildProcessWithoutNullStreams,
+    timeoutMs = this.#deps.startTimeoutMs ?? START_TIMEOUT_MS,
   ): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
       const output = { stdout: '', stderr: '' }
       const timer = setTimeout(() => {
         child.kill()
         reject(timedOut(address))
-      }, this.#deps.startTimeoutMs ?? START_TIMEOUT_MS)
+      }, timeoutMs)
       child.stdout.on('data', (chunk: Buffer) => {
         output.stdout = (output.stdout + chunk.toString('utf8')).slice(-MAX_OUTPUT_BYTES)
       })
@@ -323,8 +397,10 @@ export class SshTunnels {
   }
 }
 
-function timedOut(address: SshAddress): RemoteError {
-  return unreachable(
-    `SSH to ${address.origin.slice('ssh://'.length)} did not answer in time. Check that the host is running.`,
+function timedOut(address: SshAddress): SshError {
+  return new SshError(
+    'no_answer',
+    `SSH to ${address.origin.slice('ssh://'.length)} did not answer in time. Check that the computer is on and reachable.`,
+    sshCommand(address),
   )
 }

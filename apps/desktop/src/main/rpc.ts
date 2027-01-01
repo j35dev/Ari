@@ -3034,6 +3034,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     machinesRef ??
     new MachinesService({
       dir: join(app.getPath('userData'), 'machines'),
+      ariVersion: app.getVersion(),
       secretBox: () => {
         if (!safeStorage.isEncryptionAvailable()) return null
         if (

@@ -213,7 +213,35 @@ Older Omarchy configurations use <kbd>Shift</kbd>+<kbd>F11</kbd>. Press the same
 
 You use it from the Ari on your own computer, over SSH. Nothing on the server is opened to the network.
 
-**On the server**, install the `.deb` and `xvfb`, then start the host as an ordinary user:
+Check that `ssh my-server` signs in without asking for a password. Then open **Settings → Machines**,
+type `my-server` (or `user@host:port`), or pick a name from your SSH config, and press **Add
+computer**. Ari looks at the server and says what it found. Nothing there changes until you press the
+next button:
+
+- **Install Ari and connect** downloads this Ari's own version to `~/.local/share/ari-host` on the
+  server, compares it with the checksum of the release, starts it in the background and pairs.
+- **Start Ari and connect** or **Connect** uses the Ari that is already there, whoever installed it. Ari
+  never adds a second one.
+
+It needs 64-bit x86 Linux with glibc, such as Ubuntu or Debian, and about 900 MB of free space. A plain
+server also lacks Xvfb and a few libraries, and Ubuntu 24.04 needs a permission for the browser
+sandbox. Only root can add those, so Ari shows one command to run there first.
+
+- Ari approves your computer over the same SSH account, and only for the request it just made.
+  Terminals are off unless you turn on **Allow terminals**.
+- Ari uses your own SSH client and config, including aliases, keys and `ProxyCommand`. It never
+  changes how host keys are checked, and it sends no logins or keys from your computer.
+- A sandbox that paused itself refuses SSH while it wakes up. Ari keeps trying for about 90 seconds.
+- After the connection is lost or Ari restarts, press **Reconnect**. That also starts a host that
+  stopped, for example after the server restarted. Ari does not reconnect over SSH by itself, because
+  that could start a server you stopped on purpose.
+- When the Ari on the server is older, its card shows **Update Ari there**. Sessions that are working are
+  only stopped if you say so. If you installed the `.deb` yourself, Ari shows the command instead.
+- A container that forbids user namespaces, or signing in as root, needs **Run without the browser
+  sandbox**. Ari asks first and remembers it there.
+- The host keeps its data in `~/.ari-host`, and its log in `~/.local/share/ari-host/host.log`.
+
+**By hand**, install the `.deb` and `xvfb` on the server, then start the host as an ordinary user:
 
 ```sh
 sudo apt install ./Ari-<version>.deb xvfb
@@ -222,26 +250,14 @@ ari-host serve --port 8787          # stays in the foreground
 ari-host project add ~/my-project   # in another terminal: what the other computer will see
 ```
 
-**On your computer**, check that `ssh my-server` signs in without asking for a password. Then open
-**Settings → Machines**, enter `ssh://my-server` (or `ssh://user@host:port`) and press **Add
-computer**. Ari shows a confirmation code and waits.
+**Add computer** then finds it running and offers **Connect**. For an Ari that was installed from your
+computer, use `~/.local/share/ari-host/current` instead of `/opt/Ari`. Other commands:
 
-**Back on the server**, compare the code and approve it:
-
-```sh
-ari-host devices --json
-ari-host approve --invitation <id> --code <code> --allow-terminal --json
-```
-
-Leave out `--allow-terminal` to keep terminals off. `ari-host deny --invitation <id>` refuses, and
-`ari-host status --json` says whether the host is ready and how many sessions are working or waiting.
-
-- Ari uses your own SSH client and config, including aliases, keys and `ProxyCommand`. It never
-  changes how host keys are checked.
-- After the connection is lost or Ari restarts, press **Reconnect**. Ari does not reconnect over SSH
-  by itself, because that could start a server you stopped on purpose.
-- The host keeps its data in `~/.ari-host`. A container that forbids user namespaces also needs
-  `ARI_HOST_NO_SANDBOX=1`, which turns off the browser sandbox.
+- `ari-host status --json` says whether the host is ready and how many sessions are working or waiting.
+- `ari-host devices --json` lists a device that waits with its code, and
+  `ari-host approve --invitation <id> --code <code> --allow-terminal --json` approves it. Leave out
+  `--allow-terminal` to keep terminals off. `ari-host deny --invitation <id>` refuses.
+- `ARI_HOST_NO_SANDBOX=1` turns off the browser sandbox.
 - Under systemd, set `KillMode=mixed` so that the host can close its sessions before its virtual
   display goes away.
 

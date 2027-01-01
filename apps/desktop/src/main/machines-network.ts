@@ -86,20 +86,20 @@ type Dial =
 /** Pin a verified destination into each TCP connection; redirects never reach another host. */
 export class MachineNetwork {
   readonly #options: MachineNetworkOptions
-  readonly #tunnels: SshTunnels
+  readonly tunnels: SshTunnels
   constructor(options: MachineNetworkOptions = {}) {
     this.#options = options
-    this.#tunnels = options.tunnels ?? new SshTunnels()
+    this.tunnels = options.tunnels ?? new SshTunnels()
   }
   /** Asks an SSH host for the invitation that a Tailscale user would paste. */
   invite(route: MachineRoute): Promise<string> {
-    return this.#tunnels.invite(route.origin)
+    return this.tunnels.invite(route.origin)
   }
   release(route: MachineRoute): void {
-    if (route.kind === 'ssh') this.#tunnels.release(route.origin)
+    if (route.kind === 'ssh') this.tunnels.release(route.origin)
   }
   dispose(): void {
-    this.#tunnels.dispose()
+    this.tunnels.dispose()
   }
   async clientOptions(route: MachineRoute): Promise<GatewayClientOptions> {
     const parsed = parseMachineAddress(route.origin, this.#options.allowLoopback)
@@ -107,10 +107,10 @@ export class MachineNetwork {
     const timeout = this.#options.timeoutMs ?? TIMEOUT_MS
     if (route.kind === 'ssh') {
       // Opened first, so that what SSH refused is named rather than timed out.
-      await this.#tunnels.open(route.origin)
+      await this.tunnels.open(route.origin)
       return gatewayOptions(SSH_ROUTE_AUDIENCE, timeout, timeout, {
         createConnection: (_options, connected) => {
-          this.#tunnels.connect(route.origin).then(
+          this.tunnels.connect(route.origin).then(
             (stream) => connected(null, stream),
             (error: Error) => connected(error, null as never),
           )

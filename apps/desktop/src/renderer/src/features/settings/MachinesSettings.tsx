@@ -15,6 +15,7 @@ import { rpc } from '../../lib/rpc'
 import { cx, iconButton, tab as tabClass, tabSelected, textButton } from '../../lib/recipes'
 import { useMachines } from '../machines/use-machines'
 import { messageOf } from '../machines/remote-client'
+import { NoticeRow } from './NoticeRow'
 import { SettingsPage } from './SettingsPage'
 import { SettingsRow, SETTINGS_ROW_CLASS } from './SettingsRow'
 import {
@@ -23,6 +24,7 @@ import {
   SETTINGS_HINT_CLASS,
   SETTINGS_LABEL_CLASS,
 } from './SettingsSection'
+import { SshSetup } from './SshSetup'
 
 type MachineStatus = MachineView['status']
 
@@ -43,24 +45,10 @@ const TIERS = [
   { value: 'manual-only', label: 'Manual only' },
 ]
 
-/** A notice row inside a card: a glyph, a sentence, and its actions. */
-function NoticeRow({
-  tone,
-  children,
-  actions,
-}: {
-  tone: 'attention' | 'error'
-  children: React.ReactNode
-  actions?: React.ReactNode
-}) {
-  return (
-    <div className="flex items-start gap-3 px-4 py-3">
-      <span aria-hidden className="ari-status mt-[3px]" data-status={tone} />
-      <div className="min-w-0 flex-1 text-[13px] text-fg">{children}</div>
-      {actions != null ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
-    </div>
-  )
-}
+/** A bare name means SSH; Tailscale addresses and pairing links always start with https. */
+const isSsh = (address: string): boolean =>
+  /^\s*ssh:/i.test(address) || (address.trim() !== '' && !address.includes('://'))
+const MAX_SUGGESTIONS = 6
 
 export function MachinesSettings({
   onOpenMachine,
@@ -101,6 +89,33 @@ export function MachinesSettings({
   const [peers, setPeers] = useState<MachineDiscovery[]>([])
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  const [sshHosts, setSshHosts] = useState<string[]>([])
+  const [settingUp, setSettingUp] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    void rpc.invoke('machines.sshHosts').then(
+      (hosts) => {
+        if (alive) setSshHosts(hosts ?? [])
+      },
+      () => undefined,
+    )
+    return () => {
+      alive = false
+    }
+  }, [])
+  const typed = address.trim().replace(/^ssh:\/\//i, '')
+  const saved = new Set(machines.flatMap((machine) => machine.routes.map((route) => route.origin)))
+  const suggestions = sshHosts
+    .filter((host) => host !== typed && host.toLowerCase().includes(typed.toLowerCase()))
+    .filter((host) => !saved.has(`ssh://${host}`))
+    .slice(0, MAX_SUGGESTIONS)
+  // While Ari pairs by itself there is no code to compare, so its card waits until it is done.
+  const shown = machines.filter(
+    (machine) =>
+      settingUp === null ||
+      machine.status !== 'pairing' ||
+      !machine.routes.some((route) => route.origin === `ssh://${typed}`),
+  )
   async function run(action: () => Promise<unknown>): Promise<void> {
     setBusy(true)
     setFailure(null)
@@ -125,6 +140,7 @@ export function MachinesSettings({
             className={cx(SETTINGS_ROW_CLASS, 'gap-2')}
             onSubmit={(event) => {
               event.preventDefault()
+              if (isSsh(address)) return setSettingUp(address.trim())
               void run(async () => {
                 await rpc.invoke('machines.add', { address: address.trim() })
                 setAddress('')
@@ -132,10 +148,11 @@ export function MachinesSettings({
             }}
           >
             <Input
-              aria-label="Tailnet URL, pairing link or SSH address"
+              aria-label="SSH host, tailnet URL or pairing link"
               className="min-w-0 flex-1 font-mono text-[13px]"
-              placeholder="https://workstation.your-tailnet.ts.net or ssh://my-server"
+              placeholder="my-server, user@host or https://workstation.your-tailnet.ts.net"
               value={address}
+              disabled={settingUp !== null}
               onChange={(event) => setAddress(event.target.value)}
               autoComplete="off"
             />
@@ -143,17 +160,38 @@ export function MachinesSettings({
               className="shrink-0"
               type="submit"
               variant="primary"
-              disabled={busy || !address.trim()}
+              disabled={busy || settingUp !== null || !address.trim()}
             >
               Add computer
             </Button>
           </form>
-          {/^\s*ssh:/i.test(address) && (
-            <p className={cx('px-4 py-3', SETTINGS_HINT_CLASS)}>
-              Ari connects with your own SSH settings, so <code>ssh</code> to this address must work
-              in a terminal without asking for a password. The other computer must be running an Ari
-              host. You then approve this computer there.
-            </p>
+          {settingUp !== null ? (
+            <SshSetup
+              address={settingUp}
+              onClose={() => setSettingUp(null)}
+              onDone={async () => {
+                setSettingUp(null)
+                setAddress('')
+                await refresh()
+                await refreshInventory()
+              }}
+            />
+          ) : (
+            suggestions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 px-4 py-2">
+                <span className={cx('mr-1', SETTINGS_HINT_CLASS)}>From your SSH config</span>
+                {suggestions.map((host) => (
+                  <button
+                    key={host}
+                    type="button"
+                    className={cx(textButton, 'font-mono')}
+                    onClick={() => setAddress(host)}
+                  >
+                    {host}
+                  </button>
+                ))}
+              </div>
+            )
           )}
           <SettingsRow
             label="Find computers on your tailnet"
@@ -259,7 +297,7 @@ export function MachinesSettings({
             </button>
           }
         >
-          {machines.length === 0 ? (
+          {shown.length === 0 ? (
             <SettingsCard>
               <div className="flex items-center gap-3 px-4 py-3.5">
                 <Monitor
@@ -271,15 +309,15 @@ export function MachinesSettings({
                 <div className="min-w-0">
                   <p className={SETTINGS_LABEL_CLASS}>No remote computers yet</p>
                   <p className={cx('mt-0.5', SETTINGS_HINT_CLASS)}>
-                    Add the Tailscale address shown in Settings, Phone on the host, or the SSH
-                    address of a Linux machine running an Ari host.
+                    Add a Linux server by its SSH host, or another computer by the Tailscale address
+                    in its Settings, Phone.
                   </p>
                 </div>
               </div>
             </SettingsCard>
           ) : (
             <div className="space-y-3">
-              {machines.map((machine) => (
+              {shown.map((machine) => (
                 <MachineCard
                   key={machine.id}
                   machine={machine}
@@ -330,6 +368,7 @@ function MachineCard({
   const [pairing, setPairing] = useState<MachinePairingView | null>(null)
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [updating, setUpdating] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const run = async (action: () => Promise<unknown>): Promise<void> => {
     setBusy(true)
@@ -347,6 +386,8 @@ function MachineCard({
     setName(machine.name)
   }, [machine.name])
   useEffect(() => {
+    // A finished request must not come back when the computer goes offline later.
+    if (machine.status === 'connected') setPairing(null)
     if (machine.status !== 'pairing') return
     let alive = true
     const check = async () => {
@@ -381,11 +422,13 @@ function MachineCard({
         : 'Desktop host'
       : null,
   ].filter((fact): fact is string => fact !== null)
-  const guidance =
-    inventory?.version?.update.guidance ??
-    (machine.status === 'incompatible'
-      ? 'Update Ari in Settings on this host, then reconnect.'
-      : null)
+  // Over SSH, an older Ari gets a button instead, and a current one needs no advice.
+  const guidance = overSsh
+    ? null
+    : (inventory?.version?.update.guidance ??
+      (machine.status === 'incompatible'
+        ? 'Update Ari in Settings on this host, then reconnect.'
+        : null))
 
   return (
     <article aria-label={machine.name}>
@@ -440,6 +483,11 @@ function MachineCard({
                 Reconnect
               </Button>
             )}
+            {machine.sshUpdate && !updating && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setUpdating(true)}>
+                Update Ari there
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"
@@ -454,6 +502,20 @@ function MachineCard({
             </Button>
           </div>
         </div>
+
+        {updating && (
+          <div className="divide-y divide-border">
+            <SshSetup
+              address={machine.routes.find((route) => route.kind === 'ssh')?.origin ?? ''}
+              update
+              onClose={() => setUpdating(false)}
+              onDone={async () => {
+                setUpdating(false)
+                await onChanged()
+              }}
+            />
+          </div>
+        )}
 
         {renaming && (
           <form
@@ -584,7 +646,7 @@ function MachineCard({
           </NoticeRow>
         )}
 
-        {machine.status === 'incompatible' && (
+        {machine.status === 'incompatible' && !machine.sshUpdate && (
           <NoticeRow tone="attention">
             Update Ari on the host before pairing or sending commands.
           </NoticeRow>
