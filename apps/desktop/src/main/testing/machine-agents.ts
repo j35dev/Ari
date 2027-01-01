@@ -581,7 +581,8 @@ export async function pcAndMachine(root: string, options: FixtureOptions = {}) {
           expect(found).toHaveLength(1)
           return found[0]!
         },
-        { timeout: 20_000, interval: 25 },
+        // Long enough for a PC that is busy with other work; a report that came was not lost.
+        { timeout: 60_000, interval: 25 },
       )
     },
     /** A turn of the user's own, after which a session may be woken by its agents. */

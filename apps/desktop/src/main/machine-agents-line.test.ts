@@ -368,6 +368,8 @@ describe('a connection that is lost while an agent works', () => {
       const sides = await pair({ timing: { noticeMs: 100, reconnectMs: [50] } })
       const { child } = await sides.spawn()
       await sides.report('Build there')
+      // A parent whose own turn is cut off by the restart is not woken again.
+      await sides.pc.engine.quiesce('parent')
       await sides.pc.engine.record(child.id, {
         type: 'background.task.updated',
         taskId: 'left-running',
