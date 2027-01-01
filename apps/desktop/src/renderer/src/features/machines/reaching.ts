@@ -40,15 +40,15 @@ export async function connectMachine(
 
 /**
  * An SSH machine that nobody uses is let go, or went to sleep, and connects again
- * by itself once it is needed. Only one that failed is offline.
+ * by itself once it is needed. Only one that failed is offline, and not while
+ * somebody waits for it: then its last failure is old news.
  */
 export const atRest = (
   machine: Pick<MachineView, 'status' | 'error' | 'routes' | 'reaching'>,
 ): boolean =>
   machine.status === 'offline' &&
-  // The first attempts to wake one fail, which says nothing yet.
-  (!machine.error || machine.reaching !== undefined) &&
-  machine.routes.some((route) => route.kind === 'ssh')
+  (machine.reaching !== undefined ||
+    (!machine.error && machine.routes.some((route) => route.kind === 'ssh')))
 
 /** A machine as the title bar and the composer name it, with what is wrong, if anything. */
 export const machineLabel = (machine: MachineView | null | undefined): string => {
