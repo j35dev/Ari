@@ -232,7 +232,7 @@ export class SshSetup {
     const running = status !== null
     if (!running && values.has('foreign')) throw foreign(target)
     const by = values.get('by')
-    const installed =
+    const installed: SshCheck['installed'] =
       by === 'system' || by === 'ari'
         ? {
             by,
