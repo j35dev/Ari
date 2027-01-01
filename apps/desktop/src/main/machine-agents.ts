@@ -33,7 +33,7 @@ import {
   type ManagedWorkspaces,
 } from '@ari/engine/git'
 import type { LaunchEffortOption } from '@ari/engine/launch-effort'
-import type { UnstampedEvent } from '@ari/engine/projection'
+import type { SessionReadModel, UnstampedEvent } from '@ari/engine/projection'
 import type { SessionStore } from '@ari/engine/session-store'
 import { RemoteError } from '@ari/remote-client'
 import { createLogger } from '@ari/shared/logger'
@@ -55,8 +55,8 @@ const HELD_MS = 20_000
 const UNREACHABLE_NOTICE_MS = 3 * 60_000
 const RESEND_MS = 10_000
 const CLEAN_AGAIN_MS = 60_000
-/** Tries to get a connection back that was just lost. After these it takes a person or an agent. */
-const RECONNECT_MS = [3_000, 10_000, 30_000, 60_000]
+/** Pauses before each try to get a connection back that somebody waits for. The last one repeats. */
+const RECONNECT_MS = [3_000, 10_000, 30_000, 60_000, 5 * 60_000]
 
 type Omitted<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 type Order = Omitted<RemoteCommand, 'clientCommandId' | 'idempotencyKey'>
@@ -66,9 +66,7 @@ export interface MachineAgentsDeps {
   dir: string
   saved: MachineAgentsStore
   machines: Pick<MachinesService, 'list' | 'query' | 'command' | 'mayAnswerLater'> & {
-    /** Connects to a machine that is awake. */
-    connect(machineId: string): Promise<MachineView>
-    /** The same, and waits for one that sleeps. */
+    /** Connects to a machine, and waits for one that sleeps. */
     reach(machineId: string): Promise<MachineView>
   }
   store: SessionStore
@@ -724,7 +722,11 @@ export class MachineAgents implements ControlMachines, MachineSessions {
         `That is not possible for an agent on ${session.machine.name}.`,
       )
     if (command.type === 'turn.interrupt') this.#stopping.add(sessionId)
-    await this.#order(session.machine.id, order)
+    const answer = (await this.#order(session.machine.id, order)) as { accepted?: unknown } | null
+    if (answer?.accepted === false) {
+      this.#stopping.delete(sessionId)
+      throw new ControlFailure('machine_refused', `Nothing runs on ${session.machine.name} now.`)
+    }
     this.#follower.follow(sessionId)
   }
 
@@ -951,8 +953,9 @@ export class MachineAgents implements ControlMachines, MachineSessions {
   async #check(session: MachineSession): Promise<void> {
     const outline = await this.#deps.store.loadOutline(session.id)
     if (!outline || !hasOpenWork(outline) || this.connected(session.machine.id)) return
-    if (this.#view(session.machine.id) === undefined) await this.#unpaired(session)
-    else this.#warnLater(session.id)
+    if (this.#view(session.machine.id) === undefined) return this.#unpaired(session)
+    this.#warnLater(session.id)
+    this.#reconnect(session.machine.id)
   }
 
   /** The list of machines changed: one may be connected now, or not be there any more. */
@@ -1030,24 +1033,39 @@ export class MachineAgents implements ControlMachines, MachineSessions {
     this.#notices.delete(sessionId)
   }
 
+  /** Gets the connection back for an agent at work, whose report or question somebody waits for. */
   #reconnect(machineId: string): void {
     const state = this.#reconnects.get(machineId) ?? { attempt: 0, timer: null }
     if (this.#closed || state.timer !== null) return
     const delays = this.#deps.timing?.reconnectMs ?? RECONNECT_MS
-    // One that is connected and fails all the same costs nothing to ask again.
-    const delay = delays[state.attempt] ?? (this.connected(machineId) ? delays.at(-1) : undefined)
+    const delay = delays[state.attempt] ?? delays.at(-1)
     if (delay === undefined) return
     state.timer = setTimeout(() => {
       state.timer = null
       state.attempt++
       void (async () => {
-        if (!this.connected(machineId)) await this.#deps.machines.connect(machineId)
-        if (!this.connected(machineId)) return this.#reconnect(machineId)
-        await this.#resume(machineId)
-      })().catch(() => this.#reconnect(machineId))
+        if (!this.connected(machineId) && (await this.#atWork(machineId)))
+          await this.#deps.machines.reach(machineId)
+        if (this.connected(machineId)) await this.#resume(machineId)
+        // Not for one that only a person can bring back, nor when nobody waits any more.
+        else if (this.#deps.machines.mayAnswerLater(machineId) && (await this.#atWork(machineId)))
+          this.#reconnect(machineId)
+      })().catch((error: unknown) => {
+        log.info('machine of an agent stays away', { machineId, error: String(error) })
+        this.#reconnect(machineId)
+      })
     }, delay)
     state.timer.unref?.()
     this.#reconnects.set(machineId, state)
+  }
+
+  /** Whether an agent there goes on by itself. One that waits for an answer wakes no machine. */
+  async #atWork(machineId: string): Promise<boolean> {
+    for (const { id } of await this.#sessions(machineId)) {
+      const outline = await this.#deps.store.loadOutline(id)
+      if (outline && hasOpenWork(outline) && !waitsForAnswer(outline)) return true
+    }
+    return false
   }
 
   /** Nobody should wait forever for an agent whose machine is silent. */
@@ -1067,14 +1085,13 @@ export class MachineAgents implements ControlMachines, MachineSessions {
   async #warn(sessionId: string): Promise<void> {
     const model = await this.#deps.store.loadExisting(sessionId)
     if (this.#closed || !model || !onMachine(model.session) || !hasOpenWork(model)) return
-    // One that waits for an answer from here has nothing to send before it gets one.
-    if (model.pendingInputs.length + model.pendingApprovals.length > 0) {
+    if (waitsForAnswer(model)) {
       this.#notices.delete(sessionId)
       return
     }
     const { id, name } = model.session.machine
     const next = this.#deps.machines.mayAnswerLater(id)
-      ? `Sending it a message with \`ari session message ${sessionId} "..."\` tries to connect`
+      ? 'Ari keeps trying to connect'
       : `It does not come back by itself: ${plain(this.#view(id)?.error ?? '')} Tell the user what is needed`
     await this.#deps.tell(
       sessionId,
@@ -1089,6 +1106,13 @@ export class MachineAgents implements ControlMachines, MachineSessions {
     for (const { timer } of this.#reconnects.values()) if (timer) clearTimeout(timer)
     await this.#follower.close()
   }
+}
+
+/** Such an agent has nothing to send before it gets its answer from here. */
+function waitsForAnswer(
+  model: Pick<SessionReadModel, 'pendingInputs' | 'pendingApprovals'>,
+): boolean {
+  return model.pendingInputs.length + model.pendingApprovals.length > 0
 }
 
 function checkWaiting(signal?: AbortSignal): void {

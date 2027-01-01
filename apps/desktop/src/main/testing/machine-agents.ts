@@ -451,7 +451,6 @@ export async function pcAndMachine(root: string, options: FixtureOptions = {}) {
             query: (id, query) => service.query(id, query),
             command: (id, command) => service.command(id, command),
             mayAnswerLater: (id) => service.mayAnswerLater(id),
-            connect: (id) => service.connect(id),
             reach: (id) => {
               reached.push(id)
               return service.connect(id, true)

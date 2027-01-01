@@ -130,7 +130,6 @@ import { modelTitleStrategy } from '@ari/engine/title'
 import type { SessionListEntry } from '@ari/engine/session-store'
 import { onMachine } from '@ari/engine/control-machines'
 import { ManagedWorkspaces } from '@ari/engine/git'
-import type { MachineView } from '@ari/contracts/machines'
 import { isHelmSession, isHiddenProjectId } from '@ari/contracts/helm'
 import { isChatProjectId } from '@ari/contracts/loose'
 import type { CreatedProject, HelmProject } from '@ari/contracts/agent-control'
@@ -1961,10 +1960,6 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   const machineAgentSettings = new MachineAgentsStore(
     join(app.getPath('userData'), 'machines', 'agents.json'),
   )
-  const connectMachine = async (machineId: string, start: boolean): Promise<MachineView> => {
-    if (!machinesRef) throw new Error('The machines service has shut down.')
-    return machinesRef.connect(machineId, start)
-  }
   const machineAgents: MachineAgents = new MachineAgents({
     dir: join(app.getPath('userData'), 'machines', 'agent-code'),
     saved: machineAgentSettings,
@@ -1973,8 +1968,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       query: async (machineId, query) => machinesRef!.query(machineId, query),
       command: async (machineId, command) => machinesRef!.command(machineId, command),
       mayAnswerLater: (machineId) => machinesRef?.mayAnswerLater(machineId) ?? true,
-      connect: (machineId) => connectMachine(machineId, false),
-      reach: (machineId) => connectMachine(machineId, true),
+      reach: async (machineId) => machinesRef!.connect(machineId, true),
     },
     store: getSessionStore(),
     workspaces,

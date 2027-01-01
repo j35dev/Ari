@@ -947,7 +947,10 @@ export class Engine {
             { turnId: newTypedId('turn'), messageId: newTypedId('msg') },
             origin,
           )
-          if (!decision.accepted) return refused(decision.reason ?? 'That is not possible now.')
+          // A turn there may have begun without its start being copied yet. That machine knows.
+          const unheard = command.type === 'turn.interrupt' && this.#inFlight.has(session.id)
+          if (!decision.accepted && !unheard)
+            return refused(decision.reason ?? 'That is not possible now.')
           admissionGuard?.(session)
           await machines.forward(session, command)
           return { accepted: true }

@@ -145,7 +145,7 @@ describe('a connection that is lost during a launch', () => {
 describe('a connection that is lost while an agent works', () => {
   it('delivers the report once when it is back, with the code', async () => {
     const work = held()
-    const sides = await pair({ there: work.agent })
+    const sides = await pair({ there: work.agent, timing: { reconnectMs: [] } })
     const { child } = await sides.spawn()
     await work.running()
     await sides.cut()
@@ -216,7 +216,7 @@ describe('a connection that is lost while an agent works', () => {
       there: async function* (turn) {
         return `It is ${yield* turn.ask('Which colour?')}.`
       },
-      timing: { noticeMs: 100, reconnectMs: [] },
+      timing: { noticeMs: 100, reconnectMs: [50] },
     })
     const { child } = await sides.spawn()
     const question = await sides.report('Which colour?')
@@ -224,7 +224,8 @@ describe('a connection that is lost while an agent works', () => {
     await sides.cut()
     await sides.restartPc()
     await new Promise((resolve) => setTimeout(resolve, 1000))
-    await sides.reconnect()
+    expect(sides.reached).toEqual([])
+    sides.network.cut = false
     await sides.pc.call('parent', 'session.answer', {
       targetSessionId: child.id,
       inputId: /--input (\S+)/.exec(question)![1],
@@ -276,9 +277,8 @@ describe('a connection that is lost while an agent works', () => {
     await work.running()
     await sides.cut()
     const notice = await sides.report('has not answered for a while')
-    expect(notice).toContain(`ari session message ${child.id}`)
+    expect(notice).toContain('Ari keeps trying to connect')
     expect(notice).toContain(`ari session destroy ${child.id}`)
-    expect(sides.reached).toEqual([])
     // An order to it is refused with the reason instead of waiting.
     await expect(
       sides.pc.call('parent', 'session.prompt', {
@@ -296,6 +296,28 @@ describe('a connection that is lost while an agent works', () => {
     await sides.report('Finished there.')
   })
 
+  it.each(['', ', also after Ari was closed'])(
+    'connects by itself for an agent at work%s, and its report arrives',
+    async (closed) => {
+      const work = held()
+      const sides = await pair({ there: work.agent })
+      const { child } = await sides.spawn()
+      await work.running()
+      await sides.cut()
+      if (closed) await sides.restartPc()
+      work.finish()
+      await settledThere(sides, child.id)
+      sides.network.cut = false
+      await sides.report('Finished there.')
+      // Nothing is left to wait for, so a machine that goes to sleep now is left alone.
+      await sides.pc.engine.quiesce('parent')
+      const before = sides.reached.length
+      await sides.cut()
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      expect(sides.reached).toHaveLength(before)
+    },
+  )
+
   it('tells the parent when Ari on the machine ended in the middle of a turn', async () => {
     const work = held()
     const sides = await pair({ there: work.agent })
@@ -307,12 +329,23 @@ describe('a connection that is lost while an agent works', () => {
     expect((await sides.pc.store.load(child.id)).activeTurnId).toBeNull()
   })
 
-  it('wakes nobody about a stop that was asked for here', async () => {
+  it('wakes nobody about a stop that was asked for here, even before the start was copied', async () => {
     const work = held()
     const sides = await pair({ there: work.agent })
+    let copy!: () => void
+    const copied = new Promise<void>((resolve) => (copy = resolve))
+    const query = sides.service.query.bind(sides.service)
+    vi.spyOn(sides.service, 'query').mockImplementation(async (id, asked) => {
+      if (asked.op === 'agent.events') await copied
+      return query(id, asked)
+    })
     const { child } = await sides.spawn()
     await work.running()
-    await sides.pc.engine.dispatch({ type: 'turn.interrupt', sessionId: child.id })
+    expect((await sides.pc.store.load(child.id)).activeTurnId).toBeNull()
+    expect(
+      await sides.pc.engine.dispatch({ type: 'turn.interrupt', sessionId: child.id }),
+    ).toMatchObject({ accepted: true })
+    copy()
     await vi.waitFor(
       async () =>
         expect((await sides.pc.store.load(child.id)).lastTurn?.stopReason).toBe('interrupted'),
@@ -327,7 +360,7 @@ describe('a connection that is lost while an agent works', () => {
 describe('deleting an agent', () => {
   it('deletes it here at once and there when the machine is back, also after a restart', async () => {
     const work = held()
-    const sides = await pair({ there: work.agent })
+    const sides = await pair({ there: work.agent, timing: { reconnectMs: [] } })
     const { child } = await sides.spawn()
     await work.running()
     await sides.cut()
