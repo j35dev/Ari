@@ -301,6 +301,8 @@ export interface RemoteHostDeps {
   chats?: Pick<ChatFolders, 'create'>
   /** The children a session delegated to, as the desktop's own task cards read them. */
   tasks?: (sessionId: string) => Promise<ChildTask[]>
+  /** Whether a session still has work of its own to do while no turn runs. */
+  backgroundWork?: (sessionId: string) => boolean
   attachments?: Pick<AttachmentStore, 'stage' | 'read'>
   terminals?: Pick<RemoteTerminals, 'execute' | 'read'>
   integration?: RemoteIntegration
@@ -767,9 +769,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const rows = (await listSessions(caller)).filter((entry) => !isBotProjectId(entry.projectId))
     for (const id of idleSince.keys())
       if (!rows.some((entry) => entry.id === id && entry.status === 'running')) idleSince.delete(id)
-    return rows.map((entry) =>
-      entry.status === 'running' ? { ...entry, live: executing(entry) } : entry,
-    )
+    return rows.map((entry) => ({
+      ...entry,
+      ...(entry.status === 'running' ? { live: executing(entry) } : {}),
+      ...(deps.backgroundWork?.(entry.id) ? { background: true as const } : {}),
+    }))
   }
 
   async function attention(

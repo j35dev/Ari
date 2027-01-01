@@ -824,7 +824,7 @@ export class MachinesService {
     }
     return this.list()
   }
-  /** Ends an SSH connection that nobody used for a while and that nothing runs behind. */
+  /** Ends an SSH connection that nobody used for a while and that the user hears nothing from. */
   async #closeIdle(machineId: string): Promise<void> {
     const connection = this.#connections.get(machineId)
     const idle = (): boolean =>
@@ -836,7 +836,7 @@ export class MachinesService {
     if (connection?.route.kind !== 'ssh' || !idle()) return
     if (connection.session.usable) {
       const sessions = await connection.session.query('session.list').catch(() => null)
-      if (Array.isArray(sessions) && sessions.some(isWorking)) {
+      if (Array.isArray(sessions) && sessions.some(isOpen)) {
         this.#lastUse.set(machineId, this.#now())
         return
       }
@@ -1657,8 +1657,15 @@ export class MachinesService {
   }
 }
 
-const isWorking = (session: unknown): boolean =>
-  (session as { status?: unknown } | null)?.status === 'running'
+/** The statuses a session moves on from by itself or once the user answers. */
+const OPEN_STATUSES: readonly unknown[] = ['queued', 'running', 'waiting-approval', 'waiting-input']
+/** Whether the user still has something to hear from this `session.list` row. */
+const isOpen = (session: unknown): boolean => {
+  const row = session as { status?: unknown; live?: unknown; background?: unknown } | null
+  if (row?.background === true) return true
+  // A turn that a crashed provider left behind is not working.
+  return OPEN_STATUSES.includes(row?.status) && row?.live !== false
+}
 const hasOutput = (read: unknown): boolean => !!(read as { data?: unknown } | null)?.data
 
 function registryUnavailable(): RemoteError {

@@ -2105,6 +2105,23 @@ describe('a phone reading over a slow link', () => {
     expect(read.summary.live).toBe(false)
   })
 
+  it('marks a session that carries on without a turn', async () => {
+    const store = await tempStore()
+    await store.append('sess_tasks', sessionCreated('sess_tasks'))
+    await store.append('sess_idle', sessionCreated('sess_idle'))
+    const host = hostFor(store, fakeEngine(), {
+      backgroundWork: (id: string) => id === 'sess_tasks',
+    })
+    const rows = (await host.query(CALLER, 'session.list', {})) as {
+      id: string
+      background?: true
+    }[]
+    expect(Object.fromEntries(rows.map((row) => [row.id, row.background]))).toEqual({
+      sess_tasks: true,
+      sess_idle: undefined,
+    })
+  })
+
   it('gives a turn that has just started the benefit of the doubt', async () => {
     const store = await tempStore()
     await store.append('sess_new', sessionCreated('sess_new'))

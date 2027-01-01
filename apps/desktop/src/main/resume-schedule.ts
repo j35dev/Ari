@@ -189,6 +189,11 @@ export class ResumeSchedule {
     })
   }
 
+  /** Whether anything is still to be sent to this session at a set time. */
+  pending(sessionId: string): boolean {
+    return this.#entries.some((entry) => entry.sessionId === sessionId)
+  }
+
   /** Schedules the session's current failure to be resumed at `at`; replaces any earlier resume. */
   schedule(sessionId: string, at: number): Promise<ResumeEntry> {
     return this.#transaction(async () => {

@@ -741,7 +741,19 @@ describe('a computer that is asleep', () => {
     now += 2000
     await machines.precheck()
     expect(machines.list()[0]?.status).toBe('connected')
-    sessions = [session('waiting-input')]
+    // It waits for the user, or has more to say although its turn is over.
+    for (const row of [
+      session('waiting-input'),
+      session('waiting-approval'),
+      session('queued'),
+      { ...session('settled'), background: true },
+    ]) {
+      sessions = [session('idle'), row]
+      now += 601_000
+      await machines.precheck()
+      expect(machines.list()[0]?.status).toBe('connected')
+    }
+    sessions = [session('idle'), session('settled'), session('error')]
     now += 601_000
     await machines.precheck()
     expect(machines.list()[0]).toMatchObject({ status: 'offline', error: null })
