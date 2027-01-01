@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
 import { remoteTranscriptPageSchema, type RemoteQuery } from '@ari/contracts/remote'
 
 /** The reads that show a computer's projects, chats and models. */
@@ -31,6 +32,17 @@ function fileOf(query: RemoteQuery): string | null {
   if (query.op === 'session.desktop.snapshot' && query.before === undefined && query.limit !== 0)
     return `${nameOf(query.sessionId)}${PAGE}`
   return null
+}
+
+/** Windows refuses to replace a file while something reads it, which is soon over. */
+async function replace(from: string, to: string): Promise<void> {
+  for (let tries = 1; ; tries++)
+    try {
+      return await rename(from, to)
+    } catch (error) {
+      if (tries === 10 || (error as NodeJS.ErrnoException).code === 'ENOENT') throw error
+      await pause(tries * 10)
+    }
 }
 
 /** The last rows whose text fits in `room`. */
@@ -161,7 +173,7 @@ export class MachineMemory {
       await writeFile(`${path}.tmp`, text, { mode: 0o600 })
       // Forgotten while it was being written.
       if (!this.#unwritten.has(path)) return
-      await rename(`${path}.tmp`, path)
+      await replace(`${path}.tmp`, path)
       this.#written.set(path, nameOf(text))
     } finally {
       // A newer answer may have come meanwhile.

@@ -690,7 +690,8 @@ describe('Machines with two real gateways and engines', () => {
     const requests = vi.spyOn(globalThis, 'fetch')
     expect(await machines.remembered(id, LIST)).toMatchObject([{ id: sessionId }])
     expect(await machines.remembered(id, { op: 'project.list' })).toMatchObject([{ name: 'A' }])
-    expect(await texts()).toContain('simple prompt')
+    // What was being written at the end may take a moment.
+    await vi.waitFor(async () => expect(await texts()).toContain('simple prompt'), 5000)
     expect(await machines.remembered(id, { op: 'models.list' })).toBeNull()
     expect(machines.list()[0]?.status).toBe('offline')
     expect(requests).not.toHaveBeenCalled()

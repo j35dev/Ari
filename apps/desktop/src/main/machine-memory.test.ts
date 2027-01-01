@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { MachineMemory } from './machine-memory'
@@ -50,6 +51,18 @@ it('keeps lists and chats, and nothing else that was read', async () => {
   memory.note('box', 'host', page('s'), saved('"newest"'), 1)
   await written()
   expect(files()).toHaveLength(1)
+})
+
+it('writes the newest answer also when something has the old one open', async () => {
+  const { files, memory, restarted, written } = setup()
+  memory.note('box', 'host', LIST, [{ id: 'old' }], 1)
+  await written()
+  // Windows refuses to replace a file while it is read.
+  const reader = await open(files()[0]!)
+  memory.note('box', 'host', LIST, [{ id: 'new' }], 2)
+  setTimeout(() => void reader.close(), 60)
+  await written()
+  expect(await restarted().recall('box', 'host', LIST)).toEqual([{ id: 'new' }])
 })
 
 it('ignores a damaged file and writes it again', async () => {
