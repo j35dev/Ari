@@ -304,10 +304,10 @@ it('recovers interrupted child state and drains held work only through the scrip
   const supervisor = new DelegationSupervisor({
     store,
     policy: () => new SettingsStore({ dir: profile }).current.delegation,
-    dispatch: async (command, origin) => {
-      const result = await engine.dispatch(command, origin)
-      if (command.type === 'turn.interrupt' && command.sessionId === fixture.expected.runningId)
-        recovered.resolve()
+    dispatch: (command, origin) => engine.dispatch(command, origin),
+    endCutOffTurn: async (id) => {
+      const result = await engine.endCutOffTurn(id)
+      if (id === fixture.expected.runningId) recovered.resolve()
       return result
     },
     record: (id, event) => engine.record(id, event),

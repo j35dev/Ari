@@ -454,7 +454,7 @@ export class Engine {
       await Promise.allSettled(this.#commands.values())
       await Promise.allSettled(
         [...new Set([...sessionIds, ...this.#turnTasks.keys()])].map((sessionId) =>
-          this.#dispatch({ type: 'turn.interrupt', sessionId }),
+          this.#cutOff(sessionId),
         ),
       )
       await disposed
@@ -915,6 +915,25 @@ export class Engine {
   }
 
   /**
+   * Ends a turn here that Ari's own end cut off. The journal tells it from a
+   * turn that somebody stopped, after which nothing may start by itself.
+   */
+  async endCutOffTurn(sessionId: string): Promise<CommandReceipt> {
+    const { session } = await this.#deps.store.load(sessionId)
+    return this.#chain(session?.rootSessionId ?? sessionId, () => this.#cutOff(sessionId))
+  }
+
+  #cutOff(sessionId: string): Promise<CommandReceipt> {
+    return this.#dispatch(
+      { type: 'turn.interrupt', sessionId },
+      undefined,
+      undefined,
+      undefined,
+      true,
+    )
+  }
+
+  /**
    * What a command for an agent on another machine needs from that machine.
    * Runs outside the command chain, since waking one takes a while. An answer
    * ends the command here; without one it goes on as for any session.
@@ -1013,6 +1032,7 @@ export class Engine {
     origin?: MessageOrigin,
     admissionGuard?: (session: Session) => void,
     messageId?: string,
+    cutOff = false,
   ): Promise<CommandReceipt> {
     if (this.#closing && command.type !== 'turn.interrupt')
       return { accepted: false, reason: 'Ari is shutting down' }
@@ -1070,6 +1090,7 @@ export class Engine {
       ...(sent && model.session && this.#canSteer(model, sent.text)
         ? { delivery: 'sending' as const }
         : {}),
+      ...(cutOff ? { cutOff } : {}),
     }
     const decision = decideCommand(model, command, ids, origin)
     if (!decision.accepted) {
@@ -2460,6 +2481,8 @@ export class Engine {
       turnId,
       stopReason,
       errorMessage,
+      // A stop that somebody asked for settles its turn itself.
+      ...(stopReason === 'interrupted' && this.#closing ? { cutOff: true } : {}),
     })
     await this.#holdUnsent(sessionId)
     if (stopReason !== 'error') {
@@ -2506,8 +2529,7 @@ export class Engine {
               row.id,
               dequeued(message, message.delivery === 'sending' ? 'uncertain' : 'stopped'),
             )
-        if (outline.activeTurnId !== null)
-          await this.dispatch({ type: 'turn.interrupt', sessionId: row.id })
+        if (outline.activeTurnId !== null) await this.endCutOffTurn(row.id)
       },
       () => this.#closing,
     )

@@ -35,6 +35,8 @@ export interface DispatchIds {
   messageId: string
   /** Whether the running turn can take a live message now; it waits its turn otherwise. */
   delivery?: 'sending' | 'waiting'
+  /** The turn ends because Ari closed or crashed, and nobody asked for it. */
+  cutOff?: true
 }
 
 /**
@@ -182,6 +184,7 @@ export function decideCommand(
           turnId: model.activeTurnId,
           stopReason: 'interrupted',
           errorMessage: null,
+          ...(ids.cutOff ? { cutOff: true } : {}),
         },
         {
           type: 'session.status.changed',

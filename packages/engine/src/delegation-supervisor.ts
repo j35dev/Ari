@@ -60,6 +60,8 @@ export interface SupervisorHost {
     command: Command,
     origin?: MessageOrigin,
   ): Promise<{ accepted: boolean; reason?: string }>
+  /** Ends a turn that an earlier run of Ari left open, which is not a stop. */
+  endCutOffTurn(id: string): Promise<{ accepted: boolean }>
   record(id: string, event: UnstampedEvent): Promise<JournalEvent>
   subscribe(listener: (event: JournalEvent) => void): () => void
   /**
@@ -105,6 +107,9 @@ function subtree(rows: readonly SessionListEntry[], rootId: string): SessionList
  * cleanly and whose queue is empty. Nothing is parked in the parent's queue
  * ahead of time, so a result the parent reads for itself mid-turn simply
  * stops being pending — there is no queued notice to retract.
+ *
+ * Agents on other machines go on when Ari closes or crashes. A parent whose
+ * turn that cut off hears of them too: nobody told it to stop.
  *
  * Whether a session is working is read from its journal, never from whether
  * its provider process is still alive: a provider can take seconds to shut
@@ -191,10 +196,12 @@ export class DelegationSupervisor {
     ) {
       if ([...this.#historical].some((key) => key.startsWith(`${event.sessionId}:`)))
         void this.#serial(event.sessionId, async () => {
-          if (!isHelmSession((await this.#reads.store.load(event.sessionId)).session)) return
+          const model = await this.#reads.store.load(event.sessionId)
+          const aria = isHelmSession(model.session)
           // A human return also releases reports held through a restart.
-          for (const key of this.#historical)
-            if (key.startsWith(`${event.sessionId}:`)) this.#historical.delete(key)
+          for (const { childSessionId, turnId } of pendingCompletions(model))
+            if (aria || (await this.#onMachine(childSessionId)))
+              this.#historical.delete(`${event.sessionId}:${childSessionId}:${turnId}`)
         })
     } else if (
       event.type === 'child.session.settled' ||
@@ -206,9 +213,13 @@ export class DelegationSupervisor {
       if (event.stopReason === 'completed') this.schedule(event.sessionId)
       else if (event.stopReason === 'interrupted')
         void this.#serial(event.sessionId, async () => {
-          await this.#stopped(event.sessionId)
+          await this.#stopped(event.sessionId, undefined, event.cutOff)
         })
     }
+  }
+
+  async #onMachine(sessionId: string): Promise<boolean> {
+    return (await this.#reads.store.loadOutline(sessionId))?.session?.machine !== undefined
   }
 
   #serial(parentId: string, run: () => Promise<void>): Promise<void> {
@@ -296,7 +307,7 @@ export class DelegationSupervisor {
             // One on another machine has gone on working there.
             if (child.activeTurnId === null || isRunning(row.id) || child.session?.machine) return
             // Journal interruption, but never replay an unconfirmed provider submission.
-            await this.host.dispatch({ type: 'turn.interrupt', sessionId: row.id })
+            await this.host.endCutOffTurn(row.id)
           },
         )
     } finally {
@@ -319,29 +330,40 @@ export class DelegationSupervisor {
    * stopped session stops with it, at any depth: a child that already ended
    * its turn to wait for its own children has nothing to interrupt, but the
    * work it delegated does, and results waiting to wake any of them are
-   * dropped so that nothing restarts afterwards.
+   * dropped so that nothing restarts afterwards. A turn that Ari itself cut
+   * off says nothing about agents on other machines: they and their results stay.
    */
-  async #stopped(sessionId: string, cascade = this.host.policy().cascadeStop): Promise<number> {
+  async #stopped(
+    sessionId: string,
+    cascade = this.host.policy().cascadeStop,
+    cutOff = false,
+  ): Promise<number> {
     const model = await this.#reads.store.load(sessionId)
     if (!model.session) return 0
     if (isHelmSession(model.session) && this.host.ariaEnabled?.() === false) return 0
-    for (const pending of pendingCompletions(model))
-      await this.#acknowledge(sessionId, pending.childSessionId, pending.turnId, 'disposed')
+    const drop = async (parentId: string, parent: SessionReadModel): Promise<void> => {
+      for (const { childSessionId, turnId } of pendingCompletions(parent))
+        if (!cutOff || !(await this.#onMachine(childSessionId)))
+          await this.#acknowledge(parentId, childSessionId, turnId, 'disposed')
+    }
+    await drop(sessionId, model)
     if (!cascade) return 0
     let interrupted = 0
     for (const row of subtree(await this.#reads.store.listSessions(), sessionId)) {
       const descendant = await this.#reads.store.load(row.id)
       if (descendant.activeTurnId === null) {
-        for (const pending of pendingCompletions(descendant))
-          await this.#acknowledge(row.id, pending.childSessionId, pending.turnId, 'disposed')
+        await drop(row.id, descendant)
         continue
       }
+      if (cutOff && descendant.session?.machine) continue
       // Acknowledged first: the settle this interrupt produces must not wake
       // the session above it.
       if (row.parentSessionId)
         await this.#acknowledge(row.parentSessionId, row.id, descendant.activeTurnId, 'disposed')
-      if ((await this.host.dispatch({ type: 'turn.interrupt', sessionId: row.id })).accepted)
-        interrupted++
+      const ended = cutOff
+        ? await this.host.endCutOffTurn(row.id)
+        : await this.host.dispatch({ type: 'turn.interrupt', sessionId: row.id })
+      if (ended.accepted) interrupted++
     }
     return interrupted
   }
@@ -449,7 +471,9 @@ export class DelegationSupervisor {
     }
     // Held, not dropped: the next clean settle re-checks.
     if (parent.activeTurnId !== null) return
-    if (parent.lastTurn?.stopReason !== 'completed' || parent.queuedMessages.length > 0) return
+    const cutOff = parent.lastTurn?.cutOff === true
+    if (!cutOff && parent.lastTurn?.stopReason !== 'completed') return
+    if (parent.queuedMessages.length > 0) return
 
     const rows = await this.#reads.store.listSessions()
     const models = new Map<string, SessionReadModel>()
@@ -468,12 +492,22 @@ export class DelegationSupervisor {
       }
       return live
     }
+    /** Whether `id` is yet to be woken with a result. One held for the user's return wakes nobody. */
+    const owed = async (id: string, model: SessionReadModel): Promise<boolean> => {
+      for (const own of pendingCompletions(model)) {
+        if (own.stopReason === 'interrupted') continue
+        const held = this.#historical.has(`${id}:${own.childSessionId}:${own.turnId}`)
+        if (!held || !(await load(own.childSessionId)).session?.machine) return true
+      }
+      return false
+    }
 
     const reports: CompletionReport[] = []
     const delivered: { childSessionId: string; turnId: string }[] = []
     let oldest = Number.POSITIVE_INFINITY
     for (const entry of pending) {
       if (this.#historical.has(`${parentId}:${entry.childSessionId}:${entry.turnId}`)) continue
+      if (cutOff && !(await load(entry.childSessionId)).session?.machine) continue
       if (delivered.length >= MAX_BATCH) break
       if (this.host.isWaiting?.(parentId, entry.childSessionId)) continue
       // A stop never starts work. Whoever stopped this child, waking its
@@ -514,7 +548,7 @@ export class DelegationSupervisor {
       if (
         entry.stopReason === 'completed' &&
         ((await liveWithin(entry.childSessionId)).length > 0 ||
-          pendingCompletions(child).some((own) => own.stopReason !== 'interrupted'))
+          (await owed(entry.childSessionId, child)))
       )
         continue
       if (child.activeTurnId !== null) continue
@@ -570,7 +604,7 @@ export class DelegationSupervisor {
       (isHelmSession(current?.session) && this.host.ariaEnabled?.() === false) ||
       !current ||
       current.activeTurnId !== null ||
-      current.lastTurn?.turnId !== parent.lastTurn.turnId ||
+      current.lastTurn?.turnId !== parent.lastTurn?.turnId ||
       current.queuedMessages.length > 0
     )
       return

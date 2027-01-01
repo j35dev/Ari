@@ -210,6 +210,7 @@ async function startControlTransport(
     store,
     policy: () => options.policy(),
     dispatch: (command, origin) => engine.dispatch(command, origin),
+    endCutOffTurn: (id) => engine.endCutOffTurn(id),
     record: (id, event) => engine.record(id, event),
     subscribe: (listener) => store.subscribe(listener),
     ...(options.recover === false ? {} : { isRunning: (id: string) => engine.hasLiveTurn(id) }),

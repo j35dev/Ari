@@ -31,13 +31,37 @@ const session = (id: string, parentSessionId?: string): Session => ({
   updatedAt: 1,
 })
 
-async function create(id: string, parentSessionId?: string): Promise<void> {
-  await store.append(id, { type: 'session.created', session: session(id, parentSessionId) })
+async function create(id: string, parentSessionId?: string, machine?: string): Promise<void> {
+  await store.append(id, {
+    type: 'session.created',
+    session: {
+      ...session(id, parentSessionId),
+      ...(machine ? { machine: { id: `m-${machine}`, name: machine } } : {}),
+    },
+  })
 }
 
 /** Starts a turn. A child's is prompted by its parent unless a person typed it. */
 async function start(id: string, text = 'go', by: 'agent' | 'person' = 'agent'): Promise<string> {
-  const parentId = (await store.load(id)).session?.parentSessionId
+  const { parentSessionId: parentId, machine } = (await store.load(id)).session!
+  if (machine) {
+    // Its turns begin on that machine, and are copied here.
+    const turnId = `t${++seq}`
+    await store.append(id, { type: 'turn.started', turnId })
+    await store.append(id, {
+      type: 'user.message.added',
+      message: {
+        id: `m${seq}`,
+        sessionId: id,
+        turnId,
+        role: 'user',
+        parts: [{ type: 'text', text }],
+        createdAt: 1,
+        origin: { kind: 'session', sessionId: parentId! },
+      },
+    })
+    return turnId
+  }
   await host.dispatch(
     { type: 'turn.start', sessionId: id, text, attachments: [] },
     by === 'agent' && parentId ? { kind: 'session', sessionId: parentId } : undefined,
@@ -90,6 +114,15 @@ async function settle(
 
 const notices = async (id: string) =>
   (await store.load(id)).messages.filter((message) => message.origin?.kind === 'completion')
+const told = async (id: string) => JSON.stringify((await notices(id)).map(({ parts }) => parts))
+
+/** Ari closes and starts again, with only the journals left. */
+async function restart(): Promise<void> {
+  await supervisor.close()
+  supervisor = new DelegationSupervisor(host)
+  host.isRunning = () => false
+  supervisor.start()
+}
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'ari-supervisor-'))
@@ -117,6 +150,24 @@ beforeEach(async () => {
         await store.append(parentId, {
           type: 'child.session.settled',
           childSessionId: command.sessionId,
+          turnId: model.activeTurnId,
+          stopReason: 'interrupted',
+        })
+      return decision
+    },
+    endCutOffTurn: async (id) => {
+      const model = await store.load(id)
+      const decision = decideCommand(
+        model,
+        { type: 'turn.interrupt', sessionId: id },
+        { turnId: '', messageId: '', cutOff: true },
+      )
+      for (const event of decision.events) await store.append(id, event)
+      const parentId = model.session?.parentSessionId
+      if (parentId && model.activeTurnId)
+        await store.append(parentId, {
+          type: 'child.session.settled',
+          childSessionId: id,
           turnId: model.activeTurnId,
           stopReason: 'interrupted',
         })
@@ -907,3 +958,209 @@ it('allows eight automatic Aria turns, holds the ninth report across restart, an
   expect(JSON.stringify((await notices('helm1'))[8]?.parts)).toContain('Ninth result')
   expect((await store.load('helm1')).childCompletions?.a?.acknowledged).toBe(true)
 })
+
+it('wakes a parent that Ari itself cut off for an agent on another machine, and for none here', async () => {
+  await create('far', 'root', 'box')
+  await start('root')
+  await start('far')
+  await start('a')
+  await host.endCutOffTurn('root')
+  await restart()
+  await start('b')
+  await settle('b', 'completed', 'Result from here')
+  await supervisor.evaluate('root')
+  expect(await notices('root')).toHaveLength(0)
+  await settle('far', 'completed', 'Result from there')
+  await supervisor.evaluate('root')
+  expect(await notices('root')).toHaveLength(1)
+  expect(await told('root')).toContain('Result from there')
+  expect(await told('root')).not.toContain('Result from here')
+  await settle('root')
+  await restart()
+  await supervisor.evaluate('root')
+  expect(await notices('root')).toHaveLength(1)
+})
+
+it.each([
+  ['the user stopped', 'interrupted'],
+  ['failed', 'error'],
+] as const)('leaves a parent alone whose last turn %s, also after a restart', async (_, end) => {
+  await create('far', 'root', 'box')
+  await start('root')
+  await start('far')
+  // What a journal from before says as well of a turn that Ari cut off.
+  await settle('root', end)
+  await restart()
+  await settle('far', 'completed', 'Result from there')
+  await supervisor.evaluate('root')
+  expect(await notices('root')).toHaveLength(0)
+  await start('root')
+  await settle('root')
+  await supervisor.evaluate('root')
+  expect(await notices('root')).toHaveLength(1)
+})
+
+it.each(['completed', 'cut off'])(
+  'holds what an agent on another machine reported before a start until the user writes, when the last turn was %s',
+  async (end) => {
+    await create('far', 'root', 'box')
+    await start('root')
+    await start('far')
+    await start('a')
+    if (end === 'completed') await settle('root')
+    await settle('far', 'completed', 'Result from there')
+    await settle('a', 'completed', 'Result from here')
+    if (end !== 'completed') await host.endCutOffTurn('root')
+    await restart()
+    await supervisor.evaluate('root')
+    await start('root', 'A note of another agent', 'agent')
+    expect(await notices('root')).toHaveLength(0)
+    await settle('root')
+    await supervisor.evaluate('root')
+    expect(await notices('root')).toHaveLength(1)
+    expect(await told('root')).toContain('Result from there')
+    expect(await told('root')).not.toContain('Result from here')
+    await settle('root')
+    await restart()
+    await start('root')
+    await settle('root')
+    await supervisor.evaluate('root')
+    expect(await notices('root')).toHaveLength(1)
+  },
+)
+
+it('never repeats a delivery from another machine that may have arrived, whatever the user writes', async () => {
+  await create('far', 'root', 'box')
+  await start('root')
+  await settle('root')
+  await start('far')
+  const turnId = await settle('far', 'completed', 'Result from there')
+  await store.append('root', {
+    type: 'orchestration.operation.updated',
+    operation: {
+      operationId: 'delivery_lost',
+      method: 'child.result.delivery',
+      fingerprint: 'lost',
+      status: 'started',
+      startedAt: 1,
+      completedAt: null,
+      detail: null,
+      result: { accepted: false, deliveries: [{ childSessionId: 'far', turnId }] },
+    },
+  })
+  await restart()
+  await start('root')
+  await settle('root')
+  await supervisor.evaluate('root')
+  expect(await notices('root')).toHaveLength(0)
+})
+
+it('goes on after a crash with agents on other machines, and ends the work here', async () => {
+  await create('far', 'root', 'box')
+  await create('near', 'a', 'box')
+  await create('done', 'root', 'box')
+  await start('root')
+  await start('far')
+  await start('a')
+  await start('near')
+  await start('done')
+  await settle('done', 'completed', 'Result of before')
+  await restart()
+  // As the engine does for every turn that the crash left open.
+  for (const id of ['root', 'a', 'b']) await host.endCutOffTurn(id)
+  await supervisor.evaluate('root')
+  await supervisor.evaluate('a')
+  for (const id of ['root', 'a'])
+    expect((await store.load(id)).lastTurn).toMatchObject({
+      stopReason: 'interrupted',
+      cutOff: true,
+    })
+  for (const id of ['far', 'near']) expect((await store.load(id)).activeTurnId).not.toBeNull()
+  expect((await store.load('root')).childCompletions?.done?.acknowledged).toBe(false)
+  expect((await store.load('root')).childCompletions?.a?.acknowledged).toBe(true)
+  await settle('near', 'completed', 'Result for the lead')
+  await supervisor.evaluate('a')
+  expect(await told('a')).toContain('Result for the lead')
+  await settle('far', 'completed', 'Result from there')
+  await settle('a', 'completed', 'The lead is done')
+  await supervisor.evaluate('root')
+  expect(await told('root')).toContain('Result from there')
+  expect(await told('root')).not.toContain('Result of before')
+})
+
+it('cuts off a lead that was left at work, and not its agent on another machine', async () => {
+  await create('near', 'a', 'box')
+  await start('root')
+  await settle('root')
+  await start('a')
+  await start('near')
+  await restart()
+  await vi.waitFor(async () => expect((await store.load('a')).activeTurnId).toBeNull())
+  await supervisor.evaluate('a')
+  expect((await store.load('a')).lastTurn).toMatchObject({ cutOff: true })
+  expect((await store.load('near')).activeTurnId).not.toBeNull()
+  await settle('near', 'completed', 'Result for the lead')
+  await supervisor.evaluate('a')
+  expect(await told('a')).toContain('Result for the lead')
+})
+
+it('ends the work here below a parent that Ari cut off, and not as a stop of the user', async () => {
+  supervisor.start()
+  await create('near', 'a', 'box')
+  await start('root')
+  await start('a')
+  await start('near')
+  await host.endCutOffTurn('root')
+  await vi.waitFor(async () => expect((await store.load('a')).activeTurnId).toBeNull())
+  await supervisor.evaluate('a')
+  expect((await store.load('a')).lastTurn).toMatchObject({ cutOff: true })
+  expect((await store.load('near')).activeTurnId).not.toBeNull()
+})
+
+it.each([
+  ['on another machine', 'box', 1],
+  // Waits for the lead to hear of it, as it always did.
+  ['on this PC', undefined, 0],
+] as const)(
+  'reports a lead whose own agent %s reported before the start: %s, %i',
+  async (_, machine, times) => {
+    await create('far', 'a', machine)
+    await start('root')
+    await settle('root')
+    await start('a')
+    await start('far')
+    await settle('far', 'completed', 'Result of before')
+    await settle('a', 'error')
+    await restart()
+    await supervisor.evaluate('root')
+    const before = (await notices('root')).length
+    await start('a', 'Go on')
+    await settle('a', 'completed', 'The lead is done')
+    await supervisor.evaluate('root')
+    expect(await notices('root')).toHaveLength(before + times)
+    expect((await told('root')).includes('The lead is done')).toBe(times === 1)
+    expect(await notices('a')).toHaveLength(0)
+  },
+)
+
+it.each(['archived', 'Aria, turned off'])(
+  'keeps a parent quiet that Ari cut off and that is %s',
+  async (why) => {
+    const parentId = why === 'archived' ? 'root' : 'helm1'
+    if (parentId === 'helm1') await createAria()
+    await create('far', parentId, 'box')
+    await start(parentId)
+    await start('far')
+    await host.endCutOffTurn(parentId)
+    await restart()
+    if (why === 'archived') await store.append('root', { type: 'session.updated', archived: true })
+    else host.ariaEnabled = () => false
+    await settle('far', 'completed', 'Result from there')
+    await supervisor.evaluate(parentId)
+    expect(await notices(parentId)).toHaveLength(0)
+    if (why === 'archived') await store.append('root', { type: 'session.updated', archived: false })
+    else host.ariaEnabled = () => true
+    await supervisor.evaluate(parentId)
+    expect(await notices(parentId)).toHaveLength(1)
+  },
+)

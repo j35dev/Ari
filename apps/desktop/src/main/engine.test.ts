@@ -1910,6 +1910,7 @@ describe('engine end-to-end with scripted driver', () => {
     expect(recovered.lastTurn).toMatchObject({
       turnId: 'turn_lost',
       stopReason: 'interrupted',
+      cutOff: true,
     })
     expect(recovered.session?.status).toBe('idle')
 

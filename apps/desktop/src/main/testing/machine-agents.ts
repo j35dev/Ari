@@ -604,8 +604,9 @@ export async function pcAndMachine(root: string, options: FixtureOptions = {}) {
       network.cut = false
       return pc.service.connect(added.id)
     },
-    /** Ari on the PC ends and starts again on the same data. */
-    async restartPc(between?: () => Promise<void>) {
+    /** Ari on the PC ends and starts again on the same data. After a crash nothing tells its end. */
+    async restartPc(between?: () => Promise<void>, crash = false) {
+      if (crash) pc.side.store.append = async () => Promise.reject(new Error('Ari is gone.'))
       await pc.side.close()
       pc.service.dispose()
       await between?.()

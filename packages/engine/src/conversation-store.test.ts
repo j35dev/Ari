@@ -140,6 +140,28 @@ describe('SQLite conversations', () => {
     expect(await reader.load(session.id)).toEqual(projectEvents(replayed))
   })
 
+  it.each(['sqlite', 'jsonl'] as const)(
+    'still tells a turn that Ari cut off from one that was stopped after a reopening (%s)',
+    async (storage) => {
+      for (const cutOff of [true, undefined]) {
+        const reopen = () => createStore(storage === 'jsonl' ? 'jsonl' : undefined)
+        const writer = reopen()
+        const id = `${session.id}_${String(cutOff)}`
+        await writer.append(id, { type: 'session.created', session: { ...session, id } })
+        await writer.append(id, { type: 'turn.started', turnId: 'turn1' })
+        await writer.append(id, {
+          type: 'turn.settled',
+          turnId: 'turn1',
+          stopReason: 'interrupted',
+          errorMessage: null,
+          ...(cutOff ? { cutOff } : {}),
+        })
+        await writer.close()
+        expect((await reopen().load(id)).lastTurn?.cutOff).toBe(cutOff)
+      }
+    },
+  )
+
   it('reopens queued work, approval choices, usage and provider switches', async () => {
     const store = createStore()
     await createTurn(store)

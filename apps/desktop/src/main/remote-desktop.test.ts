@@ -616,6 +616,27 @@ describe('desktop host wire', () => {
     ).toBe(200)
   })
 
+  it('shows a turn that Ari cut off in the words that earlier versions know', async () => {
+    await engine.createSession(fixture())
+    await store.append('s', { type: 'turn.started', turnId: 'lost' })
+    await engine.recoverInterruptedTurns()
+    expect((await store.load('s')).lastTurn?.cutOff).toBe(true)
+    const gateway = await start(makeHost({ desktop: desktop() }))
+    const answer = await call(
+      gateway,
+      '/query',
+      { op: 'session.desktop.get', sessionId: 's' },
+      await pair(gateway),
+    )
+    expect(answer).toMatchObject({ status: 200, body: { ok: true } })
+    expect((answer.body.result as { lastTurn: unknown }).lastTurn).toEqual({
+      turnId: 'lost',
+      stopReason: 'interrupted',
+      settledAt: expect.any(Number),
+      errorMessage: null,
+    })
+  })
+
   it('buffers appends during replay, then sends one ordered live event with actual runtime metadata', async () => {
     await engine.createSession(fixture())
     const original = engine.replaySessionRangeChunks.bind(engine)
