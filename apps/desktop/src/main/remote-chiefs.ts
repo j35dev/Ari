@@ -79,7 +79,6 @@ export async function executeRemoteChief(
   command: RemoteChiefCommand,
   access: ChiefAccess,
 ): Promise<Outcome> {
-  if (!chiefs.enabled) return CHIEFS_OFF
   /** The brains as this computer names them, or why it cannot run one. */
   async function checked<T extends ChiefBrain | null | undefined>(brain: T): Promise<T | Refusal> {
     if (!brain) return brain
@@ -89,6 +88,7 @@ export async function executeRemoteChief(
   const refused = (value: unknown): value is Refusal =>
     typeof value === 'object' && value !== null && 'ok' in value
 
+  if (!chiefs.enabled) return CHIEFS_OFF
   if (command.op === 'chiefs.create') {
     const { projectId } = command
     const { driverKind, modelId, effort = null, agents, ...rest } = command.chief
