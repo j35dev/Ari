@@ -10,7 +10,23 @@ if (mode === 'refused') {
   process.exitCode = 255
 } else if (mode === 'missing') process.exitCode = 127
 else if (mode === 'silent') setInterval(() => undefined, 1000)
-else
+else if (command === 'sh -s') {
+  // The scripts need a Linux computer; here only what they are sent for is done.
+  let script = ''
+  process.stdin.on('data', (chunk) => (script += chunk))
+  process.stdin.on('end', () => {
+    const [, invitationId, code] =
+      /cli approve --invitation '([^']*)' --code '([^']*)'/.exec(script) ?? []
+    if (code === undefined) process.stdout.write('ari:done=1\n')
+    else
+      void call(endpoint, {
+        command: 'approve',
+        invitationId,
+        code,
+        allowTerminal: script.includes('--allow-terminal'),
+      }).then((reply) => process.stdout.write(JSON.stringify(reply) + '\n'))
+  })
+} else
   void (command.endsWith(' bridge') ? bridge(endpoint) : call(endpoint, { command: 'pair' })).then(
     (reply) => {
       if (reply) process.stdout.write(JSON.stringify(reply) + '\n')

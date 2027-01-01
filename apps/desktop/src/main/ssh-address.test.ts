@@ -1,6 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { isSshAddress, parseSshAddress, REMOTE_BRIDGE, sshArguments } from './ssh-address'
+import {
+  isSshAddress,
+  parseSshAddress,
+  REMOTE_BRIDGE,
+  sshAddressOf,
+  sshArguments,
+  sshCommand,
+} from './ssh-address'
 import { parseMachineAddress } from './machines-network'
 
 describe('SSH computer addresses', () => {
@@ -41,6 +48,14 @@ describe('SSH computer addresses', () => {
   ])('refuses %j', (address) => {
     expect(isSshAddress(address)).toBe(true)
     expect(() => parseMachineAddress(address)).toThrow(/Enter an SSH address/)
+  })
+
+  it('reads a bare name as SSH, and refuses an option or another scheme', () => {
+    expect(sshAddressOf(' my-server ').origin).toBe('ssh://my-server')
+    expect(sshAddressOf('dev@box:2222')).toEqual(parseSshAddress('ssh://dev@box:2222'))
+    expect(sshCommand(sshAddressOf('dev@box:2222'))).toBe('ssh -p 2222 dev@box')
+    for (const typed of ['-oProxyCommand=calc', '-F@host', 'https://host', 'a b', '$(id)', ''])
+      expect(() => sshAddressOf(typed)).toThrow(/Enter an SSH address/)
   })
 
   it('keeps the address behind -- and the remote command constant', () => {

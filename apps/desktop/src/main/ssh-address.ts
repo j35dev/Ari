@@ -16,6 +16,17 @@ export function isSshAddress(address: string): boolean {
   return /^ssh:/i.test(address.trim())
 }
 
+/** What a person types: `my-server` and `dev@host:22` mean SSH as much as `ssh://` does. */
+export function sshAddressOf(typed: string): SshAddress {
+  const text = typed.trim()
+  return parseSshAddress(text.includes('://') ? text : `ssh://${text}`)
+}
+
+/** The same destination as a command for a terminal. */
+export function sshCommand({ user, host, port }: SshAddress): string {
+  return `ssh ${port === undefined ? '' : `-p ${port} `}${user === undefined ? '' : `${user}@`}${host}`
+}
+
 export function parseSshAddress(address: string): SshAddress {
   const [, user, host, digits] = ADDRESS.exec(address.trim()) ?? []
   const port = digits === undefined ? undefined : Number(digits)
@@ -32,11 +43,18 @@ export function parseSshAddress(address: string): SshAddress {
   }
 }
 
-/** Constant text: nothing the user typed is ever part of the remote command. */
-const REMOTE_CLI =
-  'env ELECTRON_RUN_AS_NODE=1 /opt/Ari/ari /opt/Ari/resources/agent-cli/ari.cjs host'
+/** Where Ari installs itself for the user who signs in, under their home folder. */
+export const REMOTE_ROOT = '.local/share/ari-host'
+
+/**
+ * Constant text: nothing the user typed is ever part of the remote command. A
+ * computer has one Ari: the system package, or else the one installed from here.
+ */
+const REMOTE_CLI = `sh -c 'a=/opt/Ari; [ -x "$a/ari" ] || a="$HOME/${REMOTE_ROOT}/current"; exec env ELECTRON_RUN_AS_NODE=1 "$a/ari" "$a/resources/agent-cli/ari.cjs" host "$@"' ari`
 export const REMOTE_BRIDGE = `${REMOTE_CLI} bridge`
 export const REMOTE_PAIR = `${REMOTE_CLI} pair --json`
+/** Reads its script, and every value in it, from standard input. */
+export const REMOTE_SCRIPT = 'sh -s'
 
 /**
  * Everything else, host key checking above all, is left to the user's own SSH
