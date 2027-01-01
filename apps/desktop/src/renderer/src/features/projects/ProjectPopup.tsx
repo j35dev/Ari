@@ -1,8 +1,8 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { menuInVariants } from '@ari/ui/motion'
-import { layerRoot } from '@ari/ui/layer-root'
+import { layerRoot, ModalLayerContext } from '@ari/ui/layer-root'
 import { useOverlayRef } from '@ari/ui/overlay-registry'
 import { cx, menu, popupPlace } from '../../lib/recipes'
 
@@ -45,6 +45,14 @@ function Panel({
   children: ReactNode
 }) {
   const overlayRef = useOverlayRef()
+  const [layer, setLayer] = useState<HTMLElement | null>(null)
+  const scrimRef = useCallback(
+    (node: HTMLElement | null) => {
+      overlayRef(node)
+      setLayer(node)
+    },
+    [overlayRef],
+  )
   const panelRef = useRef<HTMLDivElement>(null)
   // Closing without choosing puts the caret back where it was.
   useEffect(() => {
@@ -57,7 +65,7 @@ function Panel({
   }, [])
   return (
     <div
-      ref={overlayRef}
+      ref={scrimRef}
       onClick={onClose}
       className="fixed inset-0 z-overlay flex justify-center"
       style={{ background: 'var(--ari-scrim)' }}
@@ -86,7 +94,7 @@ function Panel({
         }}
         className={cx(menu, popupPlace, 'w-[min(440px,90vw)]')}
       >
-        {children}
+        <ModalLayerContext.Provider value={layer}>{children}</ModalLayerContext.Provider>
       </motion.div>
     </div>
   )

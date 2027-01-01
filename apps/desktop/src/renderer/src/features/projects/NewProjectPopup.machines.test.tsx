@@ -175,7 +175,11 @@ describe('a project on another machine', () => {
     const user = userEvent.setup()
     const { onClose } = open()
     await user.click(screen.getByRole('button', { name: 'Machine' }))
-    await screen.findByRole('option', { name: 'Sandbox' })
+    const option = await screen.findByRole('option', { name: 'Sandbox' })
+    // Outside the popup's own layer it would open behind it, out of the mouse's reach.
+    expect(screen.getByRole('dialog', { name: 'New project' }).parentElement).toContainElement(
+      option,
+    )
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('option', { name: 'Sandbox' })).toBeNull())
     expect(onClose).not.toHaveBeenCalled()
