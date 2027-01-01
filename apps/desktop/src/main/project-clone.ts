@@ -453,8 +453,13 @@ export function explain({ missing, timedOut, said }: Ended, host: string): Clone
     }
   if (/No space left on device|Disk quota exceeded|not enough space/i.test(said))
     return { code: 'disk', message: 'There is not enough free space on this machine.' }
+  if (/Could not resolve host/i.test(said))
+    return {
+      code: 'unreachable',
+      message: `This machine could not find ${host}. Check the address and the machine’s network.`,
+    }
   if (
-    /Could not resolve host|Connection (?:refused|timed out|reset|closed)|Failed to connect|Network is unreachable|Operation too slow|SSL|certificate/i.test(
+    /Connection (?:refused|timed out|reset|closed)|Failed to connect|Network is unreachable|Operation too slow|SSL|certificate/i.test(
       said,
     )
   )
@@ -469,13 +474,14 @@ export function explain({ missing, timedOut, said }: Ended, host: string): Clone
   )
     return {
       code: 'no-access',
-      message: `This machine has no access to this repository. Sign in to Git there${
+      // Git hosts answer the same for a missing and a private one, so the text says both.
+      message: `This repository does not exist, or this machine may not read it. Check the address, and if it is private, sign in to Git there${
         host === 'github.com'
-          ? ', for example with “gh auth login”,'
+          ? ', for example with “gh auth login”'
           : host === 'gitlab.com'
-            ? ', for example with “glab auth login”,'
-            : ''
-      } or give it an SSH key that may read the repository, then try again.`,
+            ? ', for example with “glab auth login”'
+            : ' or give it an SSH key'
+      }.`,
     }
   if (/early EOF|unexpected disconnect|RPC failed/i.test(said))
     return {
