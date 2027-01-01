@@ -34,6 +34,7 @@ import {
   type ConnectionState,
 } from '@ari/remote-client'
 import type { SecretBox } from '@ari/ari-core/endpoints'
+import { abortable } from './machine-agent-follow'
 import { MachineMemory } from './machine-memory'
 import { DesktopMachineCredential, MachinesRegistry, type MachineRecord } from './machines-registry'
 import {
@@ -1095,7 +1096,8 @@ export class MachinesService {
     const { op, ...params } = query
     const askedAt = Date.now()
     try {
-      const result = this.#withoutLeaving(machineId, op, await connection.session.query(op, params))
+      const answer = await this.#whileOpen(connection, op, connection.session.query(op, params))
+      const result = this.#withoutLeaving(machineId, op, answer)
       this.#ensureActive(machineId, connection)
       const { status, identity } = this.#view(this.#registry.get(machineId))
       if (status === 'connected' && identity?.machineId !== undefined)
@@ -1584,7 +1586,7 @@ export class MachinesService {
       connection = await this.#connection(machineId)
     }
     try {
-      await this.#negotiate(machineId, connection, operation)
+      await this.#whileOpen(connection, operation, this.#negotiate(machineId, connection, operation))
     } catch (error) {
       this.#operationFailed(machineId, connection, error)
       throw error
@@ -1595,6 +1597,13 @@ export class MachinesService {
         'The host has not granted terminal access to this device.',
       )
     return connection
+  }
+  /**
+   * Whoever waits for news of an agent hears at once that the connection ended. The request may
+   * go on until its time is over, and until then the chat would count as up to date.
+   */
+  #whileOpen<T>(connection: Connection, operation: string, work: Promise<T>): Promise<T> {
+    return operation === 'agent.events' ? abortable(work, connection.controller.signal) : work
   }
   #active(id: string, connection: Connection): boolean {
     return (

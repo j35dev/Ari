@@ -240,6 +240,8 @@ class Side {
 /** Real HTTP to the gateway, which a test can cut. */
 class CutNetwork extends MachineNetwork {
   cut = false
+  /** Holds the answer to what was on its way when the line was cut, which is lost at once otherwise. */
+  late: ((body: string) => Promise<void>) | undefined
   /** Called for each request, before it goes out; it may cut the line. */
   onRequest: (path: string, body: string) => void = () => undefined
   /** Loses the answer of a request that the host did carry out. */
@@ -262,7 +264,8 @@ class CutNetwork extends MachineNetwork {
         if (this.cut) throw new Error('The line is cut.')
         const lost = this.loseAnswer(url.pathname, body)
         const answer = await options.fetch!(input, init)
-        if (lost || this.cut) throw new Error('The line was cut.')
+        if (this.cut && this.late) await this.late(body)
+        else if (lost || this.cut) throw new Error('The line was cut.')
         if (!this.rewrite) return answer
         return new Response(this.rewrite(await answer.text()), {
           status: answer.status,
