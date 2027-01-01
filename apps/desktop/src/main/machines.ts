@@ -43,7 +43,7 @@ import {
 } from './machines-network'
 import { sshAddressOf } from './ssh-address'
 import { isOlder, setupFailure, SshSetup, SshSetupError, type AriRelease } from './ssh-setup'
-import { retryRefused } from './ssh-retry'
+import { retryRefused, waitingHelps } from './ssh-retry'
 import { SshError } from './ssh-tunnel'
 
 interface PendingRouteAttempt {
@@ -78,6 +78,8 @@ export interface MachinesServiceDeps {
   /** Only an OS-backed safeStorage box; null refuses pairing. */
   secretBox: () => SecretBox | null
   onChange?: (machines: MachineView[]) => void
+  /** Whether the user lets agents of this PC work there. */
+  allowsAgents?: (machineId: string) => boolean
   /** Explicit test seam. Production registration never enables loopback. */
   allowLoopback?: boolean
   network?: MachineNetwork
@@ -106,6 +108,7 @@ export class MachinesService {
   readonly #subscriptions = new Map<string, Subscription>()
   readonly #walks = new Map<string, Promise<MachineView>>()
   readonly #prechecks = new Map<string, Promise<MachineView>>()
+  readonly #failures = new Map<string, unknown>()
   readonly #lastSwitch = new Map<string, number>()
   readonly #precheckTimer: ReturnType<typeof setInterval>
   #disposed = false
@@ -806,6 +809,14 @@ export class MachinesService {
     this.#changed()
     return this.#view(record)
   }
+  /** Whether a computer that does not answer may do so later, or needs a person first. */
+  mayAnswerLater(machineId: string): boolean {
+    return !this.#failures.has(machineId) || waitingHelps(this.#failures.get(machineId))
+  }
+  /** Something outside this service that its views show has changed. */
+  refresh(): void {
+    this.#changed()
+  }
   async remove(machineId: string): Promise<{ removed: boolean }> {
     this.#assertOpen()
     if (!this.#registry.list().some((row) => row.id === machineId)) return { removed: false }
@@ -847,6 +858,7 @@ export class MachinesService {
     connection?.session.disconnect()
     const removed = this.#registry.remove(machineId)
     this.#views.delete(machineId)
+    this.#failures.delete(machineId)
     this.#pairing.delete(machineId)
     this.#invitations.delete(machineId)
     this.#changed()
@@ -1314,6 +1326,7 @@ export class MachinesService {
       !identity.machinesExtensions?.operations.some((item) => item === operation) &&
       !identity.transcriptExtension?.operations.includes(operation) &&
       !identity.projectsExtension?.operations.includes(operation) &&
+      !identity.agentsExtension?.operations.includes(operation) &&
       !REMOTE_ANONYMOUS_OPERATIONS.some((item) => item === operation)
     )
       throw new RemoteError(
@@ -1388,6 +1401,7 @@ export class MachinesService {
       isOlder(row.identity?.ariVersion, this.#deps.ariVersion ?? '')
         ? { sshUpdate: true }
         : {}),
+      allowAgents: this.#deps.allowsAgents?.(row.id) ?? false,
     }
   }
   #set(
@@ -1396,6 +1410,7 @@ export class MachinesService {
     error: string | null,
     allowTerminal = false,
   ): void {
+    if (status === 'connected') this.#failures.delete(id)
     this.#views.set(id, { status, error, allowTerminal: status === 'connected' && allowTerminal })
     this.#changed()
   }
@@ -1407,6 +1422,7 @@ export class MachinesService {
             (error.code === 'access_revoked' || error.code === 'invalid_signature')
           ? 'revoked'
           : 'offline'
+    this.#failures.set(id, error)
     this.#set(id, status, publicFailure(error))
   }
   #operationFailed(id: string, connection: Connection, error: unknown): void {

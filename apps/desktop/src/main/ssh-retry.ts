@@ -1,9 +1,17 @@
+import { RemoteError } from '@ari/remote-client'
 import { SshError, type SshReason } from './ssh-tunnel'
 
 const PAUSE_MS = 2_000
 const LIMIT_MS = 90_000
 /** What waiting can fix: a sandbox that sleeps wakes for SSH, but refuses the first attempts. */
 const PASSING: readonly SshReason[] = ['no_answer', 'not_ready']
+
+/** Whether a computer that could not be reached may answer later, without anybody doing anything. */
+export function waitingHelps(error: unknown): boolean {
+  return error instanceof SshError
+    ? PASSING.includes(error.reason)
+    : error instanceof RemoteError && error.code === 'unreachable'
+}
 
 /**
  * Repeats an SSH connection while the computer at the other end may be waking

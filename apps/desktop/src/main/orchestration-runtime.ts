@@ -33,7 +33,7 @@ export function createOrchestrationRuntime(
           'unsupported',
           'Snapshot verification requires an isolated worktree.',
         )
-      const cwd = session.workspace.path
+      const cwd = await workspaces.repository(session)
       const args = ['diff', '--check', session.workspace.baseCommit, snapshot, '--']
       const outcome = await new Promise<{ exitCode: number | null; detail: string }>(
         (resolve, reject) => {

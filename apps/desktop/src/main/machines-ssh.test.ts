@@ -390,7 +390,14 @@ describe('setting up a computer over SSH', () => {
     await machines.precheck()
     await expect(machines.query(id, { op: 'project.list' })).rejects.toThrow(/Reconnect/)
     expect(ssh.scripts).toHaveLength(sent)
+    // Without a click it is not started, and waiting does not help.
+    for (const child of ssh.children) child.kill()
+    await Promise.all(ssh.children.map(ended))
+    expect(await machines.connect(id)).toMatchObject({ status: 'offline' })
+    expect(ssh.scripts).toHaveLength(sent)
+    expect(machines.mayAnswerLater(id)).toBe(false)
     expect(await machines.connect(id, true)).toMatchObject({ status: 'connected' })
+    expect(machines.mayAnswerLater(id)).toBe(true)
     expect(ssh.scripts).toHaveLength(sent + 1)
     expect(await machines.query(id, { op: 'project.list' })).toMatchObject([{ id: 'proj_1' }])
   }, 30_000)
@@ -414,6 +421,7 @@ describe('setting up a computer over SSH', () => {
     await Promise.all(ssh.children.map(ended))
     refusals = 1
     expect(await machines.connect(id)).toMatchObject({ status: 'offline' })
+    expect(machines.mayAnswerLater(id)).toBe(true)
     refusals = 2
     expect(await machines.connect(id, true)).toMatchObject({ status: 'connected' })
   }, 40_000)
