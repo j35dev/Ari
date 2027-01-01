@@ -2,7 +2,13 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { CHIEF_AGENTS_DEFAULT, chiefLookSchema } from '@ari/contracts/chiefs'
+import {
+  CHIEF_AGENTS_DEFAULT,
+  chiefBrainSchema,
+  chiefLookSchema,
+  chiefSchema,
+  type ChiefPatch,
+} from '@ari/contracts/chiefs'
 import { ChiefStore } from './chiefs'
 
 let dir: string
@@ -70,13 +76,32 @@ it('lets one of two simultaneous creates win in a project, and leaves others fre
   expect(await store.list()).toHaveLength(2)
 })
 
+it('saves Chiefs that Ari 0.6.0 can read, and gives its models for their agents no effect', async () => {
+  const sentBy060 = { driverKind: 'codex' as const, modelId: 'gpt', effort: null }
+  // The record as 0.6.0 checks it: one without `agents` is no Chief there.
+  const recordOf060 = chiefSchema.extend({ agents: chiefBrainSchema.nullable() })
+  const saved = async () =>
+    (JSON.parse(await readFile(path, 'utf8')) as unknown[]).map((entry) => recordOf060.parse(entry))
+
+  const made = await new ChiefStore({ path }).create({ ...input, agents: sentBy060 })
+  expect(made).not.toHaveProperty('agents')
+  expect(await saved()).toEqual([{ ...made, agents: null }])
+
+  await writeFile(path, JSON.stringify([{ ...made, agents: sentBy060 }]))
+  const store = new ChiefStore({ path, now: () => made.updatedAt })
+  expect(await store.list()).toEqual([made])
+  const patch: ChiefPatch = { agents: sentBy060 }
+  expect(await store.update(made.id, patch)).toEqual(made)
+  expect(await saved()).toEqual([{ ...made, agents: null }])
+})
+
 it('keeps an entry it cannot read when it saves', async () => {
   const later = { id: 'chief_future1', projectId: 'p9', shape: 'from a newer Ari' }
   await writeFile(path, JSON.stringify([later]))
   const store = new ChiefStore({ path })
   expect(await store.list()).toEqual([])
   const made = await store.create(input)
-  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual([made, later])
+  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual([{ ...made, agents: null }, later])
 })
 
 it('sets a damaged file aside instead of overwriting it', async () => {

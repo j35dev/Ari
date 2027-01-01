@@ -82,6 +82,9 @@ export const chiefMarkSchema = chiefSchema
   })
 export type ChiefMark = z.infer<typeof chiefMarkSchema>
 
+/** Ari 0.6.0 and its phone app still send what a Chief's agents run on. It has no effect. */
+const sentBy060 = { agents: chiefBrainSchema.nullish() }
+
 export const chiefCreateSchema = z.strictObject({
   projectId: chiefSchema.shape.projectId,
   name: chiefSchema.shape.name,
@@ -89,6 +92,7 @@ export const chiefCreateSchema = z.strictObject({
   driverKind: driverKindSchema,
   modelId: chiefSchema.shape.modelId,
   effort: chiefSchema.shape.effort.optional(),
+  ...sentBy060,
   permissionMode: permissionModeSchema.optional(),
   instructions: chiefSchema.shape.instructions.optional(),
   maxAgents: chiefSchema.shape.maxAgents.optional(),
@@ -103,6 +107,7 @@ export const chiefPatchSchema = z
     name: chiefSchema.shape.name,
     look: chiefLookSchema,
     ...chiefBrainSchema.shape,
+    ...sentBy060,
     permissionMode: permissionModeSchema,
     instructions: chiefSchema.shape.instructions,
     maxAgents: chiefSchema.shape.maxAgents,
