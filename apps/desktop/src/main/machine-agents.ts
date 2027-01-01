@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ControlFailure } from '@ari/contracts/agent-control'
+import { runningBackgroundTasks } from '@ari/contracts/background-task'
 import type { Command } from '@ari/contracts/commands'
 import type { MachineView } from '@ari/contracts/machines'
 import {
@@ -744,7 +745,8 @@ export class MachineAgents implements ControlMachines, MachineSessions {
 
   async sync(session: MachineSession, reach: boolean): Promise<void> {
     const { workspaces, store } = this.#deps
-    const turnId = (await store.load(session.id)).lastTurn?.turnId
+    const lastTurn = async () => (await store.load(session.id)).lastTurn?.turnId
+    let turnId = await lastTurn()
     const connected = this.connected(session.machine.id)
     if (!reach || !connected) {
       const repo = await workspaces.repository(session)
@@ -758,7 +760,9 @@ export class MachineAgents implements ControlMachines, MachineSessions {
       )
     if (!connected) {
       if (!reach) throw late('is not connected')
-      await this.reach(session.machine.id)
+      // The agent may have ended its turn, or done another one, without this PC knowing.
+      await this.refresh(session)
+      turnId = await lastTurn()
     }
     const fetched = this.#fetch(session)
       .catch((error: unknown) => {
@@ -1016,11 +1020,11 @@ export class MachineAgents implements ControlMachines, MachineSessions {
     )
   }
 
-  /** Somebody looks at the chat: reach the machine if something is still to come from it. */
+  /** Somebody looks at the chat: reach the machine if they wait for something from it. */
   async opened(sessionId: string): Promise<void> {
     const model = await this.#deps.store.loadExisting(sessionId)
     if (!model || !onMachine(model.session) || !hasOpenWork(model)) return
-    await this.reach(model.session.machine.id).catch(() => undefined)
+    if (isAwaited(model)) await this.reach(model.session.machine.id).catch(() => undefined)
     this.#follower.listen(sessionId)
     this.#follower.follow(sessionId)
   }
@@ -1048,7 +1052,9 @@ export class MachineAgents implements ControlMachines, MachineSessions {
       state.timer = null
       state.attempt++
       void (async () => {
-        if (!this.connected(machineId) && (await this.#atWork(machineId)))
+        // The user's switch also says whether Ari may wake that machine by itself.
+        const allowed = this.#deps.saved.allows(machineId)
+        if (allowed && !this.connected(machineId) && (await this.#atWork(machineId)))
           await this.#deps.machines.reach(machineId)
         if (this.connected(machineId)) await this.#resume(machineId)
         // Not for one that only a person can bring back, nor when nobody waits any more.
@@ -1067,7 +1073,7 @@ export class MachineAgents implements ControlMachines, MachineSessions {
   async #atWork(machineId: string): Promise<boolean> {
     for (const { id } of await this.#sessions(machineId)) {
       const outline = await this.#deps.store.loadOutline(id)
-      if (outline && hasOpenWork(outline) && !waitsForAnswer(outline)) return true
+      if (outline && isAtWork(outline)) return true
     }
     return false
   }
@@ -1088,15 +1094,17 @@ export class MachineAgents implements ControlMachines, MachineSessions {
 
   async #warn(sessionId: string): Promise<void> {
     const model = await this.#deps.store.loadExisting(sessionId)
-    if (this.#closed || !model || !onMachine(model.session) || !hasOpenWork(model)) return
-    if (waitsForAnswer(model)) {
+    if (this.#closed || !model || !onMachine(model.session)) return
+    if (!isAtWork(model)) {
       this.#notices.delete(sessionId)
       return
     }
     const { id, name } = model.session.machine
-    const next = this.#deps.machines.mayAnswerLater(id)
-      ? 'Ari keeps trying to connect'
-      : `It does not come back by itself: ${plain(this.#view(id)?.error ?? '')} Tell the user what is needed`
+    const next = !this.#deps.saved.allows(id)
+      ? 'Ari does not connect by itself, because the user no longer lets agents work there'
+      : this.#deps.machines.mayAnswerLater(id)
+        ? 'Ari keeps trying to connect'
+        : `It does not come back by itself: ${plain(this.#view(id)?.error ?? '')} Tell the user what is needed`
     await this.#deps.tell(
       sessionId,
       `[Added by Ari: ${name}, where this agent runs, has not answered for a while. The agent may still be working there, and its report comes when ${name} is connected again. ${next}; \`ari session destroy ${sessionId}\` gives it up.]`,
@@ -1112,11 +1120,23 @@ export class MachineAgents implements ControlMachines, MachineSessions {
   }
 }
 
-/** Such an agent has nothing to send before it gets its answer from here. */
-function waitsForAnswer(
-  model: Pick<SessionReadModel, 'pendingInputs' | 'pendingApprovals'>,
+/** Whether somebody waits for the agent. Nobody does for a shell it left running. */
+function isAwaited(
+  model: Pick<SessionReadModel, 'activeTurnId' | 'queuedMessages' | 'backgroundTasks'>,
 ): boolean {
-  return model.pendingInputs.length + model.pendingApprovals.length > 0
+  return (
+    model.activeTurnId !== null ||
+    model.queuedMessages.length > 0 ||
+    runningBackgroundTasks(model.backgroundTasks ?? []).some(({ kind }) => kind === 'subagent')
+  )
+}
+
+/** Whether it goes on by itself: a question has to be answered from here first. */
+function isAtWork(
+  model: Parameters<typeof isAwaited>[0] &
+    Pick<SessionReadModel, 'pendingInputs' | 'pendingApprovals'>,
+): boolean {
+  return isAwaited(model) && model.pendingInputs.length + model.pendingApprovals.length === 0
 }
 
 function checkWaiting(signal?: AbortSignal): void {

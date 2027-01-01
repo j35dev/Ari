@@ -318,6 +318,62 @@ describe('a connection that is lost while an agent works', () => {
     },
   )
 
+  it.each(['shell', 'subagent'] as const)(
+    'wakes a machine for a %s that outlives the turn only when its result is awaited',
+    async (kind) => {
+      const sides = await pair({ timing: { noticeMs: 100, reconnectMs: [50] } })
+      const { child } = await sides.spawn()
+      await sides.report('Build there')
+      await sides.pc.engine.record(child.id, {
+        type: 'background.task.updated',
+        taskId: 'left-running',
+        kind,
+        label: 'Left running',
+        status: 'running',
+      })
+      await sides.cut()
+      await sides.restartPc()
+      const before = sides.reached.length
+      if (kind === 'subagent') await sides.report('has not answered for a while')
+      else await new Promise((resolve) => setTimeout(resolve, 1000))
+      expect(sides.reached.length > before).toBe(kind === 'subagent')
+      expect(sides.reports().some((text) => text.includes('has not answered'))).toBe(
+        kind === 'subagent',
+      )
+    },
+  )
+
+  it.each([
+    ['the work is taken back', false],
+    ['the user turns it on again', true],
+  ])('does not connect to a machine that was turned off until %s', async (_, on) => {
+    const work = held()
+    const sides = await pair({ there: work.agent, timing: { noticeMs: 300, reconnectMs: [50] } })
+    const { child } = await sides.spawn()
+    await work.running()
+    await sides.cut()
+    sides.saved.setAllowed(sides.machineId, false)
+    await sides.restartPc()
+    work.finish()
+    await settledThere(sides, child.id)
+    sides.network.cut = false
+    const before = sides.reached.length
+    expect(await sides.report('has not answered for a while')).toContain(
+      'the user no longer lets agents work there',
+    )
+    await expect(
+      sides.pc.call('parent', 'session.message', {
+        targetSessionId: child.id,
+        text: 'Are you there?',
+        idempotencyKey: 'there',
+      }),
+    ).rejects.toMatchObject({ code: 'machine_not_allowed' })
+    expect(sides.reached).toHaveLength(before)
+    if (on) sides.saved.setAllowed(sides.machineId, true)
+    else await sides.pc.call('parent', 'session.diff', { targetSessionId: child.id })
+    await sides.report('Finished there.')
+  })
+
   it('tells the parent when Ari on the machine ended in the middle of a turn', async () => {
     const work = held()
     const sides = await pair({ there: work.agent })

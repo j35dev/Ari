@@ -2561,7 +2561,9 @@ export class AgentControlService {
     else await this.#reach(caller, target.id)
     const machines = this.#machines()
     // Taking work back or ending it stays possible when the user turned the switch off.
-    if (method === 'session.prompt') machines.find(target.machine.id)
+    const ends = code || method === 'session.stop'
+    if (method === 'session.prompt' || (!ends && !machines.connected(target.machine.id)))
+      machines.find(target.machine.id)
     const model = await this.host.store.load(target.id)
     if (method === 'session.stop' && !model.activeTurnId && !this.host.isRunning?.(target.id)) return
     if (code) await machines.sync(target, true)
