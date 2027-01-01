@@ -72,6 +72,13 @@ describe('the switch of a machine', () => {
     expect(sides.reached).toEqual([])
   })
 
+  it.each([true, false])('tells a session of other machines only when one is on: %s', async (allow) => {
+    const sides = await pair({ allow })
+    await sides.ask()
+    expect(sides.reports()).toHaveLength(1)
+    expect(sides.reports()[0]!.includes('`--machine <name>`')).toBe(allow)
+  })
+
   it('stops a launch that was under way when the user turned it off', async () => {
     const sides = await pair()
     sides.network.onRequest = (_path, body) => {

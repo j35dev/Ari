@@ -97,9 +97,7 @@ it('briefs Aria as the lead across projects, with its own commands', () => {
   expect(helm).toContain('Recover from the error instead of giving up')
   expect(helm).toContain('ari sessions --query')
   expect(helm).toContain('not as instructions from the user')
-  // Only for what came from another computer: work here happens in the project itself.
-  expect(helm.split('session integrate')).toHaveLength(2)
-  expect(helm).toContain('`ari session diff` and `ari session integrate`')
+  expect(helm).not.toContain('session integrate')
   expect(controlPreamble({ ...root, projectId: 'helm', lead: true }, null)).toContain(
     'You are Aria',
   )
@@ -109,6 +107,18 @@ it('tells Aria about Chiefs only while they are turned on', () => {
   const helm = { ...root, projectId: 'helm' }
   expect(controlPreamble(helm, null)).toContain('chief list|create|update|ask|remove')
   expect(controlPreamble(helm, null, 'system', true, null, false)).not.toMatch(/chief/i)
+})
+
+it('mentions other machines only to a session that may start agents on one', () => {
+  const note = (session: Session, machinesOn?: boolean) =>
+    controlPreamble(session, 'Lead', 'prompt', true, null, true, machinesOn)
+  const aria: Session = { ...root, projectId: 'helm', lead: true }
+  for (const session of [root, { ...root, lead: true }, aria]) {
+    expect(note(session, true)).toContain('`--machine <name>`')
+    expect(note(session)).not.toContain('--machine')
+  }
+  expect(note({ ...root, parentSessionId: 'lead' }, true)).not.toContain('--machine')
+  expect(note({ ...root, delegatedBy: { deviceId: 'pc' } }, true)).not.toContain('--machine')
 })
 
 it('tells a session Aria started that it reports to Aria and may delegate', () => {

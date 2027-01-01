@@ -162,6 +162,10 @@ export class MachineAgents implements ControlMachines, MachineSessions {
     return this.#view(machineId)?.status === 'connected'
   }
 
+  allowed(): boolean {
+    return this.#deps.machines.list().some((view) => this.#deps.saved.allows(view.id))
+  }
+
   find(name: string): { id: string; name: string } {
     const view = this.#named(name)
     if (!this.#deps.saved.allows(view.id))

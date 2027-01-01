@@ -252,6 +252,8 @@ export interface MachineMessage {
 
 /** Sessions whose agent runs on a paired machine: what the engine asks of that machine. */
 export interface MachineSessions {
+  /** Whether the user lets agents work on any of them. */
+  allowed(): boolean
   /** Connects, and waits for a machine that sleeps; throws what to tell whoever asked. */
   reach(machineId: string): Promise<void>
   /** False when the machine did not confirm it. Sending it again with the same id is safe. */
@@ -1750,6 +1752,7 @@ export class Engine {
               this.#deps.deliversResults?.() ?? true,
               chief,
               this.#deps.chiefsEnabled?.() ?? true,
+              this.#deps.machines?.allowed() ?? false,
             )
           : null
       // A bot's identity, instructions and memory lead; Ari's own note follows.
