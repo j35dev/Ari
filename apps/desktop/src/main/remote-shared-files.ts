@@ -58,7 +58,10 @@ export async function readSharedFile(
   messages: readonly Message[],
   workspace: () => Promise<string | null>,
   request: { path: string; offset: number },
+  /** The machine the chat's agent runs on, when that is another one. */
+  machine?: string,
 ): Promise<RemoteSharedFile> {
+  if (machine !== undefined) return refuse(`This file is on ${machine}.`)
   if (!sharedInChat(messages, request.path)) return refuse('This file was not shared in this chat.')
   const found = await resolveLocalFileTarget(request.path, workspace)
   if ('reason' in found) return refuse('This file is no longer on your computer.')

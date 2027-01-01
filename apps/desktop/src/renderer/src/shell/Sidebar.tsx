@@ -541,6 +541,14 @@ function SessionRow({
           </span>
         </span>
       ) : null}
+      {session.machine ? (
+        <span
+          className="max-w-24 shrink-0 truncate text-xs text-fg-subtle"
+          title={`Works on ${session.machine.name}`}
+        >
+          {session.machine.name}
+        </span>
+      ) : null}
     </>
   )
 

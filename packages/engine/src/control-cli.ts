@@ -6,7 +6,7 @@ import type { ApprovalOption } from '@ari/contracts/common'
  * `skill install` keeps its permission prompt because it writes the user's
  * agent configuration.
  */
-const TOP_LEVEL = new Set(['env', 'agents', 'providers', 'projects', 'sessions', '--skill'])
+const TOP_LEVEL = new Set(['env', 'agents', 'providers', 'machines', 'projects', 'sessions', '--skill'])
 const SESSION = new Set([
   'get',
   'children',

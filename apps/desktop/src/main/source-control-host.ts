@@ -1,4 +1,5 @@
 import { realpath } from 'node:fs/promises'
+import { ControlFailure } from '@ari/contracts/agent-control'
 import { GitReviewService, readGitHistory } from '@ari/engine/git'
 import type { GitScope, SourceControlError, RpcResults } from '@ari/contracts/rpc'
 import type { SessionReadModel } from '@ari/engine/projection'
@@ -83,7 +84,10 @@ export class SourceControlHost {
       log.warn('Source-control request failed', { error: String(error) })
       return err({
         code: 'unavailable',
-        message: 'This workspace is unavailable. Reopen it and retry.',
+        message:
+          error instanceof ControlFailure
+            ? error.message
+            : 'This workspace is unavailable. Reopen it and retry.',
       })
     } finally {
       if (id && this.#requests.get(id) === controller) this.#requests.delete(id)

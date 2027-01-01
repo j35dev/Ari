@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { exceedsPermission, permissionModeSchema } from '@ari/contracts/common'
 import { createLogger } from '@ari/shared/logger'
 import type { FrontendUse } from '@ari/contracts/frontends'
+import { REMOTE_PARENT_ID } from '@ari/contracts/remote'
 import {
   AGENT_CONTROL_VERSION,
   ControlFailure,
@@ -56,6 +57,11 @@ import type { SessionListEntry, SessionStore } from './session-store'
 import { initialReadModel, type SessionReadModel, type UnstampedEvent } from './projection'
 import { checkDelegation, sessionLineage } from './control-policy'
 import { waitForTurn, type WaitOutcome } from './control-wait'
+import {
+  onMachine,
+  type ControlMachines,
+  type MachineSession,
+} from './control-machines'
 import { childWorkState, finalAssistantText } from './delegation-state'
 import type { TreeSpend } from './tree-budget'
 import {
@@ -366,6 +372,8 @@ export interface ControlHost {
     signal?: AbortSignal,
   ): Promise<AppOpenReceipt>
   setProjectDefault?(id: string, agent: ProjectAgent): Promise<boolean>
+  /** Paired machines agents can work on; a runtime without them runs everything here. */
+  machines?: ControlMachines
   /** Durable scheduled prompts; absent runtimes simply cannot schedule. */
   routines?: {
     add(input: {
@@ -377,6 +385,21 @@ export interface ControlHost {
     list(): ScheduledRoutine[]
     remove(id: string): Promise<boolean>
   }
+}
+
+/** A launch on a paired machine, which takes long and can be repeated. */
+function startsOnMachine(method: ControlMethod, params: unknown): boolean {
+  return (
+    method === 'session.spawn' &&
+    (params as ControlParams<'session.spawn'>).machine !== undefined
+  )
+}
+
+/** Whether a note still has to go out. A machine takes one twice without harm. */
+function undelivered(message: CoordinationMessage, recipient: Session | null): boolean {
+  return recipient?.machine
+    ? message.status !== 'delivered' && message.status !== 'consumed'
+    : message.status === 'pending'
 }
 
 /** Scoped control primitives shared by the desktop host, local CLI and deterministic tests. */
@@ -412,7 +435,7 @@ export class AgentControlService {
     const model = await this.host.store.loadExisting(recipientId)
     if (!model?.session || model.session.archived || !this.host.policy().enabled) return
     for (const message of Object.values(model.inbox ?? {})) {
-      if (message.status !== 'pending' || (message.request && message.request.resolvedAt !== null))
+      if (!undelivered(message, model.session) || (message.request && message.request.resolvedAt !== null))
         continue
       if (message.request) {
         const source = await this.host.store.loadExisting(message.senderSessionId)
@@ -1033,8 +1056,18 @@ export class AgentControlService {
     text?: string,
     baselineSource: 'project' | 'inherited' | 'lead' = 'project',
     providers?: readonly ProjectAgentProvider[],
+    /** The machine the agent runs on, which knows what its models take. */
+    machineId?: string,
   ) {
     if (requested === null) return resolveLaunchEffort({ requested, options: [] })
+    if (machineId !== undefined)
+      return resolveLaunchEffort({
+        requested,
+        baseline: agent.effort,
+        baselineSource,
+        text,
+        options: await this.#machines().efforts(machineId, agent.driverKind, agent.modelId),
+      })
     const provider = (providers ?? (await this.host.providers())).find(
       (entry) => entry.driverKind === agent.driverKind,
     )
@@ -1106,6 +1139,7 @@ export class AgentControlService {
       if (isHelmSession(caller) && this.host.ariaEnabled?.() === false)
         throw new ControlFailure('scope_denied', 'Aria is off. Enable it in Settings → Aria.')
       const params = parsed.data
+      await this.#prepareMachine(caller, method, params, signal)
       const run = () => this.#run(caller, method, params, signal)
       // Orchestration owns durable receipts and serializes its own mutations;
       // taking this lock too would deadlock its scoped session operations.
@@ -1140,9 +1174,11 @@ export class AgentControlService {
           )
         return { ok: true, result: await this.#freshReceiptResult(method, await raced.result) }
       }
-      const result = this.#chain(caller, () =>
-        this.#durable(caller.id, receiptKey, method, fingerprint, params, run),
-      )
+      const durable = () =>
+        this.#durable(caller.id, receiptKey, method, fingerprint, params, run)
+      // Waking a machine and sending it code takes minutes, in which the tree
+      // goes on. The launch takes the lock itself for the step that creates.
+      const result = startsOnMachine(method, params) ? durable() : this.#chain(caller, durable)
       this.#receipts.set(receiptKey, { fingerprint, result })
       try {
         return { ok: true, result: await this.#freshReceiptResult(method, await result) }
@@ -1235,7 +1271,9 @@ export class AgentControlService {
           return result
         }
       }
-      if (previous.status !== 'completed') {
+      // One on a machine can go on where it stopped: its session has the same
+      // id every time, there and here.
+      if (previous.status !== 'completed' && !startsOnMachine(method, params)) {
         if (previous.status === 'started')
           await this.host.record(callerId, {
             type: 'orchestration.operation.updated',
@@ -1256,8 +1294,8 @@ export class AgentControlService {
           },
         )
       }
-      const outcome = previous.result as ControlResult
-      if (outcome.ok) return outcome.result
+      const outcome = previous.result as ControlResult | undefined
+      if (previous.status === 'completed' && outcome?.ok) return outcome.result
       // A known validation/policy refusal did not perform the effect. A new
       // caller may retry after its outstanding approval or condition changes.
     }
@@ -1591,6 +1629,14 @@ export class AgentControlService {
       }
       case 'providers.list':
         return this.host.providers()
+      case 'machines.list': {
+        const p = raw as ControlParams<'machines.list'>
+        const projectId = isCoordinatorSession(caller) ? p.projectId : caller.projectId
+        return (await this.#machinesFor(caller)).list(
+          projectId === undefined || isLooseSession(caller) ? null : projectId,
+          p.machine,
+        )
+      }
       case 'app.open':
         return this.#appOpen(caller, raw as ControlParams<'app.open'>, signal)
       case 'projects.list':
@@ -1721,6 +1767,8 @@ export class AgentControlService {
           p.effort,
           p.text,
           'inherited',
+          undefined,
+          target.machine?.id,
         )
         const current = await this.#get(caller.id)
         const fresh = await this.#reach(current, target.id, false, true)
@@ -1746,6 +1794,8 @@ export class AgentControlService {
       }
       case 'session.message': {
         const p = raw as ControlParams<'session.message'>
+        if (caller.delegatedBy && p.targetSessionId === 'parent')
+          return this.#tellRemoteParent(caller, p)
         const target = await this.#messageTarget(caller, p.targetSessionId)
         this.#checkReachPermission(caller, target)
         return this.#coordinate(caller, target, p)
@@ -1843,6 +1893,14 @@ export class AgentControlService {
           (raw as ControlParams<'session.stop'>).targetSessionId,
         )
         const state = await this.host.store.load(target.id)
+        if (state.activeTurnId && target.machine) {
+          const stopped = await this.host.dispatch({
+            type: 'turn.interrupt',
+            sessionId: target.id,
+          })
+          if (!stopped.accepted)
+            throw new ControlFailure('machine_refused', stopped.reason ?? 'Stop was refused.')
+        }
         // The caller knows it stopped this turn; it needs no wake-up about it.
         if (
           state.activeTurnId &&
@@ -1850,7 +1908,7 @@ export class AgentControlService {
             turnRequester(state, state.activeTurnId) === caller.id)
         )
           await this.#acknowledge(caller.id, target.id, state.activeTurnId, 'disposed')
-        if (state.activeTurnId)
+        if (state.activeTurnId && !target.machine)
           await this.host.dispatch({ type: 'turn.interrupt', sessionId: target.id })
         // Stopping a child cancels its delegated work too: a held message must
         // not start after the turn it was waiting behind is interrupted.
@@ -1893,8 +1951,17 @@ export class AgentControlService {
       case 'session.diff':
       case 'session.integrate': {
         const p = raw as ControlParams<'session.integrate'> & ControlParams<'session.diff'>
-        const child = await this.#target(caller, p.targetSessionId)
-        if (child.parentSessionId !== caller.id)
+        // Aria and bots have no folder. What they started on a machine lands in its project.
+        const launched =
+          isCoordinatorSession(caller) && (await this.#get(p.targetSessionId)).machine !== undefined
+        const child = launched
+          ? await this.#reach(caller, p.targetSessionId, false, true)
+          : await this.#target(caller, p.targetSessionId)
+        if (
+          launched
+            ? child.createdBy?.kind !== 'session' || child.createdBy.sessionId !== caller.id
+            : child.parentSessionId !== caller.id
+        )
           throw new ControlFailure(
             'scope_denied',
             'Only direct child changes may be inspected or integrated.',
@@ -1906,7 +1973,14 @@ export class AgentControlService {
           )
         return method === 'session.diff'
           ? this.host.diff(child, p.patch)
-          : this.host.integrate(caller, child, p.snapshotCommit, { allowStale: p.allowStale })
+          : this.host.integrate(
+              launched
+                ? { ...caller, projectId: child.projectId, workspace: { kind: 'project' } }
+                : caller,
+              child,
+              p.snapshotCommit,
+              { allowStale: p.allowStale },
+            )
       }
       case 'routine.add': {
         const p = raw as ControlParams<'routine.add'>
@@ -1972,7 +2046,10 @@ export class AgentControlService {
       return {
         child,
         agent: leadAgent(child),
-        workspace: { ...child.workspace, path: await this.host.workspace(child) },
+        workspace: {
+          ...child.workspace,
+          path: child.machine ? null : await this.host.workspace(child),
+        },
         initialTurn: null,
       }
     } catch {
@@ -2021,6 +2098,8 @@ export class AgentControlService {
     requested: ControlParams<'session.spawn'>,
     signal?: AbortSignal,
   ): Promise<unknown> {
+    if (requested.machine !== undefined)
+      return this.#spawnOnMachine(caller, { ...requested, machine: requested.machine }, signal)
     const existing = await this.#existingSpawn(caller, requested.idempotencyKey)
     if (existing) return existing
     if (isCoordinatorSession(caller)) return this.#launch(caller, requested, signal)
@@ -2033,9 +2112,11 @@ export class AgentControlService {
     const policy = this.host.policy()
     if (caller.archived)
       throw new ControlFailure('scope_denied', 'Restore the parent before delegating.')
+    // One that works for another computer is a child already, of a session there.
+    const depth = chain.length - 1 + (root.delegatedBy ? 1 : 0)
     checkDelegation(
       policy,
-      chain.length - 1,
+      depth,
       await this.#childCount(caller, chief),
       this.host.treeSpend ? await this.host.treeSpend(root.id) : undefined,
     )
@@ -2091,7 +2172,7 @@ export class AgentControlService {
     const currentPolicy = this.host.policy()
     checkDelegation(
       currentPolicy,
-      chain.length - 1,
+      depth,
       await this.#childCount(caller, chief),
       this.host.treeSpend ? await this.host.treeSpend(root.id) : undefined,
     )
@@ -2216,6 +2297,323 @@ export class AgentControlService {
         )
       throw error
     }
+  }
+
+  /**
+   * Starts a session on a paired machine. Its checks are those of a launch
+   * here, with the agents and models of that machine, and they are made again
+   * right before the session is created: getting there takes a while.
+   */
+  async #spawnOnMachine(
+    caller: Session,
+    requested: ControlParams<'session.spawn'> & { machine: string },
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const machines = await this.#machinesFor(caller)
+    const id = `sess_${createHash('sha256').update(`${caller.id}:${requested.idempotencyKey}`).digest('hex').slice(0, 32)}`
+    const known = (await this.host.store.load(caller.id)).childEvents ?? []
+    if (known.some((e) => e.type === 'child.session.destroyed' && e.childSessionId === id))
+      throw new ControlFailure(
+        'invalid_request',
+        'That agent was started and destroyed. Use a new --key to start another one.',
+      )
+    const existing = await this.#get(id).catch(() => null)
+    if (existing) {
+      if (!known.some((e) => e.type === 'child.session.spawned' && e.childSessionId === id))
+        await this.#recordSpawned(caller, existing, requested)
+      return this.#startedOnMachine(caller, existing, requested.prompt)
+    }
+    if (requested.workspaceMode === 'shared')
+      throw new ControlFailure(
+        'invalid_request',
+        'An agent on another machine always works in a worktree of its own there.',
+      )
+    if (isLooseSession(caller))
+      throw new ControlFailure(
+        'project_unavailable',
+        'This chat has no project that a machine could work on.',
+      )
+    const coordinator = isCoordinatorSession(caller)
+    const chief = coordinator ? null : await this.#chiefOf(caller)
+    const p = withChiefAgent(requested, chief)
+    if (coordinator && p.projectId === undefined)
+      throw new ControlFailure(
+        'invalid_request',
+        'Aria starts work inside a project. Pass --project with an id from `ari projects`.',
+      )
+    if (!coordinator && p.projectId !== undefined && p.projectId !== caller.projectId)
+      throw new ControlFailure('scope_denied', 'Only Aria starts sessions in other projects.')
+    const project = coordinator
+      ? (await this.#helmProjects(caller)).find((entry) => entry.projectId === p.projectId)
+      : null
+    if (coordinator && !project)
+      throw new ControlFailure('project_not_found', 'Project not found.')
+    if (project?.available === false)
+      throw new ControlFailure('project_unavailable', 'That project folder is missing.')
+    const chain = await this.#lineage(caller)
+    const root = chain.at(-1) as Session
+    const machine = machines.find(requested.machine)
+    const check = async (permissionMode: Session['permissionMode']): Promise<void> => {
+      const current = await this.#get(caller.id)
+      if (current.archived)
+        throw new ControlFailure('scope_denied', 'Restore this chat before delegating.')
+      if (exceedsPermission(permissionMode, current.permissionMode))
+        throw new ControlFailure(
+          'scope_denied',
+          'Child permissions cannot exceed parent permissions.',
+        )
+      checkDelegation(
+        this.host.policy(),
+        chain.length - 1,
+        coordinator ? 0 : await this.#childCount(caller, chief),
+        !coordinator && this.host.treeSpend ? await this.host.treeSpend(root.id) : undefined,
+      )
+      machines.find(machine.id)
+    }
+    await check(p.permissionMode ?? 'ask')
+    await this.#approveDelegation(root, this.host.policy(), signal)
+    await machines.reach(machine.id)
+    const agent = await this.#agentOnMachine(caller, machine, p, project ?? null)
+    await check(agent.permissionMode)
+    if (coordinator)
+      await this.#checkLaunch(
+        caller,
+        { ...agent, projectId: p.projectId! },
+        false,
+        await machines.providers(machine.id),
+      )
+    const now = Date.now()
+    const child: MachineSession = {
+      id,
+      projectId: project?.projectId ?? caller.projectId,
+      ...(coordinator ? {} : { parentSessionId: caller.id, rootSessionId: root.id }),
+      createdBy: { kind: 'session', sessionId: caller.id },
+      ...(p.role ? { role: p.role } : {}),
+      machine,
+      title: p.title,
+      driverKind: agent.driverKind,
+      modelId: agent.modelId,
+      effort: agent.effortSelection.resolved,
+      permissionMode: agent.permissionMode,
+      status: 'idle',
+      createdAt: now,
+      updatedAt: now,
+    }
+    const cwd = await this.host.workspace(
+      coordinator ? { ...child, machine: undefined, workspace: { kind: 'project' } } : caller,
+    )
+    if (!cwd) throw new ControlFailure('project_unavailable', 'That project folder is missing.')
+    const launched = (await machines.launch(
+      {
+        session: child,
+        cwd,
+        ...(p.baseSnapshotCommit === undefined ? {} : { base: p.baseSnapshotCommit }),
+        ...(signal === undefined ? {} : { signal }),
+      },
+      (workspace) =>
+        this.#chain(caller, async () => {
+          await check(agent.permissionMode)
+          if (signal?.aborted)
+            throw new ControlFailure(
+              'request_cancelled',
+              'The caller disconnected before the spawn.',
+            )
+          const created = { ...child, workspace }
+          await this.host.create(created)
+          await this.#recordSpawned(caller, created, p)
+          return this.#startedOnMachine(caller, created, p.prompt)
+        }),
+    )) as Record<string, unknown>
+    return { ...launched, agent }
+  }
+
+  /** The agent asked for as the machine has it: signed in there, with a model it offers. */
+  async #agentOnMachine(
+    caller: Session,
+    machine: { id: string; name: string },
+    p: ControlParams<'session.spawn'>,
+    project: HelmProject | null,
+  ) {
+    const providers = await this.#machines().providers(machine.id)
+    const kind = p.driverKind ?? project?.defaultAgent?.driverKind
+    if (!kind && !project)
+      throw new ControlFailure('invalid_request', 'Child sessions require --agent.')
+    const provider = providers.find((entry) => entry.driverKind === kind)
+    if (kind && !provider?.available)
+      throw new ControlFailure(
+        'provider_unavailable',
+        provider?.unavailable ?? `${kind} is not available on ${machine.name}.`,
+      )
+    if (project) {
+      const selected = await this.#projectAgent(project, caller, p, providers)
+      if (!selected) throw new ControlFailure('model_unavailable', PROJECT_MODEL_REQUIRED)
+      const effortSelection = await this.#effort(
+        selected,
+        p.effort,
+        p.prompt ?? p.title,
+        'project',
+        providers,
+        machine.id,
+      )
+      return { ...selected, effort: effortSelection.resolved, effortSelection }
+    }
+    const model = (id: string | null | undefined) =>
+      provider!.models.find((entry) => entry.id === id || (id && entry.aliases?.includes(id)))
+    if (p.modelId && !model(p.modelId))
+      throw new ControlFailure(
+        'model_unavailable',
+        `${kind} on ${machine.name} does not offer that model.`,
+      )
+    const modelId = model(p.modelId)?.id ?? null
+    const sameModel =
+      caller.driverKind === kind && (model(caller.modelId)?.id ?? caller.modelId) === modelId
+    const effortSelection = await this.#effort(
+      { driverKind: kind!, modelId, effort: sameModel ? (caller.effort ?? null) : null },
+      p.effort,
+      p.prompt ?? p.title,
+      'inherited',
+      providers,
+      machine.id,
+    )
+    return {
+      driverKind: kind!,
+      modelId,
+      effort: effortSelection.resolved,
+      permissionMode: p.permissionMode ?? caller.permissionMode,
+      source: 'arguments' as const,
+      effortSelection,
+    }
+  }
+
+  async #recordSpawned(
+    caller: Session,
+    child: Session,
+    p: ControlParams<'session.spawn'>,
+  ): Promise<void> {
+    await this.host.record(caller.id, {
+      type: 'child.session.spawned',
+      childSessionId: child.id,
+      title: child.title,
+      driverKind: child.driverKind,
+      modelId: child.modelId,
+      workspaceKind: child.workspace?.kind ?? 'managed-worktree',
+      branch: child.workspace?.kind === 'managed-worktree' ? child.workspace.branch : null,
+      ...(child.role ? { role: child.role } : {}),
+      idempotencyKey: p.idempotencyKey,
+    })
+  }
+
+  /** The answer to a launch, and its first task when no earlier try got as far as sending it. */
+  async #startedOnMachine(caller: Session, child: Session, prompt: string | undefined) {
+    const { messages, queuedMessages, lastTurn } = await this.host.store.load(child.id)
+    const untouched = messages.length === 0 && queuedMessages.length === 0 && !lastTurn
+    return {
+      child,
+      agent: leadAgent(child),
+      workspace: { ...child.workspace, path: null },
+      initialTurn: prompt && untouched ? await this.#prompt(caller, child, prompt) : null,
+    }
+  }
+
+  #machines(): ControlMachines {
+    if (!this.host.machines)
+      throw new ControlFailure('unsupported', 'Other machines are unavailable in this runtime.')
+    return this.host.machines
+  }
+
+  /** The machines a session may use. One that works for another computer uses none. */
+  async #machinesFor(caller: Session): Promise<ControlMachines> {
+    if (((await this.#lineage(caller)).at(-1) as Session).delegatedBy)
+      throw new ControlFailure(
+        'scope_denied',
+        'This agent works for a session on another computer and cannot use further machines.',
+      )
+    return this.#machines()
+  }
+
+  /** For tasks, which are written down before their session starts. */
+  async checkMachine(callerId: string, name: string): Promise<void> {
+    ;(await this.#machinesFor(await this.#get(callerId))).find(name)
+  }
+
+  /**
+   * What needs the machine of a remote child asks for it first, outside the
+   * lock of its tree: one that sleeps takes a while. Looking at a child, or
+   * waiting for it, never does.
+   */
+  async #prepareMachine(
+    caller: Session,
+    method: ControlMethod,
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const code = method === 'session.diff' || method === 'session.integrate'
+    if (
+      !code &&
+      !['session.prompt', 'session.message', 'session.answer', 'session.stop'].includes(method)
+    )
+      return
+    const { targetSessionId } = params as { targetSessionId: string }
+    if (['self', 'parent', caller.id].includes(targetSessionId)) return
+    const target = await this.#get(targetSessionId)
+    if (!onMachine(target)) return
+    if (method === 'session.message') await this.#messageTarget(caller, target.id)
+    else await this.#reach(caller, target.id)
+    const machines = this.#machines()
+    // Taking work back or ending it stays possible when the user turned the switch off.
+    const ends = code || method === 'session.stop'
+    if (method === 'session.prompt' || (!ends && !machines.connected(target.machine.id)))
+      machines.find(target.machine.id)
+    const model = await this.host.store.load(target.id)
+    if (method === 'session.stop' && !model.activeTurnId && !this.host.isRunning?.(target.id)) return
+    if (code) await machines.sync(target, true)
+    else await machines.refresh(target)
+    if (signal?.aborted)
+      throw new ControlFailure('request_cancelled', 'The caller gave up before the machine answered.')
+  }
+
+  /** A session of another computer gets this with the chat; nothing here knows that session. */
+  async #tellRemoteParent(
+    caller: Session,
+    p: ControlParams<'session.message'>,
+  ): Promise<CoordinationMessage> {
+    const messageId = this.#messageId(caller.id, p.idempotencyKey)
+    const sent = (await this.host.store.load(caller.id)).inbox?.[messageId]
+    if (sent) return sent
+    this.#spendMessage(caller)
+    const now = Date.now()
+    const message: CoordinationMessage = {
+      messageId,
+      senderSessionId: caller.id,
+      recipientSessionId: REMOTE_PARENT_ID,
+      text: p.text,
+      createdAt: now,
+      status: 'consumed',
+      turnId: null,
+      consumedAt: now,
+    }
+    await this.host.record(caller.id, { type: 'coordination.updated', message })
+    return message
+  }
+
+  /** A note of that session to one that works for it; the same id is one note. */
+  async noteFromRemoteParent(sessionId: string, messageId: string, text: string): Promise<void> {
+    const inbox = (await this.host.store.load(sessionId)).inbox ?? {}
+    if (inbox[messageId]) return
+    if (Object.values(inbox).filter((entry) => entry.status !== 'consumed').length >= 100)
+      throw new ControlFailure('delegation_limit', 'Recipient coordination inbox is full.')
+    const message: CoordinationMessage = {
+      messageId,
+      senderSessionId: REMOTE_PARENT_ID,
+      recipientSessionId: sessionId,
+      text,
+      createdAt: Date.now(),
+      status: 'pending',
+      turnId: null,
+      consumedAt: null,
+    }
+    await this.host.record(sessionId, { type: 'coordination.updated', message })
+    await this.#deliverInbox(message)
   }
 
   /** The delegation approval card, shown once per root unless policy says always. */
@@ -2464,7 +2862,7 @@ export class AgentControlService {
     caller: Session,
     target: Session,
     unconfirmed = false,
-  ): Promise<{ sessionId: string; destroyed: boolean; count: number }> {
+  ): Promise<{ sessionId: string; destroyed: boolean; count: number; note?: string }> {
     if (isHelmSession(caller)) {
       const current = await this.#get(caller.id)
       if (current.archived)
@@ -2484,7 +2882,8 @@ export class AgentControlService {
     for (const id of ids) {
       const state = await this.host.store.load(id).catch(() => null)
       try {
-        if (state?.activeTurnId || this.host.isRunning?.(id)) {
+        // One on a machine ends when it is deleted there, which needs no connection now.
+        if (!state?.session?.machine && (state?.activeTurnId || this.host.isRunning?.(id))) {
           await this.host.dispatch({ type: 'turn.interrupt', sessionId: id })
           await this.host.quiesce?.(id)
         }
@@ -2522,7 +2921,16 @@ export class AgentControlService {
       type: 'child.session.destroyed',
       childSessionId: target.id,
     })
-    return { sessionId: target.id, destroyed: true, count: ids.length }
+    return {
+      sessionId: target.id,
+      destroyed: true,
+      count: ids.length,
+      ...(ids.some((id) => this.host.machines?.removing(id))
+        ? {
+            note: `The agent and its worktree on ${target.machine?.name ?? 'the other machine'} are deleted when that machine is connected again.`,
+          }
+        : {}),
+    }
   }
 
   /** Aria's mutation chain keeps fresh chats on one live project lead. */
@@ -2943,6 +3351,7 @@ export class AgentControlService {
     if (!path)
       throw new ControlFailure('managed_worktree_missing', 'Session working folder is unavailable.')
     for (const active of working) {
+      if (active.machine) continue
       const activePath = await this.host.workspace(active)
       if (activePath && (await workspacesOverlap(path, activePath))) return active
     }
@@ -3088,7 +3497,8 @@ export class AgentControlService {
         isHelmSession((await this.host.store.load(targetId)).session)
       )
         return message
-      if (message.status !== 'pending') return this.#coordinationState(message)
+      if (!undelivered(message, (await this.host.store.load(targetId)).session))
+        return this.#coordinationState(message)
       // Pure inbox delivery works while either agent is blocked in a cooperative wait.
       // Only an actually live transport may bypass it; ACP follow-up steering is not live delivery.
       if (this.host.canDeliverCoordination?.(targetId) && this.host.deliverCoordination) {
@@ -3211,6 +3621,14 @@ export class AgentControlService {
       await this.#acknowledge(caller.id, target.id, state.lastTurn.turnId, 'read')
     return {
       session: target,
+      ...(target.machine
+        ? {
+            machine: {
+              name: target.machine.name,
+              connected: this.host.machines?.connected(target.machine.id) ?? false,
+            },
+          }
+        : {}),
       activeTurnId: state.activeTurnId,
       latestTurn: state.lastTurn ?? null,
       lastSeq: state.lastSeq,
@@ -3410,6 +3828,14 @@ export class AgentControlService {
         delivered: direct ? (completions[id]?.acknowledged ?? false) : null,
         usage: model.usage,
         workspaceKind: session.workspace?.kind ?? 'project',
+        ...(session.machine
+          ? {
+              machine: {
+                name: session.machine.name,
+                connected: this.host.machines?.connected(session.machine.id) ?? false,
+              },
+            }
+          : {}),
         branch: session.workspace?.kind === 'managed-worktree' ? session.workspace.branch : null,
       })
     }

@@ -379,7 +379,7 @@ describe('persistent Machines safety', () => {
     const machines = client(dir, { network })
     const registry = new RpcRegistry({ send: vi.fn() })
     registry.register('session.list', () => [])
-    registerMachinesRpc(registry, machines)
+    registerMachinesRpc(registry, machines, vi.fn())
     await expect(registry.invoke('session.list', undefined)).resolves.toEqual([])
     await expect(registry.invoke('machines.list', undefined)).rejects.toThrow(
       /Saved computers could not be loaded/,
@@ -679,7 +679,7 @@ describe('Machines with two real gateways and engines', () => {
   it('registers only scoped RPCs and validates stream params before registering', async () => {
     const machines = client()
     const registry = new RpcRegistry({ send: vi.fn() })
-    registerMachinesRpc(registry, machines)
+    registerMachinesRpc(registry, machines, vi.fn())
     expect(await registry.invoke('machines.list', undefined)).toEqual([])
     await expect(
       registry.invoke('machines.command', {
@@ -700,7 +700,7 @@ describe('Machines with two real gateways and engines', () => {
   it('preserves named IPC failures and leaves generic command outcomes uncertain', async () => {
     const machines = client()
     const registry = new RpcRegistry({ send: vi.fn() })
-    registerMachinesRpc(registry, machines)
+    registerMachinesRpc(registry, machines, vi.fn())
     const params = {
       machineId: 'fixture',
       query: { op: 'command.status', idempotencyKey: 'receipt_1' },
@@ -898,7 +898,7 @@ describe('Machines with two real gateways and engines', () => {
     const machines = client(temporary(), { network })
     const id = await pair(machines, host)
     const registry = new RpcRegistry({ send: vi.fn() })
-    registerMachinesRpc(registry, machines)
+    registerMachinesRpc(registry, machines, vi.fn())
     const create = command({
       op: 'session.create',
       projectId: 'project_A',

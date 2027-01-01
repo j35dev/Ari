@@ -1,6 +1,7 @@
 export { DIFF_MAX_BYTES, GitService, newDefaultCapturer } from './git-service'
 export { ManagedWorkspaces } from './managed-workspaces'
 export { GitReviewService } from './git-review'
+export { knownCommits, offeredCommits, readCodeBundle, writeCodeBundle } from './code-bundle'
 export { RepositoryGit } from './repository-git'
 export { parseReviewFiles } from './git-review-files'
 export { GitMutationService } from './git-mutations'

@@ -15,6 +15,8 @@ export async function resolveSessionWorkspace(
   projectPath: (id: string) => Promise<string | null>,
   sessionById: (id: string) => Promise<Session | null>,
 ): Promise<string | null> {
+  // Its files are on that machine; the folder here is the project's, not the session's.
+  if (session.machine) return null
   const seen = new Set<string>()
   let current = session
   while (true) {

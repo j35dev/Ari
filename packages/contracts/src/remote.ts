@@ -62,6 +62,13 @@ import {
   type RemoteProjectOperation,
 } from './remote-projects'
 export * from './remote-projects'
+import {
+  remoteAgentCommandSchema,
+  remoteAgentOperationSchema,
+  remoteAgentQuerySchema,
+  type RemoteAgentOperation,
+} from './remote-agents'
+export * from './remote-agents'
 
 /**
  * The remote surface is an allowlist, not a filter.
@@ -174,6 +181,7 @@ export type RemoteOperation =
   | RemoteSharedFileOperation
   | RemoteArchiveOperation
   | RemoteTranscriptOperation
+  | RemoteAgentOperation
   | RemoteProjectOperation
 
 export const REMOTE_OPERATIONS = remoteOperationSchema.options
@@ -360,6 +368,7 @@ export const remoteCommandEnvelopeSchema = z.discriminatedUnion('op', [
   ...remoteChiefCommandSchema.options,
   ...remoteArchiveCommandSchema.options,
   ...remoteProjectCommandSchema.options,
+  ...remoteAgentCommandSchema.options,
   // A paired phone chooses effort and permission mode as the desktop composer
   // does; left out, the session takes the desktop's defaults.
   envelope({
@@ -493,6 +502,7 @@ export const remoteQuerySchema = z.discriminatedUnion('op', [
   ...remoteBotQuerySchema.options,
   ...remoteChiefQuerySchema.options,
   ...remoteProjectQuerySchema.options,
+  ...remoteAgentQuerySchema.options,
   remoteSharedFileQuerySchema,
   remoteTranscriptQuerySchema,
   z.object({ op: z.literal('gateway.info') }),
@@ -803,6 +813,11 @@ export const gatewayInfoSchema = z.object({
   /** Putting a project on this machine, kept apart for the same reason. */
   projectsExtension: z
     .object({ version: z.literal(1), operations: z.array(remoteProjectOperationSchema).max(50) })
+    .strict()
+    .optional(),
+  /** Running an agent of another computer's session, kept apart for the same reason. */
+  agentsExtension: z
+    .object({ version: z.literal(1), operations: z.array(remoteAgentOperationSchema).max(50) })
     .strict()
     .optional(),
   /**

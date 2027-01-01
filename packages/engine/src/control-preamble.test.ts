@@ -109,6 +109,18 @@ it('tells Aria about Chiefs only while they are turned on', () => {
   expect(controlPreamble(helm, null, 'system', true, null, false)).not.toMatch(/chief/i)
 })
 
+it('mentions other machines only to a session that may start agents on one', () => {
+  const note = (session: Session, machinesOn?: boolean) =>
+    controlPreamble(session, 'Lead', 'prompt', true, null, true, machinesOn)
+  const lead: Session = { ...root, lead: true }
+  for (const session of [root, lead, { ...lead, projectId: 'helm' }]) {
+    expect(note(session, true)).toContain('`--machine <name>`')
+    expect(note(session)).not.toContain('--machine')
+  }
+  expect(note({ ...root, parentSessionId: 'lead' }, true)).not.toContain('--machine')
+  expect(note({ ...root, delegatedBy: { deviceId: 'pc' } }, true)).not.toContain('--machine')
+})
+
 it('tells a session Aria started that it reports to Aria and may delegate', () => {
   const started = { ...root, createdBy: { kind: 'session' as const, sessionId: 'helm1' } }
   const text = controlPreamble(started, null)

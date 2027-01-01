@@ -7,6 +7,7 @@ import { isHelmSession } from '@ari/contracts/helm'
 import { AgentControlService, type ControlHost } from '@ari/engine/agent-control'
 import { AgentControlServer } from '@ari/engine/control-server'
 import { DelegationSupervisor } from '@ari/engine/delegation-supervisor'
+import { onMachine } from '@ari/engine/control-machines'
 import { ManagedWorkspaces } from '@ari/engine/git'
 import { budgetExceeded, treeSpend } from '@ari/engine/tree-budget'
 import { forEachOutline } from '@ari/engine/session-outline'
@@ -92,6 +93,7 @@ export interface AgentRuntimeOptions {
   projects?: ControlHost['projects']
   createProject?: ControlHost['createProject']
   openApp?: ControlHost['openApp']
+  machines?: ControlHost['machines']
   projectAgentDefaults?: ControlHost['projectAgentDefaults']
   effortsForModel?: ControlHost['effortsForModel']
   setProjectDefault?: ControlHost['setProjectDefault']
@@ -239,6 +241,7 @@ async function startControlTransport(
     ...(options.projects === undefined ? {} : { projects: options.projects }),
     ...(options.createProject === undefined ? {} : { createProject: options.createProject }),
     ...(options.openApp === undefined ? {} : { openApp: options.openApp }),
+    ...(options.machines === undefined ? {} : { machines: options.machines }),
     ...(options.projectAgentDefaults === undefined
       ? {}
       : { projectAgentDefaults: options.projectAgentDefaults }),
@@ -261,6 +264,7 @@ async function startControlTransport(
           'invalid_request',
           'Child started another turn; wait before inspecting changes.',
         )
+      if (onMachine(child)) await options.machines?.sync(child, false)
       return workspaces.diff(child, patch)
     },
     integrate: async (parent, child, snapshot, options) => {

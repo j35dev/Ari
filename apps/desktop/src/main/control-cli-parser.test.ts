@@ -712,3 +712,27 @@ it('refuses a chief command that leaves the choice of model to Ari, or is unclea
   ])
     expect(() => cli.parse(bad)).toThrow()
 })
+
+it('parses a launch on another machine, and refuses --machine anywhere else', () => {
+  expect(
+    cli.parse(['session', 'spawn', '--title', 'There', '--agent', 'codex', '--machine', 'sandbox']),
+  ).toMatchObject({ method: 'session.spawn', params: { machine: 'sandbox' } })
+  expect(
+    cli.parse(['task', 'launch', '--params', '{"title":"There"}', '--machine', 'my box']),
+  ).toMatchObject({ method: 'orchestration.launch', params: { machine: 'my box' } })
+  // Without it a launch says nothing about machines, so it stays what it was.
+  expect(
+    cli.parse(['session', 'spawn', '--title', 'Here', '--agent', 'codex']).params,
+  ).not.toHaveProperty('machine')
+  for (const wrong of [
+    ['session', 'status', 'sess_1', '--machine', 'sandbox'],
+    ['session', 'prompt', 'sess_1', 'Go on', '--machine', 'sandbox'],
+    ['agents', '--machine', 'sandbox'],
+  ])
+    expect(() => cli.parse(wrong), wrong.join(' ')).toThrow(/--machine goes with/)
+  expect(cli.parse(['machines'])).toMatchObject({ method: 'machines.list', params: {} })
+  expect(cli.parse(['machines', 'my box', '--project', 'proj_1'])).toMatchObject({
+    method: 'machines.list',
+    params: { machine: 'my box', projectId: 'proj_1' },
+  })
+})

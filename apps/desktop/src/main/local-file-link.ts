@@ -83,7 +83,11 @@ const INVALID_LINK = 'This link does not point to a file or folder on this compu
 export async function resolveLocalFileTarget(
   target: string,
   workspace: () => Promise<string | null>,
+  /** The machine the chat's agent runs on. Its paths mean nothing here. */
+  machine?: () => Promise<string | null>,
 ): Promise<{ path: string; info: Stats } | { reason: string }> {
+  const elsewhere = await machine?.()
+  if (elsewhere) return { reason: `This file is on ${elsewhere}.` }
   const invalid = { reason: INVALID_LINK }
   const input = parseLocalFileLink(target)
   if (input === null) return invalid
@@ -117,9 +121,9 @@ export async function openLocalFileLink(
   target: string,
   workspace: () => Promise<string | null>,
   actions: FileActions,
-  options: { reveal?: boolean } = {},
+  options: { reveal?: boolean; machine?: () => Promise<string | null> } = {},
 ): Promise<RpcResults['shell.openLocalFile']> {
-  const found = await resolveLocalFileTarget(target, workspace)
+  const found = await resolveLocalFileTarget(target, workspace, options.machine)
   if ('reason' in found) return { opened: false, reason: found.reason }
   const { path: resolved, info } = found
 
