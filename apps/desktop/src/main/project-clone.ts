@@ -438,7 +438,7 @@ function killTree(child: ChildProcess): void {
 }
 
 /** Git's own words stay here: they can hold addresses, user names and folders. */
-function explain({ missing, timedOut, said }: Ended, host: string): CloneError {
+export function explain({ missing, timedOut, said }: Ended, host: string): CloneError {
   if (missing)
     return {
       code: 'no-git',
@@ -463,7 +463,7 @@ function explain({ missing, timedOut, said }: Ended, host: string): CloneError {
       message: `This machine could not reach ${host}. Check its network, then try again.`,
     }
   if (
-    /Authentication failed|could not read (?:Username|Password)|Permission denied|terminal prompts disabled|user interactivity has been disabled|unable to get password|Access denied|Invalid username|not found|does not exist|Could not read from remote repository|error: 40[134]/i.test(
+    /Authentication failed|could not read (?:Username|Password)|Permission denied|terminal prompts disabled|user interactivity has been disabled|unable to get password|Access denied|Invalid username|not found|does not exist|Could not read from remote repository|returned error: 40[134]\b/i.test(
       said,
     )
   )
@@ -476,6 +476,11 @@ function explain({ missing, timedOut, said }: Ended, host: string): CloneError {
             ? ', for example with “glab auth login”,'
             : ''
       } or give it an SSH key that may read the repository, then try again.`,
+    }
+  if (/early EOF|unexpected disconnect|RPC failed/i.test(said))
+    return {
+      code: 'unreachable',
+      message: `The connection to ${host} broke off before everything was downloaded. Try again.`,
     }
   return { code: 'failed', message: 'Git could not clone this repository on this machine.' }
 }

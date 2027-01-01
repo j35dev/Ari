@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { ProjectStore } from '@ari/engine/projects'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FoundRepositoryList } from './found-repositories'
-import { parseCloneProgress, ProjectClones, readCloneSource } from './project-clone'
+import { explain, parseCloneProgress, ProjectClones, readCloneSource } from './project-clone'
 import { defaultProjectsFolder } from './project-create'
 import { RepositoryIdentities } from './remote-host-metadata'
 import { git, gitServer, type GitServer } from './testing/git-server'
@@ -181,7 +181,8 @@ describe('cloning a repository', { timeout: 40_000 }, () => {
     clones.start('device', { cloneId: 'clone-0001', url: `${server.origin}/${path}` })
     const clone = await ended('clone-0001')
     expect(clone).toMatchObject({ status: 'failed', projectId: null })
-    if (!path.startsWith('team/sample'))
+    if (path.startsWith('team/sample')) expect(clone.error?.code).toBe('unreachable')
+    else
       expect(clone.error).toMatchObject({
         code: 'no-access',
         message: expect.stringMatching(/no access to this repository. Sign in to Git there/),
@@ -323,6 +324,23 @@ describe('what another machine could clone', { timeout: 40_000 }, () => {
     await git(join(root, 'alone'), 'remote', 'add', 'origin', join(root, 'elsewhere'))
     expect((await readCloneSource(join(root, 'alone'))).url).toBeNull()
   })
+})
+
+it.each([
+  // The number of missing bytes is no HTTP status.
+  [
+    'error: RPC failed; curl 18\nerror: 403 bytes of body are still expected\nfatal: early EOF',
+    'unreachable',
+  ],
+  ['error: 4012 bytes of body are still expected\nfatal: early EOF', 'unreachable'],
+  ["fatal: unable to access 'x': The requested URL returned error: 403", 'no-access'],
+  ['error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403', 'no-access'],
+  [
+    'git@x: Permission denied (publickey).\nfatal: Could not read from remote repository.',
+    'no-access',
+  ],
+])('reads %j as %s', (said, code) => {
+  expect(explain({ missing: false, timedOut: false, said }, 'example.com').code).toBe(code)
 })
 
 it.each([
