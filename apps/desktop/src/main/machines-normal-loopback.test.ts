@@ -447,6 +447,8 @@ it('keeps normal session history and execution on the signed host across fallbac
   expect(liveTurn).not.toBeNull()
   expect(a.engine.liveTurnId(wireId)).toBeNull()
   network.unavailable.add(primary.origin)
+  // Connecting keeps a connection that works, so first something has to fail on it.
+  await expect(clientB.invoke('session.load', { sessionId: wireId })).rejects.toThrow()
   await clientB.reconnect()
   expect(machines.list().find((row) => row.id === savedB.id)?.effectiveRoute).toBe(backup.origin)
   await vi.waitFor(() => expect(terminals()).toHaveLength(2), { timeout: 10_000 })

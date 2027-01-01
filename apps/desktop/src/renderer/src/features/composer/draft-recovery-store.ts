@@ -173,8 +173,10 @@ function load(): void {
               : entry.delivery === 'preparing'
                 ? 'unsent'
                 : entry.delivery,
-          // It waited for its machine, and goes back into the composer.
-          autoRestore: entry.delivery === 'preparing' && entry.autoRestore === true,
+          // It never left, so it goes back into the composer.
+          autoRestore:
+            entry.autoRestore === true &&
+            (entry.delivery === 'preparing' || entry.delivery === 'unsent'),
         })),
       })
     }
