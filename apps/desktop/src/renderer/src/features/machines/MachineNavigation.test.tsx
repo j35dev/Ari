@@ -50,18 +50,26 @@ beforeEach(() => {
     return { ok: true, result }
   })
 })
-it('shows an agent that a session here started there once, with its own helpers below it', async () => {
+it.each(['connected', 'offline'] as const)('shows an agent that a session here started there once, with its own helpers below it (%s)', async (status) => {
+  hosts = [{ ...hosts[0]!, status }]
   const helper = { ...remoteSession, id: 'sess_helper', title: 'Helper there', parentSessionId: 'sess_same' }
   const mocked = mocks.invoke.getMockImplementation()!
-  mocks.invoke.mockImplementation(async (method, params) =>
-    params?.query?.op === 'session.list'
-      ? { ok: true, result: [remoteSession, helper] }
-      : mocked(method, params),
-  )
+  mocks.invoke.mockImplementation(async (method, params) => {
+    const answer = params?.query?.op === 'session.list' ? { ok: true, result: [remoteSession, helper] } : await mocked(method, params)
+    return method === 'machines.remembered' ? answer.result : answer
+  })
   render(<MachinesProvider><Sidebar own={{ ...localSession, machine: { id: 'host-a', name: 'sandbox' } }} /></MachinesProvider>)
   const row = (await screen.findByText('Helper there')).closest('[data-session-role]')
   expect(row).toHaveAttribute('data-session-role', 'child')
   expect(screen.getByText('Local task')).toBeVisible()
+  expect(screen.queryByText('Host task')).toBeNull()
+})
+it('does not show an agent as a chat of its machine once it is deleted here', async () => {
+  const tree = (own: typeof localSession) => <MachinesProvider><Sidebar own={own} /></MachinesProvider>
+  const view = render(tree({ ...localSession, machine: { id: 'host-a', name: 'sandbox' } }))
+  await waitFor(() => expect(screen.getByTestId('cache')).toHaveTextContent('Host task'))
+  view.rerender(tree({ ...localSession, id: 'sess_other', title: 'Another task' }))
+  expect(screen.getByText('Another task')).toBeVisible()
   expect(screen.queryByText('Host task')).toBeNull()
 })
 it('merges local and remote rows into one repository, retains offline ownership, and disables host administration', async () => {

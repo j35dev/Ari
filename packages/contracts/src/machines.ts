@@ -229,6 +229,8 @@ export const machinesRpcParams = {
     .strict(),
   'machines.setAllowAgents': machineRef.extend({ allowed: z.boolean() }),
   'machines.query': machineRef.extend({ query: remoteQuerySchema }),
+  /** What the computer last answered to this query, or null. Asks nothing of the computer. */
+  'machines.remembered': machineRef.extend({ query: remoteQuerySchema }),
   'machines.command': machineRef.extend({ command: remoteCommandEnvelopeSchema }),
 } as const
 export interface MachinesRpcResults {
@@ -246,6 +248,7 @@ export interface MachinesRpcResults {
   'machines.pairStatus': MachinePairingView
   'machines.connect': MachineView
   'machines.stopConnecting': void
+  'machines.remembered': unknown
   'machines.rename': MachineView
   'machines.remove': { removed: boolean }
   'machines.addRoute': MachineView

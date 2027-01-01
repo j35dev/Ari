@@ -1,7 +1,15 @@
 // @vitest-environment node
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
@@ -19,6 +27,7 @@ import {
   remoteCommandEnvelopeSchema,
   remoteSessionResultSchema,
   type RemoteCommand,
+  type RemoteTranscriptPage,
 } from '@ari/contracts/remote'
 import {
   machineEventsFrameSchema,
@@ -82,7 +91,11 @@ interface RunningHost {
 }
 
 /** Actual Engine, SessionStore, RemoteHost, gateway HTTP/WebSocket and git repository. */
-async function realHost(label: string, copiedMachineId?: string): Promise<RunningHost> {
+async function realHost(
+  label: string,
+  copiedMachineId?: string,
+  storage: 'jsonl' | 'sqlite' = 'jsonl',
+): Promise<RunningHost> {
   const dir = temporary()
   const project = join(dir, 'project')
   mkdirSync(project)
@@ -153,7 +166,7 @@ async function realHost(label: string, copiedMachineId?: string): Promise<Runnin
       resolveWorkspace: async () => project,
     })
   }
-  let store = new SessionStore({ storage: 'jsonl', rootDir: join(dir, 'sessions') })
+  let store = new SessionStore({ storage, rootDir: join(dir, 'sessions') })
   let engine = makeEngine(store)
   const profile = join(dir, 'remote')
   const identity = loadMachineIdentity(profile, 'test-1')
@@ -214,7 +227,7 @@ async function realHost(label: string, copiedMachineId?: string): Promise<Runnin
       await gateway.close()
       await engine.shutdown()
       await store.closeJournal('sess_same')
-      store = new SessionStore({ storage: 'jsonl', rootDir: join(dir, 'sessions') })
+      store = new SessionStore({ storage, rootDir: join(dir, 'sessions') })
       engine = makeEngine(store)
       gateway = await start(port)
       Object.assign(host, { store, engine, gateway })
@@ -224,6 +237,7 @@ async function realHost(label: string, copiedMachineId?: string): Promise<Runnin
     await gateway.close()
     await engine.shutdown()
     await store.closeJournal('sess_same')
+    await store.close()
   })
   return host
 }
@@ -645,6 +659,81 @@ describe('Machines with two real gateways and engines', () => {
     expect(readFileSync(join(profile, 'machines.json'), 'utf8')).not.toContain(machineB)
     // Two engines, git fixtures, restart and PTY cleanup run below normal priority under the gate.
   }, 90_000)
+
+  it('remembers projects, chats and how an open chat ended, until access ends', async () => {
+    // Only a host with a database sends a chat page by page.
+    const a = await realHost('A', undefined, 'sqlite')
+    const profile = temporary()
+    const box = aesGcmSecretBox(randomBytes(32))
+    const start = () => client(profile, { secretBox: () => box })
+    let machines = start()
+    const id = await pair(machines, a)
+    const sessionId = 'sess_same'
+    await machines.command(
+      id,
+      command({ op: 'session.create', projectId: 'project_A', driverKind: 'codex' }),
+    )
+    const LIST = { op: 'session.list' } as const
+    const CHAT = { op: 'session.desktop.snapshot', sessionId, limit: 40 } as const
+    await machines.query(id, LIST)
+    await machines.query(id, { op: 'project.list' })
+    await machines.subscribe('open', { machineId: id, sessionId, desktop: true }, () => undefined)
+    await machines.command(id, command({ op: 'session.prompt', sessionId, text: 'simple prompt' }))
+    await a.engine.quiesce(sessionId)
+    const texts = async () =>
+      ((await machines.remembered(id, CHAT)) as RemoteTranscriptPage)?.messages.join() ?? ''
+    // Nobody read the chat again: it is the end of the stream that is remembered.
+    await vi.waitFor(async () => expect(await texts()).toMatch(/simple prompt.*assistant/), 8000)
+    machines.dispose()
+
+    machines = start()
+    const requests = vi.spyOn(globalThis, 'fetch')
+    expect(await machines.remembered(id, LIST)).toMatchObject([{ id: sessionId }])
+    expect(await machines.remembered(id, { op: 'project.list' })).toMatchObject([{ name: 'A' }])
+    // What was being written at the end may take a moment.
+    await vi.waitFor(async () => expect(await texts()).toContain('simple prompt'), 5000)
+    expect(await machines.remembered(id, { op: 'models.list' })).toBeNull()
+    expect(machines.list()[0]?.status).toBe('offline')
+    expect(requests).not.toHaveBeenCalled()
+    requests.mockRestore()
+
+    expect(a.gateway.pairing.revoke(a.gateway.pairing.devices()[0]!.deviceId)).toBe(true)
+    expect((await machines.connect(id)).status).toBe('revoked')
+    expect(await machines.remembered(id, LIST)).toBeNull()
+    await vi.waitFor(() => expect(readdirSync(join(profile, 'memory'))).toEqual([]))
+  }, 60_000)
+
+  it('remembers what an opened chat had missed', async () => {
+    const a = await realHost('A', undefined, 'sqlite')
+    const machines = client(temporary())
+    const id = await pair(machines, a)
+    const sessionId = 'sess_same'
+    await machines.command(
+      id,
+      command({ op: 'session.create', projectId: 'project_A', driverKind: 'codex' }),
+    )
+    const CHAT = { op: 'session.desktop.snapshot', sessionId, limit: 40 } as const
+    const { seq } = (await machines.query(id, CHAT)) as NonNullable<RemoteTranscriptPage>
+    await machines.command(id, command({ op: 'session.prompt', sessionId, text: 'simple prompt' }))
+    await a.engine.quiesce(sessionId)
+    const params = { machineId: id, sessionId, fromSeq: seq, desktop: true } as const
+    await machines.subscribe('open', params, () => undefined)
+    await vi.waitFor(async () => {
+      const page = (await machines.remembered(id, CHAT)) as RemoteTranscriptPage
+      expect(page?.messages.join()).toMatch(/simple prompt.*assistant/)
+    }, 8000)
+  }, 60_000)
+
+  it('leaves nothing of a computer that was removed', async () => {
+    const a = await realHost('A')
+    const profile = temporary()
+    const machines = client(profile)
+    const id = await pair(machines, a)
+    await machines.query(id, { op: 'session.list' })
+    await vi.waitFor(() => expect(readdirSync(join(profile, 'memory'))).toHaveLength(1))
+    await machines.remove(id)
+    expect(readdirSync(join(profile, 'memory'))).toEqual([])
+  }, 60_000)
 
   it('rejects version mismatch before a pairing request and missing capabilities before commands', async () => {
     const a = await realHost('A')

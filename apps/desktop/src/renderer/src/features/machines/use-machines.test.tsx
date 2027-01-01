@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   catalogFixture,
@@ -47,6 +47,57 @@ it('keeps the local catalogue when an unchanged machine list lands during the re
   await act(async () => finishRead())
   // Well before the ten-second poll that used to be the only retry.
   expect(await screen.findByText('catalogued ready')).toBeInTheDocument()
+})
+
+it('shows what a machine last said until it answers, without asking it', async () => {
+  const connected = desktopMachineFixture()
+  let host = { ...connected, status: 'offline' as (typeof connected)['status'] }
+  const summary = snapshotFixture('sess_remote').summary
+  const answer = (op: string, title: string): unknown =>
+    ({
+      'project.catalog': projectCatalogFixture(),
+      'session.list': [{ ...summary, title }],
+      'models.list': catalogFixture,
+    })[op] ?? null
+  let finish!: () => void
+  const slow = new Promise<void>((done) => (finish = done))
+  rpc.invoke.mockImplementation(async (method: string, params?: { query: { op: string } }) => {
+    if (method === 'machines.list') return [host]
+    if (method === 'machines.preferences')
+      return { autoEnabled: false, hostTiers: {}, projectHosts: {} }
+    if (method === 'machines.localSnapshot') return localSnapshotFixture()
+    if (method === 'machines.remembered') return answer(params!.query.op, 'As it was')
+    await slow
+    return { ok: true, result: answer(params!.query.op, 'As it is') }
+  })
+  const seen: (string | undefined)[] = []
+  let refresh!: () => Promise<void>
+  function Hold() {
+    const machines = useMachines()
+    refresh = machines.refresh
+    const title = machines.inventories
+      .get(host.id)
+      ?.sessions.map((row) => row.title)
+      .join()
+    if (title !== seen.at(-1)) seen.push(title)
+    return null
+  }
+  render(
+    <MachinesProvider>
+      <Hold />
+    </MachinesProvider>,
+  )
+  await waitFor(() => expect(seen).toEqual(['As it was']))
+  const asked = () => rpc.invoke.mock.calls.filter(([name]) => name === 'machines.query')
+  expect(asked()).toEqual([])
+  host = connected
+  await act(() => refresh())
+  await waitFor(() => expect(asked().length).toBeGreaterThan(0))
+  // Nothing goes blank in between.
+  expect(seen).toEqual(['As it was'])
+  await act(async () => finish())
+  await waitFor(() => expect(seen).toEqual(['As it was', 'As it is']))
+  expect(rpc.invoke.mock.calls.map(([name]) => name)).not.toContain('machines.connect')
 })
 
 it('keeps what it holds when a poll finds nothing new, and takes what changed', async () => {

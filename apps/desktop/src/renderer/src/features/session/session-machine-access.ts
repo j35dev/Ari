@@ -15,6 +15,8 @@ const epochs = new Map<string, number>()
 const listeners = new Set<() => void>()
 let revision = 0
 let request = 0
+/** The newest request whose answer is held. */
+let adopted = 0
 let stop: (() => void) | null = null
 
 export function machineEpoch(machineId: string): number { return epochs.get(machineId) ?? 0 }
@@ -25,7 +27,7 @@ export function observeMachineInventory(callback: () => void): () => void {
   if (stop === null) {
     stop = rpc.subscribe('machines.updates', {}, (raw) => {
       const parsed = inventorySchema.array().safeParse(raw)
-      if (parsed.success) { request++; adopt(parsed.data) }
+      if (parsed.success) { adopted = ++request; adopt(parsed.data) }
     })
     void refreshMachineInventory().catch(() => undefined)
   }
@@ -59,10 +61,13 @@ function adopt(next: SessionMachine[]): void {
   for (const listener of listeners) listener()
 }
 
+/** Whoever awaited this finds a list that is as new as its own request, or newer. */
 export async function refreshMachineInventory(): Promise<void> {
   const started = ++request
   const next = inventorySchema.array().parse(await rpc.invoke('machines.list'))
-  if (started === request) adopt(next)
+  if (started < adopted) return
+  adopted = started
+  adopt(next)
 }
 
 /** With `whenAwake`, a machine that is offline answers for what it could do once it is connected. */

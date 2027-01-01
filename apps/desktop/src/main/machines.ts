@@ -34,6 +34,7 @@ import {
   type ConnectionState,
 } from '@ari/remote-client'
 import type { SecretBox } from '@ari/ari-core/endpoints'
+import { MachineMemory } from './machine-memory'
 import { DesktopMachineCredential, MachinesRegistry, type MachineRecord } from './machines-registry'
 import {
   MachineNetwork,
@@ -81,6 +82,11 @@ interface Subscription {
 /** An open SSH connection nobody uses is closed, so that it does not keep its computer awake. */
 const IDLE_MS = 10 * 60_000
 const REACH_LIMIT_MS = 90_000
+/** An open chat is read again for the memory once it is quiet, or now and then while it is not. */
+const REREAD_QUIET_MS = 1500
+const REREAD_LATEST_MS = 30_000
+/** As many messages as fill the screen a chat opens on. */
+const REMEMBERED_MESSAGES = 40
 /** A computer that is awake has answered by then. */
 const WAKING_AFTER_MS = 2000
 const NO_ANSWER = 'This computer did not answer.'
@@ -105,6 +111,8 @@ export interface MachinesServiceDeps {
   onChange?: (machines: MachineView[]) => void
   /** Whether the user lets agents of this PC work there. */
   allowsAgents?: (machineId: string) => boolean
+  /** Whether a session there was deleted here, or not started yet, and is still to be deleted there. */
+  isLeaving?: (machineId: string, sessionId: string) => boolean
   /** Explicit test seam. Production registration never enables loopback. */
   allowLoopback?: boolean
   network?: MachineNetwork
@@ -124,6 +132,8 @@ export class MachinesService {
   readonly #deps: MachinesServiceDeps
   readonly #storedRegistry: MachinesRegistry | null
   readonly #network: MachineNetwork
+  readonly #memory: MachineMemory
+  readonly #rereads = new Map<string, { since: number; timer: ReturnType<typeof setTimeout> }>()
   readonly #ssh: SshSetup
   readonly #settingUp = new Set<string>()
   readonly #connections = new Map<string, Connection>()
@@ -153,6 +163,9 @@ export class MachinesService {
       // refuse machine operations rather than aborting registration of local RPC.
       this.#storedRegistry = null
     }
+    this.#memory = new MachineMemory(join(deps.dir, 'memory'))
+    if (this.#storedRegistry !== null)
+      void this.#memory.keepOnly(this.#storedRegistry.list().map((row) => row.id))
     this.#network = deps.network ?? new MachineNetwork({ allowLoopback: deps.allowLoopback })
     this.#ssh = new SshSetup({
       version: deps.ariVersion ?? '',
@@ -1011,13 +1024,14 @@ export class MachinesService {
     connection?.controller.abort()
     connection?.session.disconnect()
     const removed = this.#registry.remove(machineId)
+    const forgotten = this.#memory.forget(machineId)
     this.stopReaching(machineId)
     this.#views.delete(machineId)
     this.#failures.delete(machineId)
     this.#pairing.delete(machineId)
     this.#invitations.delete(machineId)
     this.#changed()
-    await revocation
+    await Promise.all([revocation, forgotten])
     for (const route of record.routes) this.#releaseRoute(route)
     return { removed }
   }
@@ -1079,9 +1093,13 @@ export class MachinesService {
     const query = remoteQuerySchema.parse(rawQuery)
     const connection = await this.#ready(machineId, query.op)
     const { op, ...params } = query
+    const askedAt = Date.now()
     try {
-      const result = await connection.session.query(op, params)
+      const result = this.#withoutLeaving(machineId, op, await connection.session.query(op, params))
       this.#ensureActive(machineId, connection)
+      const { status, identity } = this.#view(this.#registry.get(machineId))
+      if (status === 'connected' && identity?.machineId !== undefined)
+        this.#memory.note(machineId, identity.machineId, query, result, askedAt)
       if (
         READ_BY_A_PERSON.has(op) ||
         // Asked only while somebody here waits for an agent there.
@@ -1094,6 +1112,44 @@ export class MachinesService {
       this.#operationFailed(machineId, connection, error)
       throw error
     }
+  }
+  /** What a computer last answered to a query. Nothing here connects it. */
+  async remembered(machineId: string, query: RemoteQuery): Promise<unknown> {
+    const { status, identity } = this.#view(this.#registry.get(machineId))
+    if (identity?.machineId === undefined || status === 'revoked' || status === 'unpaired')
+      return null
+    const answer = await this.#memory.recall(machineId, identity.machineId, query)
+    return this.#withoutLeaving(machineId, query.op, answer)
+  }
+  /** A chat that the user deleted is not listed again until its computer hears of it. */
+  #withoutLeaving(machineId: string, op: string, answer: unknown): unknown {
+    const { isLeaving } = this.#deps
+    if (op !== 'session.list' || !isLeaving || !Array.isArray(answer)) return answer
+    return answer.filter((row: { id?: unknown } | null) => !isLeaving(machineId, String(row?.id)))
+  }
+  /** Reads an open chat that went on once more, so that the memory has its end. */
+  #rereadSoon(machineId: string, sessionId: string): void {
+    const { identity } = this.#view(this.#registry.get(machineId))
+    if (!identity?.transcriptExtension?.operations.includes('session.desktop.snapshot')) return
+    const key = JSON.stringify([machineId, sessionId])
+    const waiting = this.#rereads.get(key)
+    clearTimeout(waiting?.timer)
+    const now = Date.now()
+    const since = waiting?.since ?? now
+    const timer = setTimeout(
+      () => {
+        this.#rereads.delete(key)
+        if (this.#connections.get(machineId)?.session.usable !== true) return
+        for (const query of [
+          { op: 'session.desktop.snapshot', sessionId, limit: REMEMBERED_MESSAGES },
+          { op: 'session.desktop.get', sessionId },
+        ] as const)
+          void this.query(machineId, query).catch(() => undefined)
+      },
+      Math.max(0, Math.min(REREAD_QUIET_MS, since + REREAD_LATEST_MS - now)),
+    )
+    timer.unref()
+    this.#rereads.set(key, { since, timer })
   }
   async command(machineId: string, rawCommand: RemoteCommand): Promise<unknown> {
     const command = remoteCommandEnvelopeSchema.parse(rawCommand)
@@ -1163,6 +1219,8 @@ export class MachinesService {
                 : message.type === 'events.desktop.frame' && message.frame.kind === 'live'
                   ? [message.frame.event]
                   : []
+          if (message.type === 'events.desktop.frame' && events.length > 0)
+            this.#rereadSoon(params.machineId, params.sessionId)
           for (const event of events) pending.cursor = Math.max(pending.cursor ?? -1, event.seq)
           if (
             message.type === 'events.desktop.frame' &&
@@ -1209,6 +1267,7 @@ export class MachinesService {
     clearInterval(this.#precheckTimer)
     for (const reach of this.#reaching.values()) reach.stop.abort()
     this.clearSubscriptions()
+    for (const { timer } of this.#rereads.values()) clearTimeout(timer)
     for (const connection of this.#connections.values()) {
       connection.controller.abort()
       connection.session.disconnect()
@@ -1587,6 +1646,7 @@ export class MachinesService {
   ): void {
     if (status === 'connected') this.#failures.delete(id)
     this.#views.set(id, { status, error, allowTerminal: status === 'connected' && allowTerminal })
+    if (status === 'revoked') void this.#memory.forget(id)
     this.#changed()
   }
   #failed(id: string, error: unknown): void {

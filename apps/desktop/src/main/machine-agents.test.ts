@@ -1,6 +1,6 @@
 /* eslint-disable require-yield -- A fake agent may only work and answer, without a report in between. */
 // @vitest-environment node
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { OrchestrationTaskRecord } from '@ari/contracts/orchestration'
@@ -174,4 +174,51 @@ it('runs a task on the machine, whose checked result goes into the project', asy
   ).toMatchObject({ status: 'integrated' })
   expect(text(join(sides.pcRepo, 'task.txt'))).toBe('by a task\n')
   expect(await sides.host.store.listSessions()).toHaveLength(1)
+})
+
+it('leaves neither the agent switch nor remembered chats of a machine that was removed', async () => {
+  const sides = await pair()
+  const memory = join(sides.root, 'pc', 'ari', 'machines', 'memory')
+  await sides.service.query(sides.machineId, { op: 'session.list' })
+  await vi.waitFor(() => expect(readdirSync(memory)).toHaveLength(1))
+  expect(sides.saved.allows(sides.machineId)).toBe(true)
+  await sides.service.remove(sides.machineId)
+  await vi.waitFor(() => expect(sides.saved.allows(sides.machineId)).toBe(false))
+  expect(readdirSync(memory)).toEqual([])
+})
+
+it('does not list an agent again that was deleted here, also while its machine sleeps', async () => {
+  const sides = await pair()
+  await sides.ask()
+  const { child } = await sides.spawn()
+  await sides.report('on sandbox')
+  const { machineId } = sides
+  const ids = (rows: unknown) => (rows as { id: string }[]).map(({ id }) => id)
+  const live = async () => ids(await sides.service.query(machineId, { op: 'session.list' }))
+  const remembered = async () =>
+    ids(await sides.service.remembered(machineId, { op: 'session.list' }))
+  // Its launch is complete, so it is not noted for deletion any more.
+  expect(await live()).toEqual([child.id])
+
+  sides.saved.addRemoval({ machineId: 'another', sessionId: child.id })
+  expect(await live()).toEqual([child.id])
+  sides.saved.dropRemoval(child.id)
+  sides.saved.addRemoval({ machineId, sessionId: child.id })
+  expect(await live()).toEqual([])
+  sides.saved.dropRemoval(child.id)
+  expect(await live()).toEqual([child.id])
+
+  await sides.cut()
+  expect(await remembered()).toEqual([child.id])
+  await sides.pc.call('parent', 'session.destroy', {
+    targetSessionId: child.id,
+    idempotencyKey: 'destroy',
+  })
+  expect(await remembered()).toEqual([])
+  await sides.restartPc()
+  expect(await remembered()).toEqual([])
+  expect(await sides.host.store.exists(child.id)).toBe(true)
+  await sides.reconnect()
+  await vi.waitFor(() => expect(sides.saved.removals()).toEqual([]), { timeout: 20_000 })
+  expect(await live()).toEqual([])
 })

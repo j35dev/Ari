@@ -15,6 +15,7 @@ import { rpc as localRpc } from '../../lib/rpc'
 import { connectMachine } from '../machines/reaching'
 import { remoteQuery, sendRemote, readReceipt, resolveReceipt, type RemoteAction, type RemoteReceipt } from '../machines/remote-client'
 import { sessionViewKey, type SessionScope } from './session-scope'
+import { transcriptStore } from './transcript-store'
 import { readEarlier, readLastSeq, readNewest, type ReadPage } from './saved-transcript'
 import {
   assertMachineOperation, machineEpoch, sessionMachine, machineCapabilityReason,
@@ -86,8 +87,18 @@ export function createSessionClient(requested: SessionScope): SessionClient {
   let savedDamaged = false
   const query = async (value: unknown): Promise<unknown> => {
     const parsed = remoteQuerySchema.parse(value)
-    const epoch = await assertMachineOperation(machineId, parsed.op)
-    const result = await remoteQuery(machineId, parsed)
+    let epoch: number
+    let result: unknown
+    try {
+      epoch = await assertMachineOperation(machineId, parsed.op)
+      result = await remoteQuery(machineId, parsed)
+    } catch (error) {
+      if (client.availability !== 'offline') throw error
+      // What it last said about this chat. Reading that does not wake it.
+      epoch = machineEpoch(machineId)
+      result = await localRpc.invoke('machines.remembered', { machineId, query: parsed })
+      if (result === null) throw error
+    }
     if (epoch !== machineEpoch(machineId)) throw new Error('Access changed while reading this session.')
     if (parsed.op in remoteDesktopQueryResultSchemas)
       return remoteDesktopQueryResultSchemas[parsed.op as keyof typeof remoteDesktopQueryResultSchemas].parse(result)
@@ -155,6 +166,8 @@ export function createSessionClient(requested: SessionScope): SessionClient {
       case 'session.load':
       case 'session.tasks': {
         const metadata = remoteDesktopSessionResultSchema.parse(await query({ op: 'session.desktop.get', sessionId }))
+        // Who works for this chat right now is nothing to remember.
+        if (method === 'session.tasks' && client.availability === 'offline') throw new Error('This machine is not connected.')
         if (metadata.session.id !== sessionId || metadata.summary.id !== sessionId) throw new Error('The host returned another session.')
         result = method === 'session.tasks' ? metadata.tasks ?? [] : {
           ...metadata, activeTurnId: metadata.liveTurnId,
@@ -310,6 +323,17 @@ export function createSessionClient(requested: SessionScope): SessionClient {
         onEvent({ sessionId, replayDone: true, replayOutcome: 'incomplete', liveTurnId: null } satisfies SessionEventFrame)
         loadEarlier?.()
       }
+      /** Without its machine a chat shows what is remembered of it, unless it is on screen already. */
+      const showRemembered = async (): Promise<void> => {
+        const empty = transcriptStore(viewKey).getSnapshot().length === 0
+        const newest = client.availability === 'offline' && params.replay !== false && empty
+          ? await readNewest(readPage, sessionId).catch(() => null) : null
+        if (closed) return
+        if (!newest || client.availability !== 'offline') { finishUnavailable(); return }
+        failed = true
+        onEvent({ sessionId, snapshot: newest.snapshot, replay: true } satisfies SessionEventFrame)
+        onEvent({ sessionId, replayDone: true, replayOutcome: 'complete' } satisfies SessionEventFrame)
+      }
       void assertMachineOperation(machineId, 'events.desktop.subscribe').then(async (epoch) => {
         if (closed) return
         // Whatever goes wrong with the saved messages, replaying every event still works.
@@ -364,7 +388,7 @@ export function createSessionClient(requested: SessionScope): SessionClient {
               break
           }
         })
-      }).catch(() => { if (!closed) finishUnavailable() })
+      }).catch(() => showRemembered())
       return () => { closed = true; stopStream?.() }
     },
   }

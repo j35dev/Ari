@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import type { Project } from '@ari/contracts/project'
 import { sessionViewKey, type SessionScope } from '../session/session-client'
@@ -15,6 +15,7 @@ import { isTriagePath, TRIAGE_GROUP_ID, TRIAGE_GROUP_KEY } from '../triage/triag
 
 export function useMachineProjects(projects: Project[], localSessions: SessionSummary[]) {
   const { machines, local, inventories } = useMachines()
+  const everOurs = useRef(new Set<string>())
   return useMemo(() => {
     const checkouts: ProjectCheckout[] = projects.map((project) => {
       if (isTriagePath(project.path))
@@ -60,6 +61,8 @@ export function useMachineProjects(projects: Project[], localSessions: SessionSu
     // Agents that sessions here started on a machine. They have one id and two chats, and
     // the one here is theirs; what they started there themselves goes below it.
     const ours = new Set(localSessions.flatMap(({ id, machine }) => (machine ? [id] : [])))
+    // One deleted here may still be in the list that was read before.
+    for (const id of ours) everOurs.current.add(id)
     const scopes = new Map<string, SessionScope>()
     const hosts = new Map<
       string,
@@ -101,7 +104,7 @@ export function useMachineProjects(projects: Project[], localSessions: SessionSu
     for (const machine of machines)
       sessions.push(
         ...(inventories.get(machine.id)?.sessions ?? [])
-          .filter(({ id }) => !ours.has(id))
+          .filter(({ id }) => !everOurs.current.has(id))
           .map((summary) => project(summary, machine.id)),
       )
     const sidebarProjects = groups
