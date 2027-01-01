@@ -58,6 +58,7 @@ async function boot(dir: string, recover = false) {
     runtimeEnvironment: async (session) => late.runtime?.environment(session) ?? {},
     authorizeTurn: async (session) => (await late.runtime?.authorizeTurn(session)) ?? null,
     chief: async (session) => (await late.chiefs?.persona(session.id)) ?? null,
+    chiefsEnabled: () => chiefsOn,
     git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
   })
   const projects = [
@@ -67,6 +68,7 @@ async function boot(dir: string, recover = false) {
   const chiefs = new ChiefService({
     path: join(dir, 'chiefs.json'),
     store,
+    enabled: () => chiefsOn,
     project: async (id) => projects.find((project) => project.projectId === id) ?? null,
     createSession: (input) =>
       createSession(
@@ -155,7 +157,9 @@ async function boot(dir: string, recover = false) {
 let dir: string
 let app: Awaited<ReturnType<typeof boot>>
 let defaultPermission: Session['permissionMode']
+let chiefsOn = true
 beforeEach(async () => {
+  chiefsOn = true
   defaultPermission = 'allow-edits'
   dir = await mkdtemp(join(tmpdir(), 'ari-chiefs-'))
   app = await boot(dir)
@@ -542,6 +546,77 @@ it('opens a new chat for a Chief whose chat was deleted, and restores an archive
   expect((await app.store.load(again.chief.sessionId!)).session).toMatchObject({ lead: true })
 })
 
+it('is refused to Aria while Chiefs are off, yet holds a Chief’s own chat to its rules', async () => {
+  await aria()
+  const { chief } = await app.chiefs.create({
+    projectId: 'shop',
+    name: 'Marlow',
+    ...brain,
+    maxAgents: 1,
+  })
+  const lead = chief.sessionId!
+  const before = await app.chiefs.list()
+  chiefsOn = false
+
+  const off = 'Chiefs are turned off in Settings'
+  const key = { idempotencyKey: 'off' }
+  for (const [method, params] of [
+    ['chief.list', {}],
+    ['chief.create', { projectId: 'blog', name: 'Ellis', ...brain, ...key }],
+    ['chief.update', { chiefId: chief.id, maxAgents: 9, ...key }],
+    ['chief.ask', { chiefId: chief.id, text: 'Go', ...key }],
+    ['chief.remove', { chiefId: chief.id, ...key }],
+    ['projects.ask', { projectId: 'shop', text: 'Go', ...key }],
+    ['projects.lead', { projectId: 'shop', reset: true, ...key }],
+  ] as const)
+    await expect(app.ari('aria', method, params), method).rejects.toThrow(off)
+  expect(JSON.stringify(await app.ari('aria', 'sessions.find', {}))).not.toContain(lead)
+  await say('aria', 'Hello')
+  expect(app.seen.at(-1)?.instructions).toContain('You are Aria')
+  expect(app.seen.at(-1)?.instructions).not.toMatch(/chief/i)
+
+  // Hidden, its chat is still a Chief's: the same instructions, tool guard and limit.
+  await say(lead, 'Hello')
+  expect(app.seen.at(-1)).toMatchObject({ sessionId: lead, toolGuard: expect.any(Function) })
+  expect(app.seen.at(-1)?.instructions).toContain('You are Marlow, the Chief of this project')
+  const ids: string[] = []
+  for (const title of ['One', 'Two']) {
+    const { child } = (await app.ari(lead, 'session.spawn', {
+      title,
+      prompt: 'HOLD',
+      ...brain,
+      idempotencyKey: title,
+    })) as { child: Session }
+    ids.push(child.id)
+  }
+  await vi.waitFor(async () => expect(await active(ids)).toEqual([ids[0]]))
+  expect((await app.ari(lead, 'runtime.info', {}))['limits']).toMatchObject({
+    maxConcurrentChildren: 1,
+  })
+
+  // Only the list can say that a hidden chat waits for the user.
+  const mark = async () =>
+    (await app.chiefs.mark(await app.store.listSessions())).find(({ id }) => id === lead)?.chief
+  expect(await mark()).not.toHaveProperty('waiting')
+  await app.store.append(lead, {
+    type: 'approval.requested',
+    approvalId: 'ask',
+    toolName: 'Bash',
+    summaryJson: '{}',
+    options: [],
+  })
+  expect(await mark()).toMatchObject({ name: 'Marlow', waiting: true })
+
+  chiefsOn = true
+  expect(await mark()).not.toHaveProperty('waiting')
+  expect((await app.chiefs.list()).map((view) => view.chief)).toEqual(
+    before.map((view) => view.chief),
+  )
+  expect(await app.ari('aria', 'chief.list', {})).toMatchObject({
+    chiefs: [{ chiefId: chief.id, sessionId: lead }],
+  })
+}, 30_000)
+
 it('marks a Chief’s chat in the session list without reading a single chat', async () => {
   const look = { shape: 'gem', colour: 2 } as const
   const record = {
@@ -568,7 +643,8 @@ it('marks a Chief’s chat in the session list without reading a single chat', a
   const chiefs = (file: string) =>
     new ChiefService({
       path: file,
-      store: { loadExisting: refuse },
+      store: { loadExisting: refuse, loadOutline: refuse },
+      enabled: () => true,
       project: refuse,
       createSession: refuse,
       defaultPermissionMode: refuse,

@@ -71,7 +71,7 @@ describe('the Chiefs of a computer', () => {
     const app = useApp()
     return (
       <>
-        <p data-testid="lists">{`${app.sessions.length}:${app.chiefsOffered ? app.chiefs.length : 'none'}`}</p>
+        <p data-testid="lists">{`${app.sessions.length}:${app.chiefsOff ? 'off' : app.chiefsOffered ? app.chiefs.length : 'none'}`}</p>
         <button onClick={() => void app.refresh()}>Refresh</button>
       </>
     )
@@ -102,6 +102,15 @@ describe('the Chiefs of a computer', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     await waitFor(() => expect(lists()).toBe('2:1'))
+    // Turned off on the computer and on again, without signing in again.
+    for (const [answered, shown] of [
+      [null, '1:off'],
+      [[{ id: 'chief_1' }], '1:1'],
+    ] as const) {
+      control.query.mockImplementation(async (op) => (op === 'chiefs.list' ? answered : [{}]))
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+      await waitFor(() => expect(lists()).toBe(shown))
+    }
   })
 })
 

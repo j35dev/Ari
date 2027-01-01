@@ -114,6 +114,8 @@ export interface AppValue {
   chiefs: RemoteChief[]
   /** False until they were read, and for a computer from before Chiefs: nothing about them shows. */
   chiefsOffered: boolean
+  /** The user turned Chiefs off on this computer. */
+  chiefsOff: boolean
   catalog: RemoteModelCatalog | null
   /**
    * Bumped each time the app returns to the foreground or the network comes
@@ -194,6 +196,7 @@ export function AppProvider({
   const [bots, setBots] = useState<RemoteBot[]>([])
   /** Null until this computer's Chiefs were read. */
   const [chiefs, setChiefs] = useState<RemoteChief[] | null>(null)
+  const [chiefsOff, setChiefsOff] = useState(false)
   const [wake, setWake] = useState(0)
   const [catalog, setCatalog] = useState<RemoteModelCatalog | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -251,10 +254,13 @@ export function AppProvider({
   const readChiefs = useCallback(async (session: MobileSession): Promise<void> => {
     const reads = chiefReads.current
     const read = ++reads.begun
-    const next = await session.query<RemoteChief[]>('chiefs.list').catch(() => null)
-    if (next === null || read < reads.shown || live.current !== session || !session.usable) return
+    const next = await session.query<RemoteChief[] | null>('chiefs.list').catch(() => undefined)
+    if (next === undefined || read < reads.shown || live.current !== session || !session.usable)
+      return
     reads.shown = read
-    setChiefs((previous) => (previous === null ? next : same(previous, next)))
+    // The computer answers null while Chiefs are turned off in its settings.
+    setChiefsOff(next === null)
+    setChiefs((previous) => (previous === null || next === null ? next : same(previous, next)))
   }, [])
   const refreshWith = useCallback(async (session: MobileSession): Promise<void> => {
     if (live.current !== session || !session.usable || refreshingSession.current === session) return
@@ -315,6 +321,7 @@ export function AppProvider({
     setAria(null)
     setBots([])
     setChiefs(null)
+    setChiefsOff(false)
     setCatalog(null)
     setLastSyncedAt(null)
     setPairingCode(null)
@@ -372,6 +379,7 @@ export function AppProvider({
           setAria(null)
           setBots([])
           setChiefs(null)
+          setChiefsOff(false)
           setCatalog(null)
           setLastSyncedAt(null)
           setError(null)
@@ -594,6 +602,7 @@ export function AppProvider({
       setAria(null)
       setBots([])
       setChiefs(null)
+      setChiefsOff(false)
       setCapabilities([])
       setCatalog(null)
       setPairingCode(null)
@@ -622,6 +631,7 @@ export function AppProvider({
     setAria(null)
     setBots([])
     setChiefs(null)
+    setChiefsOff(false)
     setCatalog(null)
     setCapabilities([])
     setError(null)
@@ -737,6 +747,7 @@ export function AppProvider({
         botsOffered: capabilities.includes('bots.list'),
         chiefs: chiefs ?? NO_CHIEFS,
         chiefsOffered: chiefs !== null && capabilities.includes('chiefs.list'),
+        chiefsOff,
         newAriaChat,
         catalog,
         wake,

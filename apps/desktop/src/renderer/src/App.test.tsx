@@ -350,6 +350,7 @@ describe('Shell session navigation keys', () => {
     resetChiefsStore()
     const base = invokeMock.getMockImplementation()!
     invokeMock.mockImplementation(async (method, params) => {
+      if (method === 'settings.get') return defaultSettings
       if (method === 'chiefs.list')
         return [chiefViewFixture({ status: 'working' }, { sessionId: 'sess_alpha' })]
       if (method === 'chiefs.board')
@@ -453,6 +454,145 @@ describe('Shell session navigation keys', () => {
     await user.click(screen.getByRole('button', { name: 'Rhea, Chief' }))
     expect(JSON.stringify(splitLayoutSnapshot())).toContain('sess_alpha')
     resetChiefsStore()
+  })
+
+  describe('with Chiefs turned off', () => {
+    let settings = defaultSettings
+    const chief = { id: 'chief_rhea01', name: 'Rhea', look: { shape: 'round', colour: 7 } }
+    const calls = (method: string) => invokeMock.mock.calls.filter(([name]) => name === method)
+    beforeEach(() => {
+      resetChiefsStore()
+      settings = defaultSettings
+      const base = invokeMock.getMockImplementation()!
+      invokeMock.mockImplementation(async (method, params) => {
+        if (method === 'settings.get') return settings
+        if (method === 'settings.update') {
+          settings = settingsSchema.parse({ ...settings, ...(params as object) })
+          return settings
+        }
+        if (method === 'chiefs.list')
+          return [chiefViewFixture({ status: 'idle' }, { sessionId: 'sess_alpha' })]
+        if (method === 'chiefs.board')
+          return { planned: [], working: [], 'needs-you': [], done: [] }
+        const result = await base(method, params)
+        if (method !== 'session.list') return result
+        return (result as SessionSummary[]).map((row) =>
+          row.id === 'sess_alpha'
+            ? { ...row, title: 'Rhea', lead: true, chief }
+            : { ...row, parentSessionId: 'sess_alpha' },
+        )
+      })
+      splitLayoutActions.assign(splitLayoutSnapshot().focusedPaneId, 'sess_alpha')
+    })
+    afterEach(() => resetChiefsStore())
+
+    it('hides them at once, keeps their agents listed, and brings them back as they were', async () => {
+      const user = userEvent.setup()
+      render(<App />)
+      await screen.findByRole('button', { name: 'Rhea, Chief of Ari: Ready' })
+      expect(await screen.findByPlaceholderText('Message Rhea')).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Settings' }))
+      const sections = await screen.findByRole('navigation', { name: 'Settings sections' })
+      await user.click(within(sections).getByRole('button', { name: 'Chiefs' }))
+      const choice = await screen.findByRole('switch', { name: 'Turn on Chiefs' })
+      expect(choice).toBeChecked()
+      await user.click(choice)
+      expect(calls('settings.update')).toContainEqual([
+        'settings.update',
+        { chiefs: { enabled: false } },
+      ])
+
+      await vi.waitFor(() => expect(screen.queryByRole('region', { name: 'Chiefs' })).toBeNull())
+      expect(screen.queryByText('Rhea')).toBeNull()
+      expect(screen.queryByRole('complementary', { name: 'Board' })).toBeNull()
+      // Settings stays open over the start page that took the chat's place.
+      expect(choice).toBeInTheDocument()
+      expect(JSON.stringify(splitLayoutSnapshot())).not.toContain('sess_alpha')
+      expect(await screen.findByRole('textbox', { name: 'Message' })).toBeInTheDocument()
+      const list = screen.getByRole('navigation', { name: 'Sessions' })
+      expect(within(list).getByText('Beta')).toBeInTheDocument()
+      for (const method of ['chiefs.remove', 'chiefs.update', 'session.update', 'session.destroy'])
+        expect(calls(method)).toEqual([])
+
+      await user.click(choice)
+      const tile = await screen.findByRole('button', { name: 'Rhea, Chief of Ari: Ready' })
+      fireEvent.click(tile)
+      expect(JSON.stringify(splitLayoutSnapshot())).toContain('sess_alpha')
+    })
+
+    it('never shows one at startup, before or after the setting is read', async () => {
+      settings = { ...defaultSettings, chiefs: { enabled: false } }
+      const seen: string[] = []
+      const watch = new MutationObserver(() => {
+        if (document.body.innerHTML.includes('Rhea')) seen.push(document.body.textContent)
+      })
+      watch.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        characterData: true,
+      })
+      const base = invokeMock.getMockImplementation()!
+      let read: () => void = () => undefined
+      const held = new Promise<void>((resolve) => (read = resolve))
+      invokeMock.mockImplementation(async (method, params) => {
+        if (method === 'settings.get') await held
+        return base(method, params)
+      })
+      render(<App />)
+      const list = await screen.findByRole('navigation', { name: 'Sessions' })
+      expect(await within(list).findByText('Beta')).toBeInTheDocument()
+      await act(async () => read())
+      expect(await screen.findByRole('textbox', { name: 'Message' })).toBeInTheDocument()
+      watch.disconnect()
+      expect(seen).toEqual([])
+      expect(calls('chiefs.list')).toEqual([])
+    })
+
+    it('still leads to a hidden chat that waits for an answer', async () => {
+      settings = { ...defaultSettings, chiefs: { enabled: false } }
+      splitLayoutActions.reset()
+      const feeds: ((payload: unknown) => void)[] = []
+      ;(rpcMocks.subscribe as Mock).mockImplementation(
+        (channel: string, _params: unknown, callback: (payload: unknown) => void) => {
+          if (channel === 'session.events') feeds.push(callback)
+          return () => undefined
+        },
+      )
+      const send = (event: object) =>
+        act(async () => {
+          for (const feed of feeds) feed({ sessionId: 'sess_alpha', event })
+        })
+      const user = userEvent.setup()
+      render(<App />)
+      const list = await screen.findByRole('navigation', { name: 'Sessions' })
+      expect(await within(list).findByText('Beta')).toBeInTheDocument()
+      await send({
+        type: 'approval.requested',
+        approvalId: 'ask',
+        toolName: 'Bash',
+        summaryJson: '{}',
+        options: [],
+      })
+      await user.click(await screen.findByRole('button', { name: 'Rhea needs your answer' }))
+      expect(JSON.stringify(splitLayoutSnapshot())).toContain('sess_alpha')
+      // It opens as a plain chat: no tile, no board, and still no row.
+      expect(await screen.findByRole('textbox', { name: 'Message' })).toBeInTheDocument()
+      expect(screen.queryByPlaceholderText('Message Rhea')).toBeNull()
+      expect(screen.queryByRole('region', { name: 'Chiefs' })).toBeNull()
+      expect(within(list).queryByText('Rhea')).toBeNull()
+      await send({ type: 'approval.responded', approvalId: 'ask', optionId: 'once' })
+      await vi.waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Rhea needs your answer' })).toBeNull(),
+      )
+      // Once left, it is hidden again.
+      await user.click(within(list).getByText('Beta'))
+      await vi.waitFor(() =>
+        expect(JSON.stringify(splitLayoutSnapshot())).not.toContain('sess_alpha'),
+      )
+      ;(rpcMocks.subscribe as Mock).mockImplementation(() => () => undefined)
+    })
   })
 
   it('cleans durable draft entries only after confirmed session deletion', async () => {

@@ -293,6 +293,8 @@ function Shell({
   const reducedMotion = useReducedMotionConfig()
   const engineSettings = useEngineSettings()
   const ariaEnabled = engineSettings.settings?.experimental.ariaEnabled === true
+  /** Undefined until the settings are read: nothing about Chiefs is drawn before that. */
+  const chiefsOn = engineSettings.settings?.chiefs?.enabled
   const ariaEnabledRef = useRef(ariaEnabled)
   ariaEnabledRef.current = ariaEnabled
   const [inspector, setInspector] = useState<InspectorId | null>(null)
@@ -332,17 +334,21 @@ function Shell({
   // Sidebar changes show the moment they are clicked; the list catches up.
   const [patches, setPatches] = useState<readonly PendingPatch[]>([])
   const patchTokenRef = useRef(0)
+  /** A hidden Chief's chat the user opened to answer it. It goes again once they leave it. */
+  const [askedChat, setAskedChat] = useState<string | null>(null)
   const sessions = useMemo(
     () =>
       applyPatches(listedSessions, patches).filter(
-        (session) => ariaEnabled || !isHelmSession(session),
+        (session) =>
+          (ariaEnabled || !isHelmSession(session)) &&
+          (chiefsOn !== false || !session.chief || session.id === askedChat),
       ),
-    [listedSessions, patches, ariaEnabled],
+    [listedSessions, patches, ariaEnabled, chiefsOn, askedChat],
   )
   const [projects, setProjects] = useState<ProjectRow[]>([])
   const [projectsLoaded, setProjectsLoaded] = useState(false)
   const navigation = useMachineProjects(projects, sessions)
-  const { chiefs, page: chiefsPage, boardOpen: chiefBoardOpen } = useChiefs()
+  const { chiefs, page: chiefsPage, boardOpen: chiefBoardOpen } = useChiefs(chiefsOn === true)
   const chiefChats = useChiefChats(sessions, chiefs)
   /** What the sidebar lists. A Chief's chat is its tile, so only its agents are rows. */
   const listedBesideChiefs = useMemo(() => {
@@ -710,6 +716,8 @@ function Shell({
       )
         return
       navigationGeneration.current++
+      if (chiefsOn === false && listedSessions.some(({ id: key, chief }) => key === id && chief))
+        setAskedChat(id)
       // A session already open is shown where it is, in whichever space holds
       // it; anything else replaces what the focused pane was showing, which is
       // the tmux reading of a click in the session list.
@@ -724,7 +732,7 @@ function Shell({
       setFullPage(null)
       setChangesContext(null)
     },
-    [layout, clearTransientInspector, leaveWorkspaceTool, ariaEnabled, listedSessions],
+    [layout, clearTransientInspector, leaveWorkspaceTool, ariaEnabled, chiefsOn, listedSessions],
   )
 
   // Clicking an OS notification asks to see the session it was about.
@@ -961,6 +969,9 @@ function Shell({
       )
         known.add(key)
     }
+    // One that was just started here is hidden too once it is a Chief's and Chiefs are off.
+    if (chiefsOn === false)
+      for (const { id, chief } of listedSessions) if (chief && id !== askedChat) known.delete(id)
     // Offline hosts keep their scoped pane refs until explicit removal/revocation.
     for (const space of spaceStore.spaces)
       for (const id of sessionsOnScreen(space.layout)) {
@@ -978,7 +989,15 @@ function Shell({
       }
     splitLayoutActions.prune(known)
     keepAliveActions.keepOnly(known)
-  }, [navigation.sessions, machines, spaceStore.spaces, createdSessionKeys])
+  }, [
+    navigation.sessions,
+    listedSessions,
+    machines,
+    spaceStore.spaces,
+    createdSessionKeys,
+    chiefsOn,
+    askedChat,
+  ])
 
   // Late-bound so the global key handler (registered before the session
   // starters exist) can still open the new-session rail.
@@ -1007,6 +1026,9 @@ function Shell({
           event.type !== 'session.provider.switched' &&
           event.type !== 'turn.settled' &&
           event.type !== 'session.created' &&
+          // The list says which hidden Chief still waits for an answer.
+          event.type !== 'approval.responded' &&
+          event.type !== 'input.responded' &&
           !event.type?.startsWith('child.session.'))
       ) {
         // Streaming deltas and per-turn noise must not refetch the list.
@@ -1334,7 +1356,12 @@ function Shell({
   /** A place (Bots, Team or a new triage) has the stage instead of the session spaces. */
   const triageShown = triageRequest !== null && !botsShown && !teamShown && fullPage === null
   const chiefShown =
-    chiefsPage !== null && !botsShown && !teamShown && !triageShown && fullPage === null
+    chiefsOn === true &&
+    chiefsPage !== null &&
+    !botsShown &&
+    !teamShown &&
+    !triageShown &&
+    fullPage === null
   const placeShown = botsShown || teamShown || triageShown || chiefShown
   // Where the sidebar covers the stage, it steps aside for what was just opened there.
   useEffect(tuckSidebar, [
@@ -1895,6 +1922,18 @@ function Shell({
       ? activePaneOf(layout)
       : null
   const homeOpenedRef = useRef<string | null>(null)
+  // Turning Chiefs off closes their page, and a pane that held a chat of theirs starts afresh.
+  useEffect(() => {
+    if (chiefsOn !== false) return
+    setAskedChat(null)
+    closeChiefsPage()
+    homeOpenedRef.current = null
+  }, [chiefsOn])
+  useEffect(() => {
+    if (askedChat === null || activeSessionId === askedChat) return
+    setAskedChat(null)
+    homeOpenedRef.current = null
+  }, [askedChat, activeSessionId])
   useEffect(() => {
     if (homePane === null || homeOpenedRef.current === homePane) return
     // Until both lists are read, "no projects" and "not read yet" look the same.
@@ -2064,7 +2103,8 @@ function Shell({
   }, [ariaActive])
   const ariaNote = ariaActive ? ariaSummary(ariaStatus) : null
   /** Whose chat has the stage, when it is a Chief's. Known as soon as the chats are listed. */
-  const activeChief = (activeSessionId !== null && chiefChats.get(activeSessionId)) || null
+  const activeChief =
+    (chiefsOn === true && activeSessionId !== null && chiefChats.get(activeSessionId)) || null
   const activeChiefId = activeChief?.id ?? null
   /** How that Chief is doing; null until the Chiefs are read. */
   const activeChiefView = chiefs?.find(({ chief }) => chief.id === activeChiefId) ?? null
@@ -2104,6 +2144,18 @@ function Shell({
         toast({ tone: 'danger', title: `Couldn’t open ${name}’s chat` })
       })
   }
+  /** Chiefs turned off that wait for the user: the one thing that still shows of them. */
+  const hiddenAsking = useMemo(
+    () =>
+      chiefsOn === false
+        ? listedSessions.flatMap(({ id, chief, archived }) => {
+            const phase = activityOf(id)?.phase
+            const asking = phase === undefined ? chief?.waiting === true : phase === 'paused'
+            return chief && !archived && asking ? [{ id, name: chief.name }] : []
+          })
+        : [],
+    [chiefsOn, listedSessions, activityOf],
+  )
   /** The projects a Chief can be put on, each with what the user already chose for it. */
   const chiefProjects = useMemo<ChiefProject[]>(() => {
     if (chiefsPage === null) return []
@@ -2280,6 +2332,7 @@ function Shell({
         if (
           !session ||
           (!ariaEnabled && isHelmSession(session)) ||
+          (chiefsOn === false && session.chief !== undefined) ||
           (target.view === 'aria' && !isHelmSession(session)) ||
           (target.view === 'changes' && session.projectId !== target.projectId)
         )
@@ -2591,7 +2644,8 @@ function Shell({
           activeChief !== null ||
           workspaceToolOpen ||
           placeShown ||
-          activeSessionId === null
+          activeSessionId === null ||
+          (chiefsOn === undefined && chiefChats.has(activeSessionId))
             ? undefined
             : navigation.sessions.find((session) => session.id === activeSessionId)?.title
         }
@@ -2821,10 +2875,15 @@ function Shell({
                   if (id) locateProject(id)
                 }}
                 chiefChats={chiefChats}
-                onOpenChief={(view) => {
-                  openChief(view)
-                  tuckSidebar()
-                }}
+                hiddenAsking={hiddenAsking}
+                onOpenChief={
+                  chiefsOn
+                    ? (view) => {
+                        openChief(view)
+                        tuckSidebar()
+                      }
+                    : undefined
+                }
                 activeSessionId={teamShown || triageShown || chiefShown ? null : activeSessionId}
                 startedByAria={wasStartedByAria}
                 activityOf={activityOf}
@@ -3182,8 +3241,10 @@ function Shell({
                             )
                           }}
                           renderSession={(current, paneId) =>
-                            // With Aria switched off her chat is not drawn at all.
+                            // With Aria switched off her chat is not drawn at all, and a Chief's
+                            // not before it is known whether Chiefs are on.
                             sessionsLoadedRef.current &&
+                            (chiefsOn !== undefined || !chiefChats.has(current)) &&
                             (ariaEnabled ||
                               !listedSessions.some(
                                 (session) => session.id === current && isHelmSession(session),
@@ -3221,7 +3282,7 @@ function Shell({
                                       startedByAria={ariaStartedIds.has(sessionId)}
                                       ariaStatus={ariaStatus}
                                       ariaDesk={ariaDesk}
-                                      chief={chiefChats.get(sessionId)}
+                                      chief={chiefsOn ? chiefChats.get(sessionId) : undefined}
                                       hidden={hidden}
                                       onComposerReady={
                                         composerFocusRequest?.sessionId === sessionId &&

@@ -27,7 +27,9 @@ const log = createLogger('desktop:chiefs')
 export interface ChiefServiceDeps {
   /** `<userData>/chiefs.json`. */
   path: string
-  store: Pick<SessionStore, 'loadExisting'>
+  store: Pick<SessionStore, 'loadExisting' | 'loadOutline'>
+  /** Whether the user has Chiefs turned on. Off hides them; the running ones keep their rules. */
+  enabled(): boolean
   /** The user's project, or null once it was removed from Ari. */
   project(projectId: string): Promise<{ name: string; available: boolean } | null>
   /** Starts a top-level lead session that works in the project folder itself. */
@@ -73,6 +75,10 @@ export class ChiefService {
     this.chiefs = new ChiefStore({ path: deps.path, ...(deps.now ? { now: deps.now } : {}) })
   }
 
+  get enabled(): boolean {
+    return this.#deps.enabled()
+  }
+
   #serial<R>(work: () => Promise<R>): Promise<R> {
     const run = this.#tail.catch(() => undefined).then(work)
     this.#tail = run
@@ -115,9 +121,11 @@ export class ChiefService {
 
   /**
    * A session list with the Chiefs' chats marked. The records alone say whose
-   * chat is whose, so this never waits for a status or a board.
+   * chat is whose, so this never waits for a status or a board. With Chiefs
+   * turned off the marks are how the chats stay hidden, so they also say which
+   * one waits for the user: nothing else would.
    */
-  async mark<T extends SessionSummary>(rows: T[]): Promise<T[]> {
+  async mark<T extends SessionSummary>(rows: T[]): Promise<(T & { chief?: ChiefMark })[]> {
     let chiefs: Chief[]
     try {
       chiefs = await this.chiefs.list()
@@ -130,11 +138,22 @@ export class ChiefService {
     }
     const marks = new Map<string, ChiefMark>()
     for (const { id, name, look, sessionId } of chiefs)
-      if (sessionId) marks.set(sessionId, { id, name, look })
+      if (sessionId)
+        marks.set(sessionId, {
+          id,
+          name,
+          look,
+          ...(!this.enabled && (await this.#waiting(sessionId)) ? { waiting: true } : {}),
+        })
     return rows.map((row) => {
       const chief = marks.get(row.id)
       return chief ? { ...row, chief } : row
     })
+  }
+
+  async #waiting(sessionId: string): Promise<boolean> {
+    const chat = await this.#deps.store.loadOutline(sessionId).catch(() => null)
+    return chat !== null && chat.pendingApprovals.length + chat.pendingInputs.length > 0
   }
 
   /** One Chief, with its chat opened again if it was deleted. */
@@ -357,7 +376,11 @@ export class ChiefService {
 
   /** What `ari chief …`, `ari project ask` and a Chief's own launches use. */
   control(): NonNullable<ControlHost['chiefs']> {
+    const deps = this.#deps
     return {
+      get enabled() {
+        return deps.enabled()
+      },
       find: async (where) => {
         const chief =
           'sessionId' in where

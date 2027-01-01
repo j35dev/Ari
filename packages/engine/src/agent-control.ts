@@ -116,6 +116,10 @@ const BOT_TEAM_POLL_MS = 500
 /** Unfinished agents a Chief may have at once, running and waiting together. */
 const CHIEF_BACKLOG_MAX = 50
 
+/** Said to an agent that asks for a Chief while the user has them hidden. */
+const CHIEFS_OFF =
+  'Chiefs are turned off in Settings. Only the user can turn them on again, under Settings → Chiefs.'
+
 /** What Aria is told about a Chief. */
 function chiefReceipt(chief: Chief) {
   return {
@@ -306,6 +310,11 @@ export interface ControlHost {
    * service decides who may call; these only act.
    */
   chiefs?: {
+    /**
+     * False when the user turned Chiefs off. Nobody may ask for one then, but
+     * `find` still answers: a Chief that is running keeps its limits.
+     */
+    readonly enabled: boolean
     find(where: { projectId: string } | { sessionId: string }): Promise<Chief | null>
     list(): Promise<ChiefView[]>
     /** Fails when the Chief is gone. */
@@ -677,6 +686,7 @@ export class AgentControlService {
       throw new ControlFailure('scope_denied', 'Chief commands work only from Aria.')
     if (caller.archived)
       throw new ControlFailure('scope_denied', 'Restore Aria before managing Chiefs.')
+    this.#requireChiefsOn()
     try {
       switch (method) {
         case 'chief.list':
@@ -755,6 +765,10 @@ export class AgentControlService {
     }
   }
 
+  #requireChiefsOn(): void {
+    if (this.host.chiefs?.enabled === false) throw new ControlFailure('scope_denied', CHIEFS_OFF)
+  }
+
   /** Aria does not steer a Chief that may do more than Aria itself may. */
   #checkChiefPermission(caller: Session, chief: Chief): void {
     if (exceedsPermission(chief.permissionMode, caller.permissionMode))
@@ -777,7 +791,9 @@ export class AgentControlService {
   }
 
   /** The Chief a session belongs to, or null; only a top-level lead can be one. */
-  async #chiefOf(session: Session): Promise<Chief | null> {
+  async #chiefOf(
+    session: Pick<SessionListEntry, 'id' | 'lead' | 'parentSessionId'>,
+  ): Promise<Chief | null> {
     if (session.lead !== true || session.parentSessionId) return null
     return (await this.host.chiefs?.find({ sessionId: session.id })) ?? null
   }
@@ -985,6 +1001,14 @@ export class AgentControlService {
       load: (id) => this.host.store.load(id),
       projectName: (id) => names.get(id) ?? (isChatProjectId(id) ? LOOSE_GROUP_NAME : null),
     }
+  }
+
+  /** With Chiefs turned off, Aria does not find their chats either. */
+  async #withoutHiddenChiefs(view: HelmView): Promise<HelmView> {
+    if (this.host.chiefs?.enabled !== false) return view
+    const rows = []
+    for (const row of view.rows) if (!(await this.#chiefOf(row))) rows.push(row)
+    return { ...view, rows }
   }
 
   async #helmProjects(caller: Session, rows?: readonly SessionListEntry[]): Promise<HelmProject[]> {
@@ -1664,7 +1688,7 @@ export class AgentControlService {
         const p = raw as ControlParams<'sessions.find'>
         const projects = await this.#helmProjects(caller)
         const view = this.#helmView(await this.host.store.listSessions(), projects)
-        return { sessions: await findSessions(view, p) }
+        return { sessions: await findSessions(await this.#withoutHiddenChiefs(view), p) }
       }
       case 'session.get':
         return this.#reach(caller, (raw as ControlParams<'session.get'>).targetSessionId, true)
@@ -2541,6 +2565,7 @@ export class AgentControlService {
         'Session permissions cannot exceed Aria permissions.',
       )
     const chief = (await this.host.chiefs?.find({ projectId: p.projectId })) ?? null
+    if (chief) this.#requireChiefsOn()
     for (const lead of await this.#projectLeads(rows, p.projectId, chief)) {
       // Only Aria creates top-level sessions with a session creator. Its chat
       // may have been deleted; the project's lead keeps its context.
@@ -2650,6 +2675,7 @@ export class AgentControlService {
     )
     if (!project) throw new ControlFailure('project_not_found', 'Project not found.')
     const chief = (await this.host.chiefs?.find({ projectId: p.projectId })) ?? null
+    if (chief) this.#requireChiefsOn()
     if (chief && p.reset)
       throw new ControlFailure(
         'invalid_request',

@@ -84,8 +84,11 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-export function useChiefs(): ChiefsState {
-  return useSyncExternalStore(subscribe, () => state)
+const unwatched = (): (() => void) => () => undefined
+
+/** The Chiefs, read for as long as anything watches them. Turned off, nothing is read. */
+export function useChiefs(on = true): ChiefsState {
+  return useSyncExternalStore(on ? subscribe : unwatched, () => state)
 }
 
 /** A Chief known from its chat alone: how it is doing has not been read yet. */

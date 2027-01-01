@@ -9,6 +9,7 @@ import {
   Bell,
   Camera,
   Cpu,
+  Gem,
   FileCog,
   GitBranch,
   Keyboard,
@@ -29,6 +30,7 @@ import type { LucideIcon } from 'lucide-react'
 import { AppearanceSettings } from './AppearanceSettings'
 import { AdvancedSettings } from './AdvancedSettings'
 import { AriaSettings } from './AriaSettings'
+import { ChiefsSettings } from './ChiefsSettings'
 import { KeybindingsSettings } from './KeybindingsSettings'
 import { NotificationsSettings } from './NotificationsSettings'
 import { PermissionsSettings } from './PermissionsSettings'
@@ -53,6 +55,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'speech', label: 'Speech to text', icon: Mic, group: null },
   { id: 'snapshots', label: 'SnapShots', icon: Camera, group: null },
   { id: 'aria', label: 'Aria', icon: Sparkles, group: 'AI' },
+  { id: 'chiefs', label: 'Chiefs', icon: Gem, group: 'AI' },
   { id: 'providers', label: 'Providers', icon: Cpu, group: 'AI' },
   { id: 'agents', label: 'Agents', icon: FileCog, group: 'AI' },
   { id: 'endpoints', label: 'Endpoints', icon: Plug, group: 'AI' },
@@ -265,6 +268,7 @@ export function SettingsWorkspace({
             {section === 'snapshots' ? <SnapshotsSettings /> : null}
             {section === 'advanced' ? <AdvancedSettings /> : null}
             {section === 'aria' ? <AriaSettings /> : null}
+            {section === 'chiefs' ? <ChiefsSettings /> : null}
           </div>
           {/* After the page in the DOM so it paints over the scroller without a
             z-index. The page title already says where you are. */}

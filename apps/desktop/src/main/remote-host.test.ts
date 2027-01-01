@@ -419,6 +419,7 @@ describe('Chiefs for a paired phone', () => {
   const mark = { id: chief.id, name: chief.name, look: chief.look }
   const remove = vi.fn(async () => ({ removed: true as const, sessionId: 'chiefchat' }))
   const chiefs = {
+    enabled: true,
     list: async () => [view],
     mark: async (rows: { id: string }[]) =>
       rows.map((row) => (row.id === 'chiefchat' ? { ...row, chief: mark } : row)),
@@ -444,6 +445,38 @@ describe('Chiefs for a paired phone', () => {
     expect(await host.query(CALLER, 'session.list', {})).toMatchObject([
       { id: 'chiefchat', chief: mark },
     ])
+  })
+
+  it('hides them all while Chiefs are turned off, but for a chat that waits for an answer', async () => {
+    const store = await tempStore()
+    await store.append('chiefchat', sessionCreated('chiefchat'))
+    await store.append('agent', sessionCreated('agent'))
+    let waiting = false
+    const off = {
+      ...chiefs,
+      enabled: false,
+      mark: async (rows: { id: string }[]) =>
+        rows.map((row) => (row.id === 'chiefchat' ? { ...row, chief: { ...mark, waiting } } : row)),
+    } as unknown as typeof chiefs
+    let current = off
+    const host = hostFor(store, fakeEngine(), { chiefs: () => current })
+    const listed = async (): Promise<string[]> =>
+      ((await host.query(CALLER, 'session.list', {})) as { id: string }[])
+        .map(({ id }) => id)
+        .sort()
+    remove.mockClear()
+    expect(await host.query(CALLER, 'chiefs.list', {})).toBeNull()
+    expect(await host.query(CALLER, 'chiefs.get', { chiefId: chief.id })).toBeNull()
+    expect(
+      await host.execute(CALLER, command('chiefs.remove', { chiefId: chief.id })),
+    ).toMatchObject({ ok: false, message: 'Chiefs are turned off in Settings on your computer.' })
+    expect(remove).not.toHaveBeenCalled()
+    expect(await listed()).toEqual(['agent'])
+    waiting = true
+    expect(await listed()).toEqual(['agent', 'chiefchat'])
+    current = chiefs
+    expect(await host.query(CALLER, 'chiefs.list', {})).toMatchObject([{ id: 'chief_atlas1' }])
+    expect(await listed()).toEqual(['agent', 'chiefchat'])
   })
 
   it('refuses a model the computer does not offer before anything is made', async () => {
