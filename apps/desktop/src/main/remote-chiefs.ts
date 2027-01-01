@@ -10,7 +10,7 @@ import type { ChiefService } from './chiefs/service'
 /** The Chief service, narrowed to what a paired phone may do with it. */
 export type RemoteChiefsHost = Pick<
   ChiefService,
-  'list' | 'board' | 'open' | 'create' | 'update' | 'remove'
+  'enabled' | 'mark' | 'list' | 'board' | 'open' | 'create' | 'update' | 'remove'
 >
 
 type Refusal = { ok: false; code: string; message: string }
@@ -29,6 +29,12 @@ export interface ChiefAccess {
 
 /** The same answer for a Chief that is gone and one the device may not know of. */
 const NO_CHIEF: Refusal = { ok: false, code: 'not_found', message: 'no such Chief' }
+
+const CHIEFS_OFF: Refusal = {
+  ok: false,
+  code: 'refused',
+  message: 'Chiefs are turned off in Settings on your computer.',
+}
 
 async function remoteChief(view: ChiefView, access: ChiefAccess): Promise<RemoteChief> {
   const { chief, ...state } = view
@@ -52,6 +58,8 @@ export async function queryRemoteChiefs(
   params: Record<string, unknown>,
   access: ChiefAccess,
 ): Promise<RemoteChief[] | RemoteChiefDetails | null> {
+  // Null rather than an empty list, so the phone offers no first Chief either.
+  if (!chiefs.enabled) return null
   const views = (await chiefs.list()).filter((view) => access.reaches(view.chief.projectId))
   if (op === 'chiefs.list') return Promise.all(views.map((view) => remoteChief(view, access)))
   const view = views.find((entry) => entry.chief.id === params['chiefId'])
@@ -78,6 +86,7 @@ export async function executeRemoteChief(
   const refused = (value: unknown): value is Refusal =>
     typeof value === 'object' && value !== null && 'ok' in value
 
+  if (!chiefs.enabled) return CHIEFS_OFF
   if (command.op === 'chiefs.create') {
     const { projectId } = command
     const { driverKind, modelId, effort = null, ...rest } = command.chief

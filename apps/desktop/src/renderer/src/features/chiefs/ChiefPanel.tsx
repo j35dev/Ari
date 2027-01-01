@@ -1,5 +1,5 @@
 import { Pencil } from 'lucide-react'
-import type { ChiefCard, ChiefColumn, ChiefView } from '@ari/contracts/chiefs'
+import type { ChiefCard, ChiefColumn, ChiefMark, ChiefView } from '@ari/contracts/chiefs'
 import { ChiefAvatar } from '@ari/ui/chief-avatar'
 import { cx, iconButton } from '../../lib/recipes'
 import { useModelLabel } from '../bots/BotBrain'
@@ -13,8 +13,12 @@ import {
   chiefState,
   DOT_CLASS,
   type ChiefDot,
+  type ChiefState,
 } from '@ari/ui/chief-status'
 import { openChiefsPage, useChiefBoard } from './chiefs-store'
+
+/** The board's own frame, which the header keeps while the rest is being read. */
+export const CHIEF_PANEL_CLASS = 'ari-scroll flex h-full flex-col overflow-y-auto px-2.5 pb-4 pt-4'
 
 const ROW = 'flex w-full min-w-0 gap-2.5 rounded-lg px-2.5 py-[7px] text-left'
 
@@ -57,6 +61,49 @@ function CardRow({ card, onOpen }: { card: ChiefCard; onOpen: (sessionId: string
   )
 }
 
+/** Who the board belongs to. Without a state, how it is doing has not been read yet. */
+export function ChiefPanelHeader({
+  chief,
+  projectName,
+  state,
+}: {
+  chief: ChiefMark
+  projectName: string | null
+  state: ChiefState | null
+}) {
+  const dot = state?.dot
+  return (
+    <header className="relative flex items-center gap-3.5 border-b border-border px-2.5 pb-4">
+      <ChiefAvatar look={chief.look} size={68} mood={state?.mood ?? 'idle'} />
+      <div className="min-w-0 flex-1">
+        <h2 className="truncate pr-7 text-[17px] font-semibold leading-snug tracking-tight text-fg">
+          {chief.name}
+        </h2>
+        <p className="truncate text-[12.5px] text-fg-subtle">{chiefOf(projectName)}</p>
+        <p
+          role="status"
+          className={cx(
+            'mt-1.5 min-h-[1lh] text-[13px]',
+            dot === 'warning' ? 'text-warning' : dot === 'danger' ? 'text-danger' : 'text-fg',
+          )}
+        >
+          {state?.label}
+        </p>
+      </div>
+      <button
+        type="button"
+        aria-label={`Edit ${chief.name}`}
+        title="Edit"
+        disabled={state === null}
+        onClick={() => openChiefsPage({ kind: 'edit', chiefId: chief.id })}
+        className={cx(iconButton, 'absolute -top-1 right-0.5')}
+      >
+        <Pencil size={14} strokeWidth={1.7} aria-hidden />
+      </button>
+    </header>
+  )
+}
+
 /** Beside a Chief's chat: who it is, how it is doing, and all the work it handed out. */
 export function ChiefPanel({
   view,
@@ -67,41 +114,14 @@ export function ChiefPanel({
 }) {
   const { chief, projectName, rule } = view
   const board = useChiefBoard(chief.id)
-  const { label, mood, dot } = chiefState(view)
   const asks = board === null ? null : chiefQuestion(view, board)
   const countOf = (column: ChiefColumn): number =>
     (board?.[column].length ?? 0) + (column === 'needs-you' && asks !== null ? 1 : 0)
   const note = chiefRuleNote(chief.name, driverLabel(chief.driverKind), rule)
   const groups = CHIEF_GROUPS.filter(({ column }) => countOf(column) > 0)
   return (
-    <div className="ari-scroll flex h-full flex-col overflow-y-auto px-2.5 pb-4 pt-4">
-      <header className="relative flex items-center gap-3.5 border-b border-border px-2.5 pb-4">
-        <ChiefAvatar look={chief.look} size={68} mood={mood} />
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate pr-7 text-[17px] font-semibold leading-snug tracking-tight text-fg">
-            {chief.name}
-          </h2>
-          <p className="truncate text-[12.5px] text-fg-subtle">{chiefOf(projectName)}</p>
-          <p
-            role="status"
-            className={cx(
-              'mt-1.5 text-[13px]',
-              dot === 'warning' ? 'text-warning' : dot === 'danger' ? 'text-danger' : 'text-fg',
-            )}
-          >
-            {label}
-          </p>
-        </div>
-        <button
-          type="button"
-          aria-label={`Edit ${chief.name}`}
-          title="Edit"
-          onClick={() => openChiefsPage({ kind: 'edit', chiefId: chief.id })}
-          className={cx(iconButton, 'absolute -top-1 right-0.5')}
-        >
-          <Pencil size={14} strokeWidth={1.7} aria-hidden />
-        </button>
-      </header>
+    <div className={CHIEF_PANEL_CLASS}>
+      <ChiefPanelHeader chief={chief} projectName={projectName} state={chiefState(view)} />
       {groups.map(({ column, label: heading }) => {
         const cards = board?.[column] ?? []
         return (

@@ -754,7 +754,14 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     const rows = (await listSessions(caller)).filter((entry) => !isBotProjectId(entry.projectId))
     for (const id of idleSince.keys())
       if (!rows.some((entry) => entry.id === id && entry.status === 'running')) idleSince.delete(id)
-    return rows.map((entry) =>
+    const chiefs = deps.chiefs?.()
+    const marked = (await chiefs?.mark(rows)) ?? rows
+    // Turned off, a Chief's chat is listed only while it needs the user's answer.
+    const shown =
+      chiefs?.enabled === false
+        ? marked.filter((entry) => !entry.chief || entry.chief.waiting)
+        : marked
+    return shown.map((entry) =>
       entry.status === 'running' ? { ...entry, live: executing(entry) } : entry,
     )
   }

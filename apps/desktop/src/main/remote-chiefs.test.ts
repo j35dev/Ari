@@ -41,7 +41,9 @@ const board = { planned: [], working: [], 'needs-you': [], done: [] }
 
 function chiefsHost() {
   return {
+    enabled: true,
     list: vi.fn(async () => [MINE, THEIRS]),
+    mark: async <T>(rows: T[]) => rows,
     board: vi.fn(async () => board),
     open: vi.fn(async () => ({ ...MINE.chief, sessionId: 'sess_again' })),
     create: vi.fn(async () => MINE),

@@ -22,6 +22,7 @@ const app = vi.hoisted(() => ({
   chiefs: [] as RemoteChief[],
   lastSyncedAt: null as number | null,
   chiefsOffered: false,
+  chiefsOff: false,
   error: null as string | null,
   refreshing: false,
   refresh: vi.fn(async () => {}),
@@ -52,6 +53,7 @@ beforeEach(() => {
   app.botsOffered = false
   app.chiefs = []
   app.chiefsOffered = false
+  app.chiefsOff = false
   app.sessions = [
     summary('Fix pairing', { status: 'waiting-approval' }),
     summary('Refactor shell', { status: 'running' }),
@@ -147,6 +149,49 @@ describe('Chiefs on home', () => {
     expect(screen.queryByText('Refactor shell')).toBeNull()
     // What it does is still work going on.
     expect(screen.getByRole('heading', { name: '1 needs you, 1 working' })).toBeTruthy()
+  })
+
+  it('gives a Chief’s chat no row while the Chiefs are still being read', async () => {
+    app.sessions = app.sessions.map((session) =>
+      session.id === 'Refactor shell'
+        ? {
+            ...session,
+            chief: {
+              id: 'chief_tile01',
+              name: 'Chief 1',
+              look: { shape: 'gem', colour: 1 },
+              createdAt: 1,
+            },
+          }
+        : session,
+    )
+    render(<HomeScreen {...handlers} />)
+    await screen.findByRole('region', { name: 'Needs you' })
+    expect(screen.getByText('Landing page')).toBeTruthy()
+    expect(screen.queryByText('Refactor shell')).toBeNull()
+  })
+
+  it('shows nothing of a Chief that is turned off but the card of what it asks', async () => {
+    app.chiefsOff = true
+    app.sessions = [
+      summary('Fix pairing', {
+        status: 'running',
+        chief: {
+          id: 'chief_1',
+          name: 'Chief 1',
+          look: { shape: 'gem', colour: 1 },
+          createdAt: 1,
+          waiting: true,
+        },
+      }),
+      summary('Speed up search', { parentSessionId: 'Fix pairing' }),
+    ]
+    render(<HomeScreen {...handlers} />)
+    expect(await screen.findByRole('heading', { name: '1 needs you' })).toBeTruthy()
+    // The card names it; there is no row. Its agent is a session like any other.
+    expect(screen.getAllByText('Fix pairing')).toHaveLength(1)
+    expect(screen.getByText('Speed up search')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Chiefs' })).toBeNull()
   })
 
   it('keeps many to two rows and says when a hidden one needs the user', () => {

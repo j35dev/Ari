@@ -2004,6 +2004,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     },
     botPersona: async (session) => (await botsRef?.persona(session)) ?? null,
     chief: async (session) => (await chiefsRef?.persona(session.id)) ?? null,
+    chiefsEnabled: () => getSettingsStore().current.chiefs.enabled,
     sessionMcpServers: async (session) => {
       if (!isBotSession(session)) return marketplace.sessionServers(session)
       // Every chat of a bot drives that bot's own browser tab.
@@ -2022,7 +2023,10 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       if (isBotSession(session)) return (await botsRef?.turnContext(session)) ?? null
       if (!isHelmSession(session) || !getSettingsStore().current.experimental.ariaEnabled)
         return null
-      const rows = await getSessionStore().listSessions()
+      const chiefsOn = getSettingsStore().current.chiefs.enabled
+      const all = await getSessionStore().listSessions()
+      const rows =
+        chiefsOn || !chiefsRef ? all : (await chiefsRef.mark(all)).filter((row) => !row.chief)
       const projects = await (await controlReady).service.projects(session, rows)
       const names = new Map(projects.map((project) => [project.projectId, project.name]))
       const snapshot = await helmSnapshot(
@@ -2053,7 +2057,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           })),
         })),
       )
-      const chiefs = await (chiefsRef?.list() ?? Promise.resolve([])).catch(() => [])
+      const chiefs = chiefsOn
+        ? await (chiefsRef?.list() ?? Promise.resolve([])).catch(() => [])
+        : []
       const leads = helmChiefsBlock(
         chiefs
           .filter((view) => view.projectAvailable)
@@ -2229,6 +2235,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   const chiefs = new ChiefService({
     path: join(app.getPath('userData'), 'chiefs.json'),
     store: getSessionStore(),
+    enabled: () => getSettingsStore().current.chiefs.enabled,
     project: async (projectId) => {
       await getProjectStore().load()
       const project = getProjectStore().get(projectId)
@@ -3210,7 +3217,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   // surface built on it (sidebar, palette, search, archive) stays free of them.
   // The Bots space reads a bot's chat by the session id on its record.
   r.register('session.list', async () =>
-    (await getSessionStore().listSessions()).filter((row) => !isBotSession(row)),
+    chiefs.mark((await getSessionStore().listSessions()).filter((row) => !isBotSession(row))),
   )
 
   r.register('session.create', async (params) => {

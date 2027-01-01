@@ -103,6 +103,12 @@ it('briefs Aria as the lead across projects, with its own commands', () => {
   )
 })
 
+it('tells Aria about Chiefs only while they are turned on', () => {
+  const helm = { ...root, projectId: 'helm' }
+  expect(controlPreamble(helm, null)).toContain('chief list|create|update|ask|remove')
+  expect(controlPreamble(helm, null, 'system', true, null, false)).not.toMatch(/chief/i)
+})
+
 it('tells a session Aria started that it reports to Aria and may delegate', () => {
   const started = { ...root, createdBy: { kind: 'session' as const, sessionId: 'helm1' } }
   const text = controlPreamble(started, null)
@@ -228,7 +234,9 @@ it('tells a bot who it is, then its instructions, its memory, then the control n
   // It reads the teams it is in; managing and messaging them is Aria's.
   expect(control).toContain('ari bot team show <teamId>')
   expect(control).not.toContain('ari bot team ask')
-  expect(controlPreamble({ ...root, projectId: 'helm' }, null)).toContain('ari bot team ask <teamId>')
+  expect(controlPreamble({ ...root, projectId: 'helm' }, null)).toContain(
+    'ari bot team ask <teamId>',
+  )
   expect(control).toContain('ari session spawn --project <projectId>')
   // A bot is not Aria: no spoken replies, no app navigation, no leads.
   expect(control).not.toContain('aria:speak')
