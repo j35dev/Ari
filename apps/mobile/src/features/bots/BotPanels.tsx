@@ -182,7 +182,7 @@ export function BotRoutines({
               onClick={() => setEditing(routine)}
             >
               <span className="block truncate text-[15px] font-medium">{routine.name}</span>
-              <span className="block text-[13px] leading-snug text-fg-muted">
+              <span className="block text-[13px] leading-snug text-fg-muted [overflow-wrap:anywhere]">
                 {routineLine(routine, now)}
               </span>
             </button>
@@ -215,23 +215,36 @@ export function BotRoutines({
         <section aria-label="Recent runs" className="mt-6">
           <h3 className="pb-1 text-xs text-fg-subtle">Recent runs</h3>
           <ul>
-            {details.runs.map((run) => (
-              <li key={run.id} className="flex min-h-10 items-center gap-3 text-[13px]">
-                <span aria-hidden className="flex w-3.5 shrink-0 justify-center">
-                  {run.outcome === 'running' ? (
-                    <FoldMark width={14} />
-                  ) : (
-                    <span
-                      className={`size-1.5 rounded-full ${run.outcome === 'failed' ? 'bg-danger' : run.outcome === 'skipped' ? 'bg-fg-subtle' : 'bg-success'}`}
-                    />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1 truncate">{run.name}</span>
-                <span className="shrink-0 text-fg-muted">
-                  {dayClock(run.startedAt, now)} · {runDetail(run, now)}
-                </span>
-              </li>
-            ))}
+            {details.runs.map((run) => {
+              const result = run.outcome === 'running' ? null : run.detail
+              return (
+                <li key={run.id} className="flex gap-3 py-2.5 text-[13px] leading-5">
+                  <span aria-hidden className="flex h-5 w-3.5 shrink-0 items-center justify-center">
+                    {run.outcome === 'running' ? (
+                      <FoldMark width={14} />
+                    ) : (
+                      <span
+                        className={`size-1.5 rounded-full ${run.outcome === 'failed' ? 'bg-danger' : run.outcome === 'skipped' ? 'bg-fg-subtle' : 'bg-success'}`}
+                      />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex gap-3">
+                      <span className="min-w-0 flex-1 truncate">{run.name}</span>
+                      <span className="shrink-0 text-fg-muted">
+                        {dayClock(run.startedAt, now)}
+                        {!result && ` · ${runDetail(run, now)}`}
+                      </span>
+                    </div>
+                    {result && (
+                      <p className="line-clamp-2 text-fg-muted [overflow-wrap:anywhere]">
+                        {result}
+                      </p>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
           </ul>
         </section>
       )}
@@ -404,7 +417,7 @@ function RoutineSheet({
                 aria-label="Date"
                 value={form.date}
                 onChange={(event) => change({ date: event.target.value })}
-                className="computer-field"
+                className="computer-field min-w-0"
               />
               <input
                 type="time"
@@ -525,7 +538,7 @@ export function BotMemory({
         <ul className="mt-2 divide-y divide-border">
           {details.facts.map((fact) => (
             <li key={fact.id} className="flex items-start gap-2 py-2.5">
-              <span className="min-w-0 flex-1 text-[15px] leading-snug">
+              <span className="min-w-0 flex-1 text-[15px] leading-snug [overflow-wrap:anywhere]">
                 {fact.text}
                 <span className="mt-0.5 block text-xs text-fg-subtle">
                   {fact.by === 'user' ? 'You' : 'Learned'} · {dayClock(fact.at, Date.now())}
