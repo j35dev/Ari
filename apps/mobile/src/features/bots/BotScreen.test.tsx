@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RemoteBot, RemoteBotDetails, RemoteModelCatalog } from '@ari/contracts/remote'
-import { useBotCards } from './BotCard'
+import { parseCard } from '@ari/contracts/bot-cards'
+import { BotCard, useBotCards } from './BotCard'
 import type { BotMode } from './BotScreen'
 import { BotScreen } from './BotScreen'
 import { BotsScreen } from './BotsScreen'
@@ -117,6 +118,14 @@ describe('a bot on the phone', () => {
     app.bots = []
     render(<BotScreen botId="bot_scout00" onBack={vi.fn()} onOpenSession={vi.fn()} />)
     expect((await screen.findByRole('alert')).textContent).toContain('no longer on your computer')
+  })
+})
+
+describe('a card', () => {
+  it('asks a decision once, not again in its header', () => {
+    const card = parseCard('{"type":"decision","title":"Which?","options":["Red","Blue"]}', true)!
+    render(<BotCard card={card} cards={{ platform: null, get: () => undefined, set: vi.fn() }} />)
+    expect(screen.getAllByRole('radio')).toHaveLength(2)
   })
 })
 

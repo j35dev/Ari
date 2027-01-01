@@ -188,83 +188,6 @@ export function BotCard({
               {status === 'done' ? <Check size={12} aria-hidden /> : <X size={12} aria-hidden />}
               {status === 'done' ? verbs.done : 'Dismissed'}
             </>
-          ) : card.type === 'decision' ? (
-            <div className="space-y-2 pb-1">
-              {text ? <p className="text-[14px] leading-relaxed text-fg-muted">{text}</p> : null}
-              <div role="radiogroup" aria-label={card.title ?? 'Options'} className="space-y-1.5">
-                {card.options.map((option) => {
-                  const selected = (state?.choice ?? null) === option.value
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() =>
-                        cards.set(card.id, {
-                          choice: selected ? null : option.value,
-                          status: selected ? null : 'done',
-                        })
-                      }
-                      className={`flex min-h-11 w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left ${
-                        selected ? 'border-accent bg-accent/10' : 'border-border bg-bg/60'
-                      }`}
-                    >
-                      <span
-                        className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border ${
-                          selected ? 'border-accent bg-accent text-bg' : 'border-border-strong'
-                        }`}
-                        aria-hidden
-                      >
-                        {selected ? <Check size={10} strokeWidth={2.5} /> : null}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[14px] font-medium text-fg">
-                          {option.label}
-                        </span>
-                        {option.description ? (
-                          <span className="mt-0.5 block text-[12px] text-fg-muted">
-                            {option.description}
-                          </span>
-                        ) : null}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          ) : card.type === 'metric' && card.metric ? (
-            <div className="space-y-1.5 pb-1">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <span className="text-[28px] font-semibold leading-none tracking-tight tabular-nums text-fg">
-                  {card.metric.value}
-                </span>
-                {card.metric.unit ? (
-                  <span className="text-[14px] text-fg-muted">{card.metric.unit}</span>
-                ) : null}
-                {card.metric.delta ? (
-                  <span
-                    className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium tabular-nums ${
-                      card.metric.trend === 'up'
-                        ? 'bg-accent/15 text-accent'
-                        : card.metric.trend === 'down'
-                          ? 'bg-danger/15 text-danger'
-                          : 'bg-surface-2 text-fg-muted'
-                    }`}
-                  >
-                    {card.metric.trend === 'up' ? (
-                      <ArrowUpRight size={12} aria-hidden />
-                    ) : card.metric.trend === 'down' ? (
-                      <ArrowDownRight size={12} aria-hidden />
-                    ) : (
-                      <Minus size={12} aria-hidden />
-                    )}
-                    {card.metric.delta}
-                  </span>
-                ) : null}
-              </div>
-              {text ? <p className="text-[14px] leading-relaxed text-fg-muted">{text}</p> : null}
-            </div>
           ) : card.type === 'checklist' ? (
             `${checked.size} of ${card.items.length}`
           ) : info !== null ? (
@@ -274,7 +197,7 @@ export function BotCard({
           ) : null}
         </span>
       </header>
-      <div className="px-3.5 pb-1">
+      <div className="px-3.5 pb-1 [overflow-wrap:anywhere]">
         {card.type === 'email' && (card.to || card.title) ? (
           <dl className="mb-2 grid grid-cols-[auto_1fr] gap-x-3 text-[13px]">
             {card.to && (
