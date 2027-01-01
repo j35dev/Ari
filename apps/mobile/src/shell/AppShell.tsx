@@ -190,13 +190,18 @@ function Shell(): ReactNode {
         entry: 'slide',
         node: <BotScreen botId={botId} onBack={back} onOpenSession={onOpen} />,
       }
-    // A Chief's chat opens as the Chief for the same reason.
+    // A Chief's chat opens as the Chief for the same reason. With Chiefs turned off it is
+    // reached only through what it asks the user, as a plain chat.
     const chiefId =
       step.sessionId === null
         ? step.destination === 'chief'
           ? (step.chiefId ?? null)
           : null
-        : (app.chiefs.find((chief) => chief.sessionId === step.sessionId)?.id ?? null)
+        : app.chiefsOff
+          ? null
+          : (app.chiefs.find((chief) => chief.sessionId === step.sessionId)?.id ??
+            app.sessions.find((session) => session.id === step.sessionId)?.chief?.id ??
+            null)
     if (chiefId !== null)
       return {
         id: `chief:${chiefId}`,

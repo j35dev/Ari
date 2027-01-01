@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import type { Chief, ChiefBoard, ChiefsChangedFrame, ChiefView } from '@ari/contracts/chiefs'
+import type {
+  Chief,
+  ChiefBoard,
+  ChiefMark,
+  ChiefsChangedFrame,
+  ChiefView,
+} from '@ari/contracts/chiefs'
+import type { SessionSummary } from '@ari/contracts/session'
 import { rpc } from '../../lib/rpc'
 
 /** The Chief page that has the stage; null while the stage shows something else. */
@@ -77,23 +84,43 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-export function useChiefs(): ChiefsState {
-  return useSyncExternalStore(subscribe, () => state)
+const unwatched = (): (() => void) => () => undefined
+
+/** The Chiefs, read for as long as anything watches them. Turned off, nothing is read. */
+export function useChiefs(on = true): ChiefsState {
+  return useSyncExternalStore(on ? subscribe : unwatched, () => state)
 }
 
-type ChiefIdentity = Pick<Chief, 'name' | 'look'>
+/** A Chief known from its chat alone: how it is doing has not been read yet. */
+export interface UnreadChief {
+  chief: Pick<Chief, 'id' | 'name' | 'look' | 'createdAt' | 'sessionId'>
+}
 
 /**
- * Who each Chief's chat belongs to, by session. The same map stands until a
- * Chief, a name or a look changes, so the work under them redraws no chat.
+ * Who each Chief's chat belongs to, by session. The session list says so
+ * itself, long before the Chiefs are read; what was read since is newer. The
+ * same map stands until a Chief, a name or a look changes, so the work under
+ * them redraws no chat.
  */
-export function useChiefChats(chiefs: ChiefView[] | null): ReadonlyMap<string, ChiefIdentity> {
+export function useChiefChats(
+  sessions: readonly SessionSummary[],
+  chiefs: ChiefView[] | null,
+): ReadonlyMap<string, ChiefMark> {
+  const chats = new Map<string, ChiefMark>()
+  for (const { id, chief } of sessions) if (chief) chats.set(id, chief)
+  for (const { chief } of chiefs ?? [])
+    if (chief.sessionId)
+      chats.set(chief.sessionId, {
+        id: chief.id,
+        name: chief.name,
+        look: chief.look,
+        createdAt: chief.createdAt,
+      })
+  // In the order the Chiefs are read in, so no tile moves once they are.
   const key = JSON.stringify(
-    (chiefs ?? []).flatMap(({ chief: { sessionId, name, look } }) =>
-      sessionId ? [[sessionId, { name, look }]] : [],
-    ),
+    [...chats].sort(([, a], [, b]) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
   )
-  return useMemo(() => new Map(JSON.parse(key) as [string, ChiefIdentity][]), [key])
+  return useMemo(() => new Map(JSON.parse(key) as [string, ChiefMark][]), [key])
 }
 
 /** A Chief's work, read again whenever any of it moves. Null until the first answer. */

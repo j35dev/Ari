@@ -12,7 +12,8 @@ import { presentChildTask, type WorkState } from './orchestration-presentation'
  *
  * A Chief is this record plus one ordinary top-level session in its project
  * that carries the `lead` flag. The record's `sessionId` is what makes that
- * session a Chief's; the session itself has no extra field.
+ * session a Chief's; the session itself has no extra field. A session list
+ * marks the chat from the record, so nothing has to draw it as a plain session.
  */
 export const CHIEF_ID_PREFIX = 'chief_'
 export const chiefIdSchema = z.string().regex(/^chief_[a-z0-9]{6,40}$/)
@@ -59,8 +60,6 @@ export const chiefSchema = z.object({
   look: chiefLookSchema,
   /** What the Chief itself runs on. */
   ...chiefBrainSchema.shape,
-  /** What its agents run on unless it names something else; null means the same as the Chief. */
-  agents: chiefBrainSchema.nullable(),
   /** The ceiling for the Chief's agents, as for any session that delegates. */
   permissionMode: permissionModeSchema,
   /** Standing instructions, in Markdown, the Chief always runs under. */
@@ -74,6 +73,15 @@ export const chiefSchema = z.object({
 })
 export type Chief = z.output<typeof chiefSchema>
 
+/** Who a Chief is, as the session list marks its chat. Chiefs are listed oldest first. */
+export const chiefMarkSchema = chiefSchema
+  .pick({ id: true, name: true, look: true, createdAt: true })
+  .extend({
+    /** Set only while Chiefs are turned off: this hidden chat waits for the user's answer. */
+    waiting: z.boolean().optional(),
+  })
+export type ChiefMark = z.infer<typeof chiefMarkSchema>
+
 export const chiefCreateSchema = z.strictObject({
   projectId: chiefSchema.shape.projectId,
   name: chiefSchema.shape.name,
@@ -81,7 +89,6 @@ export const chiefCreateSchema = z.strictObject({
   driverKind: driverKindSchema,
   modelId: chiefSchema.shape.modelId,
   effort: chiefSchema.shape.effort.optional(),
-  agents: chiefSchema.shape.agents.optional(),
   permissionMode: permissionModeSchema.optional(),
   instructions: chiefSchema.shape.instructions.optional(),
   maxAgents: chiefSchema.shape.maxAgents.optional(),
@@ -96,7 +103,6 @@ export const chiefPatchSchema = z
     name: chiefSchema.shape.name,
     look: chiefLookSchema,
     ...chiefBrainSchema.shape,
-    agents: chiefSchema.shape.agents,
     permissionMode: permissionModeSchema,
     instructions: chiefSchema.shape.instructions,
     maxAgents: chiefSchema.shape.maxAgents,
@@ -104,14 +110,16 @@ export const chiefPatchSchema = z
   .partial()
 export type ChiefPatch = z.output<typeof chiefPatchSchema>
 
-/** What an agent the Chief starts runs on when nothing else is named. */
+/**
+ * What an agent the Chief starts runs on when the launch names nothing: the
+ * Chief's own provider, model and effort. The Chief picks each agent's brain
+ * per task from the catalog when it wants another.
+ */
 export function chiefAgentBrain(chief: Chief): ChiefBrain {
-  return (
-    chief.agents ?? { driverKind: chief.driverKind, modelId: chief.modelId, effort: chief.effort }
-  )
+  return { driverKind: chief.driverKind, modelId: chief.modelId, effort: chief.effort }
 }
 
-/** Fills in what a launch left out from the Chief's default for its agents. */
+/** Fills in what a launch left out from the Chief's own provider and model. */
 export function withChiefAgent<
   T extends {
     driverKind?: ChiefBrain['driverKind'] | undefined

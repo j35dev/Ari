@@ -29,6 +29,7 @@ const engineSettings: Settings = {
   ariaVoice: defaultSettings.ariaVoice,
   snapshots: defaultSettings.snapshots,
   experimental: { ariaEnabled: false },
+  chiefs: { enabled: true },
   speech: defaultSettings.speech,
   version: 1,
   delegation: delegationSettingsSchema.parse({}),

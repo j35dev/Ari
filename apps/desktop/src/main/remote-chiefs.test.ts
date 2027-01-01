@@ -18,7 +18,6 @@ function view(id: string, projectId: string, patch: Partial<Chief> = {}): ChiefV
       driverKind: 'claude',
       modelId: 'model-a',
       effort: null,
-      agents: null,
       permissionMode: 'full',
       instructions: 'Run the tests first.',
       maxAgents: 3,
@@ -42,7 +41,9 @@ const board = { planned: [], working: [], 'needs-you': [], done: [] }
 
 function chiefsHost() {
   return {
+    enabled: true,
     list: vi.fn(async () => [MINE, THEIRS]),
+    mark: async <T>(rows: T[]) => rows,
     board: vi.fn(async () => board),
     open: vi.fn(async () => ({ ...MINE.chief, sessionId: 'sess_again' })),
     create: vi.fn(async () => MINE),
@@ -121,14 +122,14 @@ describe('Chiefs for a paired phone', () => {
 
   it('creates, changes and removes a Chief of a granted project', async () => {
     const chiefs = chiefsHost()
-    const agents = { driverKind: 'codex', modelId: 'model-b', effort: null }
+    const brain = { driverKind: 'codex', modelId: 'model-b', effort: null }
     expect(
       await executeRemoteChief(
         chiefs,
         command({
           op: 'chiefs.create',
           projectId: 'proj_1',
-          chief: { name: 'Atlas', driverKind: 'claude', modelId: 'model-a', agents },
+          chief: { name: 'Atlas', driverKind: 'claude', modelId: 'model-a' },
         }),
         access(),
       ),
@@ -139,21 +140,19 @@ describe('Chiefs for a paired phone', () => {
       driverKind: 'claude',
       modelId: 'model-a',
       effort: null,
-      agents,
     })
     await executeRemoteChief(
       chiefs,
       command({
         op: 'chiefs.update',
         chiefId: 'chief_mine01',
-        patch: { name: 'Rhea', brain: agents, agents: null },
+        patch: { name: 'Rhea', brain },
       }),
       access(),
     )
     expect(chiefs.update).toHaveBeenCalledWith('chief_mine01', {
       name: 'Rhea',
-      ...agents,
-      agents: null,
+      ...brain,
     })
     expect(
       await executeRemoteChief(
@@ -164,17 +163,16 @@ describe('Chiefs for a paired phone', () => {
     ).toEqual({ ok: true, result: { removed: true, sessionId: 'sess_chief_mine01' } })
   })
 
-  it('refuses a model this computer does not have, for the Chief or its agents', async () => {
+  it('refuses a model this computer does not have', async () => {
     const chiefs = chiefsHost()
     const gone = { driverKind: 'claude', modelId: 'gone', effort: null }
-    for (const patch of [{ brain: gone }, { agents: gone }])
-      expect(
-        await executeRemoteChief(
-          chiefs,
-          command({ op: 'chiefs.update', chiefId: 'chief_mine01', patch }),
-          access(),
-        ),
-      ).toMatchObject({ ok: false, message: 'Selected model is unavailable.' })
+    expect(
+      await executeRemoteChief(
+        chiefs,
+        command({ op: 'chiefs.update', chiefId: 'chief_mine01', patch: { brain: gone } }),
+        access(),
+      ),
+    ).toMatchObject({ ok: false, message: 'Selected model is unavailable.' })
     expect(chiefs.update).not.toHaveBeenCalled()
   })
 

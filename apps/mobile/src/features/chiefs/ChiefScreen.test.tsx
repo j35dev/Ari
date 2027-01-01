@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cloneElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefCard } from '@ari/contracts/chiefs'
 import type { RemoteChief, RemoteChiefDetails, RemoteModelCatalog } from '@ari/contracts/remote'
@@ -17,6 +18,7 @@ const app = vi.hoisted(() => ({
   ],
   sessions: [],
   chiefs: [] as RemoteChief[],
+  chiefsOff: false,
   catalog: null as RemoteModelCatalog | null,
   refreshing: false,
   refresh: vi.fn(async () => {}),
@@ -50,7 +52,6 @@ const atlas: RemoteChief = {
   driverKind: 'claude',
   modelId: 'opus',
   effort: null,
-  agents: null,
   sessionId: 'chat-atlas',
   rule: 'enforced',
   status: 'idle',
@@ -161,6 +162,18 @@ describe('a Chief on the phone', () => {
     expect(await screen.findByText('This Chief is no longer on your computer.')).toBeTruthy()
   })
 
+  it('closes when Chiefs are turned off on the computer', async () => {
+    const onBack = vi.fn()
+    const chief = <ChiefScreen chiefId="chief_atlas1" onBack={onBack} onOpenSession={vi.fn()} />
+    const { rerender } = render(chief)
+    await screen.findByText('chat chat-atlas as Atlas')
+    expect(onBack).not.toHaveBeenCalled()
+    app.chiefsOff = true
+    rerender(cloneElement(chief))
+    expect(onBack).toHaveBeenCalledTimes(1)
+    app.chiefsOff = false
+  })
+
   it('is removed only after the consequences were read, and leaves the screen', async () => {
     const onBack = open()
     const edit = screen.getByRole<HTMLButtonElement>('button', { name: 'edit' })
@@ -243,7 +256,6 @@ describe('setting up a Chief', () => {
         driverKind: 'claude',
         modelId: 'sonnet',
         effort: null,
-        agents: null,
         instructions: '',
       },
     })
@@ -291,15 +303,7 @@ describe('the board', () => {
   })
 
   it('says it cannot be read instead of waiting forever', () => {
-    render(
-      <ChiefBoard
-        chief={atlas}
-        board={null}
-        failed
-        onOpen={vi.fn()}
-        onAnswer={vi.fn()}
-      />,
-    )
+    render(<ChiefBoard chief={atlas} board={null} failed onOpen={vi.fn()} onAnswer={vi.fn()} />)
     expect(screen.getByRole('alert').textContent).toContain('could not read this board')
     expect(screen.queryByText('Reading from your computer')).toBeNull()
   })

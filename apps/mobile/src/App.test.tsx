@@ -41,6 +41,7 @@ beforeEach(() => {
     botsOffered: false,
     chiefs: [],
     chiefsOffered: false,
+    chiefsOff: false,
     catalog: null,
     wake: 0,
     error: null,

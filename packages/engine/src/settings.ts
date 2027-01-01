@@ -40,6 +40,7 @@ function mergeConnections(
 export interface SettingsPatch {
   snapshots?: Partial<Settings['snapshots']>
   experimental?: Partial<Settings['experimental']>
+  chiefs?: Partial<Settings['chiefs']>
   speech?: Partial<Settings['speech']>
   ariaVoice?: Partial<Settings['ariaVoice']>
   onboarding?: Settings['onboarding']
@@ -227,6 +228,7 @@ export class SettingsStore {
     const next: Settings = {
       snapshots: { ...this.#current.snapshots, ...patch.snapshots },
       experimental: { ...this.#current.experimental, ...patch.experimental },
+      chiefs: { ...this.#current.chiefs, ...patch.chiefs },
       ariaVoice: { ...this.#current.ariaVoice, ...patch.ariaVoice },
       speech: { ...this.#current.speech, ...patch.speech },
       onboarding: patch.onboarding ?? this.#current.onboarding,

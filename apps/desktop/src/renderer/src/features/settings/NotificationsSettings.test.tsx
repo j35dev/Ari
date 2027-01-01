@@ -19,6 +19,7 @@ const engineSettings: Settings = {
   ariaVoice: defaultSettings.ariaVoice,
   snapshots: defaultSettings.snapshots,
   experimental: { ariaEnabled: false },
+  chiefs: { enabled: true },
   speech: defaultSettings.speech,
   version: 1,
   delegation: delegationSettingsSchema.parse({}),
@@ -54,10 +55,7 @@ describe('NotificationsSettings', () => {
   it('defaults the switch to on while settings load', () => {
     mocks.holder.settings = null
     render(<NotificationsSettings />)
-    expect(screen.getByRole('switch', { name: 'Sounds' })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    )
+    expect(screen.getByRole('switch', { name: 'Sounds' })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('reflects the engine-backed value and toggles via update', async () => {

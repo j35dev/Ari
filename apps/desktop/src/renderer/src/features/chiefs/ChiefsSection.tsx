@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react'
 import { Plus } from 'lucide-react'
-import type { ChiefView } from '@ari/contracts/chiefs'
+import type { ChiefMark, ChiefView } from '@ari/contracts/chiefs'
 import { ChiefAvatar } from '@ari/ui/chief-avatar'
 import { cx, iconButton } from '../../lib/recipes'
 import { chiefOf, chiefState, DOT_CLASS } from '@ari/ui/chief-status'
-import { openChiefsPage, useChiefs } from './chiefs-store'
+import { openChiefsPage, useChiefs, type UnreadChief } from './chiefs-store'
 import './chiefs.css'
 
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring'
@@ -14,18 +14,20 @@ function ChiefTile({
   selected,
   onOpen,
 }: {
-  view: ChiefView
+  view: ChiefView | UnreadChief
   selected: boolean
   onOpen: () => void
 }) {
-  const { chief, projectName } = view
-  const { label, mood, dot } = chiefState(view)
+  const { chief } = view
+  // Until it is read it has a name and a face, and says nothing of how it is doing.
+  const read = 'status' in view ? view : null
+  const state = read && chiefState(read)
   const ref = useRef<HTMLButtonElement>(null)
   // One of many can be below the fold of the deck when its chat opens from elsewhere.
   useEffect(() => {
     if (selected) ref.current?.scrollIntoView?.({ block: 'nearest' })
   }, [selected])
-  const name = `${chief.name}, ${chiefOf(projectName)}: ${label}`
+  const name = `${chief.name}, ${chiefOf(read?.projectName ?? null)}${state ? `: ${state.label}` : ''}`
   return (
     <button
       ref={ref}
@@ -41,14 +43,14 @@ function ChiefTile({
       )}
     >
       <span className="chief-tile-face flex h-[42px] items-end justify-center">
-        <ChiefAvatar look={chief.look} size={34} mood={mood} />
+        <ChiefAvatar look={chief.look} size={34} mood={state?.mood ?? 'idle'} />
       </span>
       <span className="flex h-[27px] w-full items-center justify-center gap-[5px] px-1.5 text-[12px] font-medium text-fg">
-        {dot ? (
+        {state?.dot ? (
           <span
             aria-hidden
-            data-dot={dot}
-            className={cx('size-1.5 shrink-0 rounded-full', DOT_CLASS[dot])}
+            data-dot={state.dot}
+            className={cx('size-1.5 shrink-0 rounded-full', DOT_CLASS[state.dot])}
           />
         ) : null}
         <span className="truncate">{chief.name}</span>
@@ -60,28 +62,37 @@ function ChiefTile({
 /**
  * The sidebar's Chiefs: a tile each, three to a row. Past two rows the deck
  * scrolls in its own space, so the project list below keeps its place. A
- * search narrows it to the Chiefs it finds, by name or project.
+ * search narrows it to the Chiefs it finds, by name or project. The tiles are
+ * there as soon as the chats are listed; how each Chief is doing follows.
  */
 export function ChiefsSection({
   activeSessionId,
   query,
+  chats,
   onOpen,
 }: {
   /** The session on the stage; its Chief's tile is the selected one. */
   activeSessionId: string | null
   query: string
-  onOpen: (view: ChiefView) => void
+  /** Whose chat each Chief's session is, from the session list. */
+  chats: ReadonlyMap<string, ChiefMark>
+  onOpen: (view: ChiefView | UnreadChief) => void
 }) {
   const { chiefs, page } = useChiefs()
   const needle = query.trim().toLowerCase()
-  if (chiefs === null) return null
+  // No Chiefs while the list still has their chats means they could not be read.
+  const all: readonly (ChiefView | UnreadChief)[] =
+    chiefs !== null && chiefs.length > 0
+      ? chiefs
+      : [...chats].map(([sessionId, chief]) => ({ chief: { ...chief, sessionId } }))
+  if (chiefs === null && all.length === 0) return null
   const shown =
     needle === ''
-      ? chiefs
-      : chiefs.filter(
-          ({ chief, projectName }) =>
-            chief.name.toLowerCase().includes(needle) ||
-            projectName?.toLowerCase().includes(needle),
+      ? all
+      : all.filter(
+          (view) =>
+            view.chief.name.toLowerCase().includes(needle) ||
+            ('projectName' in view && view.projectName?.toLowerCase().includes(needle)),
         )
   if (needle !== '' && shown.length === 0) return null
   return (

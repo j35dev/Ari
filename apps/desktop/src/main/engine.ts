@@ -277,6 +277,8 @@ export interface EngineDeps {
    * turn; a failure stops the turn, since it would run without the Chief's limits.
    */
   chief?: (session: Session) => Promise<ChiefPersona | null>
+  /** False when the user turned Chiefs off, so Aria is not told about them. */
+  chiefsEnabled?: () => boolean
   /**
    * MCP servers this session gets besides Ari's own: a bot's connections, with
    * their secrets already in place. Empty for any other session. The result
@@ -1544,6 +1546,7 @@ export class Engine {
               viaSystem ? 'system' : 'prompt',
               this.#deps.deliversResults?.() ?? true,
               chief,
+              this.#deps.chiefsEnabled?.() ?? true,
             )
           : null
       // A bot's identity, instructions and memory lead; Ari's own note follows.

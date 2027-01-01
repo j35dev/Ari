@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { chiefMarkSchema } from './chiefs'
 import { externalSourceSchema } from './external'
 import {
   driverKindSchema,
@@ -123,5 +124,7 @@ export const sessionSummarySchema = sessionHierarchySummarySchema.extend({
   lastMessagePreview: z.string().nullable().optional(),
   archived: z.boolean().optional(),
   pinned: z.boolean().optional(),
+  /** Set on a Chief's chat. A mark this version cannot read costs the mark, not the list. */
+  chief: chiefMarkSchema.optional().catch(undefined),
 })
 export type SessionSummary = z.infer<typeof sessionSummarySchema>
