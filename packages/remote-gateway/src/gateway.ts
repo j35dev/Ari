@@ -40,7 +40,7 @@ import type { ConnectLeaseVerifier } from './connect-lease'
 export { ConnectLeaseVerifier } from './connect-lease'
 import { IdempotencyStore } from './idempotency'
 import { isOriginAllowed, requestOrigin } from './origin'
-import { PairingService, type PairedDevice } from './pairing'
+import { PairingService, type PairedDevice, type TokenRecord } from './pairing'
 import { acceptUpgrade, isWebSocketUpgrade } from './ws'
 import { PUBLIC_ANONYMOUS_BODY_BYTES, PublicLimits } from './public-limits'
 import {
@@ -255,6 +255,9 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       ? options.allowedOrigins()
       : options.allowedOrigins
   }
+
+  /** What each request in progress came in with. */
+  const credentials = new WeakMap<IncomingMessage, TokenRecord>()
 
   const server = createServer(limits === null ? {} : PUBLIC_SERVER_OPTIONS, (req, res) => {
     handle(req, res).catch(() => {
@@ -1182,16 +1185,26 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
         }
   }
 
+  /**
+   * Who sent a request. Asked again while it is carried out, this finds out that
+   * the device was revoked, but not that its token ran out: that clock only says
+   * who may begin a request, and some reads wait longer than what is left of it.
+   */
   function authenticate(req: IncomingMessage): PairedDevice | undefined {
-    const header = req.headers.authorization
-    if (typeof header !== 'string' || !header.toLowerCase().startsWith('bearer ')) return undefined
-    const token = header.slice(7).trim()
-    if (token.length === 0) return undefined
-    const device = pairing.authenticate(token, routeAudience())
+    const credential = credentials.get(req) ?? presented(req)
+    if (credential === undefined) return undefined
+    const device = pairing.holder(credential, routeAudience())
     if (device === undefined) return undefined
+    credentials.set(req, credential)
     pairing.touch(device.deviceId)
     noteDevice(device.deviceId, req)
     return device
+  }
+
+  function presented(req: IncomingMessage): TokenRecord | undefined {
+    const header = req.headers.authorization
+    if (typeof header !== 'string' || !header.toLowerCase().startsWith('bearer ')) return undefined
+    return pairing.credential(header.slice(7).trim())
   }
 
   async function readBody(

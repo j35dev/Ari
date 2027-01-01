@@ -9,6 +9,7 @@ import { PassThrough, Writable } from 'node:stream'
 import { text } from 'node:stream/consumers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '@ari/engine/session-store'
+import { PairingService } from '@ari/remote-gateway/pairing'
 import { SSH_ROUTE_AUDIENCE } from '@ari/contracts/route-auth'
 import type { Engine } from './engine'
 import { HostActivity } from './host/host-activity'
@@ -39,7 +40,10 @@ async function host(dir = tempDir('ari-ssh-host-')) {
       store: {
         load: async () => ({ session: null, messages: [], lastSeq: -1 }),
         listSessions: async () => box.sessions(),
-        subscribe: () => () => {},
+        subscribe: () => {
+          box.streams++
+          return () => {}
+        },
       } as unknown as SessionStore,
       dir: join(dir, 'remote'),
       driverKinds: () => [],
@@ -49,7 +53,15 @@ async function host(dir = tempDir('ari-ssh-host-')) {
       listProjects: async () => [{ id: 'proj_1', name: 'Repo' }],
       listModels: async () => [],
       agents: {
-        query: async () => ({ events: [], last: -1, more: false }),
+        query: async () => {
+          box.onRead()
+          return { events: [], last: -1, more: false }
+        },
+        execute: async () => {
+          box.carriedOut++
+          box.onRead()
+          return { ok: true, result: { accepted: true } }
+        },
       } as unknown as NonNullable<RemoteServiceDeps['agents']>,
       mintSessionId: () => 'sess_1',
       clientOrigin: () => null,
@@ -77,6 +89,10 @@ async function host(dir = tempDir('ari-ssh-host-')) {
   )
   const box = {
     sessions: (): unknown[] => [],
+    /** Happens while an agent's read or command is carried out. */
+    onRead: (): void => undefined,
+    carriedOut: 0,
+    streams: 0,
     dir,
     origins,
     remote,
@@ -702,6 +718,84 @@ describe('a computer that is asleep', () => {
     await new Promise((resolve) => setTimeout(resolve, 1500))
     expect(tunnels()).toBe(before)
   }, 30_000)
+
+  describe('with a token that runs out', () => {
+    const sessionId = `sess_${'0'.repeat(32)}`
+    const read = { op: 'agent.events', sessionId, after: -1, waitMs: 0 } as const
+    const command = () => ({
+      op: 'agent.remove' as const,
+      sessionId,
+      clientCommandId: randomUUID(),
+      idempotencyKey: randomUUID(),
+    })
+    /** Connected with a token that lives a minute, as each one is after the first connection. */
+    async function connected() {
+      const statuses = new Set<string>()
+      const h = await paired({ onChange: ([view]) => view && statuses.add(view.status) })
+      await h.sleep()
+      await h.machines.reach(h.id)
+      await h.machines.query(h.id, read)
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+      cleanups.push(() => vi.useRealTimers())
+      statuses.clear()
+      const before = h.tunnels()
+      return {
+        ...h,
+        statuses,
+        runOut: () => vi.setSystemTime(Date.now() + 61_000),
+        stays: () => {
+          expect(h.machines.list()[0]).toMatchObject({ status: 'connected', error: null })
+          expect([...statuses].filter((status) => status !== 'connected')).toEqual([])
+          expect(h.tunnels()).toBe(before)
+        },
+      }
+    }
+
+    it('stays connected while a read or a command takes longer than the token', async () => {
+      const { box, id, machines, runOut, stays } = await connected()
+      box.onRead = runOut
+      expect(await machines.query(id, read)).toMatchObject({ last: -1 })
+      expect(await machines.command(id, command())).toMatchObject({ accepted: true })
+      expect(box.carriedOut).toBe(1)
+      stays()
+    }, 30_000)
+
+    it('stays connected when a command or a chat begins with a token that ran out', async () => {
+      const { box, id, machines, runOut, stays } = await connected()
+      runOut()
+      expect(await machines.command(id, command())).toMatchObject({ accepted: true })
+      expect(box.carriedOut).toBe(1)
+      runOut()
+      await machines.subscribe('chat', { machineId: id, sessionId, desktop: true }, () => undefined)
+      await vi.waitFor(() => expect(box.streams).toBe(1))
+      stays()
+    }, 30_000)
+
+    it('stays connected to a host of Ari 0.6.0, which calls that revoked', async () => {
+      const { box, id, machines, runOut, stays } = await connected()
+      const holder = vi.spyOn(PairingService.prototype, 'holder')
+      cleanups.push(() => holder.mockRestore())
+      box.onRead = () => {
+        box.onRead = () => undefined
+        runOut()
+        holder.mockReturnValueOnce(undefined)
+      }
+      expect(await machines.query(id, read)).toMatchObject({ last: -1 })
+      stays()
+    }, 30_000)
+
+    it.each(['read', 'command'])('is called revoked when it is, during a %s', async (what) => {
+      const { box, id, machines } = await connected()
+      const [device] = box.remote.state().devices
+      box.onRead = () => void box.remote.revokeDevice(device!.deviceId)
+      await expect(
+        what === 'read' ? machines.query(id, read) : machines.command(id, command()),
+      ).rejects.toMatchObject({ code: what === 'read' ? 'access_revoked' : 'conflict' })
+      if (what === 'command')
+        await expect(machines.query(id, read)).rejects.toMatchObject({ code: 'access_revoked' })
+      expect(machines.list()[0]?.status).toBe('revoked')
+    }, 30_000)
+  })
 
   it('is never woken by what Ari does by itself', async () => {
     const { id, machines, sleep, ssh } = await paired()

@@ -19,6 +19,7 @@ import { RawWebSocket, handshake } from './testing/ws-client'
 import { createRemoteGateway, type RemoteGateway } from './gateway'
 import { ConnectLeaseVerifier } from './connect-lease'
 import { IdempotencyStore } from './idempotency'
+import { PairingService } from './pairing'
 
 const ALLOWED = 'http://127.0.0.1:5173'
 
@@ -517,6 +518,79 @@ describe('remote gateway command authentication', () => {
     const { status } = await call(gateway, '/command', COMMAND, { token })
     expect(status).toBe(401)
     expect(host.executed).toEqual([])
+  })
+})
+
+describe('a token that runs out while its request is carried out', () => {
+  /** A host in which `during` happens in the middle of each request. */
+  async function slow(during: (h: { pairing: PairingService; deviceId: string }) => void) {
+    let now = 1_000
+    let projects = ['proj_1']
+    const pairing = new PairingService({
+      now: () => now,
+      tokenTtlMs: 60_000,
+      projectIds: () => projects,
+    })
+    const key = deviceKey()
+    const live: boolean[] = []
+    const middle = (caller: RemoteCaller) => {
+      const { deviceId } = pairing.devices()[0]!
+      now += 61_000
+      // Another request signs in again meanwhile, which also forgets what ran out.
+      const { nonce } = pairing.challenge(deviceId)
+      expect(pairing.authorize(deviceId, { nonce, signature: key.sign(nonce) }).ok).toBe(true)
+      during({ pairing, deviceId })
+      live.push(caller.revalidate?.() !== undefined)
+    }
+    const host = fakeHost({
+      query: async (caller) => (middle(caller), { sessions: [] }),
+      execute: async (caller) => (middle(caller), { ok: true, result: { accepted: true } }),
+      sessionVisible: async (caller) => caller.projectIds.includes('proj_1'),
+    })
+    const gateway = await createRemoteGateway({
+      host,
+      pairing,
+      allowedOrigins: [ALLOWED],
+      port: 0,
+      now: () => now,
+    })
+    running.push(gateway)
+    const token = await paired(gateway, key)
+    return {
+      host,
+      live,
+      ask: (path: string, body: unknown) => call(gateway, path, body, { token }),
+      loseProject: () => (projects = []),
+    }
+  }
+
+  it.each([
+    ['/query', { op: 'session.list' }],
+    ['/command', COMMAND],
+  ])('is no reason to refuse the answer of %s, only the next request', async (path, body) => {
+    const h = await slow(() => undefined)
+    expect(await h.ask(path, body)).toMatchObject({ status: 200, body: { ok: true } })
+    expect(h.live).toEqual([true])
+    const next = await h.ask(path, body)
+    expect(next.status).toBe(401)
+    expect(errorCode(next.body)).toBe('unauthenticated')
+    expect(h.host.executed).toHaveLength(path === '/command' ? 1 : 0)
+  })
+
+  it.each([
+    ['/query', { op: 'session.list' }, 403, 'access_revoked'],
+    ['/command', COMMAND, 409, 'conflict'],
+  ])('still refuses %s when the device is revoked meanwhile', async (path, body, status, code) => {
+    const h = await slow(({ pairing, deviceId }) => pairing.revoke(deviceId))
+    const answer = await h.ask(path, body)
+    expect([answer.status, errorCode(answer.body)]).toEqual([status, code])
+    expect(h.live).toEqual([false])
+  })
+
+  it('still refuses what belongs to a project that the device loses meanwhile', async () => {
+    const h = await slow(() => h.loseProject())
+    const answer = await h.ask('/command', COMMAND)
+    expect([answer.status, errorCode(answer.body)]).toEqual([409, 'conflict'])
   })
 })
 
@@ -1147,6 +1221,24 @@ describe('isolated managed gateway', () => {
       ).status,
     ).toBe(403)
     expect(seen).toHaveLength(1)
+  })
+
+  it('refuses an answer when the lease ran out while the host worked on it', async () => {
+    const h = await managed(
+      fakeHost({
+        query: async () => {
+          h.advance(1000)
+          return { sessions: [] }
+        },
+      }),
+    )
+    const late = await call(
+      h.gateway,
+      '/query',
+      { op: 'session.list' },
+      { token: h.token, headers: { 'x-ari-connect-lease': h.lease } },
+    )
+    expect([late.status, errorCode(late.body)]).toEqual([403, 'access_revoked'])
   })
 
   it('never carries local all-project approval into managed HTTP or stream calls', async () => {
