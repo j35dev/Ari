@@ -405,6 +405,50 @@ describe('an offline machine', () => {
     expect(connects()).toHaveLength(1)
   })
 
+  it('is the default for a project that only it has, and is connected at Send', async () => {
+    machine.projects = projectCatalogFixture('there').projects
+    hosts = [
+      { ...base, hasProject: false },
+      { ...hosts[1]!, hasProject: true },
+    ]
+    render(<Draft />)
+    expect(screen.getByRole('button', { name: 'Execution machine' })).toHaveTextContent('Sandbox')
+    expect(
+      await screen.findByText('Sandbox is offline. Ari connects it when you send.'),
+    ).toBeInTheDocument()
+    expect(connects()).toHaveLength(0)
+    await write('Hello')
+    await waitFor(() => expect(client.prompt).toHaveBeenCalledOnce())
+    expect(connects().length).toBeGreaterThan(0)
+  })
+
+  it('wakes one that went to sleep unnoticed, also before its agents were found', async () => {
+    machine.projects = projectCatalogFixture('there').projects
+    hosts = [
+      { ...base, hasProject: false },
+      { ...sandbox, hasProject: true },
+    ]
+    let fail: (error: Error) => void = () => undefined
+    vi.mocked(client.catalog).mockImplementationOnce(
+      () => new Promise((_, reject) => (fail = reject)),
+    )
+    let answer: (machine: MachineView) => void = () => undefined
+    machine.connects = [new Promise((resolve) => (answer = resolve))]
+    const shown = render(<Draft />)
+    await screen.findByText('Finding your agents…')
+    await write('Hello')
+    expect(await screen.findByText('Connecting to Sandbox…')).toBeInTheDocument()
+    // The loss is noticed, and is not news any more: Ari is on it.
+    hosts = [hosts[0]!, { ...hosts[1]!, connected: false, usableCatalog: false, connects: true }]
+    shown.rerender(<Draft />)
+    await act(async () => fail(new Error('The Ari host stopped answering over SSH.')))
+    expect(screen.queryByText(/stopped answering/)).toBeNull()
+    expect(client.create).not.toHaveBeenCalled()
+    answer(view())
+    await waitFor(() => expect(client.prompt).toHaveBeenCalledOnce())
+    expect(client.create).toHaveBeenCalledOnce()
+  })
+
   it('stops waking it up when nobody waits for it any more', async () => {
     machine.connects = [new Promise(() => undefined)]
     render(<Draft />)

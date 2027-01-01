@@ -300,7 +300,11 @@ export function ProjectDraft({
     const remembered = hosts.find(
       (host) => host.id === lastManualHostId && manualEligibility(host) === null,
     )
-    const hostId = initialHostId ?? remembered?.id ?? 'local'
+    // A project that is not here runs where it is, also while that machine is asleep.
+    const owner = hosts.find((host) => host.id === 'local' && host.hasProject)
+      ? undefined
+      : hosts.find((host) => host.hasProject && machineChoice(host).selectable)
+    const hostId = initialHostId ?? remembered?.id ?? owner?.id ?? 'local'
     return {
       mode: 'manual',
       hostId,
@@ -409,6 +413,8 @@ export function ProjectDraft({
     [],
   )
   const [failure, setFailure] = useState<string | null>(restored.error)
+  /** Why this draft could not read from its machine. Says nothing once that is offline. */
+  const [readError, setReadError] = useState<string | null>(null)
   const handOff: typeof onCreated = (...args) => {
     onCreated(...args)
     endMachineSetup(draftId)
@@ -465,6 +471,7 @@ export function ProjectDraft({
     !catalogFailed &&
     selectedHost?.connected === true &&
     selectedHost.compatible === true
+  const shownFailure = failure ?? (selectedHost?.connected ? readError : null)
   const provider = catalog?.providers.find((row) => row.driverKind === pick?.driverKind)
   const model = provider?.models.find(
     (row) => row.id === pick?.modelId || row.aliases?.includes(pick?.modelId ?? ''),
@@ -530,6 +537,7 @@ export function ProjectDraft({
     const hostId = selection.hostId
     setListed(null)
     setCatalogFailed(false)
+    setReadError(null)
     if (!client || !hostId || !selectedHost?.connected || !selectedHost.compatible) return
     void client
       .catalog()
@@ -539,7 +547,7 @@ export function ProjectDraft({
       .catch((error) => {
         if (!alive) return
         setCatalogFailed(true)
-        setFailure(messageOf(error))
+        setReadError(messageOf(error))
       })
     return () => {
       alive = false
@@ -556,7 +564,7 @@ export function ProjectDraft({
         if (alive) setWorkspaces(next)
       })
       .catch((error) => {
-        if (alive) setFailure(messageOf(error))
+        if (alive) setReadError(messageOf(error))
       })
     return () => {
       alive = false
@@ -673,14 +681,17 @@ export function ProjectDraft({
   const send = (text: string, files: File[]) => {
     if (pendingRef.current || handingOff || autoSampling || attemptRef.current || restored.error)
       return false
-    const reason = preparing
+    // A connection can be dead before Ari knows, so a message does not wait for the
+    // first look at a machine's agents. It makes sure of the machine instead.
+    const settingUp = preparing || (finding && selection.hostId !== 'local')
+    const reason = settingUp
       ? // Nothing to say about an agent before the machine has named its own.
         catalog && pickReason
       : (validateSelection(selectedHost, false) ??
         pickReason ??
         (!projectId ? 'Choose the checkout on this machine.' : null))
     const hostId = selection.hostId
-    if (reason || !client || !hostId || (!preparing && (!pick || !projectId))) {
+    if (reason || !client || !hostId || (!settingUp && (!pick || !projectId))) {
       setFailure(reason)
       return false
     }
@@ -690,8 +701,8 @@ export function ProjectDraft({
       speed: pick.speed && offersSpeed(model, pick.speed) ? pick.speed : undefined,
     }
     const option = workspaces?.options.find((item) => item.token === workspaceToken)
-    if (preparing) {
-      if (machine === null || machine.status === 'failed') setUpMachine(hostId)
+    if (settingUp) {
+      if (!preparing || machine === null || machine.status === 'failed') setUpMachine(hostId)
       holdMessage(draftId)
     }
     pendingRef.current = true
@@ -700,9 +711,10 @@ export function ProjectDraft({
     void (async () => {
       let refused: string | null = null
       try {
-        const readyProject = preparing ? await machineSetupDone(draftId) : projectId
+        const found = settingUp ? await machineSetupDone(draftId) : projectId
         // The setup says by itself why it failed. The message stays where it was typed.
-        if (readyProject === null) return
+        if (found === null) return
+        const readyProject = preparing ? found : (projectId ?? found)
         const agent = chosen
           ? { pick: chosen, provider }
           : await agentOf(client, hostId, readyProject)
@@ -725,7 +737,7 @@ export function ProjectDraft({
             : selectedHost
         const currentHost = () => {
           // This view may be gone since the message was sent, and with it what it knew.
-          if (preparing && listedHost)
+          if (settingUp && listedHost)
             return {
               ...listedHost,
               connected: true,
@@ -780,7 +792,7 @@ export function ProjectDraft({
           : `${messageOf(error)} Select a machine manually.`
       } finally {
         if (refused !== null) setFailure(refused)
-        if (preparing) releaseMessage(draftId, refused)
+        if (settingUp) releaseMessage(draftId, refused)
         pendingRef.current = false
         setPending(false)
       }
@@ -926,12 +938,12 @@ export function ProjectDraft({
             {handingOff ? 'Opening session…' : checking ? 'Checking session…' : 'Starting session…'}
           </p>
         )}
-        {!waiting && !handingOff && (failure || attempt) && (
+        {!waiting && !handingOff && (shownFailure || attempt) && (
           <div className="mb-3 flex items-start gap-3 rounded-xl border border-border bg-surface-1 px-3.5 py-3">
             <span aria-hidden className="ari-status mt-[3px]" data-status="attention" />
             <div className="min-w-0 flex-1">
               <p role="status" className="text-[13px] text-fg">
-                {failure ?? 'Check the original submission before continuing.'}
+                {shownFailure ?? 'Check the original submission before continuing.'}
               </p>
               {attempt ? (
                 <div className="mt-2 flex flex-wrap gap-2">
@@ -962,7 +974,7 @@ export function ProjectDraft({
           disabled={
             waiting || handingOff || autoSampling || attempt !== null || restored.error !== null
           }
-          sendPending={waiting || handingOff || (finding && !preparing)}
+          sendPending={waiting || handingOff || (finding && selection.hostId === 'local')}
           sendNote={
             preparing
               ? null

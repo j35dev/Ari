@@ -247,6 +247,7 @@ it('routes normal remote session actions and file reads to their host without lo
   })
   invoke.mockImplementation(async (method: string, params?: unknown) => {
     if (method === 'machines.list') return [host]
+    if (method === 'machines.connect') return host
     if (method === 'machines.command') return { ok: true, result: { accepted: true } }
     if (method === 'machines.query') {
       const request = params as { machineId: string; query: { op: string } }

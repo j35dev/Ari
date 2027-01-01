@@ -95,16 +95,14 @@ describe('the agent an open draft goes to', () => {
     view.rerender(<ProjectDraft {...props} initialHostId="host-a" setup={{ driverKind: 'claude' }} />)
     await waitFor(async () => expect(await chip()).toHaveAccessibleName(/^Model: Claude/))
   })
-  it('names none, and sends nothing, until the agents have been found', async () => {
+  it('names none until the agents have been found', async () => {
     let found!: () => void
     vi.mocked(client.catalog).mockImplementation(() => new Promise((resolve) => { found = () => resolve(claudeToo()) }))
     const user = userEvent.setup()
     render(<ProjectDraft {...props} initialHostId="host-a" />)
     expect(await screen.findByText('Finding your agents…')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Model: / })).toBeNull()
-    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Early{Enter}')
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
-    expect(client.create).not.toHaveBeenCalled()
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Early')
     await act(async () => found())
     expect(await chip()).toHaveAccessibleName(/^Model: Codex/)
     expect(screen.queryByText('Finding your agents…')).toBeNull()
