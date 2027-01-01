@@ -233,8 +233,8 @@ sandbox. Only root can add those, so Ari shows one command to run there first.
   changes how host keys are checked, and it sends no logins or keys from your computer.
 - A sandbox that paused itself refuses SSH while it wakes up. Ari keeps trying for about 90 seconds.
 - After the connection is lost or Ari restarts, press **Reconnect**. That also starts a host that
-  stopped, for example after the server restarted. Ari does not reconnect over SSH by itself, because
-  that could start a server you stopped on purpose.
+  stopped, for example after the server restarted. Ari also connects again when you send a message, or
+  while an agent that works there is awaited. It does nothing else by itself, so a sandbox can sleep.
 - When the Ari on the server is older, its card shows **Update Ari there**. Sessions that are working are
   only stopped if you say so. If you installed the `.deb` yourself, Ari shows the command instead.
 - A container that forbids user namespaces, or signing in as root, needs **Run without the browser
