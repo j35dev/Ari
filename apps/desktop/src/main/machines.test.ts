@@ -702,6 +702,27 @@ describe('Machines with two real gateways and engines', () => {
     await vi.waitFor(() => expect(readdirSync(join(profile, 'memory'))).toEqual([]))
   }, 60_000)
 
+  it('remembers what an opened chat had missed', async () => {
+    const a = await realHost('A', undefined, 'sqlite')
+    const machines = client(temporary())
+    const id = await pair(machines, a)
+    const sessionId = 'sess_same'
+    await machines.command(
+      id,
+      command({ op: 'session.create', projectId: 'project_A', driverKind: 'codex' }),
+    )
+    const CHAT = { op: 'session.desktop.snapshot', sessionId, limit: 40 } as const
+    const { seq } = (await machines.query(id, CHAT)) as NonNullable<RemoteTranscriptPage>
+    await machines.command(id, command({ op: 'session.prompt', sessionId, text: 'simple prompt' }))
+    await a.engine.quiesce(sessionId)
+    const params = { machineId: id, sessionId, fromSeq: seq, desktop: true } as const
+    await machines.subscribe('open', params, () => undefined)
+    await vi.waitFor(async () => {
+      const page = (await machines.remembered(id, CHAT)) as RemoteTranscriptPage
+      expect(page?.messages.join()).toMatch(/simple prompt.*assistant/)
+    }, 8000)
+  }, 60_000)
+
   it('leaves nothing of a computer that was removed', async () => {
     const a = await realHost('A')
     const profile = temporary()

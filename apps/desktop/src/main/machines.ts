@@ -1219,7 +1219,7 @@ export class MachinesService {
                 : message.type === 'events.desktop.frame' && message.frame.kind === 'live'
                   ? [message.frame.event]
                   : []
-          if (message.type === 'events.desktop.frame' && message.frame.kind === 'live')
+          if (message.type === 'events.desktop.frame' && events.length > 0)
             this.#rereadSoon(params.machineId, params.sessionId)
           for (const event of events) pending.cursor = Math.max(pending.cursor ?? -1, event.seq)
           if (
