@@ -38,6 +38,8 @@ const eventBase = z.object({
   seq: z.number().int().nonnegative(),
   at: timestampSchema,
   sessionId: z.string(),
+  /** The same entry in the journal of the machine the session's agent runs on. */
+  remoteSeq: z.number().int().nonnegative().optional(),
 })
 
 export const journalEventSchema = z.discriminatedUnion('type', [

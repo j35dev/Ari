@@ -157,6 +157,7 @@ export const orchestrationTaskRecordSchema = z.object({
   effort: z.string().nullable(),
   workspaceMode: z.enum(['isolated', 'shared']),
   permissionMode: permissionModeSchema.optional(),
+  machine: z.string().optional(),
   attempts: z.array(taskAttemptSchema),
   currentAttemptId: id,
   results: z.array(resultPackageSchema),
@@ -231,6 +232,8 @@ const launch = {
   effort: z.string().nullable().default(null),
   permissionMode: permissionModeSchema.optional(),
   workspaceMode: z.enum(['isolated', 'shared']).default('isolated'),
+  /** The paired machine to run it on, by name; this PC when absent. */
+  machine: z.string().trim().min(1).max(200).optional(),
   contextId: id.optional(),
 }
 const resultDiffTarget = {

@@ -25,6 +25,8 @@ import {
   remoteArchiveOperationSchema,
   remoteTranscriptOperationSchema,
   remoteProjectOperationSchema,
+  remoteAgentOperationSchema,
+  type RemoteAgentCommand,
   type RemoteBotCommand,
   type RemoteCommand,
   type RemoteErrorCode,
@@ -170,6 +172,10 @@ function isBotCommand(command: RemoteCommand): command is RemoteBotCommand {
   return (REMOTE_BOT_COMMANDS as readonly string[]).includes(command.op)
 }
 
+function isAgentCommand(command: RemoteCommand): command is RemoteAgentCommand {
+  return remoteAgentOperationSchema.safeParse(command.op).success
+}
+
 /** What a finished command is filed under, which decides who may read its outcome back. */
 function scopeOf(command: RemoteCommand): Omit<RecordedOutcome, 'reply'> {
   if (command.op === 'session.create' || command.op === 'session.desktop.create') return { projectId: command.projectId }
@@ -191,6 +197,8 @@ function scopeOf(command: RemoteCommand): Omit<RecordedOutcome, 'reply'> {
     command.op === 'project.new'
   )
     return { account: true }
+  // An agent another computer runs here: the host lets each device reach only its own.
+  if (isAgentCommand(command)) return { account: true }
   // A deleted session is no longer there to be visible; the device that deleted it reads the outcome.
   if (command.op === 'session.destroy' || command.op === 'session.emptyArchive') return { account: true }
   return { sessionId: command.sessionId }
@@ -733,6 +741,10 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
       const parsed = remoteTranscriptOperationSchema.safeParse(operation)
       return parsed.success ? [parsed.data] : []
     })
+    const agentOperations = host.capabilities().flatMap((operation) => {
+      const parsed = remoteAgentOperationSchema.safeParse(operation)
+      return parsed.success ? [parsed.data] : []
+    })
     const projectOperations = host.capabilities().flatMap((operation) => {
       const parsed = remoteProjectOperationSchema.safeParse(operation)
       return parsed.success ? [parsed.data] : []
@@ -758,6 +770,9 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
         : {}),
       ...(transcriptOperations.length
         ? { transcriptExtension: { version: 1 as const, operations: transcriptOperations } }
+        : {}),
+      ...(agentOperations.length
+        ? { agentsExtension: { version: 1 as const, operations: agentOperations } }
         : {}),
       ...(projectOperations.length
         ? { projectsExtension: { version: 1 as const, operations: projectOperations } }
@@ -971,7 +986,8 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
         ),
       )
     }
-    const terminal = command.op.startsWith('terminal.')
+    // So would the pieces of an agent's code, which are safe to send again.
+    const terminal = command.op.startsWith('terminal.') || command.op === 'agent.code'
     if (!terminal && terminalReceipts.lookup(key) !== undefined)
       return reply(409, fail('idempotency_conflict', 'that key was used for another command'))
     const receipts =
@@ -1108,8 +1124,10 @@ export async function createRemoteGateway(options: RemoteGatewayOptions): Promis
     if (!fresh) return reply(403, fail('access_revoked', 'Remote access ended before delivery.'))
     // The visibility re-check must not cost a second transcript read: on a long
     // session that doubled the desktop's work for every phone refresh.
+    // An agent being set up has no session yet; the host answers null for one that is not this device's.
     if (
       'sessionId' in requested &&
+      !remoteAgentOperationSchema.safeParse(op).success &&
       !(host.sessionVisible
         ? await host.sessionVisible(fresh, requested.sessionId)
         : (await host.getSession(fresh, requested.sessionId)) !== undefined)
