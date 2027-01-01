@@ -399,13 +399,14 @@ export class RequestSupervisor {
     // Explicit parent-directed coordination must reach an idle coordinator too.
     // Downstream and sibling notes still wait for live steering or the next assignment.
     const turnId = source.activeTurnId ?? source.lastTurn?.turnId
-    // One on another machine may be out of reach before its first turn came back.
-    if (!turnId)
+    // One on another machine may be out of reach before its first turn came back,
+    // or between the start of a turn and the message that says who asked for it.
+    if (source.session.machine !== undefined && !source.asks.some((ask) => ask.turnId === turnId))
       return (
-        source.session.machine !== undefined &&
         source.session.createdBy?.kind === 'session' &&
         source.session.createdBy.sessionId === recipientId
       )
+    if (!turnId) return false
     return (
       (source.session.parentSessionId === recipientId &&
         turnRequester(source, turnId) === recipientId) ||

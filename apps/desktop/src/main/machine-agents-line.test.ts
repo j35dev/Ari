@@ -296,6 +296,50 @@ describe('a connection that is lost while an agent works', () => {
     await sides.report('Finished there.')
   })
 
+  it.each(['nothing', 'only the start of the turn'])(
+    'says that the machine is silent, and not that the task never began, when %s came back',
+    async (came) => {
+      const work = held()
+      const sides = await pair({ there: work.agent, timing: { noticeMs: 300, reconnectMs: [50] } })
+      const query = sides.service.query.bind(sides.service)
+      let shown = came === 'nothing' ? -1 : undefined
+      const copying = vi.spyOn(sides.service, 'query').mockImplementation(async (id, asked) => {
+        const answer = await query(id, asked)
+        if (asked.op !== 'agent.events' || !answer) return answer
+        const { events } = answer as { events: { type: string; seq: number }[] }
+        shown ??= events.find(({ type }) => type === 'turn.started')?.seq
+        const until = shown ?? Infinity
+        return {
+          events: events.filter(({ seq }) => seq <= until),
+          last:
+            shown === undefined ? (answer as { last: number }).last : Math.max(asked.after, until),
+          more: false,
+        }
+      })
+      const { child } = await sides.spawn()
+      await work.running()
+      const here = () => sides.pc.store.load(child.id)
+      await vi.waitFor(async () =>
+        expect((await here()).activeTurnId === null).toBe(came === 'nothing'),
+      )
+      await sides.cut()
+      copying.mockRestore()
+      expect((await here()).messages).toEqual([])
+      sides.saved.setAllowed(sides.machineId, false)
+      await sides.restartPc()
+      expect(await sides.report('has not answered for a while')).toContain(
+        'the user no longer lets agents work there',
+      )
+      work.finish()
+      await settledThere(sides, child.id)
+      sides.network.cut = false
+      await sides.pc.call('parent', 'session.diff', { targetSessionId: child.id })
+      await sides.report('Finished there.')
+      expect(sides.reports().filter((text) => text.includes('not started'))).toEqual([])
+      expect(work.started).toHaveLength(1)
+    },
+  )
+
   it.each(['', ', also after Ari was closed'])(
     'connects by itself for an agent at work%s, and its report arrives',
     async (closed) => {
@@ -324,6 +368,8 @@ describe('a connection that is lost while an agent works', () => {
       const sides = await pair({ timing: { noticeMs: 100, reconnectMs: [50] } })
       const { child } = await sides.spawn()
       await sides.report('Build there')
+      // A parent whose own turn is cut off by the restart is not woken again.
+      await sides.pc.engine.quiesce('parent')
       await sides.pc.engine.record(child.id, {
         type: 'background.task.updated',
         taskId: 'left-running',
