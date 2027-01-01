@@ -395,6 +395,40 @@ describe('setting up a computer over SSH', () => {
     expect(await machines.query(id, { op: 'project.list' })).toMatchObject([{ id: 'proj_1' }])
   }, 30_000)
 
+  it('waits for a sleeping computer after a click, and sends its setup script once', async () => {
+    const box = await host()
+    let refusals = 2
+    const ssh = fakeSsh(() => ({
+      endpoint: box.endpoint,
+      mode: refusals-- > 0 ? 'asleep' : 'run',
+    }))
+    const { machines } = client(ssh.deps)
+    const setup = machines.sshSetup(click)
+    await vi.waitFor(() => expect(machines.sshProgress('my-box')?.waking).toBe(true), 10_000)
+    expect(ssh.scripts.some((script) => script.includes('start_ari'))).toBe(false)
+    expect(await setup).toMatchObject({ ok: true })
+    expect(ssh.scripts.filter((script) => script.includes('start_ari'))).toHaveLength(1)
+
+    const { id } = machines.list()[0]!
+    for (const child of ssh.children) child.kill()
+    await Promise.all(ssh.children.map(ended))
+    refusals = 1
+    expect(await machines.connect(id)).toMatchObject({ status: 'offline' })
+    refusals = 2
+    expect(await machines.connect(id, true)).toMatchObject({ status: 'connected' })
+  }, 40_000)
+
+  it('ends a check that is cancelled, and its SSH process', async () => {
+    const ssh = fakeSsh(() => ({ mode: 'silent' }))
+    const { machines } = client(ssh.deps)
+    const checking = machines.sshCheck('my-box')
+    await vi.waitFor(() => expect(ssh.children).toHaveLength(1))
+    expect(machines.sshCancel('my-box')).toBe(true)
+    expect(await checking).toMatchObject({ ok: false, failure: { step: 'connect' } })
+    await ended(ssh.children[0]!)
+    expect(machines.sshCancel('my-box')).toBe(false)
+  })
+
   it('sends nothing for an address that is not one', async () => {
     const ssh = fakeSsh(() => ({}))
     const { machines } = client(ssh.deps)

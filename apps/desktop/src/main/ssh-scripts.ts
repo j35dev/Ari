@@ -55,6 +55,9 @@ sandbox() {
 }
 `
 
+/** Only shows that SSH gets in. */
+export const WAKE_SCRIPT = 'exit 0\n'
+
 /** Reads what is there. It changes nothing. */
 export const CHECK_SCRIPT = String.raw`${COMMON}
 main() {

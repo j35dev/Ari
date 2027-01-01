@@ -231,6 +231,7 @@ sandbox. Only root can add those, so Ari shows one command to run there first.
   Terminals are off unless you turn on **Allow terminals**.
 - Ari uses your own SSH client and config, including aliases, keys and `ProxyCommand`. It never
   changes how host keys are checked, and it sends no logins or keys from your computer.
+- A sandbox that paused itself refuses SSH while it wakes up. Ari keeps trying for about 90 seconds.
 - After the connection is lost or Ari restarts, press **Reconnect**. That also starts a host that
   stopped, for example after the server restarted. Ari does not reconnect over SSH by itself, because
   that could start a server you stopped on purpose.

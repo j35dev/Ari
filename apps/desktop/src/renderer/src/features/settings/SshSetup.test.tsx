@@ -31,13 +31,14 @@ function show(
   update = false,
 ) {
   const onDone = vi.fn(async () => undefined)
+  const onClose = vi.fn()
   mocks.invoke.mockImplementation(async (method) => {
     if (method === 'machines.sshCheck') return { ok: true, check: { ...empty, ...check } }
     if (method === 'machines.sshSetup') return setup
     return null
   })
-  render(<SshSetup address="my-server" update={update} onDone={onDone} onClose={vi.fn()} />)
-  return { onDone, user: userEvent.setup() }
+  render(<SshSetup address="my-server" update={update} onDone={onDone} onClose={onClose} />)
+  return { onDone, onClose, user: userEvent.setup() }
 }
 const sent = () =>
   mocks.invoke.mock.calls.filter(([method]) => method === 'machines.sshSetup').map(([, p]) => p)
@@ -87,6 +88,40 @@ describe('setting up a computer over SSH', () => {
     await user.click(screen.getByRole('switch', { name: 'Run without the browser sandbox' }))
     await user.click(button)
     expect(sent()).toEqual([{ ...click, withoutSandbox: true }])
+  })
+
+  it('says that a computer wakes up, and stops waiting when it is cancelled', async () => {
+    const onClose = vi.fn()
+    mocks.invoke.mockImplementation((method) =>
+      method === 'machines.sshCheck'
+        ? new Promise(() => undefined)
+        : Promise.resolve({ step: 'connect', percent: null, waking: true }),
+    )
+    const { unmount } = render(
+      <SshSetup address="my-server" onDone={vi.fn(async () => undefined)} onClose={onClose} />,
+    )
+    expect(screen.getByText('Checking my-server')).toBeInTheDocument()
+    expect(await screen.findByText('Waking up my-server')).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).toHaveBeenCalled()
+    unmount()
+    expect(mocks.invoke).toHaveBeenLastCalledWith('machines.sshCancel', { address: 'my-server' })
+  })
+
+  it.each([true, false])('closes a waiting setup only if it was cancelled: %s', async (stopped) => {
+    const { user, onClose } = show({})
+    const answer = mocks.invoke.getMockImplementation()!
+    mocks.invoke.mockImplementation((method, params) => {
+      if (method === 'machines.sshSetup') return new Promise(() => undefined)
+      if (method === 'machines.sshProgress')
+        return Promise.resolve({ step: 'connect', percent: null, waking: true })
+      return method === 'machines.sshCancel' ? Promise.resolve(stopped) : answer(method, params)
+    })
+    await user.click(await screen.findByRole('button', { name: /Install Ari/ }))
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(await screen.findByText('Waking up my-server')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).toHaveBeenCalledTimes(stopped ? 1 : 0)
   })
 
   it('says how many sessions an update stops', async () => {

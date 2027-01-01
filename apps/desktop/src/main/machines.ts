@@ -43,6 +43,7 @@ import {
 } from './machines-network'
 import { sshAddressOf } from './ssh-address'
 import { isOlder, setupFailure, SshSetup, SshSetupError, type AriRelease } from './ssh-setup'
+import { retryRefused } from './ssh-retry'
 import { SshError } from './ssh-tunnel'
 
 interface PendingRouteAttempt {
@@ -147,6 +148,9 @@ export class MachinesService {
       return { ok: false, failure: setupFailure(error) }
     }
   }
+  sshCancel(address: string): boolean {
+    return this.#ssh.cancel(sshAddressOf(address).origin)
+  }
   sshProgress(address: string): SshSetupProgress | null {
     return this.#ssh.progress(sshAddressOf(address).origin)
   }
@@ -173,8 +177,8 @@ export class MachinesService {
         ),
       }
     this.#settingUp.add(origin)
-    this.#ssh.report(origin, { step: 'connect', percent: null })
     try {
+      await this.#ssh.wake(origin)
       await this.#ssh.prepare(origin, params)
       this.#ssh.report(origin, { step: 'pair', percent: null })
       // A tunnel from before leads to a host that may have been replaced.
@@ -509,7 +513,7 @@ export class MachinesService {
       try {
         // SSH can outlive the host behind it, and only a new tunnel finds that out.
         if (start && !this.#settingUp.has(route.origin)) this.#network.release(route)
-        connection = await this.#createConnection(machineId, route).catch(
+        connection = await this.#createConnection(machineId, route, start).catch(
           async (error: unknown) => {
             if (!start || !(error instanceof SshError) || error.reason !== 'host_not_running')
               throw error
@@ -1056,7 +1060,12 @@ export class MachinesService {
     this.#pendingConnections.delete(connection)
     return connection
   }
-  async #createConnection(machineId: string, route: MachineRoute): Promise<Connection> {
+  async #createConnection(
+    machineId: string,
+    route: MachineRoute,
+    /** Wait for a computer that refuses SSH while it wakes up. */
+    wait = false,
+  ): Promise<Connection> {
     this.#assertOpen()
     const row = this.#registry.get(machineId)
     const controller = new AbortController()
@@ -1070,7 +1079,9 @@ export class MachinesService {
     this.#pendingRouteAttempts.add(attempt)
     let connection: Connection | undefined
     try {
-      const options = await this.#routeOptions(row, route, controller.signal)
+      const { signal } = controller
+      const open = () => this.#routeOptions(row, route, signal)
+      const options = await (wait ? retryRefused(open, { signal }) : open())
       this.#ensureRouteAttempt(attempt)
       const credential = new DesktopMachineCredential(
         machineId,

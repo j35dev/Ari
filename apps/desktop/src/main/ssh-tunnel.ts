@@ -234,7 +234,7 @@ export class SshTunnels {
   async run(
     origin: string,
     script: string,
-    options: { onLine?: (line: string) => void; timeoutMs?: number } = {},
+    options: { onLine?: (line: string) => void; timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<{ code: number | null; stdout: string; stderr: string }> {
     const address = parseSshAddress(origin)
     const child = this.#spawn(address, REMOTE_SCRIPT)
@@ -244,8 +244,13 @@ export class SshTunnels {
       partial = lines.pop()!.slice(-MAX_OUTPUT_BYTES)
       for (const line of lines) options.onLine?.(line)
     })
+    const stop = (): void => void child.kill()
+    options.signal?.addEventListener('abort', stop)
     child.stdin.end(script)
-    const exit = await this.#finished(address, child, options.timeoutMs)
+    const exit = await this.#finished(address, child, options.timeoutMs).finally(() =>
+      options.signal?.removeEventListener('abort', stop),
+    )
+    options.signal?.throwIfAborted()
     // 255 is SSH's own; the scripts sent here never use it.
     if (exit.code === 255) throw sshFailure(address, { ...exit, stdout: '' })
     return exit

@@ -8,6 +8,9 @@ process.stdout.write('Welcome to the box\n')
 if (mode === 'refused') {
   process.stderr.write('dev@box: Permission denied (publickey). token=secret\n')
   process.exitCode = 255
+} else if (mode === 'asleep') {
+  process.stderr.write('Connection closed by UNKNOWN port 65535\n')
+  process.exitCode = 255
 } else if (mode === 'missing') process.exitCode = 127
 else if (mode === 'silent') setInterval(() => undefined, 1000)
 else if (command === 'sh -s') {
