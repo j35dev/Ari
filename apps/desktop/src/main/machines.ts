@@ -111,6 +111,8 @@ export interface MachinesServiceDeps {
   onChange?: (machines: MachineView[]) => void
   /** Whether the user lets agents of this PC work there. */
   allowsAgents?: (machineId: string) => boolean
+  /** Whether a session there was deleted here, or not started yet, and is still to be deleted there. */
+  isLeaving?: (machineId: string, sessionId: string) => boolean
   /** Explicit test seam. Production registration never enables loopback. */
   allowLoopback?: boolean
   network?: MachineNetwork
@@ -1093,7 +1095,7 @@ export class MachinesService {
     const { op, ...params } = query
     const askedAt = Date.now()
     try {
-      const result = await connection.session.query(op, params)
+      const result = this.#withoutLeaving(machineId, op, await connection.session.query(op, params))
       this.#ensureActive(machineId, connection)
       const { status, identity } = this.#view(this.#registry.get(machineId))
       if (status === 'connected' && identity?.machineId !== undefined)
@@ -1116,7 +1118,14 @@ export class MachinesService {
     const { status, identity } = this.#view(this.#registry.get(machineId))
     if (identity?.machineId === undefined || status === 'revoked' || status === 'unpaired')
       return null
-    return this.#memory.recall(machineId, identity.machineId, query)
+    const answer = await this.#memory.recall(machineId, identity.machineId, query)
+    return this.#withoutLeaving(machineId, query.op, answer)
+  }
+  /** A chat that the user deleted is not listed again until its computer hears of it. */
+  #withoutLeaving(machineId: string, op: string, answer: unknown): unknown {
+    const { isLeaving } = this.#deps
+    if (op !== 'session.list' || !isLeaving || !Array.isArray(answer)) return answer
+    return answer.filter((row: { id?: unknown } | null) => !isLeaving(machineId, String(row?.id)))
   }
   /** Reads an open chat that went on once more, so that the memory has its end. */
   #rereadSoon(machineId: string, sessionId: string): void {

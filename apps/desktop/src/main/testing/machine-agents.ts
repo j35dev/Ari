@@ -439,6 +439,7 @@ export async function pcAndMachine(root: string, options: FixtureOptions = {}) {
       decisionPollMs: 2,
       reachLimitMs: 1000,
       allowsAgents: (id) => saved.allows(id),
+      isLeaving: (id, sessionId) => saved.isLeaving(id, sessionId),
       onChange: (views) => agents?.changed(views),
     })
     const side: Side = new Side(

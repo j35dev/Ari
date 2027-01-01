@@ -47,6 +47,11 @@ export class MachineAgentsStore {
   removals(): AgentRemoval[] {
     return [...this.#data.removals]
   }
+  isLeaving(machineId: string, sessionId: string): boolean {
+    return this.#data.removals.some(
+      (entry) => entry.sessionId === sessionId && entry.machineId === machineId,
+    )
+  }
   addRemoval(removal: AgentRemoval): void {
     if (this.#data.removals.some((entry) => entry.sessionId === removal.sessionId)) return
     this.#save({ ...this.#data, removals: [...this.#data.removals, removal] })

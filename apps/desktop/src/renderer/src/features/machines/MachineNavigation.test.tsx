@@ -64,6 +64,14 @@ it.each(['connected', 'offline'] as const)('shows an agent that a session here s
   expect(screen.getByText('Local task')).toBeVisible()
   expect(screen.queryByText('Host task')).toBeNull()
 })
+it('does not show an agent as a chat of its machine once it is deleted here', async () => {
+  const tree = (own: typeof localSession) => <MachinesProvider><Sidebar own={own} /></MachinesProvider>
+  const view = render(tree({ ...localSession, machine: { id: 'host-a', name: 'sandbox' } }))
+  await waitFor(() => expect(screen.getByTestId('cache')).toHaveTextContent('Host task'))
+  view.rerender(tree({ ...localSession, id: 'sess_other', title: 'Another task' }))
+  expect(screen.getByText('Another task')).toBeVisible()
+  expect(screen.queryByText('Host task')).toBeNull()
+})
 it('merges local and remote rows into one repository, retains offline ownership, and disables host administration', async () => {
   const user = userEvent.setup()
   render(<MachinesProvider><Sidebar /></MachinesProvider>)

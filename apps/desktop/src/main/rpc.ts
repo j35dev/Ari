@@ -3229,6 +3229,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         return safeStorageBox(safeStorage)
       },
       allowsAgents: (machineId) => machineAgentSettings.allows(machineId),
+      isLeaving: (machineId, sessionId) => machineAgentSettings.isLeaving(machineId, sessionId),
       onChange: (views) => {
         rpcRegistryRef?.publish('machines.updates', views)
         machineAgentsRef?.changed(views)

@@ -186,3 +186,39 @@ it('leaves neither the agent switch nor remembered chats of a machine that was r
   await vi.waitFor(() => expect(sides.saved.allows(sides.machineId)).toBe(false))
   expect(readdirSync(memory)).toEqual([])
 })
+
+it('does not list an agent again that was deleted here, also while its machine sleeps', async () => {
+  const sides = await pair()
+  await sides.ask()
+  const { child } = await sides.spawn()
+  await sides.report('on sandbox')
+  const { machineId } = sides
+  const ids = (rows: unknown) => (rows as { id: string }[]).map(({ id }) => id)
+  const live = async () => ids(await sides.service.query(machineId, { op: 'session.list' }))
+  const remembered = async () =>
+    ids(await sides.service.remembered(machineId, { op: 'session.list' }))
+  // Its launch is complete, so it is not noted for deletion any more.
+  expect(await live()).toEqual([child.id])
+
+  sides.saved.addRemoval({ machineId: 'another', sessionId: child.id })
+  expect(await live()).toEqual([child.id])
+  sides.saved.dropRemoval(child.id)
+  sides.saved.addRemoval({ machineId, sessionId: child.id })
+  expect(await live()).toEqual([])
+  sides.saved.dropRemoval(child.id)
+  expect(await live()).toEqual([child.id])
+
+  await sides.cut()
+  expect(await remembered()).toEqual([child.id])
+  await sides.pc.call('parent', 'session.destroy', {
+    targetSessionId: child.id,
+    idempotencyKey: 'destroy',
+  })
+  expect(await remembered()).toEqual([])
+  await sides.restartPc()
+  expect(await remembered()).toEqual([])
+  expect(await sides.host.store.exists(child.id)).toBe(true)
+  await sides.reconnect()
+  await vi.waitFor(() => expect(sides.saved.removals()).toEqual([]), { timeout: 20_000 })
+  expect(await live()).toEqual([])
+})
