@@ -3,7 +3,7 @@ import { ChevronDown, Monitor, Sparkles } from 'lucide-react'
 import { Popover } from '@ari/ui/popover'
 import { cx } from '../../lib/recipes'
 import { PICKER, PickerOption } from '../session/TextPicker'
-import { manualEligibility, type SelectionHost } from './machine-policy'
+import { machineChoice, type SelectionHost } from './machine-policy'
 
 export interface DraftMachineSelection {
   mode: 'manual' | 'auto'
@@ -16,8 +16,8 @@ const AUTO_MARK = <Sparkles size={15} strokeWidth={1.7} aria-hidden />
 
 /**
  * Which computer runs a new draft, as the first of the pickers under the
- * composer. Auto picks once from fresh resource data; a machine that cannot
- * take the draft stays listed, disabled, with the reason as its hint.
+ * composer. Auto picks once from fresh resource data. A machine says what choosing
+ * it does first, and one that cannot take the draft stays listed with the reason.
  */
 export function MachinePicker({
   hosts,
@@ -102,16 +102,16 @@ export function MachinePicker({
             onSelect={() => choose('auto')}
           />
           {hosts.map((host) => {
-            const reason = manualEligibility(host)
+            const { selectable, hint } = machineChoice(host)
             return (
               <PickerOption
                 key={host.id}
                 role="menuitem"
                 label={host.name}
-                hint={reason ?? undefined}
-                title={reason ?? host.name}
+                hint={hint ?? undefined}
+                title={hint ?? host.name}
                 mark={MACHINE_MARK}
-                disabled={reason !== null}
+                disabled={!selectable}
                 selected={selection.mode === 'manual' && selection.hostId === host.id}
                 onSelect={() => choose(host.id)}
               />

@@ -1,7 +1,8 @@
-import { useCallback, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { Project, ProjectAgent } from '@ari/contracts/project'
 import type { SessionSummary } from '@ari/contracts/rpc'
-import { remoteModelCatalogSchema, type RemoteModelCatalog, type RemoteHostResources } from '@ari/contracts/remote'
+import type { MachineView } from '@ari/contracts/machines'
+import { remoteModelCatalogSchema, type RemoteHostPermissions, type RemoteModelCatalog, type RemoteHostResources } from '@ari/contracts/remote'
 import type { SessionDefaults } from '../../App'
 import type { LastPick } from '../composer/last-pick'
 import type { OnboardingOutcome } from '../onboarding/onboarding-completion'
@@ -14,6 +15,9 @@ import type { ComposerSeed } from '../composer/Composer'
 import type { SessionScope } from '../session/session-client'
 import type { SelectionHost } from './machine-policy'
 import { isLooseGroup } from './loose-group'
+import { canSetUpProjects, UPDATE_FOR_PROJECTS } from './machine-projects'
+import { NO_REMOTE, NOT_ON_THIS_PC, useMachineSetup, type MachineSetup } from './machine-setup'
+import { remoteCheckout, repositoryGroupKey, type RepositoryGroup } from './repository-groups'
 
 const usable = (catalog: RemoteModelCatalog | null) => catalog?.providers.some((provider) =>
   provider.available !== false && provider.installed !== false && provider.authStatus !== 'unauthenticated' && provider.models.length > 0,
@@ -23,20 +27,52 @@ const resource = (sample: RemoteHostResources | null): SelectionHost['resources'
   availableMemoryBytes: sample.availableMemoryBytes, totalMemoryBytes: sample.totalMemoryBytes,
 } : null
 
-function selectionHosts(entry: ProjectDraftEntry, projects: Project[], metadata: ReturnType<typeof useMachines>,
+/**
+ * The draft's own group, with what its machines got since it was opened. A project
+ * that was just cloned runs this draft before the next list names it.
+ */
+function liveGroup(entry: ProjectDraftEntry, metadata: ReturnType<typeof useMachines>, setup: MachineSetup | null): RepositoryGroup {
+  const checkouts = [...entry.group.checkouts]
+  const add = (checkout: RepositoryGroup['checkouts'][number]) => {
+    if (!checkouts.some((item) => item.hostId === checkout.hostId && item.projectId === checkout.projectId)) checkouts.push(checkout)
+  }
+  for (const machine of metadata.machines)
+    for (const project of metadata.inventories.get(machine.id)?.projects ?? []) {
+      const checkout = remoteCheckout(machine, project)
+      if (repositoryGroupKey(checkout) === entry.groupId) add(checkout)
+    }
+  if (setup?.projectId && setup.groupId === entry.groupId)
+    add({ hostId: setup.hostId, hostName: setup.hostName, projectId: setup.projectId, name: entry.group.name,
+      checkoutLabel: entry.group.name, local: false, repository: null })
+  return checkouts.length === entry.group.checkouts.length ? entry.group : { ...entry.group, checkouts }
+}
+
+/** Why a machine cannot clone this project, before anybody asks it to. */
+function cloneReason(group: RepositoryGroup, machine: MachineView, permissions: RemoteHostPermissions | null | undefined): string | null {
+  if (!group.checkouts.some((checkout) => checkout.local)) return NOT_ON_THIS_PC
+  // A project is grouped by its remote; one without is a group of its own.
+  if (group.id.startsWith('checkout:')) return NO_REMOTE
+  if (machine.status !== 'connected') return null
+  if (!canSetUpProjects(machine)) return UPDATE_FOR_PROJECTS
+  return permissions?.projectScope.kind === 'ids' ? 'This machine gives this PC only some of its projects.' : null
+}
+
+function selectionHosts(entry: ProjectDraftEntry, group: RepositoryGroup, projects: Project[], metadata: ReturnType<typeof useMachines>,
   samples = metadata.resources): SelectionHost[] {
   // A chat's folder is made when it starts, so there is no project to find.
   const loose = isLooseGroup(entry.groupId)
   return [
     { id: 'local', name: 'This PC', connected: true, compatible: true,
-      hasProject: loose || entry.group.checkouts.some((checkout) => checkout.local && projects.some((project) => project.id === checkout.projectId && project.status !== 'missing')),
+      hasProject: loose || group.checkouts.some((checkout) => checkout.local && projects.some((project) => project.id === checkout.projectId && project.status !== 'missing')),
       usableCatalog: usable(metadata.localModels), preference: metadata.preferences.hostTiers.local ?? 'normal',
       resources: resource(samples.get('local') ?? null) },
     ...metadata.machines.map((machine) => {
       const inventory = metadata.inventories.get(machine.id)
       return { id: machine.id, name: machine.name, connected: machine.status === 'connected',
         compatible: machine.versionReady !== false && machine.identity?.machinesExtensions?.operations.includes('session.desktop.create') === true,
-        hasProject: entry.group.checkouts.some((checkout) => checkout.hostId === machine.id &&
+        connects: machine.status === 'offline' && machine.identity !== null,
+        ...(loose ? {} : { cloneReason: cloneReason(group, machine, inventory?.permissions) }),
+        hasProject: group.checkouts.some((checkout) => checkout.hostId === machine.id &&
           (loose || inventory?.projects.some((project) => project.id === checkout.projectId && project.status !== 'missing'))),
         usableCatalog: inventory?.permissions !== null && inventory?.permissions !== undefined && usable(inventory?.catalog ?? null),
         preference: metadata.preferences.hostTiers[machine.id] ?? 'normal', resources: resource(samples.get(machine.id) ?? null),
@@ -64,8 +100,14 @@ export function ProjectDraftPane({ entry, remembered, setup, projects, defaults,
   onCreated: (scope: SessionScope, seed?: ComposerSeed, pick?: ProjectAgent) => void
 }) {
   const metadata = useMachines()
-  const latest = useRef({ metadata, projects, defaults, remembered, createLocal })
-  latest.current = { metadata, projects, defaults, remembered, createLocal }
+  const machineSetup = useMachineSetup(entry.id)
+  const group = useMemo(() => liveGroup(entry, metadata, machineSetup), [entry, metadata, machineSetup])
+  const latest = useRef({ metadata, projects, defaults, remembered, createLocal, group })
+  latest.current = { metadata, projects, defaults, remembered, createLocal, group }
+  const { refreshInventory } = metadata
+  const added = machineSetup?.projectId
+  // The sidebar and the other pickers learn about the new project now, not at the next poll.
+  useEffect(() => { if (added) void refreshInventory() }, [added, refreshInventory])
   const clients = useMemo(() => new Map<string, ProjectDraftClient>(), [entry.id])
   const clientFor = useCallback((hostId: string) => {
     const previous = clients.get(hostId)
@@ -95,13 +137,13 @@ export function ProjectDraftPane({ entry, remembered, setup, projects, defaults,
       permissionMode: defaults.permissionMode, effort: null,
     }
   }, [])
-  const hosts = useMemo(() => selectionHosts(entry, projects, metadata), [entry, projects, metadata])
+  const hosts = useMemo(() => selectionHosts(entry, group, projects, metadata), [entry, group, projects, metadata])
   const refreshHosts = useCallback(async (hostIds: readonly string[]) => {
     const samples = await latest.current.metadata.refreshResources(hostIds)
-    return selectionHosts(entry, latest.current.projects, latest.current.metadata, samples)
+    return selectionHosts(entry, latest.current.group, latest.current.projects, latest.current.metadata, samples)
   }, [entry])
   const autoReady = metadata.inventoryReady
-  return <ProjectDraft draftId={entry.id} setup={setup} group={entry.group} hosts={hosts} initialHostId={entry.initialHostId}
+  return <ProjectDraft draftId={entry.id} setup={setup} machineSetup={machineSetup} group={group} hosts={hosts} initialHostId={entry.initialHostId}
     autoEnabled={metadata.preferences.autoEnabled} autoReady={autoReady} lastManualHostId={metadata.preferences.projectHosts[entry.groupId]}
     projectChoices={projectChoices} onSwitchProject={onSwitchProject} onNewProject={onNewProject} empty={empty} onSetUpAgent={onSetUpAgent} recents={recents} onOpenRecent={onOpenRecent}
     clientFor={clientFor} defaultFor={defaultFor} refreshHosts={refreshHosts} onCreated={onCreated}

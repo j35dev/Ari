@@ -371,6 +371,8 @@ function Shell({
   /** A project just made, opened or chosen in setup: its start page opens once Ari knows it. */
   const [projectToOpen, setProjectToOpen] = useState<{
     projectId: string
+    /** The machine it is on; `local` for this PC. */
+    hostId: string
     /** The catalog has been read since the project was added, so there is no more to wait for. */
     read?: boolean
     generation: number
@@ -1386,10 +1388,11 @@ function Shell({
   )
 
   /** Opens a project's start page here as soon as the catalog has it, unless the user moves on. */
-  const openWhenKnown = useCallback((projectId: string): void => {
+  const openWhenKnown = useCallback((projectId: string, hostId = 'local'): void => {
     const owner = splitLayoutSnapshot()
     setProjectToOpen({
       projectId,
+      hostId,
       generation: navigationGeneration.current,
       spaceId: spaceStoreSnapshot().activeSpaceId,
       paneId: activePaneOf(owner),
@@ -1841,6 +1844,7 @@ function Shell({
     // project.list can win the parallel refresh before repository identity.
     // Freeze the draft group only after the selected local checkout is catalogued.
     if (
+      projectToOpen.hostId === 'local' &&
       projectToOpen.read !== true &&
       (!inventoryReady ||
         !local?.catalog.projects.some((project) => project.id === projectToOpen.projectId))
@@ -1848,12 +1852,14 @@ function Shell({
       return
     const group = navigation.groups.find((entry) =>
       entry.checkouts.some(
-        (checkout) => checkout.local && checkout.projectId === projectToOpen.projectId,
+        (checkout) =>
+          checkout.hostId === projectToOpen.hostId &&
+          checkout.projectId === projectToOpen.projectId,
       ),
     )
     if (!group) return
     setProjectToOpen(null)
-    openProjectDraft(group, false, 'local')
+    openProjectDraft(group, false, projectToOpen.hostId)
     // Setup promised a ready composer: the caret waits in the new session,
     // and the finished stage zooms away only once it is there.
     focusComposerWhenReady(onLanded)
@@ -1990,9 +1996,9 @@ function Shell({
 
   /** Lands on the start page of a project the popup made or opened. */
   const startInNewProject = useCallback(
-    (projectId: string): void => {
+    (projectId: string, hostId?: string): void => {
       setNewSessionRequest(null)
-      openWhenKnown(projectId)
+      openWhenKnown(projectId, hostId)
       refreshProjects()
       void refreshInventory().finally(() =>
         setProjectToOpen((waiting) =>
@@ -3557,9 +3563,22 @@ function Shell({
         initialName={newProject?.name}
         knownPaths={openProjects.map((project) => project.path)}
         onClose={() => setNewProject(null)}
-        onReady={(projectId, made) => {
+        machines={machines.filter(
+          (machine) =>
+            machine.identity !== null && !['revoked', 'unpaired'].includes(machine.status),
+        )}
+        onReady={(projectId, made, hostId) => {
           if (made) setMadeProjects((ids) => new Set(ids).add(projectId))
-          startInNewProject(projectId)
+          startInNewProject(projectId, hostId)
+        }}
+        onCloned={({ name, hostName, error }) => {
+          refreshProjects()
+          void refreshInventory()
+          toast(
+            error === null
+              ? { tone: 'success', title: `${name} is ready on ${hostName}.` }
+              : { tone: 'warning', title: `${name} was not cloned.`, description: error },
+          )
         }}
       />
       <RenameProjectPopup

@@ -1,3 +1,4 @@
+import type { RemoteProjectCatalogEntry } from '@ari/contracts/remote'
 import type { SessionSummary } from '@ari/contracts/rpc'
 
 export interface RepositoryIdentity {
@@ -61,5 +62,20 @@ export function projectSessionSummary(
   return {
     ...summary, id: viewKey(summary.id), projectId: groupId,
     parentSessionId: summary.parentSessionId ? viewKey(summary.parentSessionId) : null,
+  }
+}
+
+/** One of a machine's own projects, as the groups compare it. */
+export function remoteCheckout(
+  machine: { id: string; name: string },
+  project: Pick<RemoteProjectCatalogEntry, 'id' | 'name' | 'repositoryIdentity'>,
+): ProjectCheckout {
+  const identity = project.repositoryIdentity
+  return {
+    hostId: machine.id, hostName: machine.name, projectId: project.id, name: project.name,
+    checkoutLabel: `${project.name} · ${project.id}`, local: false,
+    repository: identity ? {
+      canonicalKey: identity.canonicalKey, originKey: identity.origin?.canonicalKey, label: identity.origin?.displayName,
+    } : null,
   }
 }

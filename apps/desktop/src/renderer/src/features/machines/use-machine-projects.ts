@@ -2,7 +2,12 @@ import { useMemo } from 'react'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import type { Project } from '@ari/contracts/project'
 import { sessionViewKey, type SessionScope } from '../session/session-client'
-import { groupRepositories, projectSessionSummary, type ProjectCheckout } from './repository-groups'
+import {
+  groupRepositories,
+  projectSessionSummary,
+  remoteCheckout,
+  type ProjectCheckout,
+} from './repository-groups'
 import { useMachines } from './use-machines'
 import { isLooseGroup, LOOSE_GROUP_ID, looseGroup } from './loose-group'
 import { isTriagePath, TRIAGE_GROUP_ID, TRIAGE_GROUP_KEY } from '../triage/triage-group'
@@ -41,24 +46,8 @@ export function useMachineProjects(projects: Project[], localSessions: SessionSu
       }
     })
     for (const machine of machines)
-      for (const project of inventories.get(machine.id)?.projects ?? []) {
-        const identity = project.repositoryIdentity
-        checkouts.push({
-          hostId: machine.id,
-          hostName: machine.name,
-          projectId: project.id,
-          name: project.name,
-          checkoutLabel: `${project.name} · ${project.id}`,
-          local: false,
-          repository: identity
-            ? {
-                canonicalKey: identity.canonicalKey,
-                originKey: identity.origin?.canonicalKey,
-                label: identity.origin?.displayName,
-              }
-            : null,
-        })
-      }
+      for (const project of inventories.get(machine.id)?.projects ?? [])
+        checkouts.push(remoteCheckout(machine, project))
     const groups = groupRepositories(checkouts)
     const groupByCheckout = new Map(
       groups.flatMap((group) =>

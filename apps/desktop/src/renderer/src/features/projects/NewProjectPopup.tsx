@@ -1,9 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Folder, FolderOpen, Plus } from 'lucide-react'
+import { Folder, FolderOpen, GitBranch, Plus } from 'lucide-react'
+import { looksLikeCloneUrl, parseCloneUrl } from '@ari/contracts/clone-url'
 import type { DiscoveredProject, ProjectPlace } from '@ari/contracts/project'
+import type { FoundRepositories, ProjectClone } from '@ari/contracts/remote'
 import { createLogger } from '@ari/shared/logger'
 import { cx, rowAction } from '../../lib/recipes'
 import { rpc } from '../../lib/rpc'
+import {
+  addFoundRepository,
+  canSetUpProjects,
+  cloneProgress,
+  cloneProject,
+  connectMachine,
+  createRemoteProject,
+  foundRepositories,
+  UPDATE_FOR_PROJECTS,
+} from '../machines/machine-projects'
+import { TextPicker } from '../session/TextPicker'
 import { projectPathKey } from '../onboarding/project-path-key'
 import { EmojiPanel, nameOf, namingOf, ProjectNameField } from './ProjectNameField'
 import { ProjectPopup, PopupRule } from './ProjectPopup'
@@ -28,12 +41,25 @@ export interface NewProjectPopupProps {
   initialName?: string
   /** Folders Ari already has, so they are not offered again. */
   knownPaths: readonly string[]
+  /** Paired machines a project can go to as well; with none there is nothing to choose. */
+  machines?: readonly { id: string; name: string }[]
   onClose: () => void
-  /** The project is saved and ready to work in; `made` when its folder is new and empty. */
-  onReady: (projectId: string, made: boolean) => void
+  /**
+   * The project is saved and ready to work in; `made` when its folder is new and
+   * empty. `hostId` names the machine it is on when that is not this PC.
+   */
+  onReady: (projectId: string, made: boolean, hostId?: string) => void
+  /** A clone that went on after the popup was closed has ended. */
+  onCloned?: (clone: { name: string; hostName: string; error: string | null }) => void
 }
 
-/** Makes a project, or adds a folder that is already on this computer. */
+/** What another machine said about the projects it can take. */
+type Remote =
+  | { status: 'connecting'; waking: boolean }
+  | { status: 'ready'; repositories: FoundRepositories['repositories'] }
+  | { status: 'failed'; message: string; retry: boolean }
+
+/** Makes a project, clones one, or adds a folder that is already there. */
 export function NewProjectPopup(props: NewProjectPopupProps) {
   return (
     <ProjectPopup open={props.open} label="New project" onClose={props.onClose}>
@@ -42,7 +68,16 @@ export function NewProjectPopup(props: NewProjectPopupProps) {
   )
 }
 
-function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProjectPopupProps) {
+const NO_MACHINES: NonNullable<NewProjectPopupProps['machines']> = []
+
+function NewProject({
+  initialName = '',
+  knownPaths,
+  machines = NO_MACHINES,
+  onClose,
+  onReady,
+  onCloned,
+}: NewProjectPopupProps) {
   const [naming, setNaming] = useState(() => namingOf(initialName))
   const [picking, setPicking] = useState(false)
   const [parent, setParent] = useState<string>()
@@ -58,6 +93,19 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
   const listRef = useRef<HTMLDivElement>(null)
   const alive = useRef(true)
   const name = nameOf(naming)
+  const [hostId, setHostId] = useState('local')
+  const hostName = machines.find((machine) => machine.id === hostId)?.name ?? 'This PC'
+  const away = hostId !== 'local'
+  const [remote, setRemote] = useState<Remote>({ status: 'connecting', waking: false })
+  const [asked, setAsked] = useState(0)
+  const [cloning, setCloning] = useState<{
+    name: string
+    clone: ProjectClone | null
+    stop: AbortController
+  } | null>(null)
+  /** What is typed is an address, good or not, rather than a name. */
+  const address = looksLikeCloneUrl(naming.text) ? parseCloneUrl(naming.text) : null
+  const folderFor = address?.ok ? address.name : address ? null : name
 
   useEffect(() => {
     alive.current = true
@@ -79,13 +127,49 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
     // Looked up once, as the popup opens.
   }, [])
 
+  // Another machine is connected, and asked what it has, because the user just chose it.
+  useEffect(() => {
+    if (hostId === 'local') return
+    const stop = new AbortController()
+    const tell = (next: Remote): void => {
+      if (!stop.signal.aborted) setRemote(next)
+    }
+    tell({ status: 'connecting', waking: false })
+    void (async () => {
+      const machine = await connectMachine(hostId, stop.signal, () =>
+        tell({ status: 'connecting', waking: true }),
+      )
+      if (!canSetUpProjects(machine))
+        return tell({ status: 'failed', message: UPDATE_FOR_PROJECTS, retry: false })
+      const listed = await foundRepositories(hostId, stop.signal)
+      tell(
+        listed
+          ? { status: 'ready', repositories: listed.repositories }
+          : {
+              status: 'failed',
+              message:
+                'This machine gives this PC only some of its projects, so none can be added.',
+              retry: false,
+            },
+      )
+    })().catch((failure: unknown) =>
+      tell({ status: 'failed', message: explain(failure), retry: true }),
+    )
+    return () => stop.abort()
+  }, [hostId, asked])
+
   // Where the folder would go, asked again as the name settles.
   useEffect(() => {
+    if (hostId !== 'local') return
     let current = true
     const timer = setTimeout(
       () => {
         void rpc
-          .invoke('project.place', { name: name ?? 'project', parent })
+          .invoke('project.place', {
+            name: folderFor ?? 'project',
+            // A clone goes where projects are kept; only a new one can be put elsewhere.
+            parent: address ? undefined : parent,
+          })
           .then((next) => {
             if (!current) return
             setPlace(next)
@@ -103,8 +187,13 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
       current = false
       clearTimeout(timer)
     }
-  }, [name, parent])
+  }, [hostId, folderFor, address === null, parent])
 
+  const ready = (id: string, made: boolean): void => {
+    onClose()
+    if (away) onReady(id, made, hostId)
+    else onReady(id, made)
+  }
   const run = async (work: () => Promise<string | null>, made = false): Promise<void> => {
     if (busy) return
     setBusy(true)
@@ -112,10 +201,7 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
     setPlaceError(null)
     try {
       const id = await work()
-      if (id !== null && alive.current) {
-        onClose()
-        onReady(id, made)
-      }
+      if (id !== null && alive.current) ready(id, made)
     } catch (failure) {
       log.warn('new project failed', failure)
       if (alive.current) setError(explain(failure))
@@ -123,14 +209,66 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
       if (alive.current) setBusy(false)
     }
   }
+  const clone = (): void => {
+    if (!address || busy) return
+    if (!address.ok) {
+      setError(address.reason)
+      return
+    }
+    const stop = new AbortController()
+    const repository = address.name
+    setBusy(true)
+    setError(null)
+    setCloning({ name: repository, clone: null, stop })
+    void cloneProject(
+      hostId,
+      { url: address.url },
+      {
+        signal: stop.signal,
+        onProgress: (next) => {
+          if (alive.current) setCloning({ name: repository, clone: next, stop })
+        },
+      },
+    )
+      .then(
+        (done) => {
+          if (alive.current) ready(done.projectId, false)
+          else onCloned?.({ name: repository, hostName, error: null })
+        },
+        (failure: unknown) => {
+          if (stop.signal.aborted) return
+          if (alive.current) setError(explain(failure))
+          else onCloned?.({ name: repository, hostName, error: explain(failure) })
+        },
+      )
+      .finally(() => {
+        if (!alive.current) return
+        setBusy(false)
+        setCloning(null)
+      })
+  }
   const create = (): void => {
+    if (address) {
+      clone()
+      return
+    }
     if (name === null) {
       setError('Give the project a name first.')
       inputRef.current?.focus()
       return
     }
-    void run(async () => (await rpc.invoke('project.create', { name, parent })).projectId, true)
+    void run(
+      async () =>
+        away
+          ? (await createRemoteProject(hostId, name, AbortSignal.timeout(60_000))).projectId
+          : (await rpc.invoke('project.create', { name, parent })).projectId,
+      true,
+    )
   }
+  const addFound = (token: string): void =>
+    void run(
+      async () => (await addFoundRepository(hostId, token, AbortSignal.timeout(60_000))).projectId,
+    )
   const openFolder = (path: string): void =>
     void run(async () => (await rpc.invoke('project.open', { path })).id)
   const browse = (): void =>
@@ -149,7 +287,19 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
     inputRef.current?.focus()
   }
 
-  const actions = [create, browse, ...found.map((project) => () => openFolder(project.path))]
+  const repositories = remote.status === 'ready' ? remote.repositories : []
+  const actions = away
+    ? remote.status === 'ready'
+      ? [
+          create,
+          ...repositories.map(
+            ({ token }) =>
+              () =>
+                addFound(token),
+          ),
+        ]
+      : []
+    : [create, browse, ...found.map((project) => () => openFolder(project.path))]
 
   useLayoutEffect(() => {
     listRef.current
@@ -179,13 +329,16 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
       className="flex min-h-0 flex-col"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
+          // An open machine list takes this Escape for itself.
+          if (event.currentTarget.querySelector('[aria-haspopup="listbox"][aria-expanded="true"]'))
+            return
           event.preventDefault()
           event.stopPropagation()
           onClose()
           return
         }
         // The Change button and the emoji list keep their own keys.
-        if (event.target !== inputRef.current) return
+        if (event.target !== inputRef.current || actions.length === 0) return
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault()
           const step = event.key === 'ArrowDown' ? 1 : -1
@@ -199,7 +352,10 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
       <ProjectNameField
         value={naming}
         onChange={(next) => {
-          setNaming(next)
+          // The field is long enough for an address; a name is not.
+          setNaming(
+            looksLikeCloneUrl(next.text) ? next : { ...next, text: next.text.slice(0, 100) },
+          )
           setActive(0)
           setError(null)
           setPlaceError(null)
@@ -208,7 +364,32 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
         picking={picking}
         onPicking={setPicking}
         invalid={error !== null}
-        trailing={<kbd className="shrink-0 font-ui text-xs text-fg-subtle">esc</kbd>}
+        maxLength={2048}
+        placeholder="Name your project or paste a Git URL"
+        trailing={
+          <>
+            {machines.length > 0 ? (
+              <TextPicker
+                label="Machine"
+                value={hostId}
+                side="bottom"
+                disabled={busy}
+                onChange={(next) => {
+                  setHostId(next)
+                  setActive(0)
+                  setError(null)
+                  setPlaceError(null)
+                  inputRef.current?.focus()
+                }}
+                options={[
+                  { value: 'local', label: 'This PC' },
+                  ...machines.map((machine) => ({ value: machine.id, label: machine.name })),
+                ]}
+              />
+            ) : null}
+            <kbd className="shrink-0 font-ui text-xs text-fg-subtle">esc</kbd>
+          </>
+        }
       />
       <PopupRule />
       {picking ? (
@@ -227,47 +408,104 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
           aria-label="New project"
           className="ari-scroll flex max-h-[360px] min-h-0 flex-col gap-px overflow-y-auto"
         >
-          <div {...rowProps(0)} style={{ height: 48 }} aria-disabled={name === null}>
-            <span aria-hidden className={mark}>
-              <Plus size={16} strokeWidth={1.7} />
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span
-                className={cx(
-                  'truncate text-sm font-medium',
-                  name === null ? 'text-fg-muted' : 'text-fg',
-                )}
-              >
-                {busy && active === 0
-                  ? 'Creating…'
-                  : name === null
-                    ? 'Create a new project'
-                    : `Create “${naming.text.trim()}”`}
-              </span>
-              {place ? (
-                <span
-                  className="flex min-w-0 items-center gap-1 text-xs text-fg-subtle"
-                  title={name === null ? place.parent : place.path}
+          {away && remote.status !== 'ready' ? (
+            <div className="flex min-h-12 items-center gap-2.5 px-2.5 py-2 text-[13px] leading-snug text-fg-subtle">
+              <p role="status" className="min-w-0 flex-1">
+                {remote.status === 'failed'
+                  ? remote.message
+                  : remote.waking
+                    ? `Connecting to ${hostName}. It may be waking up…`
+                    : `Connecting to ${hostName}…`}
+              </p>
+              {remote.status === 'failed' && remote.retry ? (
+                <button
+                  type="button"
+                  onClick={() => setAsked((count) => count + 1)}
+                  className={cx(rowAction, 'w-auto px-1.5 text-xs h-6')}
                 >
-                  <span className="shrink-0">Folder:</span>
-                  <span className="truncate font-mono [direction:rtl]">
-                    <bdi>{name === null ? place.parent : place.path}</bdi>
-                  </span>
-                </span>
+                  Try again
+                </button>
               ) : null}
-            </span>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                void changeParent()
-              }}
-              className={cx(rowAction, 'w-auto px-1.5 text-xs h-6')}
+            </div>
+          ) : (
+            <div
+              {...rowProps(0)}
+              style={{ height: 48 }}
+              aria-disabled={address ? !address.ok : name === null}
             >
-              Change
-            </button>
-          </div>
-          {name !== null && place?.taken ? (
+              <span aria-hidden className={mark}>
+                {address ? (
+                  <GitBranch size={16} strokeWidth={1.7} />
+                ) : (
+                  <Plus size={16} strokeWidth={1.7} />
+                )}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span
+                  className={cx(
+                    'truncate text-sm font-medium',
+                    (address ? !address.ok : name === null) ? 'text-fg-muted' : 'text-fg',
+                  )}
+                >
+                  {cloning
+                    ? `Cloning “${cloning.name}”`
+                    : busy && active === 0
+                      ? 'Creating…'
+                      : address
+                        ? address.ok
+                          ? `Clone “${address.name}”`
+                          : 'Clone a repository'
+                        : name === null
+                          ? 'Create a new project'
+                          : `Create “${naming.text.trim()}”`}
+                </span>
+                {cloning ? (
+                  <span className="truncate text-xs tabular-nums text-fg-subtle">
+                    {cloning.clone ? cloneProgress(cloning.clone) : 'Starting'}
+                  </span>
+                ) : away ? (
+                  <span className="truncate text-xs text-fg-subtle">
+                    {address ? `With the Git sign-in of ${hostName}` : `On ${hostName}`}
+                  </span>
+                ) : place && (!address || address.ok) ? (
+                  <span
+                    className="flex min-w-0 items-center gap-1 text-xs text-fg-subtle"
+                    title={folderFor === null ? place.parent : place.path}
+                  >
+                    <span className="shrink-0">Folder:</span>
+                    <span className="truncate font-mono [direction:rtl]">
+                      <bdi>{folderFor === null ? place.parent : place.path}</bdi>
+                    </span>
+                  </span>
+                ) : null}
+              </span>
+              {cloning ? (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    cloning.stop.abort()
+                    inputRef.current?.focus()
+                  }}
+                  className={cx(rowAction, 'w-auto px-1.5 text-xs h-6')}
+                >
+                  Cancel
+                </button>
+              ) : away || address ? null : (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    void changeParent()
+                  }}
+                  className={cx(rowAction, 'w-auto px-1.5 text-xs h-6')}
+                >
+                  Change
+                </button>
+              )}
+            </div>
+          )}
+          {!away && folderFor !== null && place?.taken ? (
             <p className="px-2.5 pb-1.5 pl-[38px] text-xs leading-snug text-fg-subtle">
               There is already a “{place.taken}” folder there, so this one will be “{place.folder}”.
             </p>
@@ -277,33 +515,63 @@ function NewProject({ initialName = '', knownPaths, onClose, onReady }: NewProje
               {error}
             </p>
           ) : null}
-          <p aria-hidden className="px-2.5 pb-1 pt-2.5 text-xs font-medium text-fg-subtle">
-            From this PC
-          </p>
-          <div {...rowProps(1)} style={{ height: 36 }}>
-            <span aria-hidden className={mark}>
-              <FolderOpen size={16} strokeWidth={1.6} />
-            </span>
-            <span className="min-w-0 flex-1 truncate text-sm text-fg">Choose a folder…</span>
-          </div>
-          {found.map((project, index) => (
-            <div
-              key={project.path}
-              {...rowProps(index + 2)}
-              style={{ height: 36 }}
-              title={project.path}
-            >
-              <span aria-hidden className={mark}>
-                <Folder size={16} strokeWidth={1.6} />
-              </span>
-              <span className="shrink-0 truncate text-sm text-fg">
-                {project.name || folderName(project.path)}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-right font-mono text-xs text-fg-subtle [direction:rtl]">
-                <bdi>{project.path}</bdi>
-              </span>
-            </div>
-          ))}
+          {away ? (
+            remote.status === 'ready' ? (
+              <>
+                <p className="px-2.5 pb-1 pt-2.5 text-xs font-medium text-fg-subtle">
+                  {repositories.length > 0
+                    ? `Found on ${hostName}`
+                    : `No other repositories were found on ${hostName}.`}
+                </p>
+                {repositories.map((repository, index) => (
+                  <div
+                    key={repository.token}
+                    {...rowProps(index + 1)}
+                    style={{ height: 36 }}
+                    title={repository.branch ? `On ${repository.branch}` : undefined}
+                  >
+                    <span aria-hidden className={mark}>
+                      <Folder size={16} strokeWidth={1.6} />
+                    </span>
+                    <span className="shrink-0 truncate text-sm text-fg">{repository.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-right text-xs text-fg-subtle">
+                      {repository.repository}
+                    </span>
+                  </div>
+                ))}
+              </>
+            ) : null
+          ) : (
+            <>
+              <p aria-hidden className="px-2.5 pb-1 pt-2.5 text-xs font-medium text-fg-subtle">
+                From this PC
+              </p>
+              <div {...rowProps(1)} style={{ height: 36 }}>
+                <span aria-hidden className={mark}>
+                  <FolderOpen size={16} strokeWidth={1.6} />
+                </span>
+                <span className="min-w-0 flex-1 truncate text-sm text-fg">Choose a folder…</span>
+              </div>
+              {found.map((project, index) => (
+                <div
+                  key={project.path}
+                  {...rowProps(index + 2)}
+                  style={{ height: 36 }}
+                  title={project.path}
+                >
+                  <span aria-hidden className={mark}>
+                    <Folder size={16} strokeWidth={1.6} />
+                  </span>
+                  <span className="shrink-0 truncate text-sm text-fg">
+                    {project.name || folderName(project.path)}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-right font-mono text-xs text-fg-subtle [direction:rtl]">
+                    <bdi>{project.path}</bdi>
+                  </span>
+                </div>
+              ))}
+            </>
+          )}
         </div>
       )}
     </div>

@@ -20,6 +20,10 @@ export interface SelectionHost {
     availableMemoryBytes: number | null
     totalMemoryBytes: number | null
   } | null
+  /** Paired and only offline: choosing it connects it. */
+  connects?: boolean
+  /** Why the project cannot be cloned there; null when it can, absent when nobody has looked. */
+  cloneReason?: string | null
 }
 export type AutoSelection =
   | { hostId: string; reason: string }
@@ -31,6 +35,28 @@ export function manualEligibility(host: SelectionHost): string | null {
   if (!host.hasProject) return 'This repository has no checkout on this machine.'
   if (!host.usableCatalog) return 'No usable agent catalog on this machine.'
   return null
+}
+
+/**
+ * What choosing a machine by hand leads to. One that cannot run the draft yet
+ * can still be chosen when connecting it or cloning the project there fixes that.
+ */
+export function machineChoice(host: SelectionHost): { selectable: boolean; hint: string | null } {
+  const reason = manualEligibility(host)
+  if (reason === null) return { selectable: true, hint: null }
+  if (!host.connected) {
+    if (!host.connects) return { selectable: false, hint: reason }
+    // Known without asking the machine, which would only say the same.
+    return !host.hasProject && host.cloneReason
+      ? { selectable: false, hint: host.cloneReason }
+      : { selectable: true, hint: 'Offline. Connects when you choose it.' }
+  }
+  if (!host.compatible || host.hasProject || host.cloneReason === undefined)
+    return { selectable: false, hint: reason }
+  if (host.cloneReason !== null) return { selectable: false, hint: host.cloneReason }
+  return host.usableCatalog
+    ? { selectable: true, hint: 'Clones the project there' }
+    : { selectable: false, hint: manualEligibility({ ...host, hasProject: true }) }
 }
 
 export function resourceEligibility(host: SelectionHost, now: number): string | null {
