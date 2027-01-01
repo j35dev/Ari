@@ -25,8 +25,8 @@ function ResourceProbe() {
     <button onClick={() => void metadata.refreshResources(['local', 'host-a'])}>Sample Auto resources</button></>
 }
 afterEach(() => vi.useRealTimers())
-function Sidebar() {
-  const nav = useMachineProjects([localProject], [localSession])
+function Sidebar({ own = localSession }: { own?: typeof localSession }) {
+  const nav = useMachineProjects([localProject], [own])
   const metadata = useMachines()
   return <><output data-testid="cache">{JSON.stringify([...metadata.inventories])}</output>
     <SessionsUnderProjects projects={nav.sidebarProjects} sessions={nav.sessions} activeSessionId={null}
@@ -49,6 +49,20 @@ beforeEach(() => {
     if (result === undefined) throw new Error(`Unexpected ${method}`)
     return { ok: true, result }
   })
+})
+it('shows an agent that a session here started there once, with its own helpers below it', async () => {
+  const helper = { ...remoteSession, id: 'sess_helper', title: 'Helper there', parentSessionId: 'sess_same' }
+  const mocked = mocks.invoke.getMockImplementation()!
+  mocks.invoke.mockImplementation(async (method, params) =>
+    params?.query?.op === 'session.list'
+      ? { ok: true, result: [remoteSession, helper] }
+      : mocked(method, params),
+  )
+  render(<MachinesProvider><Sidebar own={{ ...localSession, machine: { id: 'host-a', name: 'sandbox' } }} /></MachinesProvider>)
+  const row = (await screen.findByText('Helper there')).closest('[data-session-role]')
+  expect(row).toHaveAttribute('data-session-role', 'child')
+  expect(screen.getByText('Local task')).toBeVisible()
+  expect(screen.queryByText('Host task')).toBeNull()
 })
 it('merges local and remote rows into one repository, retains offline ownership, and disables host administration', async () => {
   const user = userEvent.setup()

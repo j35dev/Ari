@@ -659,6 +659,23 @@ function MachineCard({
           </p>
         )}
 
+        {machine.status !== 'unpaired' &&
+          machine.status !== 'revoked' &&
+          machine.status !== 'pairing' && (
+            <SettingsRow label="Let agents work here">
+              <Switch
+                aria-label={`Let agents work on ${machine.name}`}
+                checked={machine.allowAgents === true}
+                disabled={busy}
+                onCheckedChange={(allowed) =>
+                  void run(() =>
+                    rpc.invoke('machines.setAllowAgents', { machineId: machine.id, allowed }),
+                  )
+                }
+              />
+            </SettingsRow>
+          )}
+
         {/* Connection details: the routes Ari tries, and what the host granted. */}
         <div className="px-4 pb-3.5 pt-2.5">
           <div

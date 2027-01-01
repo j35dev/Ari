@@ -3458,7 +3458,9 @@ function Shell({
                           </SessionClientProvider>
                         ) : (
                           <div className="flex h-full items-center justify-center p-8 text-center text-sm text-fg-subtle">
-                            Open a project to browse its files here.
+                            {activeSession?.machine
+                              ? `The files of this chat are on ${activeSession.machine.name}.`
+                              : 'Open a project to browse its files here.'}
                           </div>
                         )}
                       </div>

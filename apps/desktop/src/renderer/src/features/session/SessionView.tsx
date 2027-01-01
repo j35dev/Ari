@@ -452,7 +452,10 @@ function SessionViewContent({
   const [workspaceInfo, setWorkspaceInfo] = useState<{
     sessionId: string
     workspace: Session['workspace']
+    machine: Session['machine']
   } | null>(null)
+  /** The machine its agent runs on, when that is not where this chat is kept. */
+  const workMachine = workspaceInfo?.sessionId === sessionId ? workspaceInfo.machine : undefined
   const managedWorkspace =
     workspaceInfo?.sessionId === sessionId && workspaceInfo.workspace?.kind === 'managed-worktree'
       ? workspaceInfo.workspace
@@ -642,9 +645,11 @@ function SessionViewContent({
   const machineLabel =
     clientScope.kind === 'remote'
       ? `${host?.name ?? 'Remote machine'}${host?.status === 'connected' ? '' : ` · ${host?.status ?? 'unavailable'}`}`
-      : machines.length > 0
-        ? 'This PC'
-        : null
+      : workMachine
+        ? `${workMachine.name}${machines.find((item) => item.id === workMachine.id)?.status === 'connected' ? '' : ' · offline'}`
+        : machines.length > 0
+          ? 'This PC'
+          : null
   const modelLabel = useCallback(
     (kind: DriverKind, id: string) =>
       catalogModels
@@ -953,7 +958,11 @@ function SessionViewContent({
           }
           setReadAloud(isHelmSession(m.session))
           if (m.session.title.trim().length > 0) sessionTitleRef.current = m.session.title
-          setWorkspaceInfo({ sessionId, workspace: m.session.workspace })
+          setWorkspaceInfo({
+            sessionId,
+            workspace: m.session.workspace,
+            machine: m.session.machine,
+          })
           setMetadataFailureSession(null)
           setProviderSwitchable(canSwitchProvider(m.session))
           setHelm(isHelmSession(m.session))
@@ -1006,7 +1015,11 @@ function SessionViewContent({
   const applyEvent = useCallback((event: JournalEvent, live: boolean) => {
     switch (event.type) {
       case 'session.created':
-        setWorkspaceInfo({ sessionId, workspace: event.session.workspace })
+        setWorkspaceInfo({
+          sessionId,
+          workspace: event.session.workspace,
+          machine: event.session.machine,
+        })
         setProviderSwitchable(canSwitchProvider(event.session))
         setHelm(isHelmSession(event.session))
         break
@@ -2394,7 +2407,7 @@ function SessionViewContent({
             {managedWorkspace ? (
               <span
                 className="max-w-40 truncate text-2xs text-fg-subtle"
-                title={managedWorkspace.path}
+                title={workMachine ? `On ${workMachine.name}` : managedWorkspace.path}
               >
                 Worktree · {managedWorkspace.branch}
               </span>
@@ -2415,6 +2428,7 @@ function SessionViewContent({
       hidden,
       metadataReadySession,
       managedWorkspace,
+      workMachine,
       onComposerReady,
       sessionId,
       handleSend,

@@ -56,6 +56,9 @@ export function useMachineProjects(projects: Project[], localSessions: SessionSu
         ),
       ),
     )
+    // Agents that sessions here started on a machine. They have one id and two chats, and
+    // the one here is theirs; what they started there themselves goes below it.
+    const ours = new Set(localSessions.flatMap(({ id, machine }) => (machine ? [id] : [])))
     const scopes = new Map<string, SessionScope>()
     const hosts = new Map<
       string,
@@ -86,7 +89,9 @@ export function useMachineProjects(projects: Project[], localSessions: SessionSu
         summary,
         (id) =>
           sessionViewKey(
-            scope.kind === 'local' ? { kind: 'local', sessionId: id } : { ...scope, sessionId: id },
+            scope.kind === 'local' || ours.has(id)
+              ? { kind: 'local', sessionId: id }
+              : { ...scope, sessionId: id },
           ),
         groupId,
       )
@@ -94,9 +99,9 @@ export function useMachineProjects(projects: Project[], localSessions: SessionSu
     const sessions = localSessions.map((summary) => project(summary, 'local'))
     for (const machine of machines)
       sessions.push(
-        ...(inventories.get(machine.id)?.sessions ?? []).map((summary) =>
-          project(summary, machine.id),
-        ),
+        ...(inventories.get(machine.id)?.sessions ?? [])
+          .filter(({ id }) => !ours.has(id))
+          .map((summary) => project(summary, machine.id)),
       )
     const sidebarProjects = groups
       .filter((group) =>

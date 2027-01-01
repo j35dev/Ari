@@ -134,6 +134,28 @@ describe('Machines settings', () => {
     expect(await screen.findByRole('button', { name: 'Update Ari there' })).toBeEnabled()
     expect(screen.queryByText(/Update Ari on the host/)).toBeNull()
   })
+  it('lets agents work on a machine only after the user turns it on', async () => {
+    let host = machineFixture()
+    mocks.invoke.mockImplementation(async (method, params) => {
+      if (method === 'machines.setAllowAgents')
+        host = { ...host, allowAgents: (params as { allowed: boolean }).allowed }
+      return method === 'machines.list' ? [host] : method === 'machines.sshHosts' ? [] : host
+    })
+    render(
+      <MachinesProvider>
+        <MachinesSettings />
+      </MachinesProvider>,
+    )
+    const row = await screen.findByRole('switch', { name: `Let agents work on ${host.name}` })
+    expect(row).not.toBeChecked()
+    expect(screen.getByText('Let agents work here')).toBeVisible()
+    await userEvent.click(row)
+    expect(mocks.invoke).toHaveBeenCalledWith('machines.setAllowAgents', {
+      machineId: 'host-a',
+      allowed: true,
+    })
+    await waitFor(() => expect(row).toBeChecked())
+  })
   it('renames and reconnects the selected machine, and removes only after a concrete confirmation', async () => {
     const host = machineFixture()
     const user = userEvent.setup()

@@ -86,6 +86,23 @@ function renderSidebar(
 }
 
 describe('formatRelativeTime', () => {
+  it('names the machine of an agent that runs on another one, under its parent', () => {
+    renderSidebar([
+      {
+        ...session('there', 0),
+        parentSessionId: 'root',
+        machine: { id: 'machine', name: 'sandbox' },
+      },
+      { ...session('here', 0), parentSessionId: 'root' },
+      session('root', 1),
+    ])
+    const [there, here] = ['there', 'here'].map(
+      (id) => screen.getByText(`Session ${id}`).closest('[data-session-role="child"]') as HTMLElement,
+    )
+    expect(within(there!).getByText('sandbox')).toBeVisible()
+    expect(within(here!).queryByText('sandbox')).toBeNull()
+  })
+
   it('keeps children nested, collapsible and discoverable with ancestor search context', async () => {
     const user = userEvent.setup()
     renderSidebar([
