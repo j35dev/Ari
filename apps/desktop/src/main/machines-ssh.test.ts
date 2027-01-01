@@ -16,7 +16,7 @@ import { runHostCommand, startHostControl } from './host/host-control'
 import { MachineNetwork } from './machines-network'
 import { MachinesRegistry } from './machines-registry'
 import { MachinesService, type MachinesServiceDeps } from './machines'
-import { RemoteService } from './remote'
+import { RemoteService, type RemoteServiceDeps } from './remote'
 import { aesGcmSecretBox, hostSecretBox } from './secret-box'
 import { findSsh, sshFailure, SshTunnels, type SshTunnelDeps } from './ssh-tunnel'
 import { parseSshAddress } from './ssh-address'
@@ -46,6 +46,9 @@ async function host(dir = tempDir('ari-ssh-host-')) {
       hasProject: async () => true,
       listProjects: async () => [{ id: 'proj_1', name: 'Repo' }],
       listModels: async () => [],
+      agents: {
+        query: async () => ({ events: [], last: -1, more: false }),
+      } as unknown as NonNullable<RemoteServiceDeps['agents']>,
       mintSessionId: () => 'sess_1',
       clientOrigin: () => null,
       allowedOrigins: () => origins,
@@ -767,6 +770,12 @@ describe('a computer that is asleep', () => {
       expect(machines.list()[0]?.status).toBe('connected')
     }
     sessions = [session('idle'), session('settled'), session('error')]
+    // An agent there is done, and its report is still to be fetched.
+    now += 601_000
+    const agent = `sess_${'a'.repeat(32)}`
+    await machines.query(id, { op: 'agent.events', sessionId: agent, after: -1, waitMs: 0 })
+    await machines.precheck()
+    expect(machines.list()[0]?.status).toBe('connected')
     now += 601_000
     await machines.precheck()
     expect(machines.list()[0]).toMatchObject({ status: 'offline', error: null })

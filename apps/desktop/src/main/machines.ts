@@ -1082,7 +1082,12 @@ export class MachinesService {
     try {
       const result = await connection.session.query(op, params)
       this.#ensureActive(machineId, connection)
-      if (READ_BY_A_PERSON.has(op) || (op === 'terminal.read' && hasOutput(result)))
+      if (
+        READ_BY_A_PERSON.has(op) ||
+        // Asked only while somebody here waits for an agent there.
+        op.startsWith('agent.') ||
+        (op === 'terminal.read' && hasOutput(result))
+      )
         this.#lastUse.set(machineId, this.#now())
       return result
     } catch (error) {
