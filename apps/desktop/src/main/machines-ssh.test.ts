@@ -16,7 +16,9 @@ import { runHostCommand, startHostControl } from './host/host-control'
 import { MachineNetwork } from './machines-network'
 import { MachinesRegistry } from './machines-registry'
 import { MachinesService, type MachinesServiceDeps } from './machines'
+import { registerMachinesRpc } from './machines-rpc'
 import { RemoteService, type RemoteServiceDeps } from './remote'
+import { RpcRegistry } from './rpc-registry'
 import { aesGcmSecretBox, hostSecretBox } from './secret-box'
 import { findSsh, sshFailure, SshTunnels, type SshTunnelDeps } from './ssh-tunnel'
 import { parseSshAddress } from './ssh-address'
@@ -682,13 +684,18 @@ describe('a computer that is asleep', () => {
     await Promise.all(ssh.children.map(ended))
   }, 30_000)
 
-  it('is left alone once nobody waits for it', async () => {
+  it.each([
+    ['nobody waits for it', 'machines.stopConnecting', {}],
+    ['agents may not work there any more', 'machines.setAllowAgents', { allowed: false }],
+  ] as const)('is left alone once %s', async (_, method, params) => {
     const { id, machines, modes, sleep, ssh, tunnels } = await paired()
     await sleep()
     modes.push('silent')
     const reached = machines.reach(id)
     await vi.waitFor(() => expect(modes).toEqual([]))
-    machines.stopReaching(id)
+    const registry = new RpcRegistry({ send: vi.fn() })
+    registerMachinesRpc(registry, machines, vi.fn())
+    await registry.invoke(method, { machineId: id, ...params })
     expect(await reached).toMatchObject({ status: 'offline', error: null })
     await Promise.all(ssh.children.map(ended))
     const before = tunnels()

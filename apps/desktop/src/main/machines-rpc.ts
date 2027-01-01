@@ -48,6 +48,8 @@ export function registerMachinesRpc(
     const known = () => machines.list().find((machine) => machine.id === machineId)
     if (!known()) throw new Error('That computer is not in the list any more.')
     allowAgents(machineId, allowed)
+    // Ari may be waking it for an agent at this moment.
+    if (!allowed) machines.stopReaching(machineId)
     machines.refresh()
     return known()!
   })

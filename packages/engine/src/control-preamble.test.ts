@@ -112,8 +112,8 @@ it('tells Aria about Chiefs only while they are turned on', () => {
 it('mentions other machines only to a session that may start agents on one', () => {
   const note = (session: Session, machinesOn?: boolean) =>
     controlPreamble(session, 'Lead', 'prompt', true, null, true, machinesOn)
-  const aria: Session = { ...root, projectId: 'helm', lead: true }
-  for (const session of [root, { ...root, lead: true }, aria]) {
+  const lead: Session = { ...root, lead: true }
+  for (const session of [root, lead, { ...lead, projectId: 'helm' }]) {
     expect(note(session, true)).toContain('`--machine <name>`')
     expect(note(session)).not.toContain('--machine')
   }
