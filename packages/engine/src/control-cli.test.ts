@@ -161,6 +161,7 @@ describe('Aria commands', () => {
       ),
     ).toBe(true)
     expect(isSafeControlCommand('ari projects --json')).toBe(true)
+    expect(isSafeControlCommand('ari machines "my box" --json')).toBe(true)
     expect(isSafeControlCommand('ari sessions --query "login bug" --active --json')).toBe(true)
   })
 })

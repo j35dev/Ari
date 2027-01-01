@@ -109,6 +109,8 @@ export interface MachinesServiceDeps {
   /** Only an OS-backed safeStorage box; null refuses pairing. */
   secretBox: () => SecretBox | null
   onChange?: (machines: MachineView[]) => void
+  /** Whether the user lets agents of this PC work there. */
+  allowsAgents?: (machineId: string) => boolean
   /** Explicit test seam. Production registration never enables loopback. */
   allowLoopback?: boolean
   network?: MachineNetwork
@@ -972,6 +974,14 @@ export class MachinesService {
     this.#changed()
     return this.#view(record)
   }
+  /** Whether a computer that does not answer may do so later, or needs a person first. */
+  mayAnswerLater(machineId: string): boolean {
+    return !this.#failures.has(machineId) || waitingHelps(this.#failures.get(machineId))
+  }
+  /** Something outside this service that its views show has changed. */
+  refresh(): void {
+    this.#changed()
+  }
   async remove(machineId: string): Promise<{ removed: boolean }> {
     this.#assertOpen()
     if (!this.#registry.list().some((row) => row.id === machineId)) return { removed: false }
@@ -1015,6 +1025,7 @@ export class MachinesService {
     const forgotten = this.#memory.forget(machineId)
     this.stopReaching(machineId)
     this.#views.delete(machineId)
+    this.#failures.delete(machineId)
     this.#pairing.delete(machineId)
     this.#invitations.delete(machineId)
     this.#changed()
@@ -1087,7 +1098,12 @@ export class MachinesService {
       const { status, identity } = this.#view(this.#registry.get(machineId))
       if (status === 'connected' && identity?.machineId !== undefined)
         this.#memory.note(machineId, identity.machineId, query, result, askedAt)
-      if (READ_BY_A_PERSON.has(op) || (op === 'terminal.read' && hasOutput(result)))
+      if (
+        READ_BY_A_PERSON.has(op) ||
+        // Asked only while somebody here waits for an agent there.
+        op.startsWith('agent.') ||
+        (op === 'terminal.read' && hasOutput(result))
+      )
         this.#lastUse.set(machineId, this.#now())
       return result
     } catch (error) {
@@ -1529,6 +1545,7 @@ export class MachinesService {
       !identity.machinesExtensions?.operations.some((item) => item === operation) &&
       !identity.transcriptExtension?.operations.includes(operation) &&
       !identity.projectsExtension?.operations.includes(operation) &&
+      !identity.agentsExtension?.operations.includes(operation) &&
       !REMOTE_ANONYMOUS_OPERATIONS.some((item) => item === operation)
     )
       throw new RemoteError(
@@ -1609,6 +1626,7 @@ export class MachinesService {
       isOlder(row.identity?.ariVersion, this.#deps.ariVersion ?? '')
         ? { sshUpdate: true }
         : {}),
+      allowAgents: this.#deps.allowsAgents?.(row.id) ?? false,
     }
   }
   #set(
@@ -1617,6 +1635,7 @@ export class MachinesService {
     error: string | null,
     allowTerminal = false,
   ): void {
+    if (status === 'connected') this.#failures.delete(id)
     this.#views.set(id, { status, error, allowTerminal: status === 'connected' && allowTerminal })
     if (status === 'revoked') void this.#memory.forget(id)
     this.#changed()

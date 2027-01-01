@@ -74,6 +74,10 @@ export const sessionSchema = z.object({
   /** Set on delegated children only; absent on journals written before roles. */
   role: delegationRoleSchema.nullish(),
   workspace: sessionWorkspaceSchema.nullish(),
+  /** Its agent runs on this paired machine; here is a copy of the chat. The name is as it was then. */
+  machine: z.object({ id: z.string().min(1), name: z.string().min(1) }).optional(),
+  /** Started by a session of another computer, which alone may steer it: this paired device. */
+  delegatedBy: z.object({ deviceId: z.string().min(1) }).optional(),
   /** A lead coordinates children; it is guidance, not a permission change. */
   lead: z.literal(true).optional(),
   createdAt: timestampSchema,
@@ -103,6 +107,7 @@ export const sessionHierarchySummarySchema = sessionSchema
     modelId: true,
     status: true,
     role: true,
+    machine: true,
   })
   .partial()
   .extend({

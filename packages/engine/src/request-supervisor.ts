@@ -152,7 +152,12 @@ export class RequestSupervisor {
         for (const recipient of recipients) {
           const text =
             owner === recipient
-              ? questionNotice({ childSessionId: id, title: source.session.title, ...input })
+              ? questionNotice({
+                  childSessionId: id,
+                  title: source.session.title,
+                  ...input,
+                  ...(source.session.machine ? { machine: source.session.machine.name } : {}),
+                })
               : `[Ari work needs attention: ${source.session.title} (${id}) is waiting on a question owned by ${owner ?? 'the human'}.]\n\n${input.prompt}\n\nRead current context with ari session read ${id} --turns 1 --json. ${owner ? `Coordinate authorized guidance with ari session message ${owner}; only that requester can answer this question.` : 'Surface the question to the user; do not answer on their behalf.'}`
           await this.#notify(id, recipient, text, request)
         }
@@ -394,7 +399,13 @@ export class RequestSupervisor {
     // Explicit parent-directed coordination must reach an idle coordinator too.
     // Downstream and sibling notes still wait for live steering or the next assignment.
     const turnId = source.activeTurnId ?? source.lastTurn?.turnId
-    if (!turnId) return false
+    // One on another machine may be out of reach before its first turn came back.
+    if (!turnId)
+      return (
+        source.session.machine !== undefined &&
+        source.session.createdBy?.kind === 'session' &&
+        source.session.createdBy.sessionId === recipientId
+      )
     return (
       (source.session.parentSessionId === recipientId &&
         turnRequester(source, turnId) === recipientId) ||

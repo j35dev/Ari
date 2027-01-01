@@ -28,7 +28,7 @@ beforeEach(async () => {
   workspace = join(root, 'work')
   await mkdir(workspace)
   store = new SessionStore({ storage: 'jsonl', rootDir: join(root, 'journal') })
-  for (const id of ['sess_a', 'sess_b'])
+  for (const id of ['sess_a', 'sess_b', 'sess_there'])
     await store.append(id, {
       type: 'session.created',
       session: {
@@ -39,6 +39,7 @@ beforeEach(async () => {
         modelId: null,
         permissionMode: 'ask',
         status: 'idle',
+        ...(id === 'sess_there' ? { machine: { id: 'machine', name: 'sandbox' } } : {}),
         createdAt: 1,
         updatedAt: 1,
       },
@@ -100,6 +101,16 @@ describe('opening a shared file on a phone', () => {
       error: null,
     })
     expect(Buffer.from(result!.file!.dataBase64, 'base64').toString()).toBe('# Plan')
+  })
+
+  it('sends no file of this PC for a path that an agent on another machine shared', async () => {
+    const own = join(workspace, 'notes.md')
+    await writeFile(own, '# Plan')
+    await reply(`\`\`\`ari-file\n${own}\n\`\`\``, 'sess_there')
+    expect(await read(own, { sessionId: 'sess_there' })).toEqual({
+      file: null,
+      error: 'This file is on sandbox.',
+    })
   })
 
   it('sends a file whose share block was streamed in pieces', async () => {

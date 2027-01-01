@@ -3,8 +3,16 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import type { GatewayInfo, RemoteCommand, RemoteOperation } from '@ari/contracts/remote'
-import { REMOTE_PROTOCOL_VERSION, REMOTE_ANONYMOUS_OPERATIONS } from '@ari/contracts/remote'
+import {
+  REMOTE_AGENT_OPERATIONS,
+  REMOTE_ANONYMOUS_OPERATIONS,
+  REMOTE_OPERATIONS,
+  REMOTE_PROJECT_OPERATIONS,
+  REMOTE_PROTOCOL_VERSION,
+  machinesExtensionOperationSchema,
+} from '@ari/contracts/remote'
 import type { RemoteCaller, RemoteHost } from './host'
 import { deviceKey } from './testing/device-key'
 import { RawWebSocket, handshake } from './testing/ws-client'
@@ -163,7 +171,66 @@ const COMMAND = {
   idempotencyKey: 'key-0123456789',
 }
 
+/**
+ * What Ari 0.6.0 accepts from a machine. It checks both lists against the names
+ * it knows and refuses a machine that sends one more, so these stay as they
+ * were in that release whatever is added since.
+ */
+const OPERATIONS_060 = `
+  gateway.info pairing.request pairing.status pairing.redeem pairing.resolve device.challenge
+  device.authorize session.list session.get session.create session.fork session.archive
+  session.update attention.list files.list files.read attachments.stage attachments.read
+  terminal.create terminal.read terminal.write terminal.resize terminal.kill project.list
+  models.list models.efforts usage.allowance usage.redeem accounts.list accounts.activate
+  aria.open aria.newChat push.key push.subscribe push.unsubscribe session.prompt session.queue
+  session.steer session.interrupt approval.respond input.respond changes.files changes.diff
+  changes.preview changes.integrate events.snapshot events.subscribe events.ack device.list
+  device.revoke command.status
+`
+  .trim()
+  .split(/\s+/)
+const MACHINES_OPERATIONS_060 = `
+  project.catalog project.workspaces host.resources host.permissions host.version
+  session.desktop.get session.desktop.create session.dequeue session.provider.switch
+  session.stopChildren session.resume.get session.resume.schedule session.resume.cancel plan.get
+  changes.turn changes.turnFile files.index pastes.stage session.steer.attachments
+  scm.desktop.summary scm.desktop.status scm.desktop.review events.desktop.subscribe
+  scm.desktop.diff
+`
+  .trim()
+  .split(/\s+/)
+const extension060 = (names: z.ZodType) =>
+  z.object({ version: z.literal(1), operations: z.array(names).max(100) })
+/** Keys that Ari 0.6.0 does not know are dropped, in both of these. */
+const gatewayInfo060 = z.object({
+  protocolVersion: z.number().int().positive(),
+  capabilities: z.array(z.enum(OPERATIONS_060)),
+  machinesExtensions: extension060(z.enum(MACHINES_OPERATIONS_060)).strict().optional(),
+})
+const machineIdentity060 = z.object({
+  protocolVersion: z.number().int().positive(),
+  capabilities: z.array(z.string().min(1).max(100)).max(200),
+  machinesExtensions: extension060(z.enum(MACHINES_OPERATIONS_060)).strict().optional(),
+  transcriptExtension: extension060(z.string().min(1).max(100)).optional(),
+})
+
 describe('remote gateway discovery', () => {
+  it('still tells Ari 0.6.0 only names it knows when agents can work here', async () => {
+    const everything = [
+      ...REMOTE_OPERATIONS,
+      ...machinesExtensionOperationSchema.options,
+      ...REMOTE_PROJECT_OPERATIONS,
+      ...REMOTE_AGENT_OPERATIONS,
+    ] as RemoteOperation[]
+    const gateway = await start(fakeHost({ capabilities: () => everything }))
+    const { body } = await call(gateway, '/info', { op: 'gateway.info' })
+    expect(body['result']).toMatchObject({
+      agentsExtension: { version: 1, operations: REMOTE_AGENT_OPERATIONS },
+    })
+    expect(gatewayInfo060.parse(body['result'])).not.toHaveProperty('agentsExtension')
+    expect(machineIdentity060.parse(body['result']).protocolVersion).toBe(REMOTE_PROTOCOL_VERSION)
+  })
+
   it('answers an anonymous client with a version and its capabilities', async () => {
     const gateway = await start(fakeHost())
     const { status, body } = await call(gateway, '/info', { op: 'gateway.info' })

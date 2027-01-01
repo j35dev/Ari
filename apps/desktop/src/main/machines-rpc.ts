@@ -6,7 +6,11 @@ import type { MachinesService } from './machines'
 import { sshConfigHosts } from './ssh-config'
 
 /** No Engine access: all renderer machine calls enter the remote allowlist. */
-export function registerMachinesRpc(registry: RpcRegistry, machines: MachinesService): void {
+export function registerMachinesRpc(
+  registry: RpcRegistry,
+  machines: MachinesService,
+  allowAgents: (machineId: string, allowed: boolean) => void,
+): void {
   registry.register('machines.list', () => machines.list())
   registry.register('machines.discover', () => machines.discover())
   registry.register('machines.add', (params) => machines.add(params.address, params.name))
@@ -40,6 +44,15 @@ export function registerMachinesRpc(registry: RpcRegistry, machines: MachinesSer
   )
   registry.register('machines.rename', (params) => machines.rename(params.machineId, params.name))
   registry.register('machines.remove', (params) => machines.remove(params.machineId))
+  registry.register('machines.setAllowAgents', ({ machineId, allowed }) => {
+    const known = () => machines.list().find((machine) => machine.id === machineId)
+    if (!known()) throw new Error('That computer is not in the list any more.')
+    allowAgents(machineId, allowed)
+    // Ari may be waking it for an agent at this moment.
+    if (!allowed) machines.stopReaching(machineId)
+    machines.refresh()
+    return known()!
+  })
   registry.register('machines.query', (params) =>
     operationResult(() => machines.query(params.machineId, params.query)),
   )

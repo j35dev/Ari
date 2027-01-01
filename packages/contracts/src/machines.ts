@@ -24,6 +24,10 @@ export const machineIdentitySchema = z.object({
   projectsExtension: z
     .object({ version: z.literal(1), operations: z.array(z.string().min(1).max(100)).max(50) })
     .optional(),
+  /** The machine can run an agent for a session of this PC (`remote-agents.ts`). */
+  agentsExtension: z
+    .object({ version: z.literal(1), operations: z.array(z.string().min(1).max(100)).max(50) })
+    .optional(),
   /** The machine can start a session without a project. */
   looseChats: z.boolean().optional(),
   routeIdentity: z
@@ -70,6 +74,8 @@ export const machineViewSchema = z.object({
   reaching: z.enum(['connecting', 'waking']).optional(),
   /** Reached over SSH and older than this Ari, which can install its own version there. */
   sshUpdate: z.boolean().optional(),
+  /** Whether sessions of this PC may start agents there. */
+  allowAgents: z.boolean().optional(),
 })
 export type MachineView = z.infer<typeof machineViewSchema>
 export const machinePairingViewSchema = z.object({
@@ -221,6 +227,7 @@ export const machinesRpcParams = {
   'machines.rememberProjectHost': z
     .object({ projectKey: z.string().min(1).max(1024), machineId: z.string().min(1).max(200) })
     .strict(),
+  'machines.setAllowAgents': machineRef.extend({ allowed: z.boolean() }),
   'machines.query': machineRef.extend({ query: remoteQuerySchema }),
   /** What the computer last answered to this query, or null. Asks nothing of the computer. */
   'machines.remembered': machineRef.extend({ query: remoteQuerySchema }),
@@ -252,6 +259,7 @@ export interface MachinesRpcResults {
   'machines.setAuto': MachinesPreferences
   'machines.setPreference': MachinesPreferences
   'machines.rememberProjectHost': MachinesPreferences
+  'machines.setAllowAgents': MachineView
   'machines.query': MachineOperationResult
   'machines.command': MachineOperationResult
 }

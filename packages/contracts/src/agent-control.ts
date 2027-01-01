@@ -51,6 +51,8 @@ export const CONTROL_MAX_FRAME_BYTES = 1024 * 1024
 const target = z.string().min(1).max(128)
 const key = z.string().min(1).max(128)
 const text = z.string().trim().min(1).max(64_000)
+/** A paired machine's name or id. */
+const machineName = z.string().trim().min(1).max(200)
 const timeout = z.number().int().min(1).max(3_600_000).default(60_000)
 const botTarget = { botId: botIdSchema.optional() }
 const teamMembers = z.array(botIdSchema).min(1).max(TEAM_MAX_BOTS)
@@ -195,6 +197,8 @@ export interface ChildTask {
   usage: { inputTokens: number; outputTokens: number; costUsd: number | null }
   workspaceKind: 'project' | 'managed-worktree'
   branch: string | null
+  /** The paired machine it runs on; absent for this PC. */
+  machine?: { name: string; connected: boolean }
 }
 
 /** A project as Aria sees it. */
@@ -327,6 +331,14 @@ export const controlParams = {
       limit: z.number().int().min(1).max(100).default(20),
     })
     .strict(),
+  /** The paired machines agents may work on, or the named one. Never wakes one. */
+  'machines.list': z
+    .object({
+      machine: machineName.optional(),
+      /** For Aria and bots: the project to look for there. Others mean their own. */
+      projectId: target.optional(),
+    })
+    .strict(),
   'session.get': z.object({ targetSessionId: target.default('self') }).strict(),
   'session.children': z
     .object({ targetSessionId: target.default('self'), recursive: z.boolean().default(false) })
@@ -346,6 +358,8 @@ export const controlParams = {
       effort: z.string().min(1).nullish(),
       permissionMode: permissionModeSchema.optional(),
       workspaceMode: z.enum(['isolated', 'shared']).optional(),
+      /** The paired machine to run it on, by name; this PC when absent. */
+      machine: machineName.optional(),
       baseSnapshotCommit: z
         .string()
         .regex(/^[a-f0-9]{40,64}$/)

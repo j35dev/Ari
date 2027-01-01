@@ -14,7 +14,8 @@ import { isSshAddress, parseSshAddress } from './ssh-address'
 import { SshTunnels } from './ssh-tunnel'
 
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
-const TIMEOUT_MS = 10_000
+/** How long a machine has for an answer. */
+export const TIMEOUT_MS = 10_000
 const ROUTE_CHECK_TIMEOUT_MS = 2500
 const DNS_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]+\.ts\.net$/i
 

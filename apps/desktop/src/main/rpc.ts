@@ -13,6 +13,7 @@ import {
   type IpcMainEvent,
 } from 'electron'
 import type * as NodePty from '@lydell/node-pty'
+import { ControlFailure } from '@ari/contracts/agent-control'
 import type { JournalEvent } from '@ari/contracts/events'
 import type { DriverKind } from '@ari/contracts/common'
 import type { ResetChoice } from '@ari/contracts/usage-reset'
@@ -92,6 +93,9 @@ import { createSession, type SessionCreateDeps } from './session-create'
 import { launchEffortLookup } from './launch-efforts'
 import { createProject, defaultProjectsFolder, placeProject } from './project-create'
 import { ProjectClones, readCloneSource } from './project-clone'
+import { MachineAgents } from './machine-agents'
+import { MachineAgentsStore } from './machine-agents-store'
+import { RemoteAgents } from './remote-agents'
 import { FoundRepositoryList } from './found-repositories'
 import { repositoryIdentities } from './remote-host-metadata'
 import { AriaThread } from './aria-thread'
@@ -124,6 +128,7 @@ import { helmBotsBlock, helmBotTeamsBlock, helmChiefsBlock, helmSnapshot } from 
 import { initialReadModel } from '@ari/engine/projection'
 import { modelTitleStrategy } from '@ari/engine/title'
 import type { SessionListEntry } from '@ari/engine/session-store'
+import { onMachine } from '@ari/engine/control-machines'
 import { ManagedWorkspaces } from '@ari/engine/git'
 import { isHelmSession, isHiddenProjectId } from '@ari/contracts/helm'
 import { isChatProjectId } from '@ari/contracts/loose'
@@ -1056,6 +1061,8 @@ function ariaThread(): AriaThread {
   return ariaRef
 }
 let machinesRef: MachinesService | null = null
+/** Agents that sessions here run on those computers. */
+let machineAgentsRef: MachineAgents | null = null
 /** Whose clones this PC's own window asks for, beside those of paired devices. */
 const LOCAL_CLONES = 'local'
 let remoteConnectRef: RemoteConnectService | null = null
@@ -1940,7 +1947,78 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   let controlStarting = false
   const firstRuntime = !agentRuntimeStarted
   agentRuntimeStarted = true
-  const workspaces = new ManagedWorkspaces(join(app.getPath('userData'), 'worktrees'))
+  const projectFolder = async (projectId: string): Promise<string | null> => {
+    await getProjectStore().load()
+    const project = getProjectStore().get(projectId)
+    return project?.status === 'ok' ? project.path : null
+  }
+  const workspaces = new ManagedWorkspaces(
+    join(app.getPath('userData'), 'worktrees'),
+    undefined,
+    projectFolder,
+  )
+  const machineAgentSettings = new MachineAgentsStore(
+    join(app.getPath('userData'), 'machines', 'agents.json'),
+  )
+  const machineAgents: MachineAgents = new MachineAgents({
+    dir: join(app.getPath('userData'), 'machines', 'agent-code'),
+    saved: machineAgentSettings,
+    machines: {
+      list: () => machinesRef?.list() ?? [],
+      query: async (machineId, query) => machinesRef!.query(machineId, query),
+      command: async (machineId, command) => machinesRef!.command(machineId, command),
+      mayAnswerLater: (machineId) => machinesRef?.mayAnswerLater(machineId) ?? true,
+      reach: async (machineId) => machinesRef!.reach(machineId),
+    },
+    store: getSessionStore(),
+    workspaces,
+    project: async (projectId) => {
+      const path = await projectFolder(projectId)
+      return path === null ? null : { name: getProjectStore().get(projectId)!.name, path }
+    },
+    repositoryKey: async (path) => {
+      const identity = await repositoryIdentities.read(path)
+      return (identity?.origin ?? identity)?.canonicalKey ?? null
+    },
+    cloneSource: readCloneSource,
+    record: (sessionId, event) => engine.record(sessionId, event),
+    tell: async (sessionId, text, key) => {
+      const { service } = await controlReady
+      const sent = await service.invoke(sessionId, 'session.message', {
+        targetSessionId: 'parent',
+        text,
+        idempotencyKey: key,
+      })
+      // Nobody is there to hear it, or it says too much: trying again changes nothing.
+      if (!sent.ok)
+        log.warn('message of an agent on another machine was not passed on', {
+          sessionId,
+          code: sent.error.code,
+        })
+    },
+    ended: (sessionId, reason) => engine.endMachineWork(sessionId, reason),
+    connected: (sessionId) => {
+      engine.drainMachine(sessionId)
+      void controlReady
+        .then(async ({ service, orchestration }) => {
+          await service.deliverPendingCoordination(sessionId)
+          const parentId = (await getSessionStore().loadOutline(sessionId))?.session
+            ?.parentSessionId
+          if (parentId) await orchestration.schedule(parentId)
+        })
+        .catch((error: unknown) =>
+          log.warn('what waited for a machine was not delivered', {
+            sessionId,
+            error: String(error),
+          }),
+        )
+    },
+  })
+  machineAgentsRef = machineAgents
+  shutdownTasks.push(async () => {
+    if (machineAgentsRef === machineAgents) machineAgentsRef = null
+    await machineAgents.close()
+  })
   const releaseProviderConnections = async (sessionId: string): Promise<void> => {
     await Promise.all([
       acpSessionPool.release(sessionId),
@@ -1972,7 +2050,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     stdioProxy: () => writeBrowserMcpProxy(join(app.getPath('userData'), 'computers')),
   })
   shutdownTasks.push(() => computers.dispose())
-  const engine = new Engine({
+  const engine: Engine = new Engine({
     store: getSessionStore(),
     registry: driverRegistry,
     publish: publishSessionEvent,
@@ -2088,6 +2166,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       const { enabled, autoApproveCli } = getSettingsStore().current.delegation
       return enabled && autoApproveCli ? controlCliApproval(request) : null
     },
+    machines: machineAgents,
     driverBlocked: (kind) => {
       const updating = providerUpdatesRef?.unavailable(kind)
       if (updating) return updating
@@ -2317,6 +2396,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     async ([environment]) => {
       if (stopping) throw new Error('Ari is shutting down')
       controlStarting = true
+      await engine.restoreMachineTurns()
       runtime = await startAgentRuntime({
         userData: app.getPath('userData'),
         cliPath: app.isPackaged
@@ -2331,9 +2411,15 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         policy: () => getSettingsStore().current.delegation,
         ariaEnabled: () => getSettingsStore().current.experimental.ariaEnabled,
         recover: firstRuntime,
+        machines: machineAgents,
         onDrop: async (id, reason) => {
           browserMcpHandle?.revoke(id)
           webMcpHandle?.revoke(id)
+          if (reason === 'release') await machineAgents.forgotten(id)
+          if (reason === 'destroy') {
+            const session = (await getSessionStore().loadExisting(id))?.session
+            if (onMachine(session)) await machineAgents.forget(session)
+          }
           await dropSessionResources(id, reason, releaseProviderConnections, async (id) => {
             const session =
               reason === 'destroy' ? (await getSessionStore().loadExisting(id))?.session : null
@@ -2436,6 +2522,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   )
   void controlReady.catch(() => log.error('Agent control runtime failed to start'))
   // Delegated work queued before the restart runs now that the gate is up.
+  void controlReady
+    .then(() => (stopping ? undefined : machineAgents.start()))
+    .catch((error: unknown) =>
+      log.warn('agents on other machines were not picked up', { error: String(error) }),
+    )
   void controlReady
     .then(() => engine.drainHeld())
     .catch((error: unknown) =>
@@ -2631,6 +2722,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     if (params.sessionId !== undefined) {
       const { session } = await getSessionStore().load(params.sessionId)
       if (!session) throw new Error('unknown session')
+      if (session.machine)
+        throw new ControlFailure(
+          'managed_worktree_missing',
+          `The files of this chat are on ${session.machine.name}.`,
+        )
       const workspace = await engine.workspace(session)
       if (!workspace) throw new Error('session workspace is unavailable')
       return workspace
@@ -2937,6 +3033,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         engine,
         store: getSessionStore(),
         dir: join(app.getPath('userData'), 'remote'),
+        workspaces,
         ariVersion: app.getVersion(),
         driverKinds: () => ALL_PROVIDER_KINDS.filter((kind) => driverRegistry.get(kind) !== null),
         defaultPermissionMode: () => getSettingsStore().current.sessions.defaultPermissionMode,
@@ -2990,6 +3087,19 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           found: foundRepositories,
           create: (name) => makeProject({ name }),
         },
+        agents: new RemoteAgents({
+          dir: join(app.getPath('userData'), 'remote', 'agent-code'),
+          store: getSessionStore(),
+          engine,
+          workspaces,
+          projectPath: projectFolder,
+          destroy: async (sessionId) => {
+            await destroySession(sessionId)
+            sessionsDeletedElsewhere(sessionId)
+          },
+          note: async (sessionId, messageId, text) =>
+            (await controlReady).service.noteFromRemoteParent(sessionId, messageId, text),
+        }),
         push: remotePush,
         chats: getChatFolders(),
         mintSessionId: () =>
@@ -3118,11 +3228,17 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
           return null
         return safeStorageBox(safeStorage)
       },
-      onChange: (views) => rpcRegistryRef?.publish('machines.updates', views),
+      allowsAgents: (machineId) => machineAgentSettings.allows(machineId),
+      onChange: (views) => {
+        rpcRegistryRef?.publish('machines.updates', views)
+        machineAgentsRef?.changed(views)
+      },
     })
   machinesRef = machines
   machines.clearSubscriptions()
-  registerMachinesRpc(r, machines)
+  registerMachinesRpc(r, machines, (machineId, allowed) =>
+    machineAgentSettings.setAllowed(machineId, allowed),
+  )
   shutdownTasks.push(() => {
     machines.dispose()
     machinesRef = null
@@ -3682,7 +3798,9 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   async function destroySessionRecord(id: string): Promise<void> {
     const store = getSessionStore()
     const model = await store.load(id)
-    if (model.activeTurnId || engine.hasLiveTurn(id)) await interruptSessionForDeletion(id)
+    // One on another machine ends when it is deleted there.
+    if (!model.session?.machine && (model.activeTurnId || engine.hasLiveTurn(id)))
+      await interruptSessionForDeletion(id)
     try {
       if (runtime) await runtime.revoke(id, 'destroy')
       else await releaseProviderConnections(id)
@@ -3698,11 +3816,16 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   async function deleteArchivedSession(row: ArchiveRow) {
     const store = getSessionStore()
     if (engine.hasLiveTurn(row.id)) {
-      if (!(await store.load(row.id)).session?.archived) return false
-      await interruptSessionForDeletion(row.id)
+      const { session } = await store.load(row.id)
+      if (!session?.archived) return false
+      if (!session.machine) await interruptSessionForDeletion(row.id)
     }
     return destroyArchivedRecord(row, {
-      queueRelease: (id) => workspaces.queueRelease(id),
+      queueRelease: async (id) => {
+        const session = (await store.loadExisting(id))?.session
+        if (onMachine(session)) await machineAgents.forget(session)
+        else await workspaces.queueRelease(id)
+      },
       destroy: async (id) => {
         const destroyed = await store.destroyArchived(id)
         if (destroyed && row.projectId) await getChatFolders().removeEmpty(row.projectId)
@@ -4298,13 +4421,19 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return { opened: true }
   })
 
-  const chatWorkspace = (sessionId: string | undefined) => async () => {
+  const chatSession = async (sessionId: string | undefined) => {
     if (!sessionId) return null
     const loaded = await getSessionStore()
       .load(sessionId)
       .catch(() => null)
-    return loaded?.session ? engine.workspace(loaded.session) : null
+    return loaded?.session ?? null
   }
+  const chatWorkspace = (sessionId: string | undefined) => async () => {
+    const session = await chatSession(sessionId)
+    return session ? engine.workspace(session) : null
+  }
+  const chatMachine = (sessionId: string | undefined) => async () =>
+    (await chatSession(sessionId))?.machine?.name ?? null
 
   r.register('shell.openLocalFile', (params) =>
     openLocalFileLink(
@@ -4314,12 +4443,16 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         openPath: (path) => shell.openPath(path),
         showItemInFolder: (path) => shell.showItemInFolder(path),
       },
-      { reveal: params.reveal },
+      { reveal: params.reveal, machine: chatMachine(params.sessionId) },
     ),
   )
 
   r.register('sharedFile.resolve', async (params) => {
-    const found = await resolveLocalFileTarget(params.path, chatWorkspace(params.sessionId))
+    const found = await resolveLocalFileTarget(
+      params.path,
+      chatWorkspace(params.sessionId),
+      chatMachine(params.sessionId),
+    )
     if ('reason' in found) return { found: false as const, reason: found.reason }
     if (!found.info.isFile())
       return { found: false as const, reason: 'This path is a folder, not a file.' }
@@ -4511,6 +4644,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
       for (const row of await getSessionStore().listSessions()) {
         if (!engine.hasLiveTurn(row.id)) continue
         const { session } = await getSessionStore().load(row.id)
+        if (session?.machine) continue
         const workspace = session ? await engine.workspace(session) : null
         if (!workspace) return true
         const actual = await realpath(workspace)
@@ -4772,6 +4906,14 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
                   }),
                 )
         const send = (frame: SessionEventFrame): void => rpcRegistry.sendTo(params.id, frame)
+        void machineAgents
+          .opened(sessionId)
+          .catch((error: unknown) =>
+            log.warn('chat on another machine was not brought up to date', {
+              sessionId,
+              error: String(error),
+            }),
+          )
         void streamSessionReplay(
           sessionId,
           async (sendChunk, sendSnapshot) => {

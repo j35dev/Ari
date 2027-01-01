@@ -16,7 +16,9 @@ import { runHostCommand, startHostControl } from './host/host-control'
 import { MachineNetwork } from './machines-network'
 import { MachinesRegistry } from './machines-registry'
 import { MachinesService, type MachinesServiceDeps } from './machines'
-import { RemoteService } from './remote'
+import { registerMachinesRpc } from './machines-rpc'
+import { RemoteService, type RemoteServiceDeps } from './remote'
+import { RpcRegistry } from './rpc-registry'
 import { aesGcmSecretBox, hostSecretBox } from './secret-box'
 import { findSsh, sshFailure, SshTunnels, type SshTunnelDeps } from './ssh-tunnel'
 import { parseSshAddress } from './ssh-address'
@@ -46,6 +48,9 @@ async function host(dir = tempDir('ari-ssh-host-')) {
       hasProject: async () => true,
       listProjects: async () => [{ id: 'proj_1', name: 'Repo' }],
       listModels: async () => [],
+      agents: {
+        query: async () => ({ events: [], last: -1, more: false }),
+      } as unknown as NonNullable<RemoteServiceDeps['agents']>,
       mintSessionId: () => 'sess_1',
       clientOrigin: () => null,
       allowedOrigins: () => origins,
@@ -403,7 +408,14 @@ describe('setting up a computer over SSH', () => {
     await machines.precheck()
     await expect(machines.query(id, { op: 'project.list' })).rejects.toThrow(/Reconnect/)
     expect(ssh.scripts).toHaveLength(sent)
+    // Without a click it is not started, and waiting does not help.
+    for (const child of ssh.children) child.kill()
+    await Promise.all(ssh.children.map(ended))
+    expect(await machines.connect(id)).toMatchObject({ status: 'offline' })
+    expect(ssh.scripts).toHaveLength(sent)
+    expect(machines.mayAnswerLater(id)).toBe(false)
     expect(await machines.connect(id, true)).toMatchObject({ status: 'connected' })
+    expect(machines.mayAnswerLater(id)).toBe(true)
     expect(ssh.scripts).toHaveLength(sent + 1)
     expect(await machines.query(id, { op: 'project.list' })).toMatchObject([{ id: 'proj_1' }])
   }, 30_000)
@@ -427,6 +439,7 @@ describe('setting up a computer over SSH', () => {
     await Promise.all(ssh.children.map(ended))
     refusals = 1
     expect(await machines.connect(id)).toMatchObject({ status: 'offline' })
+    expect(machines.mayAnswerLater(id)).toBe(true)
     refusals = 2
     expect(await machines.reach(id)).toMatchObject({ status: 'connected' })
   }, 40_000)
@@ -671,13 +684,18 @@ describe('a computer that is asleep', () => {
     await Promise.all(ssh.children.map(ended))
   }, 30_000)
 
-  it('is left alone once nobody waits for it', async () => {
+  it.each([
+    ['nobody waits for it', 'machines.stopConnecting', {}],
+    ['agents may not work there any more', 'machines.setAllowAgents', { allowed: false }],
+  ] as const)('is left alone once %s', async (_, method, params) => {
     const { id, machines, modes, sleep, ssh, tunnels } = await paired()
     await sleep()
     modes.push('silent')
     const reached = machines.reach(id)
     await vi.waitFor(() => expect(modes).toEqual([]))
-    machines.stopReaching(id)
+    const registry = new RpcRegistry({ send: vi.fn() })
+    registerMachinesRpc(registry, machines, vi.fn())
+    await registry.invoke(method, { machineId: id, ...params })
     expect(await reached).toMatchObject({ status: 'offline', error: null })
     await Promise.all(ssh.children.map(ended))
     const before = tunnels()
@@ -761,6 +779,12 @@ describe('a computer that is asleep', () => {
       expect(machines.list()[0]?.status).toBe('connected')
     }
     sessions = [session('idle'), session('settled'), session('error')]
+    // An agent there is done, and its report is still to be fetched.
+    now += 601_000
+    const agent = `sess_${'a'.repeat(32)}`
+    await machines.query(id, { op: 'agent.events', sessionId: agent, after: -1, waitMs: 0 })
+    await machines.precheck()
+    expect(machines.list()[0]?.status).toBe('connected')
     now += 601_000
     await machines.precheck()
     expect(machines.list()[0]).toMatchObject({ status: 'offline', error: null })

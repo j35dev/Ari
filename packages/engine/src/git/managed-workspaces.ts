@@ -24,6 +24,7 @@ import { parseReviewFiles } from './git-review-files'
 import { branchBelongsToSession, orchestrationBranch } from './orchestration-branch'
 
 const oid = /^[a-f0-9]{40,64}$/
+const refName = /^[A-Za-z0-9_-]{1,100}(?:\/[A-Za-z0-9_-]{1,100})?$/
 const component = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 const log = createLogger('engine:managed-workspaces')
 const removalOptions = { recursive: true, force: true, maxRetries: 6, retryDelay: 200 } as const
@@ -43,6 +44,9 @@ export class ManagedWorkspaces {
   constructor(
     readonly rootDir: string,
     readonly git = new GitService({ timeoutMs: 60_000 }),
+    /** Where a session whose worktree is on another machine keeps its results: the project here. */
+    readonly projectPath: (projectId: string) => Promise<string | null> = () =>
+      Promise.resolve(null),
   ) {}
 
   async #run(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
@@ -243,8 +247,35 @@ export class ManagedWorkspaces {
     })
   }
 
+  /** Keeps the files a child starts from under a ref of its own: the folder as it is, or a commit. */
+  async freezeBase(
+    cwd: string,
+    childId: string,
+    frozenBase?: string,
+  ): Promise<{ baseRef: string; baseCommit: string }> {
+    const baseRef = `${this.#ref(childId)}/base`
+    if (frozenBase && !oid.test(frozenBase))
+      throw new ControlFailure('invalid_request', 'Invalid frozen base snapshot.')
+    const baseCommit = frozenBase ?? (await this.snapshot(cwd, baseRef))
+    if (frozenBase) await this.#run(cwd, ['update-ref', baseRef, frozenBase])
+    return { baseRef, baseCommit }
+  }
+
+  /** What `name` under this session's refs points at, or null. */
+  async kept(cwd: string, sessionId: string, name: string): Promise<string | null> {
+    if (!refName.test(name)) return null
+    return this.#resolve(cwd, `${this.#ref(sessionId)}/${name}^{commit}`)
+  }
+
+  /** Points `name` under this session's refs at a commit that is here. */
+  async keep(cwd: string, sessionId: string, name: string, commit: string): Promise<void> {
+    if (!refName.test(name) || !oid.test(commit))
+      throw new ControlFailure('invalid_request', 'Invalid snapshot ref.')
+    await this.#run(cwd, ['update-ref', `${this.#ref(sessionId)}/${name}`, commit])
+  }
+
   async isolate(
-    parent: Session,
+    parent: Pick<Session, 'projectId'>,
     cwd: string,
     childId: string,
     title = '',
@@ -252,11 +283,7 @@ export class ManagedWorkspaces {
   ): Promise<NonNullable<Session['workspace']>> {
     if (!component.test(parent.projectId))
       throw new ControlFailure('invalid_request', 'Invalid project identifier.')
-    const baseRef = `${this.#ref(childId)}/base`
-    if (frozenBase && !oid.test(frozenBase))
-      throw new ControlFailure('invalid_request', 'Invalid frozen base snapshot.')
-    const baseCommit = frozenBase ?? (await this.snapshot(cwd, baseRef))
-    if (frozenBase) await this.#run(cwd, ['update-ref', baseRef, frozenBase])
+    const { baseRef, baseCommit } = await this.freezeBase(cwd, childId, frozenBase)
     const path = join(this.rootDir, parent.projectId, childId)
     const branch = await this.#uniqueBranch(cwd, orchestrationBranch(title, childId))
     await mkdir(join(this.rootDir, parent.projectId), { recursive: true })
@@ -304,10 +331,14 @@ export class ManagedWorkspaces {
     await this.#run(path, ['reset', '--quiet', '--mixed', head])
   }
 
-  /** Record cleanup before deleting the session that owns the workspace. */
-  async queueRelease(sessionId: string): Promise<void> {
+  /**
+   * Record cleanup before deleting the session that owns the workspace. Its
+   * worktree leads to its repository; one on another machine has none here, so
+   * the repository that keeps its results is named.
+   */
+  async queueRelease(sessionId: string, repositories: string[] = []): Promise<void> {
     this.#ref(sessionId)
-    await this.#savePending(sessionId, [])
+    await this.#savePending(sessionId, repositories)
   }
 
   /**
@@ -669,6 +700,12 @@ export class ManagedWorkspaces {
         'scope_denied',
         'Shared workspaces do not have isolated changes to integrate.',
       )
+    if (child.machine) {
+      const repo = await this.projectPath(child.projectId)
+      if (!repo)
+        throw new ControlFailure('managed_worktree_missing', 'The project folder is unavailable.')
+      return { ...workspace, path: repo }
+    }
     const actual = await realpath(workspace.path).catch(() => null)
     const expected = await realpath(join(this.rootDir, child.projectId, child.id)).catch(() => null)
     if (!actual || !expected || actual !== expected)
@@ -694,16 +731,26 @@ export class ManagedWorkspaces {
   /** Latest snapshot oid for a child worktree (`refs/ari/orchestration/<id>/current`). */
   async currentSnapshot(child: Session): Promise<string> {
     const workspace = await this.#workspace(child)
-    return this.snapshot(workspace.path, `${this.#ref(child.id)}/current`, workspace.baseCommit)
+    const ref = `${this.#ref(child.id)}/current`
+    if (!child.machine) return this.snapshot(workspace.path, ref, workspace.baseCommit)
+    // What its machine sent last; the files themselves are there.
+    const received = await this.#resolve(workspace.path, `${ref}^{commit}`)
+    if (!received)
+      throw new ControlFailure(
+        'snapshot_unavailable',
+        `The result is still on ${child.machine.name}. Try again when that machine can be reached.`,
+      )
+    return received
+  }
+
+  /** A folder of the repository that holds this child's commits. */
+  async repository(child: Session): Promise<string> {
+    return (await this.#workspace(child)).path
   }
 
   async diff(child: Session, patch: boolean) {
     const workspace = await this.#workspace(child)
-    const currentSnapshotCommit = await this.snapshot(
-      workspace.path,
-      `${this.#ref(child.id)}/current`,
-      workspace.baseCommit,
-    )
+    const currentSnapshotCommit = await this.currentSnapshot(child)
     await this.#run(workspace.path, [
       'update-ref',
       `${this.#ref(child.id)}/snapshots/${currentSnapshotCommit}`,

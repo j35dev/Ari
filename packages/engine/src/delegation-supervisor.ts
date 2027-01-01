@@ -293,7 +293,8 @@ export class DelegationSupervisor {
           rows.filter((row) => row.parentSessionId),
           async (child, row) => {
             // Asked after the read, so a turn that started meanwhile is left alone.
-            if (child.activeTurnId === null || isRunning(row.id)) return
+            // One on another machine has gone on working there.
+            if (child.activeTurnId === null || isRunning(row.id) || child.session?.machine) return
             // Journal interruption, but never replay an unconfirmed provider submission.
             await this.host.dispatch({ type: 'turn.interrupt', sessionId: row.id })
           },
@@ -534,6 +535,7 @@ export class DelegationSupervisor {
         stopReason: entry.stopReason,
         errorMessage,
         report: finalAssistantText(child, entry.turnId, REPORT_CHARS),
+        ...(child.session.machine ? { machine: child.session.machine.name } : {}),
       })
       delivered.push({ childSessionId: entry.childSessionId, turnId: entry.turnId })
       oldest = Math.min(oldest, entry.settledAt)

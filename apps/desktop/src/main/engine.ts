@@ -27,6 +27,7 @@ import type { DispatchIds } from '@ari/engine/dispatcher'
 import type { SessionReadModel, UnstampedEvent } from '@ari/engine/projection'
 import type { SessionStore } from '@ari/engine/session-store'
 import { chiefToolGuard } from '@ari/engine/chief-guard'
+import { onMachine, type MachineSession } from '@ari/engine/control-machines'
 import { resolveSessionWorkspace } from '@ari/engine/workspace'
 import {
   botSessionInstructions,
@@ -202,6 +203,15 @@ function wakeRank(priority: QueuedMessage['priority']): number {
   }
 }
 
+/** The oldest message of the most urgent kind. */
+function nextQueued(messages: readonly QueuedMessage[]): QueuedMessage | undefined {
+  let next: QueuedMessage | undefined
+  for (const queued of messages)
+    // Strictly lower only, so equal priorities keep enqueue (FIFO) order.
+    if (!next || wakeRank(queued.priority) < wakeRank(next.priority)) next = queued
+  return next
+}
+
 export interface CheckpointCapturer {
   captureTurnEnd?(
     cwd: string,
@@ -229,6 +239,27 @@ export interface CheckpointCapturer {
     turnIds: readonly string[],
     maxPerSession: number,
   ): Promise<{ ok: true; value: string[] } | { ok: false; error: { message: string } }>
+}
+
+/** What goes to an agent on another machine; its id there is the one it has here. */
+export interface MachineMessage {
+  id: string
+  /** A task for a turn, or a note that joins the running one. */
+  kind: 'prompt' | 'note'
+  from: 'parent' | 'person'
+  text: string
+}
+
+/** Sessions whose agent runs on a paired machine: what the engine asks of that machine. */
+export interface MachineSessions {
+  /** Whether the user lets agents work on any of them. */
+  allowed(): boolean
+  /** Connects, and waits for a machine that sleeps; throws what to tell whoever asked. */
+  reach(machineId: string): Promise<void>
+  /** False when the machine did not confirm it. Sending it again with the same id is safe. */
+  send(session: MachineSession, message: MachineMessage): Promise<boolean>
+  /** Carries out a command there. What changes comes back with the chat. */
+  forward(session: MachineSession, command: Command): Promise<void>
 }
 
 /** Upper bound on stored checkpoints per session before oldest are pruned. */
@@ -300,6 +331,7 @@ export interface EngineDeps {
   driverUnavailable?: (kind: DriverKind) => Promise<string | null>
   /** Cheap turn gate for registered drivers; must not probe CLI installations. */
   driverBlocked?: (kind: DriverKind) => string | null
+  machines?: MachineSessions
   /**
    * Resolves a staged attachment id to its disk path for adapters. Absent
    * for tests: attachments resolve as unavailable and are named in text.
@@ -446,6 +478,8 @@ export class Engine {
 
   /** Includes providers still disposing after a durable settle. */
   hasLiveTurn(sessionId: string): boolean {
+    if (this.#machineTurns.has(sessionId))
+      return this.#machineTurns.get(sessionId) !== null || this.#inFlight.has(sessionId)
     return this.#turnTasks.has(sessionId) || this.#abandonedStartups.has(sessionId)
   }
 
@@ -457,7 +491,7 @@ export class Engine {
 
   /** Current execution only; excludes journal history and provider disposal. */
   liveTurnId(sessionId: string): string | null {
-    return this.#executingTurnIds.get(sessionId) ?? null
+    return this.#executingTurnIds.get(sessionId) ?? this.#machineTurns.get(sessionId) ?? null
   }
 
   async showImages(
@@ -486,6 +520,8 @@ export class Engine {
 
   /** Live methods, never inferred from a replayed request or provider name. */
   liveCapabilities(sessionId: string) {
+    // Its machine says when a request can no longer be answered.
+    if (this.#machineTurns.has(sessionId)) return { approval: true, question: true, steer: true }
     const background = this.#deps.backgroundAdapter?.(sessionId)
     return (
       this.#activeTurns.get(sessionId)?.capabilities ?? {
@@ -498,6 +534,22 @@ export class Engine {
 
   /** Inbox coordination can use only a live transport, never ACP's buffered follow-up. */
   async deliverCoordination(message: CoordinationMessage): Promise<boolean> {
+    if (this.#machineTurns.has(message.recipientSessionId)) {
+      const { session } = await this.#deps.store.load(message.recipientSessionId)
+      if (!onMachine(session) || session.archived || this.#closing) return false
+      const from =
+        message.senderSessionId === session.parentSessionId
+          ? ''
+          : '[From another agent that works on the same task]\n'
+      return (
+        (await this.#deps.machines?.send(session, {
+          id: message.messageId,
+          kind: 'note',
+          from: 'parent',
+          text: `${from}${message.text}`,
+        })) ?? false
+      )
+    }
     const turn = this.#activeTurns.get(message.recipientSessionId)
     if (!turn?.capabilities.steer || turn.turnId !== message.turnId) return false
     const answer = await turn.steer(
@@ -702,7 +754,8 @@ export class Engine {
    * and when a session is opened without one (after a restart, say).
    */
   async releaseBackgroundTasks(sessionId: string, detail: string): Promise<void> {
-    if (this.#turnTasks.has(sessionId)) return
+    // The process of an agent on another machine is not this one's to miss.
+    if (this.#turnTasks.has(sessionId) || this.#machineTurns.has(sessionId)) return
     await this.#endAllBackgroundWork(sessionId, 'stopped', detail)
   }
 
@@ -806,6 +859,8 @@ export class Engine {
    * a message must neither run as a turn nor be handed over again.
    */
   readonly #inFlight = new Map<string, Map<string, 'handing' | 'taken'>>()
+  /** Sessions whose agent runs on another machine, with the turn it is in. */
+  readonly #machineTurns = new Map<string, string | null>()
   /** Sessions whose first non-error settle already ran title generation. */
   readonly #titleSettled = new Set<string>()
 
@@ -833,12 +888,18 @@ export class Engine {
     command: Command,
     origin?: MessageOrigin,
     admissionGuard?: (session: Session) => void,
+    /** Names the chat message; one the session has already is accepted and not run again. */
+    messageId?: string,
   ): Promise<CommandReceipt> {
     // Asked of the provider before the chain, which Stop and approvals share.
     if (command.type === 'message.dequeue' && !(await this.#withdraw(command)))
       return { accepted: false, reason: 'The agent already has this message.' }
     const target =
       'sessionId' in command ? (await this.#deps.store.load(command.sessionId)).session : null
+    if (onMachine(target)) {
+      const answer = await this.#atMachine(target, command, origin, admissionGuard)
+      if (answer) return answer
+    }
     const id = target?.rootSessionId ?? ('sessionId' in command ? command.sessionId : '-')
     return this.#chain(id, () =>
       [
@@ -848,9 +909,74 @@ export class Engine {
         'approval.respond',
         'input.respond',
       ].includes(command.type)
-        ? this.#admit(() => this.#dispatch(command, origin, admissionGuard))
-        : this.#dispatch(command, origin, admissionGuard),
+        ? this.#admit(() => this.#dispatch(command, origin, admissionGuard, messageId))
+        : this.#dispatch(command, origin, admissionGuard, messageId),
     )
+  }
+
+  /**
+   * What a command for an agent on another machine needs from that machine.
+   * Runs outside the command chain, since waking one takes a while. An answer
+   * ends the command here; without one it goes on as for any session.
+   */
+  async #atMachine(
+    session: MachineSession,
+    command: Command,
+    origin: MessageOrigin | undefined,
+    admissionGuard: ((session: Session) => void) | undefined,
+  ): Promise<CommandReceipt | null> {
+    const { id: machineId, name } = session.machine
+    const refused = (reason: string): CommandReceipt => ({ accepted: false, reason })
+    const machines = this.#deps.machines
+    if (!machines) return refused(`${name} is not available in this window.`)
+    try {
+      switch (command.type) {
+        case 'turn.start':
+        case 'message.enqueue':
+        case 'message.steer':
+          if ('attachments' in command && command.attachments?.length)
+            return refused(`Images cannot be sent to an agent on ${name} yet.`)
+          // Work a lead hands over waits here until the machine is there.
+          if (command.type !== 'message.enqueue' || command.hold !== true)
+            await machines.reach(machineId)
+          return null
+        case 'turn.interrupt':
+        case 'approval.respond':
+        case 'input.respond': {
+          const decision = decideCommand(
+            await this.#deps.store.load(session.id),
+            command,
+            { turnId: newTypedId('turn'), messageId: newTypedId('msg') },
+            origin,
+          )
+          // A turn there may have begun without its start being copied yet. That machine knows.
+          const unheard = command.type === 'turn.interrupt' && this.#inFlight.has(session.id)
+          if (!decision.accepted && !unheard)
+            return refused(decision.reason ?? 'That is not possible now.')
+          admissionGuard?.(session)
+          await machines.forward(session, command)
+          return { accepted: true }
+        }
+        case 'session.update':
+          if (command.driverKind !== undefined && command.driverKind !== session.driverKind)
+            return refused(`The provider of an agent on ${name} cannot be changed.`)
+          if (
+            [command.modelId, command.permissionMode, command.effort, command.speed].some(
+              (value) => value !== undefined,
+            )
+          )
+            await machines.forward(session, command)
+          return null
+        case 'session.provider.switch':
+        case 'session.provider.restart':
+          return refused(`The provider of an agent on ${name} cannot be changed.`)
+        default:
+          return null
+      }
+    } catch (error) {
+      if (error instanceof ControlFailure) return refused(error.message)
+      throw error
+    }
   }
 
   /** Check and persist admission atomically across roots; provider execution stays parallel. */
@@ -886,6 +1012,7 @@ export class Engine {
     command: Command,
     origin?: MessageOrigin,
     admissionGuard?: (session: Session) => void,
+    messageId?: string,
   ): Promise<CommandReceipt> {
     if (this.#closing && command.type !== 'turn.interrupt')
       return { accepted: false, reason: 'Ari is shutting down' }
@@ -893,6 +1020,13 @@ export class Engine {
       return { accepted: false, reason: 'session.create is handled by the store' }
     }
     const model = await this.#deps.store.load(command.sessionId)
+    if (
+      messageId !== undefined &&
+      [...model.messages, ...model.queuedMessages, ...(model.unsentMessages ?? [])].some(
+        (message) => message.id === messageId,
+      )
+    )
+      return { accepted: true }
     if (
       isHelmSession(model.session) &&
       this.#deps.ariaEnabled?.() === false &&
@@ -932,7 +1066,7 @@ export class Engine {
           : undefined
     const ids: DispatchIds = {
       turnId: newTypedId('turn'),
-      messageId: newTypedId('msg'),
+      messageId: messageId ?? newTypedId('msg'),
       ...(sent && model.session && this.#canSteer(model, sent.text)
         ? { delivery: 'sending' as const }
         : {}),
@@ -1267,6 +1401,9 @@ export class Engine {
       this.#executingTurnIds.set(sessionId, event.turnId)
     if (event.type === 'turn.settled' && this.#executingTurnIds.get(sessionId) === event.turnId)
       this.#executingTurnIds.delete(sessionId)
+    if (event.type === 'session.created' && event.session.machine)
+      this.#machineTurns.set(sessionId, null)
+    else if (this.#machineTurns.has(sessionId)) this.#trackMachineTurn(sessionId, event)
     this.#deps.publish(sessionId, stamped)
     if (event.type === 'turn.settled') {
       const model = await this.#deps.store.load(sessionId)
@@ -1286,6 +1423,74 @@ export class Engine {
       }
     }
     return stamped
+  }
+
+  /** What the copied chat of an agent on another machine says about its turns. */
+  #trackMachineTurn(sessionId: string, event: UnstampedEvent): void {
+    if (event.type === 'turn.started') this.#machineTurns.set(sessionId, event.turnId)
+    else if (event.type === 'user.message.added') this.#landed(sessionId, event.message.id)
+    else if (event.type === 'message.dequeued' && event.id) this.#landed(sessionId, event.id)
+    else if (event.type === 'turn.settled') {
+      this.#machineTurns.set(sessionId, null)
+      this.drainMachine(sessionId)
+      this.#retryCapacityBlockedQueues()
+    }
+  }
+
+  /** Before anything asks for live turns: a turn on another machine outlives this process. */
+  async restoreMachineTurns(): Promise<void> {
+    for (const row of await this.#deps.store.listSessions())
+      if (row.machine && !this.#machineTurns.has(row.id))
+        this.#machineTurns.set(
+          row.id,
+          (await this.#deps.store.loadOutline(row.id))?.activeTurnId ?? null,
+        )
+  }
+
+  /** Sends what waits for an agent on another machine, which is connected now. */
+  drainMachine(sessionId: string): void {
+    void this.#deps.store
+      .loadOutline(sessionId)
+      .then((outline) => this.#scheduleQueueDrain(sessionId, outline?.session?.rootSessionId ?? null))
+      .catch((error: unknown) => log.warn('queue check failed', { error: String(error) }))
+  }
+
+  /**
+   * The agent cannot be heard from again. Work it still had ends as a failed
+   * turn, which is also how its parent hears of it.
+   */
+  async endMachineWork(sessionId: string, reason: string): Promise<void> {
+    const model = await this.#deps.store.loadExisting(sessionId)
+    const session = model?.session
+    if (!model || !onMachine(session)) return
+    await this.#chain(session.rootSessionId ?? sessionId, async () => {
+      const { activeTurnId, queuedMessages } = await this.#deps.store.load(sessionId)
+      this.#inFlight.delete(sessionId)
+      const task = queuedMessages.find((message) => message.held === true)
+      for (const message of queuedMessages)
+        if (message !== task || activeTurnId !== null)
+          await this.#append(sessionId, dequeued(message, message.held ? undefined : 'stopped'))
+      let turnId = activeTurnId
+      if (turnId === null && task) {
+        turnId = newTypedId('turn')
+        await this.#append(sessionId, { type: 'turn.started', turnId })
+        await this.#append(sessionId, {
+          type: 'user.message.added',
+          message: {
+            id: task.id ?? newTypedId('msg'),
+            sessionId,
+            turnId,
+            role: 'user',
+            ...(task.origin ? { origin: task.origin } : {}),
+            parts: [{ type: 'text', text: task.text }],
+            createdAt: Date.now(),
+          },
+        })
+        if (!task.id) await this.#append(sessionId, dequeued(task))
+      }
+      await this.#endAllBackgroundWork(sessionId, 'stopped', reason)
+      if (turnId !== null) await this.#settle(sessionId, turnId, 'error', reason)
+    })
   }
 
   /** Resolves the workspace folder for a session; null when unresolvable. */
@@ -1547,6 +1752,7 @@ export class Engine {
               this.#deps.deliversResults?.() ?? true,
               chief,
               this.#deps.chiefsEnabled?.() ?? true,
+              this.#deps.machines?.allowed() ?? false,
             )
           : null
       // A bot's identity, instructions and memory lead; Ari's own note follows.
@@ -2289,8 +2495,9 @@ export class Engine {
       await this.#deps.store.listSessions(),
       async (outline, row) => {
         // A turn this process is executing (a second runtime sharing the engine)
-        // is not a leftover; only journal history with no live task is.
-        if (this.hasLiveTurn(row.id)) return
+        // is not a leftover; only journal history with no live task is. One on
+        // another machine went on without this process.
+        if (this.hasLiveTurn(row.id) || row.machine) return
         // Ari went away while it held these. One on its way may have arrived;
         // the others did not, and nothing starts just because Ari opened.
         for (const message of outline.queuedMessages)
@@ -2345,36 +2552,20 @@ export class Engine {
     if (this.#closing) return
     const fresh = await this.#deps.store.load(sessionId)
     const session = fresh.session
-    if (!session || session.archived || fresh.activeTurnId !== null) return
+    if (!session || session.archived) return
+    if (onMachine(session)) return this.#drainToMachine(fresh, session)
+    if (fresh.activeTurnId !== null) return
     // The provider may still take an earlier message; the answer drains again.
     if (this.#inFlight.has(sessionId)) return
     if (isHelmSession(session) && this.#deps.ariaEnabled?.() === false) return
     // A user's Stop holds the user's own queue, but delegated work is already
     // promised to a lead: after any settle it may take the next free slot.
     const heldOnly = fresh.lastTurn !== undefined && fresh.lastTurn.stopReason !== 'completed'
-    let next: QueuedMessage | undefined
-    let nextRank = Number.POSITIVE_INFINITY
-    for (const queued of fresh.queuedMessages) {
-      if (heldOnly && queued.held !== true) continue
-      const rank = wakeRank(queued.priority)
-      // Strictly lower only, so equal priorities keep enqueue (FIFO) order.
-      if (rank < nextRank) {
-        next = queued
-        nextRank = rank
-      }
-    }
+    const next = nextQueued(
+      heldOnly ? fresh.queuedMessages.filter(({ held }) => held === true) : fresh.queuedMessages,
+    )
     if (next === undefined) return
-    if (this.#deps.authorizeTurn) {
-      const reason = await this.#deps.authorizeTurn(session)
-      if (reason) {
-        const rootId = session.rootSessionId ?? session.id
-        const blocked = this.#capacityBlockedQueues.get(rootId) ?? new Set<string>()
-        blocked.add(sessionId)
-        this.#capacityBlockedQueues.set(rootId, blocked)
-        return
-      }
-    }
-    this.#capacityBlockedQueues.get(session.rootSessionId ?? session.id)?.delete(sessionId)
+    if (!(await this.#hasRoom(session))) return
     if (this.#closing || (isHelmSession(session) && this.#deps.ariaEnabled?.() === false)) return
     const ids: DispatchIds = {
       turnId: newTypedId('turn'),
@@ -2435,6 +2626,64 @@ export class Engine {
       throw error
     }
     releaseGate(true)
+  }
+
+  /** Whether a turn may start now; a session that has to wait is tried again when there is room. */
+  async #hasRoom(session: Session): Promise<boolean> {
+    const rootId = session.rootSessionId ?? session.id
+    if ((await this.#deps.authorizeTurn?.(session)) != null) {
+      const blocked = this.#capacityBlockedQueues.get(rootId) ?? new Set<string>()
+      blocked.add(session.id)
+      this.#capacityBlockedQueues.set(rootId, blocked)
+      return false
+    }
+    this.#capacityBlockedQueues.get(rootId)?.delete(session.id)
+    return true
+  }
+
+  /**
+   * Sends what waits to the agent's machine, whose own queue takes it from
+   * there. What a person wrote goes at once; the next task of a lead only when
+   * the agent is idle and the lead may have another one at work. A message
+   * stays queued here until the chat there shows it.
+   */
+  async #drainToMachine(model: SessionReadModel, session: MachineSession): Promise<void> {
+    const inFlight = this.#inFlight.get(session.id) ?? new Map<string, 'handing' | 'taken'>()
+    const idle = model.activeTurnId === null && inFlight.size === 0
+    const next = nextQueued(
+      model.queuedMessages.filter(
+        ({ id, held }) => id !== undefined && !inFlight.has(id) && (held !== true || idle),
+      ),
+    )
+    const id = next?.id
+    if (!next || id === undefined || !this.#deps.machines) return
+    if (next.held === true && !(await this.#hasRoom(session))) return
+    this.#inFlight.set(session.id, inFlight.set(id, 'handing'))
+    // Outside the command chain, which Stop shares.
+    void this.#deps.machines
+      .send(session, {
+        id,
+        kind: 'prompt',
+        from: next.held === true ? 'parent' : 'person',
+        text: next.text,
+      })
+      .catch((error: unknown) => {
+        log.warn('message to a machine failed', { sessionId: session.id, error: String(error) })
+        return false
+      })
+      .then((sent) => {
+        const waiting = this.#inFlight.get(session.id)
+        if (!waiting?.has(id)) return
+        if (sent) {
+          waiting.set(id, 'taken')
+          this.#scheduleQueueDrain(session.id, session.rootSessionId ?? null)
+          return
+        }
+        // Tried again when the machine is connected again, and not in a loop before.
+        waiting.delete(id)
+        if (waiting.size === 0) this.#inFlight.delete(session.id)
+        this.#retryCapacityBlockedQueues()
+      })
   }
 
   /**

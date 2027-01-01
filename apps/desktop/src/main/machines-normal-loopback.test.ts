@@ -320,7 +320,7 @@ it('keeps normal session history and execution on the signed host across fallbac
     onChange: (views) => registry.publish('machines.updates', views),
   })
   cleanup.push(() => machines.dispose())
-  registerMachinesRpc(registry, machines)
+  registerMachinesRpc(registry, machines, vi.fn())
   registry.register('stream.subscribe', (params) => {
     subscribeMachineStream(registry, machines, params)
     return { subscribed: true }
