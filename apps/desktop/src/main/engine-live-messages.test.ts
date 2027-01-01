@@ -317,7 +317,8 @@ describe('a message the turn does not take', () => {
       outcome: 'unsent',
     })
     turn.done()
-    await expect.poll(() => turns.length).toBe(2)
+    // The journal syncs to disk several times in between, which can take over a second.
+    await expect.poll(() => turns.length, { timeout: 10_000 }).toBe(2)
     expect(turns[1]!.prompt).toBe('just in time')
     turns[1]!.done()
     await expect.poll(idle).toBe(true)
