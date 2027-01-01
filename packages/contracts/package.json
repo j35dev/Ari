@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./triage": "./src/triage.ts",
+    "./clone-url": "./src/clone-url.ts",
     "./external": "./src/external.ts",
     "./questions": "./src/questions.ts",
     "./slack": "./src/slack.ts",

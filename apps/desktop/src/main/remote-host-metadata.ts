@@ -12,7 +12,7 @@ import type {
   RemoteProjectWorkspaces,
   RemoteRepositoryIdentity,
 } from '@ari/contracts/remote'
-import { readLocalRemotes, withGitTurn } from './git-remotes'
+import { readLocalRemotes, withGitTurn, type GitRemote } from './git-remotes'
 
 /** Repository correlation only: never grants access or chooses an execution host. */
 export function normalizeRepositoryRemote(raw: string): string | null {
@@ -87,20 +87,25 @@ export function repositoryIdentityFromRemotes(
   }
 }
 
-export async function readRepositoryIdentity(
-  path: string,
-): Promise<RemoteRepositoryIdentity | null> {
+/** Every remote address git knows for a folder, or null when it cannot say. */
+export async function readGitRemotes(path: string): Promise<GitRemote[] | null> {
   const configured = await new RepositoryGit(path).run(
     ['config', '--null', '--get-regexp', '^remote\\..*\\.url$'],
     { allowExitOne: true, timeoutMs: 5000, maxBytes: 64 * 1024 },
   )
   if (!configured.ok) return null
-  const remotes = configured.value.split('\0').flatMap((record) => {
+  return configured.value.split('\0').flatMap((record) => {
     const at = record.indexOf('\n')
     const name = /^remote\.(.+)\.url$/.exec(record.slice(0, at))?.[1]
     return at >= 0 && name ? [{ name, url: record.slice(at + 1) }] : []
   })
-  return repositoryIdentityFromRemotes(remotes)
+}
+
+export async function readRepositoryIdentity(
+  path: string,
+): Promise<RemoteRepositoryIdentity | null> {
+  const remotes = await readGitRemotes(path)
+  return remotes && repositoryIdentityFromRemotes(remotes)
 }
 
 const IDENTITY_TTL_MS = 5 * 60_000
@@ -124,6 +129,11 @@ export class RepositoryIdentities {
     if (this.#known.size >= MAX_IDENTITIES) this.#known.delete(this.#known.keys().next().value!)
     this.#known.set(path, { at: Date.now(), value })
     return value
+  }
+
+  /** For a folder whose repository just changed, so the next list tells it at once. */
+  forget(path: string): void {
+    this.#known.delete(path)
   }
 
   async #read(path: string): Promise<RemoteRepositoryIdentity | null> {
@@ -152,6 +162,9 @@ export class RepositoryIdentities {
     return value
   }
 }
+
+/** One for every list this computer gives out, so they agree and read each folder once. */
+export const repositoryIdentities = new RepositoryIdentities()
 
 const run = promisify(execFile)
 export interface HostResourceSources {

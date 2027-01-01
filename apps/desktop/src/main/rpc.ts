@@ -25,6 +25,7 @@ import {
 } from '@ari/providers/antigravity/policy'
 import { driverKindSchema } from '@ari/contracts/common'
 import type { NavigateFrame, RpcResults, SessionEventFrame } from '@ari/contracts/rpc'
+import type { Project } from '@ari/contracts/project'
 import type { ProvidersUpdateFrame } from '@ari/contracts/rpc'
 import type { AppUpdateFrame } from '@ari/contracts/rpc'
 import type { Settings } from '@ari/contracts/settings'
@@ -89,7 +90,10 @@ import { AttachmentStore } from './attachments'
 import { SnapshotsService } from './snapshots/service'
 import { createSession, type SessionCreateDeps } from './session-create'
 import { launchEffortLookup } from './launch-efforts'
-import { createProject, placeProject } from './project-create'
+import { createProject, defaultProjectsFolder, placeProject } from './project-create'
+import { ProjectClones, readCloneSource } from './project-clone'
+import { FoundRepositoryList } from './found-repositories'
+import { repositoryIdentities } from './remote-host-metadata'
 import { AriaThread } from './aria-thread'
 import { TriageService } from './triage/service'
 import { TriageCaseStore } from './triage/case-store'
@@ -121,9 +125,9 @@ import { initialReadModel } from '@ari/engine/projection'
 import { modelTitleStrategy } from '@ari/engine/title'
 import type { SessionListEntry } from '@ari/engine/session-store'
 import { ManagedWorkspaces } from '@ari/engine/git'
-import { isHelmSession } from '@ari/contracts/helm'
+import { isHelmSession, isHiddenProjectId } from '@ari/contracts/helm'
 import { isChatProjectId } from '@ari/contracts/loose'
-import type { HelmProject } from '@ari/contracts/agent-control'
+import type { CreatedProject, HelmProject } from '@ari/contracts/agent-control'
 import { RpcRegistry } from './rpc-registry'
 import { AppNavigation } from './app-navigation'
 import { newestFirst } from './newest-first'
@@ -1052,6 +1056,8 @@ function ariaThread(): AriaThread {
   return ariaRef
 }
 let machinesRef: MachinesService | null = null
+/** Whose clones this PC's own window asks for, beside those of paired devices. */
+const LOCAL_CLONES = 'local'
 let remoteConnectRef: RemoteConnectService | null = null
 
 function requireRemote(): RemoteService {
@@ -2847,6 +2853,73 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     return { ok: true, outcome: redeemed.value, allowance }
   }
 
+  let discovery: Promise<RpcResults['project.discover']> | null = null
+  const discoverProjects = (): Promise<RpcResults['project.discover']> => {
+    discovery ??= import('./project-discovery')
+      .then(({ discoverAgentProjects }) =>
+        discoverAgentProjects({
+          claudeHome:
+            providerEnvironment('claude')['CLAUDE_CONFIG_DIR'] ?? process.env['CLAUDE_CONFIG_DIR'],
+          codexHome: providerEnvironment('codex')['CODEX_HOME'] ?? process.env['CODEX_HOME'],
+          // Chats without a project leave agent history too, but are not projects.
+          exclude: getChatFolders().existingRoots(),
+        }),
+      )
+      .finally(() => {
+        discovery = null
+      })
+    return discovery
+  }
+  // The renderer's counterpart to Aria's `project create`, with no progress stream.
+  const projectPlaces = (): Parameters<typeof placeProject>[0] => ({
+    projects: getProjectStore(),
+    home: homedir(),
+    userData: app.getPath('userData'),
+  })
+  const makeProject = async (
+    input: Parameters<typeof createProject>[1],
+  ): Promise<CreatedProject> => {
+    const result = await createProject(projectPlaces(), input)
+    projectAdded(getProjectStore().get(result.projectId))
+    return result
+  }
+  const projectAdded = (project: Project | null): void => {
+    if (project?.status === 'ok') void ensureProjectWatched(project)
+    void refreshProjectContext()
+    rpcRegistry.publish('projects.changed', {})
+  }
+  const openProject = async (path: string, name?: string): Promise<Project> => {
+    const project = await getProjectStore().open(path, name)
+    repositoryIdentities.forget(project.path)
+    projectAdded(project)
+    return project
+  }
+  const projectClones = new ProjectClones({
+    place: projectPlaces,
+    existing: async (repositoryKey) => {
+      for (const project of await getProjectStore().load()) {
+        if (project.status !== 'ok' || isHiddenProjectId(project.id)) continue
+        const identity = await repositoryIdentities.read(project.path)
+        if ((identity?.origin ?? identity)?.canonicalKey === repositoryKey) return project.path
+      }
+      return foundRepositories.find(repositoryKey)
+    },
+    register: openProject,
+    env: async () => processEnvWithPath((await resolveDetectionEnvironment()).pathEnv),
+  })
+  shutdownTasks.push(() => projectClones.dispose())
+  const foundRepositories = new FoundRepositoryList({
+    discover: async () => (await discoverProjects()).projects,
+    roots: async () => [
+      defaultProjectsFolder(await getProjectStore().load(), homedir()),
+      join(homedir(), 'Projects'),
+      homedir(),
+    ],
+    known: () => getProjectStore().load(),
+    open: openProject,
+    identities: repositoryIdentities,
+  })
+
   remotePushRef ??= new RemotePush({
     storage: filePushStorage(join(app.getPath('userData'), 'remote')),
     store: getSessionStore(),
@@ -2909,6 +2982,11 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
         },
         bots: () => botsRef ?? null,
         chiefs: () => chiefsRef,
+        projects: {
+          clones: projectClones,
+          found: foundRepositories,
+          create: (name) => makeProject({ name }),
+        },
         push: remotePush,
         chats: getChatFolders(),
         mintSessionId: () =>
@@ -4088,23 +4166,7 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
 
   r.register('project.list', async () => getProjectStore().load())
 
-  let discovery: Promise<RpcResults['project.discover']> | null = null
-  r.register('project.discover', () => {
-    discovery ??= import('./project-discovery')
-      .then(({ discoverAgentProjects }) =>
-        discoverAgentProjects({
-          claudeHome:
-            providerEnvironment('claude')['CLAUDE_CONFIG_DIR'] ?? process.env['CLAUDE_CONFIG_DIR'],
-          codexHome: providerEnvironment('codex')['CODEX_HOME'] ?? process.env['CODEX_HOME'],
-          // Chats without a project leave agent history too, but are not projects.
-          exclude: getChatFolders().existingRoots(),
-        }),
-      )
-      .finally(() => {
-        discovery = null
-      })
-    return discovery
-  })
+  r.register('project.discover', discoverProjects)
 
   r.register('project.add', async (params) => {
     const project = await getProjectStore().add(params.path, params.name)
@@ -4117,12 +4179,6 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
 
   // Opening is add + mark-open: the store canonicalizes the path so the same
   // folder never yields two sidebar groups.
-  // The renderer's counterpart to Aria's `project create`, with no progress stream.
-  const projectPlaces = (): Parameters<typeof placeProject>[0] => ({
-    projects: getProjectStore(),
-    home: homedir(),
-    userData: app.getPath('userData'),
-  })
   r.register('project.place', (input) => placeProject(projectPlaces(), input))
   r.register('project.rename', async ({ id, name }) => {
     const project = await getProjectStore().rename(id, name)
@@ -4130,13 +4186,20 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
     rpcRegistry.publish('projects.changed', {})
     return project
   })
-  r.register('project.create', async (input) => {
-    const result = await createProject(projectPlaces(), input)
-    const project = getProjectStore().get(result.projectId)
-    if (project?.status === 'ok') void ensureProjectWatched(project)
-    void refreshProjectContext()
-    rpcRegistry.publish('projects.changed', {})
-    return result
+  r.register('project.create', makeProject)
+  r.register('project.clone', (input) => {
+    const started = projectClones.start(LOCAL_CLONES, input)
+    if (!started.ok) throw new Error(started.reason)
+    return started.clone
+  })
+  r.register('project.clone.get', ({ cloneId }) => projectClones.get(LOCAL_CLONES, cloneId))
+  r.register('project.clone.cancel', ({ cloneId }) => ({
+    cancelled: projectClones.cancel(LOCAL_CLONES, cloneId),
+  }))
+  r.register('project.cloneSource', async ({ id }) => {
+    await getProjectStore().load()
+    const project = getProjectStore().get(id)
+    return project?.status === 'ok' ? readCloneSource(project.path) : { url: null, unpushed: false }
   })
 
   r.register('project.open', async (params) => {

@@ -1136,6 +1136,7 @@ export class MachinesService {
       !identity.capabilities.includes(operation) &&
       !identity.machinesExtensions?.operations.some((item) => item === operation) &&
       !identity.transcriptExtension?.operations.includes(operation) &&
+      !identity.projectsExtension?.operations.includes(operation) &&
       !REMOTE_ANONYMOUS_OPERATIONS.some((item) => item === operation)
     )
       throw new RemoteError(

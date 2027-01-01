@@ -20,6 +20,10 @@ export const machineIdentitySchema = z.object({
   transcriptExtension: z
     .object({ version: z.literal(1), operations: z.array(z.string().min(1).max(100)).max(50) })
     .optional(),
+  /** The machine can clone, add and make projects (`remote-projects.ts`). */
+  projectsExtension: z
+    .object({ version: z.literal(1), operations: z.array(z.string().min(1).max(100)).max(50) })
+    .optional(),
   /** The machine can start a session without a project. */
   looseChats: z.boolean().optional(),
   routeIdentity: z
