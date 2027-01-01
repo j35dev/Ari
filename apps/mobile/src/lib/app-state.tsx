@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -189,7 +190,8 @@ export function AppProvider({
   const [projects, setProjects] = useState<RemoteProject[]>([])
   const [sessions, setSessions] = useState<RemoteSessionSummary[]>([])
   const sessionsNow = useRef(sessions)
-  useEffect(() => {
+  // With the list on screen, not after it: a message can leave for a chat right away.
+  useLayoutEffect(() => {
     sessionsNow.current = sessions
   }, [sessions])
   const [aria, setAria] = useState<RemoteSessionSummary | null>(null)
