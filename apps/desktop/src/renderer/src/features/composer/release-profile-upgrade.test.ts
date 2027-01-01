@@ -42,7 +42,8 @@ it('hydrates frozen 0.3.12 draft/attachment intent conservatively without submit
       files: entry.files,
     })),
   ).toEqual([
-    { id: 'send_preparing', delivery: 'unsent', autoRestore: false, files: [] },
+    // It never left, so it may go back into the composer. That sends nothing.
+    { id: 'send_preparing', delivery: 'unsent', autoRestore: true, files: [] },
     { id: 'send_pending', delivery: 'uncertain', autoRestore: false, files: [] },
   ])
   expect(hydrated.recoveries[0]?.reattachRequired).toBe(true)

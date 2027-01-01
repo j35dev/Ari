@@ -301,6 +301,8 @@ export interface RemoteHostDeps {
   chats?: Pick<ChatFolders, 'create'>
   /** The children a session delegated to, as the desktop's own task cards read them. */
   tasks?: (sessionId: string) => Promise<ChildTask[]>
+  /** Whether a session still has work of its own to do while no turn runs. */
+  backgroundWork?: (sessionId: string) => boolean
   attachments?: Pick<AttachmentStore, 'stage' | 'read'>
   terminals?: Pick<RemoteTerminals, 'execute' | 'read'>
   integration?: RemoteIntegration
@@ -774,9 +776,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       chiefs?.enabled === false
         ? marked.filter((entry) => !entry.chief || entry.chief.waiting)
         : marked
-    return shown.map((entry) =>
-      entry.status === 'running' ? { ...entry, live: executing(entry) } : entry,
-    )
+    return shown.map((entry) => ({
+      ...entry,
+      ...(entry.status === 'running' ? { live: executing(entry) } : {}),
+      ...(deps.backgroundWork?.(entry.id) ? { background: true as const } : {}),
+    }))
   }
 
   async function attention(
@@ -1915,6 +1919,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
           }
         }
       }
+    }
+    if (command.op === 'session.interrupt') {
+      const outcome = await engine.dispatch(commandToEngine(command))
+      // Too late is an answer: a conflict would leave the sender unsure, and its chat locked.
+      return { ok: true, result: { accepted: outcome.accepted, reason: outcome.reason } }
     }
     return dispatch(commandToEngine(command))
   }

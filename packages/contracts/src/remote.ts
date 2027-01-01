@@ -1167,8 +1167,13 @@ export type RemoteSessionResult = z.infer<typeof remoteSessionResultSchema>
  * running session and says whether a turn is actually executing on the
  * desktop: `false` means the journal still says running but nothing is, a
  * turn orphaned by a crashed provider, which must not read as working.
+ * `background` marks a session that carries on without a turn: background
+ * tasks, sub-agents or a prompt scheduled for later.
  */
-export type RemoteSessionSummary = z.infer<typeof sessionSummarySchema> & { live?: boolean }
+export type RemoteSessionSummary = z.infer<typeof sessionSummarySchema> & {
+  live?: boolean
+  background?: true
+}
 
 /** Normal metadata without replaying transcript or exposing native provider identifiers. */
 export const remoteDesktopSessionResultSchema = remoteSessionResultSchema

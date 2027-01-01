@@ -80,6 +80,8 @@ export function createTerminalSessionAdapter(client: SessionClient) {
     }
     const current = tab(id)
     if (method === 'terminal.create') {
+      // A shell lost on a dead connection could not be told from one that was opened.
+      if (!client.readOnly) await client.reconnect()
       await guard('terminal.create')
       if (current.hostTerminalId) return undefined
       if (readReceipt(machineId, receiptScope(id))) {
@@ -114,6 +116,8 @@ export function createTerminalSessionAdapter(client: SessionClient) {
       throw new Error('Check the original shell creation receipt before using this terminal.')
     }
     const op = method as 'terminal.write' | 'terminal.resize' | 'terminal.kill'
+    // The window resizes a terminal by itself, and that never wakes a machine.
+    if (op !== 'terminal.resize') await client.reconnect()
     await guard(op)
     if (readReceipt(machineId, receiptScope(id)))
       throw new Error(

@@ -111,6 +111,8 @@ export interface ComposerProps {
   sendPending?: boolean
   /** What a pending send is waiting for; null when something else already says it. */
   sendNote?: string | null
+  /** Each new number sends what is in the field, as the Send button does. */
+  sendRequest?: number
   recoveries?: ComposerRecovery[]
   onRecover?: (message: ComposerRecovery, current: ComposerDraft, focus: boolean) => boolean
   /** Called when the user presses stop during an active turn. */
@@ -231,6 +233,7 @@ export function Composer({
   onReady,
   sendPending = false,
   sendNote = 'Sending message…',
+  sendRequest = 0,
   recoveries = NO_RECOVERIES,
   onRecover,
 }: ComposerProps) {
@@ -584,6 +587,13 @@ export function Composer({
     fileRefs,
     reply,
   ])
+
+  const sentRequest = useRef(sendRequest)
+  useEffect(() => {
+    if (sentRequest.current === sendRequest) return
+    sentRequest.current = sendRequest
+    send()
+  }, [sendRequest, send])
 
   // Choosing a reply puts the caret in the field, ready to answer it.
   const replyQuote = reply?.quote

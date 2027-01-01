@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Monitor, Radar, RefreshCw } from 'lucide-react'
 import { Button } from '@ari/ui/button'
 import { Input } from '@ari/ui/input'
@@ -14,6 +14,7 @@ import {
 import { rpc } from '../../lib/rpc'
 import { cx, iconButton, tab as tabClass, tabSelected, textButton } from '../../lib/recipes'
 import { useMachines } from '../machines/use-machines'
+import { atRest, connectMachine, reachingText } from '../machines/reaching'
 import { messageOf } from '../machines/remote-client'
 import { NoticeRow } from './NoticeRow'
 import { SettingsPage } from './SettingsPage'
@@ -37,6 +38,8 @@ const STATUS: Record<MachineStatus, { glyph: string; label: string }> = {
   revoked: { glyph: 'error', label: 'Access revoked' },
   incompatible: { glyph: 'error', label: 'Needs an update' },
 }
+
+const AT_REST = { glyph: 'idle', label: 'Not connected' }
 
 const TIERS = [
   { value: 'prefer', label: 'Prefer' },
@@ -370,6 +373,8 @@ function MachineCard({
   const [removing, setRemoving] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  /** The user ended the last Reconnect, so that it did not connect is no news. */
+  const cancelled = useRef(false)
   const run = async (action: () => Promise<unknown>): Promise<void> => {
     setBusy(true)
     setFailure(null)
@@ -410,7 +415,7 @@ function MachineCard({
     }
   }, [machine.id, machine.status, onChanged])
 
-  const status = STATUS[machine.status]
+  const status = atRest(machine) ? AT_REST : STATUS[machine.status]
   const overSsh = machine.routes[0]?.kind === 'ssh'
   const version = inventory?.version?.ariVersion ?? machine.identity?.ariVersion
   const facts = [
@@ -446,7 +451,7 @@ function MachineCard({
               <h3 className={cx(SETTINGS_LABEL_CLASS, 'truncate')}>{machine.name}</h3>
               <span className="flex shrink-0 items-center gap-1 text-xs text-fg-subtle">
                 <span aria-hidden className="ari-status" data-status={status.glyph} />
-                {status.label}
+                {machine.reaching ? reachingText(machine.name, machine.reaching) : status.label}
               </span>
             </div>
             {machine.routes[0] ? (
@@ -471,18 +476,36 @@ function MachineCard({
                 New session
               </Button>
             )}
-            {(machine.status === 'offline' || machine.status === 'connected') && (
+            {machine.reaching ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  cancelled.current = true
+                  void rpc
+                    .invoke('machines.stopConnecting', { machineId: machine.id })
+                    .catch(() => undefined)
+                }}
+              >
+                Cancel
+              </Button>
+            ) : machine.status === 'offline' || machine.status === 'connected' ? (
               <Button
                 size="sm"
                 variant="ghost"
                 disabled={busy}
-                onClick={() =>
-                  void run(() => rpc.invoke('machines.connect', { machineId: machine.id }))
-                }
+                onClick={() => {
+                  cancelled.current = false
+                  void run(() =>
+                    connectMachine(machine.id).catch((error: unknown) => {
+                      if (!cancelled.current) throw error
+                    }),
+                  )
+                }}
               >
                 Reconnect
               </Button>
-            )}
+            ) : null}
             {machine.sshUpdate && !updating && (
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setUpdating(true)}>
                 Update Ari there
@@ -652,8 +675,15 @@ function MachineCard({
           </NoticeRow>
         )}
 
-        {(failure ?? machine.error) && (
-          <p role="alert" className="px-4 py-3 text-[13px] text-danger">
+        {!machine.reaching && (failure ?? machine.error) && (
+          <p
+            role={failure ? 'alert' : undefined}
+            className={cx(
+              'px-4 py-3 text-[13px]',
+              // A computer that only went to sleep is nothing to worry about.
+              !failure && machine.status === 'offline' ? 'text-fg-muted' : 'text-danger',
+            )}
+          >
             {failure ??
               (typeof machine.error === 'string' ? machine.error : messageOf(machine.error))}
           </p>

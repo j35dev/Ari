@@ -9,6 +9,7 @@ import {
   type ProjectCheckout,
 } from './repository-groups'
 import { useMachines } from './use-machines'
+import { atRest } from './reaching'
 import { isLooseGroup, LOOSE_GROUP_ID, looseGroup } from './loose-group'
 import { isTriagePath, TRIAGE_GROUP_ID, TRIAGE_GROUP_KEY } from '../triage/triage-group'
 
@@ -72,7 +73,7 @@ export function useMachineProjects(projects: Project[], localSessions: SessionSu
       if (scope.kind === 'remote')
         hosts.set(key, {
           name: machine?.name ?? 'Remote machine',
-          status: machine?.status ?? 'offline',
+          status: machine && atRest(machine) ? 'not connected' : (machine?.status ?? 'offline'),
           readOnly: machine?.status !== 'connected' || machine.versionReady === false,
           administrationReason: 'Session archive and deletion are unavailable on this host.',
         })

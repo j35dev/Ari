@@ -4,9 +4,14 @@ import { readReceipt } from '../machines/remote-client'
 import { createTerminalSessionAdapter } from './terminal-session-adapter'
 import { findTerminalTab, openTerminalTab, resetTerminalDock } from './terminal-dock'
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), allowed: true }))
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), connect: vi.fn(), allowed: true }))
 vi.mock('../../lib/rpc', () => ({
-  rpc: { invoke: mocks.invoke, subscribe: () => () => undefined },
+  rpc: {
+    // Kept apart, so that the tests count what goes to the machine.
+    invoke: (method: string, params: unknown) =>
+      method === 'machines.connect' ? mocks.connect() : mocks.invoke(method, params),
+    subscribe: () => () => undefined,
+  },
 }))
 vi.mock('../session/session-machine-access', () => ({
   assertMachineOperation: async () => 0,
@@ -28,6 +33,7 @@ describe('normal host terminal adapter', () => {
     resetTerminalDock()
     mocks.allowed = true
     mocks.invoke.mockReset()
+    mocks.connect.mockReset().mockResolvedValue({ status: 'connected' })
     mocks.invoke.mockImplementation(async (method: string, params: unknown) => {
       if (method === 'machines.command') {
         const { command } = params as { command: { op: string } }
@@ -169,6 +175,20 @@ describe('normal host terminal adapter', () => {
     expect(
       mocks.invoke.mock.calls.filter(([method]) => method === 'machines.command'),
     ).toHaveLength(1)
+  })
+
+  it('connects the machine for what somebody types, never for a resize', async () => {
+    const id = openTerminalTab({ title: 'shell', cwd: '.', owner })
+    const adapter = client()
+    await adapter.invoke('terminal.create', { id, cwd: '.' })
+    expect(mocks.connect).toHaveBeenCalledTimes(1)
+    await adapter.invoke('terminal.resize', { id, cols: 90, rows: 30 })
+    expect(mocks.connect).toHaveBeenCalledTimes(1)
+    await adapter.invoke('terminal.write', { id, data: 'ls' })
+    expect(mocks.connect).toHaveBeenCalledTimes(2)
+    mocks.connect.mockResolvedValue({ status: 'offline', error: 'It is paused.' })
+    await expect(adapter.invoke('terminal.write', { id, data: 'pwd' })).rejects.toThrow('paused')
+    expect(mocks.invoke).toHaveBeenCalledTimes(3)
   })
 
   it('blocks later terminal input after an unknown write until a read-only status check', async () => {

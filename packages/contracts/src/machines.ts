@@ -66,6 +66,8 @@ export const machineViewSchema = z.object({
   projectIds: z.array(z.string()).optional(),
   allProjects: z.boolean().optional(),
   autoPreference: z.enum(['prefer', 'normal', 'less-often', 'manual-only']).optional(),
+  /** Somebody waits for it to connect; `waking` once it did not answer right away. */
+  reaching: z.enum(['connecting', 'waking']).optional(),
   /** Reached over SSH and older than this Ari, which can install its own version there. */
   sshUpdate: z.boolean().optional(),
 })
@@ -202,7 +204,9 @@ export const machinesRpcParams = {
     code: z.string().min(1).max(100).optional(),
   }),
   'machines.pairStatus': machineRef,
+  /** Keeps a connection that still answers, and else waits until a paused computer wakes up. */
   'machines.connect': machineRef,
+  'machines.stopConnecting': machineRef,
   'machines.rename': machineRef.extend({ name: z.string().trim().min(1).max(100) }),
   'machines.remove': machineRef,
   'machines.addRoute': machineRef.extend({ address: z.string().min(1).max(2048) }),
@@ -234,6 +238,7 @@ export interface MachinesRpcResults {
   'machines.pair': MachinePairingView
   'machines.pairStatus': MachinePairingView
   'machines.connect': MachineView
+  'machines.stopConnecting': void
   'machines.rename': MachineView
   'machines.remove': { removed: boolean }
   'machines.addRoute': MachineView

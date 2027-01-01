@@ -95,6 +95,10 @@ export class MachineNetwork {
   invite(route: MachineRoute): Promise<string> {
     return this.tunnels.invite(route.origin)
   }
+  /** Whether an open route still answers. Only an SSH tunnel can hang without closing. */
+  async alive(route: MachineRoute, busy: boolean): Promise<boolean> {
+    return route.kind !== 'ssh' || (await this.tunnels.alive(route.origin, busy ? 3 : 1))
+  }
   release(route: MachineRoute): void {
     if (route.kind === 'ssh') this.tunnels.release(route.origin)
   }

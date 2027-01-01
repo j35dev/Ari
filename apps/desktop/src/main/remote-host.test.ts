@@ -989,6 +989,15 @@ describe('agent actions', () => {
     ])
   })
 
+  it('says plainly that a Stop came too late, and does not leave it open', async () => {
+    const reason = 'no active turn to interrupt'
+    const { host, engine } = await grantedHost()
+    engine.dispatch = async () => ({ accepted: false, reason })
+    expect(
+      await host.execute(CALLER, command('session.interrupt', { sessionId: 'sess_a' })),
+    ).toEqual({ ok: true, result: { accepted: false, reason } })
+  })
+
   it('maps each remote command onto the engine command it names', async () => {
     const { host, engine } = await grantedHost()
 
@@ -2131,6 +2140,23 @@ describe('a phone reading over a slow link', () => {
       summary: { live?: boolean }
     }
     expect(read.summary.live).toBe(false)
+  })
+
+  it('marks a session that carries on without a turn', async () => {
+    const store = await tempStore()
+    await store.append('sess_tasks', sessionCreated('sess_tasks'))
+    await store.append('sess_idle', sessionCreated('sess_idle'))
+    const host = hostFor(store, fakeEngine(), {
+      backgroundWork: (id: string) => id === 'sess_tasks',
+    })
+    const rows = (await host.query(CALLER, 'session.list', {})) as {
+      id: string
+      background?: true
+    }[]
+    expect(Object.fromEntries(rows.map((row) => [row.id, row.background]))).toEqual({
+      sess_tasks: true,
+      sess_idle: undefined,
+    })
   })
 
   it('gives a turn that has just started the benefit of the doubt', async () => {
