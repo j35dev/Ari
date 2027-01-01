@@ -68,17 +68,31 @@ async function host(dir = tempDir('ari-ssh-host-')) {
     run,
     process.platform === 'win32' ? { path: `\\\\.\\pipe\\ari-host-${randomUUID()}` } : {},
   )
-  const stop = async () => {
-    await control.close()
-    await remote.stop()
+  const box = {
+    dir,
+    remote,
+    run,
+    endpoint: control.path,
+    stopped: false,
+    stop: async () => {
+      if (box.stopped) return
+      box.stopped = true
+      await control.close()
+      await remote.stop()
+    },
   }
-  cleanups.push(stop)
-  return { dir, remote, run, endpoint: control.path, stop }
+  cleanups.push(box.stop)
+  return box
 }
 
-function fakeSsh(target: () => { mode?: string; endpoint?: string }) {
+function fakeSsh(
+  target: () => { mode?: string; endpoint?: string },
+  /** Sees each script before the computer does. */
+  onScript: (script: string) => unknown = () => undefined,
+) {
   const children: ChildProcess[] = []
   const calls: string[][] = []
+  const scripts: string[] = []
   const deps: SshTunnelDeps = {
     ssh: () => '/usr/bin/ssh',
     spawn: (_file, args) => {
@@ -91,10 +105,18 @@ function fakeSsh(target: () => { mode?: string; endpoint?: string }) {
         ...args,
       ])
       children.push(child)
+      if (args.at(-1) === 'sh -s') {
+        const end = child.stdin.end.bind(child.stdin)
+        child.stdin.end = ((script: string) => {
+          scripts.push(script)
+          void Promise.resolve(onScript(script)).then(() => end(script))
+          return child.stdin
+        }) as typeof child.stdin.end
+      }
       return child
     },
   }
-  return { deps, children, calls }
+  return { deps, children, calls, scripts }
 }
 
 function client(tunnels: SshTunnelDeps, dir = tempDir('ari-ssh-client-')) {
@@ -199,7 +221,7 @@ describe('computers over SSH', () => {
   }, 30_000)
 
   it.each([
-    ['refused', /SSH was refused by dev@box/],
+    ['refused', /SSH was refused by dev@box, or it asks for a password/],
     ['missing', /Ari is not installed on dev@box/],
     ['run', /its host is not running/],
   ])('names a %s connection and saves nothing', async (mode, message) => {
@@ -296,6 +318,129 @@ describe('computers over SSH', () => {
   }, 30_000)
 })
 
+describe('setting up a computer over SSH', () => {
+  const click = {
+    address: 'my-box',
+    allowTerminal: false,
+    install: false,
+    stopSessions: false,
+    withoutSandbox: false,
+  }
+
+  it('pairs after one click, and approves its own invitation and code only', async () => {
+    const box = await host()
+    // Another device was waiting before; nobody may let it in by accident.
+    const other = box.remote.invite().invitation!.invitationId
+    const ssh = fakeSsh(() => ({ endpoint: box.endpoint }))
+    const { machines } = client(ssh.deps)
+    const done = await machines.sshSetup({ ...click, allowTerminal: true })
+    expect(done).toMatchObject({ ok: true, machine: { status: 'connected', allowTerminal: true } })
+    expect(box.remote.state().devices).toHaveLength(1)
+    const approvals = ssh.scripts.filter((script) => script.includes('cli approve'))
+    expect(approvals).toHaveLength(1)
+    expect(approvals[0]).not.toContain(other)
+    expect(ssh.calls.flat().join(' ')).not.toMatch(/inv_|approve/)
+    expect(machines.sshProgress('my-box')).toBeNull()
+    // Terminal access is the choice made then, and a second click changes nothing.
+    expect(await machines.sshSetup(click)).toMatchObject({ ok: true })
+    expect(box.remote.state().devices).toHaveLength(1)
+  }, 30_000)
+
+  it('fails in words when the host has another device in that place', async () => {
+    const box = await host()
+    let approved = false
+    const ssh = fakeSsh(
+      () => ({ endpoint: box.endpoint }),
+      (script) => {
+        if (!script.includes('cli approve')) return
+        approved = true
+        // A newer invitation replaces the one this code belongs to.
+        box.remote.invite()
+      },
+    )
+    const { machines } = client(ssh.deps)
+    expect(await machines.sshSetup(click)).toMatchObject({
+      ok: false,
+      failure: {
+        step: 'pair',
+        message: expect.stringMatching(/Ask to pair again|Try again/) as string,
+      },
+    })
+    expect(approved).toBe(true)
+    expect(box.remote.state().devices).toEqual([])
+    expect(machines.list()[0]?.status).not.toBe('connected')
+  }, 30_000)
+
+  it('starts a host that stopped only when a person reconnects', async () => {
+    let box = await host()
+    const { dir } = box
+    const ssh = fakeSsh(
+      () => ({ endpoint: box.endpoint }),
+      async (script) => {
+        if (script.includes('start_ari') && box.stopped) box = await host(dir)
+      },
+    )
+    const { machines } = client(ssh.deps)
+    await machines.sshSetup(click)
+    const { id } = machines.list()[0]!
+    await vi.waitFor(() => expect(machines.list()[0]?.versionReady).toBe(true))
+    const sent = ssh.scripts.length
+    await box.stop()
+    await machines.query(id, { op: 'project.list' }).catch(() => undefined)
+    await machines.precheck()
+    await expect(machines.query(id, { op: 'project.list' })).rejects.toThrow(/Reconnect/)
+    expect(ssh.scripts).toHaveLength(sent)
+    expect(await machines.connect(id, true)).toMatchObject({ status: 'connected' })
+    expect(ssh.scripts).toHaveLength(sent + 1)
+    expect(await machines.query(id, { op: 'project.list' })).toMatchObject([{ id: 'proj_1' }])
+  }, 30_000)
+
+  it('waits for a sleeping computer after a click, and sends its setup script once', async () => {
+    const box = await host()
+    let refusals = 2
+    const ssh = fakeSsh(() => ({
+      endpoint: box.endpoint,
+      mode: refusals-- > 0 ? 'asleep' : 'run',
+    }))
+    const { machines } = client(ssh.deps)
+    const setup = machines.sshSetup(click)
+    await vi.waitFor(() => expect(machines.sshProgress('my-box')?.waking).toBe(true), 10_000)
+    expect(ssh.scripts.some((script) => script.includes('start_ari'))).toBe(false)
+    expect(await setup).toMatchObject({ ok: true })
+    expect(ssh.scripts.filter((script) => script.includes('start_ari'))).toHaveLength(1)
+
+    const { id } = machines.list()[0]!
+    for (const child of ssh.children) child.kill()
+    await Promise.all(ssh.children.map(ended))
+    refusals = 1
+    expect(await machines.connect(id)).toMatchObject({ status: 'offline' })
+    refusals = 2
+    expect(await machines.connect(id, true)).toMatchObject({ status: 'connected' })
+  }, 40_000)
+
+  it('ends a check that is cancelled, and its SSH process', async () => {
+    const ssh = fakeSsh(() => ({ mode: 'silent' }))
+    const { machines } = client(ssh.deps)
+    const checking = machines.sshCheck('my-box')
+    await vi.waitFor(() => expect(ssh.children).toHaveLength(1))
+    expect(machines.sshCancel('my-box')).toBe(true)
+    expect(await checking).toMatchObject({ ok: false, failure: { step: 'connect' } })
+    await ended(ssh.children[0]!)
+    expect(machines.sshCancel('my-box')).toBe(false)
+  })
+
+  it('sends nothing for an address that is not one', async () => {
+    const ssh = fakeSsh(() => ({}))
+    const { machines } = client(ssh.deps)
+    for (const address of ['-oProxyCommand=calc', 'a;b'])
+      expect(await machines.sshSetup({ ...click, address })).toMatchObject({
+        ok: false,
+        failure: { step: 'connect' },
+      })
+    expect(ssh.calls).toEqual([])
+  })
+})
+
 describe('the SSH client', () => {
   it('is found by absolute path only', () => {
     const env = { SystemRoot: 'C:\\Windows', PATH: '.' }
@@ -310,7 +455,7 @@ describe('the SSH client', () => {
   it.each([
     [255, 'Host key verification failed.', /does not know the host key/],
     [255, 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!', /has changed/],
-    [255, 'Could not resolve hostname', /could not connect/],
+    [255, 'Could not resolve hostname', /does not know the name of box/],
     [1, 'Error: Cannot find module', /not installed/],
   ])('exit %i with %j is named', (code, stderr, message) => {
     expect(sshFailure(parseSshAddress('ssh://box'), { code, stdout: '', stderr }).message).toMatch(

@@ -66,6 +66,8 @@ export const machineViewSchema = z.object({
   projectIds: z.array(z.string()).optional(),
   allProjects: z.boolean().optional(),
   autoPreference: z.enum(['prefer', 'normal', 'less-often', 'manual-only']).optional(),
+  /** Reached over SSH and older than this Ari, which can install its own version there. */
+  sshUpdate: z.boolean().optional(),
 })
 export type MachineView = z.infer<typeof machineViewSchema>
 export const machinePairingViewSchema = z.object({
@@ -82,6 +84,63 @@ export const machineDiscoverySchema = z.object({
   identity: machineIdentitySchema,
 })
 export type MachineDiscovery = z.infer<typeof machineDiscoverySchema>
+/** Where setting up a computer over SSH stopped, in the order it happens. */
+export const sshSetupStepSchema = z.enum([
+  'connect',
+  'check',
+  'release',
+  'download',
+  'verify',
+  'unpack',
+  'stop',
+  'start',
+  'pair',
+])
+export type SshSetupStep = z.infer<typeof sshSetupStepSchema>
+export const sshSetupFailureSchema = z.object({
+  step: sshSetupStepSchema,
+  message: z.string(),
+  /** What to run in a terminal, exactly as shown. */
+  command: z.string().nullable(),
+  /** The browser sandbox is what stopped it, and Ari can run without one. */
+  sandbox: z.boolean(),
+})
+export type SshSetupFailure = z.infer<typeof sshSetupFailureSchema>
+/** What a computer looks like over SSH. Reading this changes nothing there. */
+export const sshCheckSchema = z.object({
+  address: z.string(),
+  system: z.string(),
+  /** The Ari that answers: the system package, or else one installed from here. */
+  installed: z.object({ version: z.string().nullable(), by: z.enum(['ari', 'system']) }).nullable(),
+  /** False when that Ari is missing or older than hosting over SSH. */
+  usable: z.boolean(),
+  running: z.boolean(),
+  /** Sessions working there or waiting for an answer. */
+  sessions: z.number().int().nonnegative(),
+  /** This Ari's own version, when it is missing or newer than the one there. */
+  install: z
+    .object({
+      version: z.string(),
+      bytes: z.number().int().positive(),
+      /** Set when Ari may not install it itself: what to run there instead. */
+      command: z.string().nullable(),
+    })
+    .nullable(),
+  /** System packages that only root can add. */
+  needs: z.object({ names: z.array(z.string()), command: z.string().nullable() }).nullable(),
+  sandbox: z.enum(['ok', 'blocked', 'root']),
+})
+export type SshCheck = z.infer<typeof sshCheckSchema>
+export type SshCheckResult = { ok: true; check: SshCheck } | { ok: false; failure: SshSetupFailure }
+export type SshSetupResult =
+  { ok: true; machine: MachineView } | { ok: false; failure: SshSetupFailure }
+export interface SshSetupProgress {
+  step: SshSetupStep
+  /** Of the download only. */
+  percent: number | null
+  /** It refused a first connection and may be waking up. Only then can a setup be cancelled. */
+  waking?: boolean
+}
 /** Named failures survive Electron IPC; unknown IPC failures remain uncertain. */
 export const machineFailureSchema = z
   .object({
@@ -120,6 +179,23 @@ export const machinesRpcParams = {
       name: z.string().trim().min(1).max(100).optional(),
     })
     .strict(),
+  /** Names from this user's own SSH config. */
+  'machines.sshHosts': z.undefined(),
+  'machines.sshCheck': z.object({ address: z.string().min(1).max(2048) }).strict(),
+  'machines.sshSetup': z
+    .object({
+      address: z.string().min(1).max(2048),
+      allowTerminal: z.boolean(),
+      /** Install this Ari's version there first. */
+      install: z.boolean(),
+      /** Stop sessions that are working there, to replace the Ari that runs them. */
+      stopSessions: z.boolean(),
+      withoutSandbox: z.boolean(),
+    })
+    .strict(),
+  /** Ends a check, or a setup that still waits for the computer to wake up. */
+  'machines.sshCancel': z.object({ address: z.string().min(1).max(2048) }).strict(),
+  'machines.sshProgress': z.object({ address: z.string().min(1).max(2048) }).strict(),
   'machines.pair': machineRef.extend({
     displayName: z.string().trim().min(1).max(80),
     invitationId: z.string().min(1).max(200).optional(),
@@ -149,6 +225,12 @@ export interface MachinesRpcResults {
   'machines.localSnapshot': MachinesLocalSnapshot
   'machines.discover': MachineDiscovery[]
   'machines.add': MachineView
+  'machines.sshHosts': string[]
+  'machines.sshCheck': SshCheckResult
+  'machines.sshSetup': SshSetupResult
+  /** False when there was nothing left to cancel. */
+  'machines.sshCancel': boolean
+  'machines.sshProgress': SshSetupProgress | null
   'machines.pair': MachinePairingView
   'machines.pairStatus': MachinePairingView
   'machines.connect': MachineView
