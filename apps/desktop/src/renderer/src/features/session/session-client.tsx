@@ -23,6 +23,9 @@ import {
 
 export { sessionViewKey, parseSessionViewKey, type SessionScope } from './session-scope'
 
+/** The machine was not there, so nothing of what was asked has left. */
+export class MachineNotReached extends Error {}
+
 export type SessionAvailability = 'available' | 'offline' | 'incompatible' | 'revoked' | 'unavailable'
 export interface SessionClient {
   readonly scope: SessionScope
@@ -251,7 +254,7 @@ export function createSessionClient(requested: SessionScope): SessionClient {
     async reconnect(signal) {
       try { await connectMachine(machineId, signal) } catch (error) {
         await refreshMachineInventory().catch(() => undefined)
-        throw error
+        throw new MachineNotReached(error instanceof Error ? error.message : String(error))
       }
       // The news that it is connected may still be on its way.
       if (client.availability !== 'available') await refreshMachineInventory()

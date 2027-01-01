@@ -57,6 +57,7 @@ import {
   sessionViewKey,
   parseSessionViewKey,
   type SessionScope,
+  MachineNotReached,
 } from './session-client'
 import { useToast } from '@ari/ui/toast'
 import { Popover } from '@ari/ui/popover'
@@ -107,7 +108,13 @@ import { useSourceControl } from '../changes/use-source-control'
 import { MachineLine } from '../machines/MachineLine'
 import { reachingText } from '../machines/reaching'
 import { useMachines } from '../machines/use-machines'
-import { endWaitingSend, useSendReturned, useWaitingSend, waitForMachine } from './waiting-send'
+import {
+  endWaitingSend,
+  machineNotReached,
+  useSendReturned,
+  useWaitingSend,
+  waitForMachine,
+} from './waiting-send'
 import { historyJournal, type HistoryJournal } from './history-journal'
 import {
   transcriptStore,
@@ -1312,12 +1319,17 @@ function SessionViewContent({
               uncertain = true
             }
           }
-          fail(err instanceof Error ? err.message : String(err), uncertain)
+          const reason = err instanceof Error ? err.message : String(err)
+          if (err instanceof MachineNotReached && onRejected) {
+            // The line above the composer says why.
+            onRejected(reason, uncertain)
+            machineNotReached(viewKey)
+          } else fail(reason, uncertain)
           return false
         })
         .finally(() => setReceiptRevision((value) => value + 1))
     },
-    [toast, rpc, remote],
+    [toast, rpc, remote, viewKey],
   )
 
   const rememberUnsent = useCallback(
@@ -2617,8 +2629,9 @@ function SessionViewContent({
       >
         <ParentSessionLink parentSession={parentSession} onOpenSession={onOpenSession} />
         {/* A remote session that cannot act says why on one row in the
-            conversation column, with the one action that can fix it. */}
-        {hostBlocked ? (
+            conversation column, with the one action that can fix it. A message
+            that is only on its way has no unknown outcome yet. */}
+        {hostBlocked && (unusable || draftIntent.pendingId === undefined) ? (
           <div
             role="status"
             className="ari-chat-column mt-3 flex items-center gap-3 rounded-xl border border-border bg-surface-1 px-3.5 py-2.5"

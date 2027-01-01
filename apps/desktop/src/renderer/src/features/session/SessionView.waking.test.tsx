@@ -131,7 +131,11 @@ beforeEach(async () => {
       return host.status === 'connected'
         ? host
         : new Promise((answer: (machine: Host) => void) => connecting.push(answer))
-    if (method === 'machines.stopConnecting') return void (await sleep())
+    if (method === 'machines.stopConnecting') {
+      // Answers later, as the main process does, and not within the click.
+      await new Promise((resolve) => setTimeout(resolve))
+      return void (await sleep())
+    }
     if (host.status !== 'connected') throw new Error('The sandbox is asleep.')
     if (method === 'machines.command')
       return { ok: true, result: await onCommand(params.command as Record<string, unknown>) }
@@ -229,6 +233,43 @@ describe('a chat on a machine that is asleep', () => {
     expect(commands()[0]).toMatchObject({ op: 'session.prompt', text: 'Build it' })
     expect(field()).toHaveValue('')
   })
+
+  it.each(['tries again', 'cancels'])(
+    'waits in the same way when the machine is lost just before the message leaves, and %s',
+    async (then) => {
+      await wake()
+      const usual = bridge.invoke.getMockImplementation()!
+      let looks = 0
+      bridge.invoke.mockImplementation((method, params) => {
+        if (method !== 'machines.connect' || looks++ > 0) return usual(method, params)
+        const there = host
+        host = { ...host, status: 'offline' }
+        return Promise.resolve(there)
+      })
+      show()
+      await send('Build it')
+      await asked()
+      await reaching('waking')
+      expect(await screen.findByText('Build it')).toBeVisible()
+      expect(line()).toContain('Waking up sandbox…')
+      if (then === 'cancels') {
+        fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+        await waitFor(() => expect(field()).toHaveValue('Build it'))
+        expect(calls('machines.stopConnecting')).toHaveLength(1)
+        expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+        await wake()
+        return expect(commands()).toEqual([])
+      }
+      await refuse(PAUSED)
+      await waitFor(() => expect(field()).toHaveValue('Build it'))
+      expect(screen.queryByText('Couldn’t send message')).toBeNull()
+      expect(commands()).toEqual([])
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })))
+      await asked()
+      await wake()
+      await waitFor(() => expect(commands()).toHaveLength(1))
+    },
+  )
 
   it('shows the reason at once where waiting does not help', async () => {
     show()

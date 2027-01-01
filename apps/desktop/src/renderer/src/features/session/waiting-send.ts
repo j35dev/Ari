@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { rpc } from '../../lib/rpc'
 import type { DraftImage } from '../composer/draft-recovery-store'
 import type { SessionClient } from './session-client'
 
@@ -15,6 +16,8 @@ export interface WaitingSend {
   shown: boolean
   /** The machine has it. Its bubble stays until the transcript shows it. */
   sent: boolean
+  /** Whether Try again can send it, when its machine could not be reached. */
+  again: boolean
   cancel: () => void
 }
 
@@ -49,18 +52,32 @@ export async function waitForMachine(
   const stop = new AbortController()
   returned.delete(key)
   const shown = client.availability !== 'available'
-  waiting.set(key, { id, text, images, shown, sent: false, cancel: () => stop.abort() })
+  let there = false
+  const cancel = (): void => {
+    change(key, id, { again: false })
+    stop.abort()
+    // It can still be lost before the message leaves, and is then connected once more.
+    if (there && client.scope.kind === 'remote')
+      void rpc
+        .invoke('machines.stopConnecting', { machineId: client.scope.machineId })
+        .catch(() => undefined)
+  }
+  waiting.set(key, { id, text, images, shown, sent: false, again: message.fromComposer, cancel })
   emit()
-  const timer = setTimeout(() => change(key, id, { shown: true }), SHOWN_AFTER_MS)
+  setTimeout(() => change(key, id, { shown: true }), SHOWN_AFTER_MS)
   try {
     await client.reconnect(stop.signal)
+    there = true
     return true
   } catch {
-    if (!stop.signal.aborted && message.fromComposer) returned.add(key)
+    machineNotReached(key)
     return false
-  } finally {
-    clearTimeout(timer)
   }
+}
+
+/** The message of this chat comes back, because its machine could not be reached. */
+export function machineNotReached(viewKey: string): void {
+  if (waiting.get(viewKey)?.again === true) returned.add(viewKey)
 }
 
 /** After `sent`, only a bubble that was on screen has to make way for the real one. */
