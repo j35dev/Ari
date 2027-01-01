@@ -37,6 +37,15 @@ describe('openLocalFileLink', () => {
     expect(actions.openPath.mock.calls).toEqual([[await realpath(file)], [await realpath(file)]])
   })
 
+  it('opens nothing for a chat whose agent runs on another machine', async () => {
+    const file = join(folder, 'report.pdf')
+    await writeFile(file, '')
+    expect(
+      await openLocalFileLink(file, workspace, actions, { machine: async () => 'sandbox' }),
+    ).toEqual({ opened: false, reason: 'This file is on sandbox.' })
+    expect(actions.openPath).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['Brief #1.pdf', 'reports/Brief%20%231.pdf'],
     ['Summary.html', 'reports/Summary.html#totals'],

@@ -117,6 +117,9 @@ export interface RemoteServiceDeps {
   bots?: RemoteHostDeps['bots']
   chiefs?: RemoteHostDeps['chiefs']
   projects?: RemoteHostDeps['projects']
+  agents?: RemoteHostDeps['agents']
+  /** Shared with the rest of Ari; made here for a service that runs alone. */
+  workspaces?: ManagedWorkspaces
   /**
    * Web Push to paired phones. Its subscriptions follow the device records
    * kept here: a device that is removed loses its subscription with it.
@@ -209,7 +212,7 @@ export class RemoteService {
     this.#error = refused
     if (refused !== null) log.warn('remote access disabled', { reason: refused })
     this.#integration = new RemoteIntegration(
-      new ManagedWorkspaces(join(dirname(deps.dir), 'worktrees')),
+      deps.workspaces ?? new ManagedWorkspaces(join(dirname(deps.dir), 'worktrees')),
       deps.engine,
       deps.store,
     )
@@ -310,6 +313,7 @@ export class RemoteService {
       ...(this.#deps.bots === undefined ? {} : { bots: this.#deps.bots }),
       ...(this.#deps.chiefs === undefined ? {} : { chiefs: this.#deps.chiefs }),
       ...(this.#deps.projects === undefined ? {} : { projects: this.#deps.projects }),
+      ...(this.#deps.agents === undefined ? {} : { agents: this.#deps.agents }),
       ...(this.#deps.push === undefined ? {} : { push: this.#deps.push }),
       ...(this.#terminals === undefined ? {} : { terminals: this.#terminals }),
     })

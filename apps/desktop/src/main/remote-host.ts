@@ -8,6 +8,7 @@ import type { Command } from '@ari/contracts/commands'
 import { transcriptMark, type Message } from '@ari/contracts/message'
 import type {
   RemoteAccounts,
+  RemoteAgentCommand,
   RemoteAllowance,
   RemoteApproval,
   RemoteAttention,
@@ -37,6 +38,7 @@ import {
   REMOTE_BOT_OPERATIONS,
   REMOTE_CHIEF_OPERATIONS,
   REMOTE_PROJECT_OPERATIONS,
+  REMOTE_AGENT_OPERATIONS,
 } from '@ari/contracts/remote'
 import type { ResetChoice } from '@ari/contracts/usage-reset'
 import {
@@ -59,6 +61,12 @@ import {
   queryRemoteProjects,
   type RemoteProjectsHost,
 } from './remote-projects'
+import {
+  isRemoteAgentCommand,
+  isRemoteAgentOperation,
+  type RemoteAgentAccess,
+  type RemoteAgents,
+} from './remote-agents'
 import type {
   ProviderAccountsResult,
   ProviderAllowance,
@@ -327,6 +335,8 @@ export interface RemoteHostDeps {
   chiefs?: () => RemoteChiefsHost | null
   /** Cloning, adding and making projects here, for a device approved for all of them. */
   projects?: RemoteProjectsHost
+  /** Agents that sessions of another computer run here. */
+  agents?: RemoteAgents
   /**
    * Web Push to a phone that asked for it. The subscription is filed under the
    * calling device, with what that device could reach when it subscribed.
@@ -1065,6 +1075,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       ...(deps.bots === undefined ? [] : REMOTE_BOT_OPERATIONS),
       ...(deps.chiefs === undefined ? [] : REMOTE_CHIEF_OPERATIONS),
       ...(deps.projects === undefined ? [] : REMOTE_PROJECT_OPERATIONS),
+      ...(deps.agents === undefined ? [] : REMOTE_AGENT_OPERATIONS),
       ...(deps.push === undefined
         ? []
         : (['push.key', 'push.subscribe', 'push.unsubscribe'] as const)),
@@ -1111,6 +1122,10 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         return deps.projects === undefined
           ? null
           : queryRemoteProjects(deps.projects, currentCaller(caller), op, params)
+      if (isRemoteAgentOperation(op))
+        return deps.agents === undefined
+          ? null
+          : deps.agents.query(caller, op, params, agentAccess(caller))
       if (op === 'session.desktop.get') return desktopQuery(caller, op, params)
       if (op in remoteDesktopQueryResultSchemas) {
         const result = await desktopQuery(caller, op, params)
@@ -1161,10 +1176,12 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         case 'sharedFile.read': {
           const { session, messages } = await store.load(String(params['sessionId']))
           if (session === null || !reaches(caller, session.projectId)) return null
-          return readSharedFile(messages, () => engine.workspace(session), {
-            path: String(params['path']),
-            offset: Number(params['offset'] ?? 0),
-          })
+          return readSharedFile(
+            messages,
+            () => engine.workspace(session),
+            { path: String(params['path']), offset: Number(params['offset'] ?? 0) },
+            session.machine?.name,
+          )
         }
         case 'terminal.read': {
           const sessionId = String(params['sessionId'])
@@ -1351,11 +1368,23 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
             message: 'Projects cannot be added on this machine.',
           }
         : executeRemoteProject(deps.projects, currentCaller(caller), command)
+    if (isRemoteAgentCommand(command))
+      return deps.agents === undefined
+        ? {
+            ok: false,
+            code: 'unsupported_capability',
+            message: 'Agents of other computers cannot run on this machine.',
+          }
+        : deps.agents.execute(caller, command, agentAccess(caller))
     return executeLegacy(
       caller,
       command as Exclude<
         RemoteCommand,
-        RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand | RemoteProjectCommand
+        | RemoteDesktopCommand
+        | RemoteBotCommand
+        | RemoteChiefCommand
+        | RemoteProjectCommand
+        | RemoteAgentCommand
       >,
     )
   }
@@ -1510,6 +1539,16 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     return refuse('unsupported_capability', 'This desktop action is unavailable.')
   }
 
+  function agentAccess(caller: RemoteCaller): RemoteAgentAccess {
+    return {
+      granted: (projectId) => {
+        const live = currentCaller(caller)
+        return live !== undefined && granted(live, projectId)
+      },
+      select: validateCatalogSelection,
+    }
+  }
+
   /**
    * Older clients steer both what they just typed and what they queued earlier.
    * `typed` says it can be the former; otherwise a message that is gone was
@@ -1620,7 +1659,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
     caller: RemoteCaller,
     command: Exclude<
       RemoteCommand,
-      RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand | RemoteProjectCommand
+      | RemoteDesktopCommand
+      | RemoteBotCommand
+      | RemoteChiefCommand
+      | RemoteProjectCommand
+      | RemoteAgentCommand
     >,
   ): Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }> {
     if (command.op === 'session.create') return createSession(caller, command)
@@ -2007,7 +2050,11 @@ function commandToEngine(
   command: Exclude<
     Exclude<
       RemoteCommand,
-      RemoteDesktopCommand | RemoteBotCommand | RemoteChiefCommand | RemoteProjectCommand
+      | RemoteDesktopCommand
+      | RemoteBotCommand
+      | RemoteChiefCommand
+      | RemoteProjectCommand
+      | RemoteAgentCommand
     >,
     {
       op:
