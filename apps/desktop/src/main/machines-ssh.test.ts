@@ -703,6 +703,8 @@ describe('a computer that is asleep', () => {
       ),
     ).rejects.toMatchObject({ code: 'unauthenticated' })
     machines.list()
+    // What it said before can still be read.
+    expect(await machines.remembered(id, { op: 'project.list' })).toMatchObject([{ name: 'Repo' }])
     expect(ssh.calls).toHaveLength(before)
   }, 30_000)
 

@@ -57,6 +57,7 @@ let updates: Set<(machines: Host[]) => void>
 let events: Set<(frame: unknown) => void>
 /** The calls of `machines.connect` that still wait for the sleeping machine. */
 let connecting: ((machine: Host) => void)[]
+let remembered: Record<string, unknown>
 let onCommand: (command: Record<string, unknown>) => unknown
 
 const calls = (method: string) =>
@@ -110,6 +111,7 @@ beforeEach(async () => {
   updates = new Set()
   events = new Set()
   connecting = []
+  remembered = {}
   onCommand = ({ op }) =>
     op === 'attachments.stage'
       ? { attachments: [{ id: 'staged', name: 'picture.png', mimeType: 'image/png', size: 3 }] }
@@ -127,6 +129,7 @@ beforeEach(async () => {
     if (method === 'machines.preferences')
       return { autoEnabled: false, hostTiers: {}, projectHosts: {} }
     if (method === 'settings.get') return { notifications: { settleSound: false }, appearance: {} }
+    if (method === 'machines.remembered') return remembered[params.query.op] ?? null
     if (method === 'machines.connect')
       return host.status === 'connected'
         ? host
@@ -356,6 +359,45 @@ describe('a chat on a machine that is asleep', () => {
     await sleep()
     await wake()
     expect(commands()).toHaveLength(1)
+  })
+
+  it('shows what is remembered of it, and the fresh chat takes its place once it is awake', async () => {
+    const said = message(0, 'What was said before') as unknown as { message: unknown }
+    remembered = {
+      'session.desktop.get': desktopSnapshotFixture(),
+      'session.desktop.snapshot': {
+        seq: 2,
+        from: 4,
+        messages: [JSON.stringify(said.message)],
+        // Its turn ran when this was read, which is nothing to show now.
+        controls: [
+          { json: JSON.stringify(journal(1, { type: 'turn.started', turnId: 't' })), anchor: null },
+        ],
+      },
+    }
+    show()
+    expect(await screen.findByText('What was said before')).toBeVisible()
+    expect(screen.queryByText(/Reconnect to read it/)).toBeNull()
+    expect(line().filter(Boolean)).toEqual(['Not connected to sandbox.'])
+    expect(calls('machines.query')).toEqual([])
+    expect(calls('machines.connect')).toEqual([])
+
+    await send('And now?')
+    await asked()
+    await reaching('waking')
+    expect(screen.getByText('What was said before')).toBeVisible()
+    expect(line()).toContain('Waking up sandbox…')
+    await wake()
+    await waitFor(() => expect(commands()).toHaveLength(1))
+    expect(screen.getByText('What was said before')).toBeVisible()
+    await replay([
+      message(0, 'What was said before'),
+      journal(1, { type: 'turn.started', turnId: 't' }),
+      journal(2, { type: 'turn.settled', turnId: 't', stopReason: 'completed' }),
+      message(3, 'And now?'),
+    ])
+    await waitFor(() => expect(screen.getAllByText('And now?')).toHaveLength(1))
+    expect(screen.getAllByText('What was said before')).toHaveLength(1)
   })
 
   it('is not woken by opening, reading, focusing or refreshing its chat', async () => {

@@ -13,7 +13,7 @@ import {
   machinesLocalSnapshotSchema, remoteProjectCatalogSchema, remoteModelCatalogSchema,
   remoteHostResourcesSchema, remoteHostPermissionsSchema, remoteHostVersionSchema,
   remoteProjectSchema, type MachinesLocalSnapshot, type RemoteProjectCatalogEntry,
-  type RemoteModelCatalog, type RemoteHostResources, type RemoteHostPermissions, type RemoteHostVersion,
+  type RemoteQuery, type RemoteModelCatalog, type RemoteHostResources, type RemoteHostPermissions, type RemoteHostVersion,
 } from '@ari/contracts/remote'
 import { sessionSummarySchema, type SessionSummary } from '@ari/contracts/rpc'
 import { visibleSessions } from '@ari/contracts/helm'
@@ -71,6 +71,29 @@ function putEntry<V>(old: ReadonlyMap<string, V>, id: string, value: V): Readonl
   return before !== undefined && keepEqual(before, value) === before ? old : new Map(old).set(id, value)
 }
 
+/** The projects, chats and models of a machine, as `ask` answers for them. */
+async function readInventory(machine: MachineView, ask: (query: RemoteQuery) => Promise<unknown>): Promise<MachineInventory> {
+  const desktop = machine.identity?.machinesExtensions?.operations.includes('project.catalog') === true
+  const [projectRaw, sessionsRaw, catalogRaw, permissionsRaw, versionRaw] = await Promise.all([
+    ask({ op: desktop ? 'project.catalog' : 'project.list' }),
+    ask({ op: 'session.list' }), ask({ op: 'models.list' }),
+    desktop ? ask({ op: 'host.permissions' }) : null,
+    desktop ? ask({ op: 'host.version' }) : null,
+  ])
+  return {
+    identityMachineId: machine.identity?.machineId,
+    projects: desktop ? remoteProjectCatalogSchema.parse(projectRaw).projects :
+      remoteProjectSchema.array().parse(projectRaw).map((project) => ({ ...project, status: 'ok', defaultAgent: null, repositoryIdentity: null })),
+    sessions: visibleSessions(sessionSummarySchema.array().parse(sessionsRaw)),
+    catalog: remoteModelCatalogSchema.parse(catalogRaw),
+    permissions: permissionsRaw ? remoteHostPermissionsSchema.parse(permissionsRaw) : null,
+    version: versionRaw ? remoteHostVersionSchema.parse(versionRaw) : null, error: null,
+  }
+}
+
+const mayBeShown = (machine: MachineView | undefined): machine is MachineView =>
+  machine !== undefined && !['revoked', 'unpaired'].includes(machine.status)
+
 /** What an inventory read depends on: which machines there are and whether they answer. */
 const generationOf = (machines: readonly MachineView[]): string =>
   machines.map((machine) => `${machine.id}:${machine.status}:${machine.identity?.machineId ?? ''}`).join('|')
@@ -106,8 +129,7 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
     setMachines(next)
     setInventories((old) => keepEntries(old, (id, inventory) => {
       const machine = next.find((item) => item.id === id)
-      return machine !== undefined && !['revoked', 'unpaired'].includes(machine.status) &&
-        inventory.identityMachineId === machine.identity?.machineId
+      return mayBeShown(machine) && inventory.identityMachineId === machine.identity?.machineId
     }))
   }, [])
   const refresh = useCallback(async () => {
@@ -121,10 +143,26 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
       if (alive.current && revision.current === started) setError(messageOf(error))
     }
   }, [acceptMachines])
+  /** Machines whose remembered projects and chats were looked up. */
+  const recalled = useRef(new Set<string>())
+  /** Shows what a machine last said until it says more. Nothing here reaches the machine. */
+  const recall = useCallback(async (machine: MachineView) => {
+    if (recalled.current.has(machine.id) || !mayBeShown(machine) || !machine.identity?.machineId) return
+    recalled.current.add(machine.id)
+    const held = await readInventory(machine, (query) =>
+      rpc.invoke('machines.remembered', { machineId: machine.id, query })).catch(() => null)
+    if (!held || !alive.current) return
+    setInventories((old) => {
+      const current = machinesRef.current.find((item) => item.id === machine.id)
+      return old.has(machine.id) || !mayBeShown(current) || current.identity?.machineId !== held.identityMachineId
+        ? old : putEntry(old, machine.id, held)
+    })
+  }, [])
   const refreshInventory = useCallback(async () => {
     const generation = ++inventoryRevision.current
     setInventoryReady(false)
     const currentMachines = machinesRef.current
+    for (const machine of currentMachines) void recall(machine)
     const results = await Promise.allSettled([
       rpc.invoke('machines.localSnapshot').then((raw) => {
         if (alive.current && inventoryRevision.current === generation) {
@@ -141,22 +179,7 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
       }),
       ...currentMachines.filter((machine) => machine.status === 'connected').map(async (machine) => {
         try {
-          const desktop = machine.identity?.machinesExtensions?.operations.includes('project.catalog') === true
-          const [projectRaw, sessionsRaw, catalogRaw, permissionsRaw, versionRaw] = await Promise.all([
-            desktop ? queryMachineMetadata(machine.id, { op: 'project.catalog' }) : remoteQuery(machine.id, { op: 'project.list' }),
-            remoteQuery(machine.id, { op: 'session.list' }), remoteQuery(machine.id, { op: 'models.list' }),
-            desktop ? queryMachineMetadata(machine.id, { op: 'host.permissions' }) : Promise.resolve(null),
-            desktop ? queryMachineMetadata(machine.id, { op: 'host.version' }) : Promise.resolve(null),
-          ])
-          const next: MachineInventory = {
-            identityMachineId: machine.identity?.machineId,
-            projects: desktop ? remoteProjectCatalogSchema.parse(projectRaw).projects :
-              remoteProjectSchema.array().parse(projectRaw).map((project) => ({ ...project, status: 'ok', defaultAgent: null, repositoryIdentity: null })),
-            sessions: visibleSessions(sessionSummarySchema.array().parse(sessionsRaw)),
-            catalog: remoteModelCatalogSchema.parse(catalogRaw),
-            permissions: permissionsRaw ? remoteHostPermissionsSchema.parse(permissionsRaw) : null,
-            version: versionRaw ? remoteHostVersionSchema.parse(versionRaw) : null, error: null,
-          }
+          const next = await readInventory(machine, (query) => remoteQuery(machine.id, query))
           if (!alive.current || inventoryRevision.current !== generation) return
           const current = machinesRef.current.find((item) => item.id === machine.id)
           if (current?.status !== 'connected' || current.identity?.machineId !== machine.identity?.machineId) return
@@ -175,7 +198,7 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
       setLocal(null); setLocalModels(null)
     }
     if (alive.current && inventoryRevision.current === generation) setInventoryReady(true)
-  }, [])
+  }, [recall])
   const refreshResources = useCallback(async (hostIds: readonly string[]) => {
     const sampled = new Map<string, RemoteHostResources | null>()
     await Promise.all([...new Set(hostIds)].map(async (id) => {
@@ -204,7 +227,7 @@ export function MachinesProvider({ children }: { children: ReactNode }) {
   const machineGeneration = generationOf(machines)
   useEffect(() => {
     setInventoryReady(false)
-    const allowed = new Set(machines.filter((machine) => !['revoked', 'unpaired'].includes(machine.status)).map((machine) => machine.id))
+    const allowed = new Set(machines.filter(mayBeShown).map((machine) => machine.id))
     setInventories((old) => keepEntries(old, (id) => allowed.has(id)))
     void refreshInventory()
     // Polls only while Ari is on screen; the next tick catches up after a restore.

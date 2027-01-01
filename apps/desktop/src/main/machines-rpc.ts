@@ -43,6 +43,9 @@ export function registerMachinesRpc(registry: RpcRegistry, machines: MachinesSer
   registry.register('machines.query', (params) =>
     operationResult(() => machines.query(params.machineId, params.query)),
   )
+  registry.register('machines.remembered', (params) =>
+    machines.remembered(params.machineId, params.query),
+  )
   registry.register('machines.command', (params) =>
     operationResult(() => machines.command(params.machineId, params.command)),
   )
