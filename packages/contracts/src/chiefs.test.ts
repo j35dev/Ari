@@ -19,7 +19,6 @@ const chief = chiefSchema.parse({
   driverKind: 'claude',
   modelId: 'opus',
   effort: 'high',
-  agents: null,
   permissionMode: 'full',
   instructions: '',
   maxAgents: 3,
@@ -51,20 +50,17 @@ it('refuses to move a Chief to another project or chat through an edit', () => {
   ).toBe(false)
 })
 
-it('fills in what a launch leaves out from the default for the Chief’s agents', () => {
+it("fills in what a launch leaves out from the Chief's own provider and model", () => {
   const own = { driverKind: 'claude', modelId: 'opus', effort: 'high' }
   expect(withChiefAgent({}, chief)).toEqual(own)
-  const codex = { driverKind: 'codex' as const, modelId: 'gpt', effort: 'low' }
-  const mixed = { ...chief, agents: codex }
-  expect(withChiefAgent({}, mixed)).toEqual(codex)
-  expect(withChiefAgent({ effort: 'medium' }, mixed)).toEqual({ ...codex, effort: 'medium' })
+  expect(withChiefAgent({ effort: 'medium' }, chief)).toEqual({ ...own, effort: 'medium' })
   // Another model has its own efforts, and another provider its own models.
-  expect(withChiefAgent({ modelId: 'other' }, mixed)).toEqual({
-    driverKind: 'codex',
+  expect(withChiefAgent({ modelId: 'other' }, chief)).toEqual({
+    driverKind: 'claude',
     modelId: 'other',
     effort: null,
   })
-  expect(withChiefAgent({ driverKind: 'pi' as const }, mixed)).toEqual({ driverKind: 'pi' })
+  expect(withChiefAgent({ driverKind: 'pi' as const }, chief)).toEqual({ driverKind: 'pi' })
   expect(withChiefAgent({ modelId: 'x' }, null)).toEqual({ modelId: 'x' })
 })
 

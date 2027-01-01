@@ -293,7 +293,6 @@ const chief: ChiefPersona = {
   driverKind: 'claude',
   modelId: 'opus',
   effort: null,
-  agents: { driverKind: 'codex', modelId: 'gpt', effort: 'low' },
   permissionMode: 'full',
   instructions: 'Keep pull requests small.',
   maxAgents: 4,
@@ -308,7 +307,10 @@ it('tells a Chief who it is, that it never codes, and what only the user may dec
   expect(text).toContain('You are Morgan, the Chief of this project')
   expect(text).toContain('You never write the code yourself')
   expect(text).toContain('Keep pull requests small.')
-  expect(text).toContain('your agents run on codex gpt at low effort')
+  expect(text).toContain(
+    "Choose each agent's provider, model and effort for the task from the catalog",
+  )
+  expect(text).toContain('If you leave them out, the agent runs on your own claude opus')
   expect(text).toContain('At most 4 of them work at the same time')
   expect(text).toContain('You may open pull requests')
   expect(text).toContain(
@@ -330,6 +332,8 @@ it('repeats a Chief’s rules in the note that rides on later turns', () => {
   expect(note).toContain('the user did not type this')
   expect(note).toContain('You never write the code yourself')
   expect(note).toContain('Keep pull requests small.')
+  expect(note).toContain("Choose each agent's provider, model and effort from the catalog")
+  expect(note).toContain('leaving them out runs the agent on your own claude opus')
   expect(note).toContain('Merge or release only when the user says so')
 })
 

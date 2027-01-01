@@ -28,11 +28,20 @@ describe('Chiefs on a paired phone', () => {
         chief: {
           ...chief,
           effort: 'high',
-          agents: { driverKind: 'codex', modelId: 'model-b', effort: null },
           instructions: 'Run the tests first.',
         },
       }),
     ).toBe(true)
+  })
+
+  it("no longer takes a separate model for the Chief's agents", () => {
+    const agents = { driverKind: 'codex', modelId: 'model-b', effort: null }
+    expect(accepts({ op: 'chiefs.create', projectId: 'proj_1', chief: { ...chief, agents } })).toBe(
+      false,
+    )
+    expect(accepts({ op: 'chiefs.update', chiefId: 'chief_atlas1', patch: { agents: null } })).toBe(
+      false,
+    )
   })
 
   it('leaves permissions, the agent limit and taking over a chat to the desktop', () => {
@@ -55,7 +64,7 @@ describe('Chiefs on a paired phone', () => {
     expect(update({ driverKind: 'codex' })).toBe(false)
     expect(update({ brain: { driverKind: 'codex' } })).toBe(false)
     expect(update({ brain: { driverKind: 'codex', modelId: 'model-b', effort: null } })).toBe(true)
-    expect(update({ name: 'Rhea', agents: null })).toBe(true)
+    expect(update({ name: 'Rhea' })).toBe(true)
   })
 
   it('needs a paired device for all of it, and refuses anything it does not declare', () => {

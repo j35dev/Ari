@@ -32,7 +32,7 @@ const NO_CHIEF: Refusal = { ok: false, code: 'not_found', message: 'no such Chie
 
 async function remoteChief(view: ChiefView, access: ChiefAccess): Promise<RemoteChief> {
   const { chief, ...state } = view
-  const { id, projectId, name, look, driverKind, modelId, effort, agents, sessionId } = chief
+  const { id, projectId, name, look, driverKind, modelId, effort, sessionId } = chief
   return {
     ...state,
     id,
@@ -42,7 +42,6 @@ async function remoteChief(view: ChiefView, access: ChiefAccess): Promise<Remote
     driverKind,
     modelId,
     effort,
-    agents,
     sessionId: sessionId !== null && (await access.chatOpen(sessionId)) ? sessionId : null,
   }
 }
@@ -71,9 +70,8 @@ export async function executeRemoteChief(
   command: RemoteChiefCommand,
   access: ChiefAccess,
 ): Promise<Outcome> {
-  /** The brains as this computer names them, or why it cannot run one. */
-  async function checked<T extends ChiefBrain | null | undefined>(brain: T): Promise<T | Refusal> {
-    if (!brain) return brain
+  /** The brain as this computer names it, or why it cannot run one. */
+  async function checked(brain: ChiefBrain): Promise<ChiefBrain | Refusal> {
     const answer = await access.checkBrain(brain)
     return answer.ok ? { ...brain, modelId: answer.modelId } : answer
   }
@@ -82,20 +80,17 @@ export async function executeRemoteChief(
 
   if (command.op === 'chiefs.create') {
     const { projectId } = command
-    const { driverKind, modelId, effort = null, agents, ...rest } = command.chief
+    const { driverKind, modelId, effort = null, ...rest } = command.chief
     if (!access.reaches(projectId) || !(await access.hasProject(projectId)))
       return { ok: false, code: 'not_found', message: 'no such project' }
     const own = await checked({ driverKind, modelId, effort })
     if (refused(own)) return own
-    const theirs = await checked(agents)
-    if (refused(theirs)) return theirs
     if (!access.reaches(projectId))
       return { ok: false, code: 'not_found', message: 'no such project' }
     const view = await chiefs.create({
       ...rest,
       projectId,
       ...own,
-      ...(theirs === undefined ? {} : { agents: theirs }),
     })
     return { ok: true, result: { chief: await remoteChief(view, access) } }
   }
@@ -115,16 +110,13 @@ export async function executeRemoteChief(
       return { ok: true, result: { chief: await remoteChief(opened, access) } }
     }
     case 'chiefs.update': {
-      const { brain, agents, ...rest } = command.patch
-      const own = await checked(brain)
+      const { brain, ...rest } = command.patch
+      const own = brain === undefined ? {} : await checked(brain)
       if (refused(own)) return own
-      const theirs = await checked(agents)
-      if (refused(theirs)) return theirs
       if (!access.reaches(projectId)) return NO_CHIEF
       const view = await chiefs.update(id, {
         ...rest,
         ...own,
-        ...(theirs === undefined ? {} : { agents: theirs }),
       })
       return { ok: true, result: { chief: await remoteChief(view, access) } }
     }

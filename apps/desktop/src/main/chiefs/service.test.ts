@@ -216,7 +216,6 @@ it('makes one Chief per project, in a guarded lead chat of that project', async 
     line: null,
     chief: {
       maxAgents: 3,
-      agents: null,
       permissionMode: 'allow-edits',
     },
   })
@@ -300,12 +299,11 @@ it('starts a Chief with the permissions the user gives new sessions', async () =
   expect(own.chief.permissionMode).toBe('allow-edits')
 })
 
-it('runs its agents on their default, holds them to its cap and queues the rest', async () => {
+it('runs its agents on its own model when they name none, holds them to its cap and queues the rest', async () => {
   const { chief } = await app.chiefs.create({
     projectId: 'shop',
     name: 'Marlow',
     ...brain,
-    agents: { driverKind: 'grok', modelId: 'small', effort: null },
     maxAgents: 1,
   })
   const lead = chief.sessionId!
@@ -320,8 +318,8 @@ it('runs its agents on their default, holds them to its cap and queues the rest'
     ids.push(child.id)
   }
   expect((await app.store.load(ids[0]!)).session).toMatchObject({
-    driverKind: 'grok',
-    modelId: 'small',
+    driverKind: 'claude',
+    modelId: 'big',
     parentSessionId: lead,
   })
   await vi.waitFor(async () => expect(await active(ids)).toEqual([ids[0]]))
@@ -330,7 +328,7 @@ it('runs its agents on their default, holds them to its cap and queues the rest'
 
   const board = await app.chiefs.board(chief.id)
   expect(board.working).toMatchObject([
-    { title: 'Task 0', sessionId: ids[0], agent: { driverKind: 'grok', modelId: 'small' } },
+    { title: 'Task 0', sessionId: ids[0], agent: { driverKind: 'claude', modelId: 'big' } },
   ])
   expect(board.planned.map((card) => card.title).sort()).toEqual(['Task 1', 'Task 2', 'Task 3'])
   expect(await app.chiefs.get(chief.id)).toMatchObject({

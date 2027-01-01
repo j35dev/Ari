@@ -123,7 +123,6 @@ const chiefRow = (index: number, fields: Partial<RemoteChief> = {}): RemoteChief
   driverKind: 'claude',
   modelId: 'model-a',
   effort: null,
-  agents: null,
   sessionId: `chat-${index}`,
   rule: 'enforced',
   status: 'idle',

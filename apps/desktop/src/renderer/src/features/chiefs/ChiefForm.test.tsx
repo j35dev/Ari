@@ -79,7 +79,6 @@ describe('ChiefForm', () => {
         driverKind: 'codex',
         modelId: 'sol',
         effort: null,
-        agents: null,
         instructions: 'Run the tests',
       },
     })
@@ -90,7 +89,7 @@ describe('ChiefForm', () => {
       projects: [{ ...ari, saved: { driverKind: 'claude', modelId: 'opus', effort: null } }],
     })
     expect(field('Chief runs on')).toHaveTextContent('opus')
-    expect(field('Its agents run on')).toHaveTextContent('Same as the Chief')
+    expect(screen.queryByRole('group', { name: 'Its agents run on' })).toBeNull()
   })
 
   it('offers to open the Chief a project already has', async () => {
