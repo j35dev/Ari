@@ -247,6 +247,15 @@ describe('a paired machine', { timeout: 60_000 }, () => {
     expect(machine.projects.list().map(({ name }) => name)).toEqual(['lying-around', 'Fresh start'])
   })
 
+  it('makes no project from a folder path', async () => {
+    const machine = await paired()
+    for (const name of ['/home/dev/x.git', '~/work/x', '~', 'team/x', 'C:\\work', '🌊 /srv/x'])
+      await expect(machine.send(command({ op: 'project.new', name })), name).rejects.toThrow(
+        /cannot be a folder path/,
+      )
+    expect(machine.projects.list()).toEqual([])
+  })
+
   it('refuses an address and a token it does not take, with the reason', async () => {
     const machine = await paired()
     for (const url of ['file:///etc', 'ext::sh', 'https://a:secret@example.com/team/sample.git'])

@@ -1,7 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Folder, FolderOpen, GitBranch, Plus } from 'lucide-react'
 import { looksLikeCloneUrl, parseCloneUrl } from '@ari/contracts/clone-url'
-import type { DiscoveredProject, ProjectPlace } from '@ari/contracts/project'
+import {
+  hasPathCharacters,
+  startsLikePath,
+  type DiscoveredProject,
+  type ProjectPlace,
+} from '@ari/contracts/project'
 import type { FoundRepositories, ProjectClone } from '@ari/contracts/remote'
 import { createLogger } from '@ari/shared/logger'
 import { cx, rowAction } from '../../lib/recipes'
@@ -92,7 +97,6 @@ function NewProject({
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const alive = useRef(true)
-  const name = nameOf(naming)
   const [hostId, setHostId] = useState('local')
   const reaching = useReaching(hostId)
   const hostName = machines.find((machine) => machine.id === hostId)?.name ?? 'This PC'
@@ -106,6 +110,16 @@ function NewProject({
   } | null>(null)
   /** What is typed is an address, good or not, rather than a name. */
   const address = looksLikeCloneUrl(naming.text) ? parseCloneUrl(naming.text) : null
+  const pathHint = address
+    ? null
+    : away
+      ? hasPathCharacters(naming.text)
+        ? 'Type a plain name, or a full Git URL like https://host/team/name.'
+        : null
+      : startsLikePath(naming.text)
+        ? 'Type a plain name, or use “Choose a folder” for one you already have.'
+        : null
+  const name = pathHint === null ? nameOf(naming) : null
   const folderFor = address?.ok ? address.name : address ? null : name
 
   useEffect(() => {
@@ -251,6 +265,7 @@ function NewProject({
       clone()
       return
     }
+    if (pathHint !== null) return
     if (name === null) {
       setError('Give the project a name first.')
       inputRef.current?.focus()
@@ -503,6 +518,14 @@ function NewProject({
           {!away && folderFor !== null && place?.taken ? (
             <p className="px-2.5 pb-1.5 pl-[38px] text-xs leading-snug text-fg-subtle">
               There is already a “{place.taken}” folder there, so this one will be “{place.folder}”.
+            </p>
+          ) : null}
+          {pathHint !== null && (!away || remote.status === 'ready') ? (
+            <p
+              role="status"
+              className="px-2.5 pb-1.5 pl-[38px] text-xs leading-snug text-fg-subtle"
+            >
+              {pathHint}
             </p>
           ) : null}
           {error !== null ? (

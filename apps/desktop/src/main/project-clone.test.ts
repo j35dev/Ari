@@ -185,10 +185,12 @@ describe('cloning a repository', { timeout: 40_000 }, () => {
     else
       expect(clone.error).toMatchObject({
         code: 'no-access',
-        message: expect.stringMatching(/no access to this repository. Sign in to Git there/),
+        message: expect.stringMatching(
+          /does not exist, or .* may not read it. Check the address, .* private, sign in to Git there/,
+        ),
       })
     // What is said about it holds neither the address nor a folder.
-    expect(clone.error!.message).not.toMatch(/http|private|Projects/)
+    expect(clone.error!.message).not.toMatch(/http|private\/|Projects/)
     await clones.dispose()
     expect(await readdir(join(home, 'Projects'))).toEqual([])
     expect(await projects.load()).toEqual([])
@@ -339,8 +341,29 @@ it.each([
     'git@x: Permission denied (publickey).\nfatal: Could not read from remote repository.',
     'no-access',
   ],
+  ['fatal: unable to access x: Could not resolve host: example.com', 'unreachable'],
+  ['ssh: Could not resolve hostname example.com: Name or service not known', 'unreachable'],
 ])('reads %j as %s', (said, code) => {
   expect(explain({ missing: false, timedOut: false, said }, 'example.com').code).toBe(code)
+})
+
+it('tells a host that is not there from a repository that is missing or private', () => {
+  const message = (said: string, host: string): string =>
+    explain({ missing: false, timedOut: false, said }, host).message
+  for (const said of [
+    'fatal: unable to access x: Could not resolve host: githib.example',
+    'ssh: Could not resolve hostname githib.example: Name or service not known\nfatal: Could not read from remote repository.',
+  ]) {
+    expect(message(said, 'githib.example')).toMatch(/could not find githib\.example.*address/)
+    expect(message(said, 'githib.example')).not.toMatch(/sign in/i)
+  }
+  // GitHub's two answers for a private repository and for one that does not exist.
+  const asked = 'fatal: could not read Username for x: terminal prompts disabled'
+  const missing = 'remote: Repository not found.\nfatal: repository x not found'
+  expect(message(asked, 'github.com')).toBe(message(missing, 'github.com'))
+  expect(message(missing, 'github.com')).toMatch(
+    /does not exist.*Check the address.*if it is private, sign in to Git there.*gh auth login/,
+  )
 })
 
 it.each([

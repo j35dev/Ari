@@ -125,6 +125,16 @@ export function projectLabel(name: string): ProjectLabel {
   return label ? { emoji: first, label } : { emoji: null, label: text }
 }
 
+/** Typed as a folder (`~/work/x`, `/srv/x`, `C:\x`), so it is no project name. */
+export function startsLikePath(name: string): boolean {
+  return /^(?:~?[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])/i.test(projectLabel(name).label)
+}
+
+/** The stricter rule for a project on another machine, which picks the folder itself. */
+export function hasPathCharacters(name: string): boolean {
+  return /^~|[\\/]/.test(projectLabel(name).label)
+}
+
 /** The name to store for an icon and a label, the inverse of `projectLabel`. */
 export function projectNameWith(emoji: string | null, label: string): string {
   return [emoji, label.trim()].filter(Boolean).join(' ')

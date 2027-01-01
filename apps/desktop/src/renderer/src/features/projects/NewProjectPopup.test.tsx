@@ -71,6 +71,23 @@ describe('NewProjectPopup', () => {
     expect(invoke).toHaveBeenCalledWith('project.create', { name: 'Space game', parent: undefined })
   })
 
+  it('makes no project from a folder path, but still from a name with a slash in it', async () => {
+    const user = userEvent.setup()
+    const { onReady, name } = open()
+    for (const path of ['C:\\work\\x', '/srv/x', '~/work/x', './x']) {
+      await user.clear(name)
+      await user.paste(path)
+      expect(screen.getByText(/use “Choose a folder”/)).toBeInTheDocument()
+      await user.keyboard('{Enter}')
+    }
+    expect(invoke.mock.calls.some(([method]) => method === 'project.create')).toBe(false)
+    await user.clear(name)
+    await user.paste('Design / Print')
+    expect(screen.queryByText(/use “Choose a folder”/)).toBeNull()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(onReady).toHaveBeenCalledWith('proj-made', true))
+  })
+
   it('takes an emoji typed in front of the name, and gives it back to Backspace', async () => {
     const user = userEvent.setup()
     const { name } = open()
