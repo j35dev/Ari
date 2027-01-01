@@ -333,6 +333,8 @@ export class MachinesService {
     machineId: string,
     approve?: { allowTerminal: boolean },
   ): Promise<MachineView> {
+    // A person asked for it, also when it only had to be set up again.
+    this.#lastUse.set(machineId, this.#now())
     const view = await this.connect(machineId)
     if (view.status !== 'unpaired' && !(approve !== undefined && view.status === 'revoked'))
       return view
@@ -454,6 +456,8 @@ export class MachinesService {
     const paired = requested
       .then(() => {
         if (!this.#active(params.machineId, connection)) return
+        // The approval may have taken minutes, and its time begins now.
+        this.#lastUse.set(params.machineId, this.#now())
         this.#pairing.set(params.machineId, {
           machineId: params.machineId,
           status: 'connected',
