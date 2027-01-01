@@ -330,6 +330,47 @@ it('routes normal remote session actions and file reads to their host without lo
   expect(await screen.findByTestId(`chat-${remoteKey}`)).toBeVisible()
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Host unsent draft')
 })
+it('connects a sleeping machine when its chat’s terminal is opened, not when the chat is', async () => {
+  const base = invoke.getMockImplementation()!
+  let host: object = desktopMachineFixture()
+  const { id: machineId } = desktopMachineFixture()
+  const remote = snapshotFixture('sess_a')
+  const answers: Record<string, unknown> = {
+    'project.catalog': projectCatalogFixture(),
+    'session.list': [remote.summary],
+    'models.list': catalogFixture,
+    'host.version': versionFixture,
+    'host.permissions': {
+      deviceId: 'device',
+      projectScope: { kind: 'all' },
+      allowTerminal: false,
+      managedLeaseExpiresAt: null,
+    },
+  }
+  invoke.mockImplementation(async (method: string, params?: unknown) => {
+    if (method === 'machines.list') return [host]
+    if (method === 'machines.connect') return host
+    if (method === 'machines.query') {
+      const { op } = (params as { query: { op: string } }).query
+      if (op in answers) return { ok: true, result: answers[op] }
+      throw new Error('This computer is offline.')
+    }
+    return base(method, params)
+  })
+  const connects = () => invoke.mock.calls.filter(([method]) => method === 'machines.connect')
+  await shell()
+  const row = await screen.findByRole('button', { name: /^Remote task/ })
+  host = { ...host, status: 'offline', error: null }
+  act(() => callbacks.get('machines.updates')!.forEach(({ callback }) => callback([host])))
+  fireEvent.click(row)
+  await screen.findByTestId(
+    `chat-${sessionViewKey({ kind: 'remote', machineId, sessionId: remote.summary.id })}`,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Open panel' }))
+  expect(connects()).toEqual([])
+  fireEvent.click(await screen.findByRole('tab', { name: 'Terminal' }))
+  await waitFor(() => expect(connects()).toEqual([['machines.connect', { machineId }]]))
+})
 async function shell() {
   const view = render(<App />)
   await screen.findByText('Chat sess_a')

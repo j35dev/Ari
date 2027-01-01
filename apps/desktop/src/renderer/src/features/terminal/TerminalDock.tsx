@@ -234,7 +234,9 @@ export function TerminalDock({
     ? [SHELL_PRESET]
     : PRESETS.filter((p) => p.kind === undefined || installedKinds.has(p.kind))
   const activeTitle = tabs.find((tab) => tab.id === activeId)?.title ?? 'none'
-  const activeError = activeId !== null ? (errorByTab[activeId] ?? null) : null
+  // While the machine is away its own line says so, and each pane starts over afterwards.
+  useEffect(() => (asleep ? () => setErrorByTab({}) : undefined), [asleep])
+  const activeError = activeId !== null && !asleep ? (errorByTab[activeId] ?? null) : null
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">

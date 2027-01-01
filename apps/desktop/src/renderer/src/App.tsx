@@ -2058,6 +2058,7 @@ function Shell({
       }
       setFullPage(null)
       if (id === 'browser') setBrowserAutoReveal(inspector !== 'browser')
+      if (id === 'terminal' && inspector !== 'terminal') connectForTerminal()
       setInspector((prev) => (prev === id ? null : id))
     },
     [openSourceControl, openUsage, remoteActive, toast, inspector, setBrowserAutoReveal],
@@ -2572,6 +2573,7 @@ function Shell({
         setFullPage(null)
         if (next === 'changes') setSourceControlTab('changes')
         if (next === 'browser') setBrowserAutoReveal(true)
+        if (next === 'terminal') connectForTerminal()
         setInspector(next)
       }
   togglePanelRef.current = togglePanel
@@ -3346,6 +3348,7 @@ function Shell({
                       if (id === 'changes') setSourceControlTab('changes')
                       if (id === 'browser' || inspector === 'browser')
                         setBrowserAutoReveal(id === 'browser')
+                      if (id === 'terminal') connectForTerminal()
                       setInspector(id)
                     }}
                     onClose={() => {

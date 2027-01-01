@@ -80,6 +80,8 @@ export function createTerminalSessionAdapter(client: SessionClient) {
     }
     const current = tab(id)
     if (method === 'terminal.create') {
+      // A shell lost on a dead connection could not be told from one that was opened.
+      if (!client.readOnly) await client.reconnect()
       await guard('terminal.create')
       if (current.hostTerminalId) return undefined
       if (readReceipt(machineId, receiptScope(id))) {
