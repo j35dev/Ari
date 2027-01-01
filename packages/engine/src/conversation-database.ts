@@ -83,6 +83,7 @@ const historyFrom = db.prepare('SELECT id FROM conversation_history WHERE sessio
 const remove = db.prepare('DELETE FROM conversations WHERE id=?');
 const saveControl = db.prepare('INSERT OR REPLACE INTO conversation_events(session_id,seq,json,anchor_json) VALUES (?,?,?,?)');
 const controls = db.prepare('SELECT json,anchor_json FROM conversation_events WHERE session_id=? ORDER BY seq');
+const turnStart = db.prepare('SELECT json FROM conversation_events WHERE session_id=? AND instr(json,\'"type":"turn.started"\')>0 ORDER BY seq DESC');
 const clearControls = db.prepare('DELETE FROM conversation_events WHERE session_id=? AND seq<=?');
 const markControls = db.prepare('UPDATE conversations SET controls_seq=? WHERE id=?');
 // Who asked for each turn, as of last_seq, so that is known without reading the
@@ -126,6 +127,15 @@ parentPort.on('message', ({ id, op, args }) => {
     else if (op === 'outline') {
       const row = read.get(args.sessionId);
       result = row ? { ...row, asks_json: readAsks(row.id, row.last_seq) } : null;
+    } else if (op === 'turnStart') {
+      // Only the newest: the running turn is the last one that started.
+      result = null;
+      for (const row of turnStart.iterate(args.sessionId)) {
+        const event = JSON.parse(row.json);
+        if (event.type !== 'turn.started') continue;
+        if (event.turnId === args.turnId) result = event.at;
+        break;
+      }
     } else if (op === 'get') {
       const row = read.get(args.sessionId);
       result = row ? { ...row, messages: messages.all(args.sessionId).map(row => row.payload_json) } : null;
@@ -303,6 +313,10 @@ export class ConversationDatabase {
     sessionId: string,
   ): Promise<(Omit<ConversationRow, 'messages'> & { asks_json: string }) | null> {
     return (await this.exists()) ? this.#request('outline', { sessionId }) : null
+  }
+  /** When this turn began, or null when it is not the session's newest. */
+  async turnStart(sessionId: string, turnId: string): Promise<number | null> {
+    return (await this.exists()) ? this.#request('turnStart', { sessionId, turnId }) : null
   }
   async list(): Promise<{ id: string; index_json: string }[]> {
     return (await this.exists()) ? this.#request('list', {}) : []

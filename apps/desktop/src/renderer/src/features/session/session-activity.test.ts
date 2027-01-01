@@ -32,14 +32,14 @@ describe('reduceSessionActivity', () => {
 
   it('tracks multiple live queued messages until execution or the last removal', () => {
     const queued = apply([{ type: 'message.enqueued' }, { type: 'message.enqueued' }])
-    expect(queued).toEqual({ phase: 'queued', startedAt: null, queuedCount: 2 })
+    expect(queued).toEqual({ phase: 'queued', startedAt: null, queued: ['', ''] })
     const remaining = apply([{ type: 'message.dequeued' }], queued)
-    expect(remaining).toEqual({ phase: 'queued', startedAt: null, queuedCount: 1 })
+    expect(remaining).toEqual({ phase: 'queued', startedAt: null, queued: [''] })
     expect(apply([{ type: 'message.dequeued' }], remaining)).toBeUndefined()
     expect(apply([{ type: 'turn.started', at: NOW }], remaining)).toEqual({
       phase: 'working',
       startedAt: NOW,
-      queuedCount: 1,
+      queued: [''],
     })
   })
 
@@ -50,7 +50,7 @@ describe('reduceSessionActivity', () => {
     const paused = apply([{ type: 'input.requested' }], working)
     expect(apply([{ type: 'message.enqueued' }], paused)?.phase).toBe('paused')
     const queued = apply([{ type: 'turn.settled', stopReason: 'completed' }], working)
-    expect(queued).toEqual({ phase: 'queued', startedAt: null, queuedCount: 1 })
+    expect(queued).toEqual({ phase: 'queued', startedAt: null, queued: [''] })
     expect(
       apply([{ type: 'message.dequeued' }, { type: 'turn.started', at: NOW + 10 }], queued),
     ).toEqual({
@@ -60,12 +60,55 @@ describe('reduceSessionActivity', () => {
     expect(apply([{ type: 'turn.settled', stopReason: 'error' }], working)?.phase).toBe('error')
   })
 
+  it('takes a queued message off once, whichever of its two events says it left', () => {
+    const queued = apply([
+      { type: 'message.enqueued', id: 'm1' },
+      { type: 'message.enqueued', id: 'm2' },
+    ])
+    const added = { type: 'user.message.added', message: { id: 'm1' } }
+    const dequeued = { type: 'message.dequeued', id: 'm1' }
+    const last = { phase: 'queued', startedAt: null, queued: ['m2'] }
+    expect(apply([added], queued)).toEqual(last)
+    expect(apply([added, dequeued], queued)).toEqual(last)
+    expect(apply([dequeued, added], queued)).toEqual(last)
+    expect(apply([added], apply([{ type: 'message.enqueued', id: 'm1' }]))).toBeUndefined()
+    // An agent on another machine starts the turn itself: no dequeue ever comes.
+    const started = apply(
+      [
+        { type: 'user.message.added', message: { id: 'm2' } },
+        { type: 'turn.started', at: NOW },
+      ],
+      apply([added], queued),
+    )
+    expect(started).toEqual({ phase: 'working', startedAt: NOW })
+    expect(apply([{ type: 'turn.settled', stopReason: 'completed', at: NOW }], started)).toEqual({
+      phase: 'done',
+      startedAt: null,
+      settledAt: NOW,
+    })
+  })
+
+  it('leaves the queue alone for a message that is not in it', () => {
+    const queued = apply([{ type: 'message.enqueued', id: 'm1' }])
+    expect(apply([{ type: 'user.message.added', message: { id: 'other' } }], queued)).toBe(queued)
+    expect(apply([{ type: 'message.dequeued', id: 'other' }], queued)).toEqual(queued)
+    expect(apply([{ type: 'message.dequeued', id: 'm1', delivery: 'waiting' }], queued)).toEqual(
+      queued,
+    )
+    expect(
+      apply([{ type: 'message.dequeued', id: 'm1', delivery: 'stopped' }], queued),
+    ).toBeUndefined()
+    // A status alone can queue a row too; what was said is not the end of that.
+    const waiting = apply([{ type: 'session.status.changed', to: 'queued' }])
+    expect(apply([{ type: 'user.message.added', message: { id: 'm1' } }], waiting)).toBe(waiting)
+  })
+
   it('returns to a pre-turn queue after its approval is answered', () => {
     const paused = apply([{ type: 'message.enqueued' }, { type: 'approval.requested' }])
     expect(apply([{ type: 'approval.responded' }], paused)).toEqual({
       phase: 'queued',
       startedAt: null,
-      queuedCount: 1,
+      queued: [''],
     })
   })
 

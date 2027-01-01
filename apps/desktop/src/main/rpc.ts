@@ -83,6 +83,7 @@ import { PhoneLink } from './phone-link'
 import { probeLink } from './phone-link-probe'
 import { CoworkTunnel, ensureCloudflared } from './cowork-tunnel'
 import { mobileWebRoot } from './mobile-web-root'
+import { runningSessions } from './running-sessions'
 import { descendantIds } from './subtree-ids'
 import { destroyArchivedRecord, emptyArchive, type ArchiveRow } from './empty-archive'
 import { startAgentRuntime, dropSessionResources, revokeArchivedSessions } from './agent-runtime'
@@ -3411,6 +3412,8 @@ export function registerRpc(contents: WebContents, options: RegisterRpcOptions =
   r.register('session.list', async () =>
     chiefs.mark((await getSessionStore().listSessions()).filter((row) => !isBotSession(row))),
   )
+
+  r.register('session.running', () => runningSessions(getSessionStore(), engine))
 
   r.register('session.create', async (params) => {
     const created = await createSession(sessionDeps, params)

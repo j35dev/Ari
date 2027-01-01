@@ -286,6 +286,11 @@ export class SessionStore extends LegacySessionStore {
       return outline
     })
   }
+  /** When the running turn began, without opening the session; null when it is not known. */
+  async turnStartedAt(id: string, turnId: string): Promise<number | null> {
+    if (!this.#database) return null
+    return this.#serial(id, () => this.#database!.turnStart(id, turnId))
+  }
   override async load(id: string): Promise<SessionReadModel> {
     return this.#database ? this.#serial(id, () => this.#model(id)) : super.load(id)
   }
