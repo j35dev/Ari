@@ -14,7 +14,7 @@ import {
 import { rpc } from '../../lib/rpc'
 import { cx, iconButton, tab as tabClass, tabSelected, textButton } from '../../lib/recipes'
 import { useMachines } from '../machines/use-machines'
-import { connectMachine, reachingText } from '../machines/reaching'
+import { atRest, connectMachine, reachingText } from '../machines/reaching'
 import { messageOf } from '../machines/remote-client'
 import { NoticeRow } from './NoticeRow'
 import { SettingsPage } from './SettingsPage'
@@ -38,6 +38,8 @@ const STATUS: Record<MachineStatus, { glyph: string; label: string }> = {
   revoked: { glyph: 'error', label: 'Access revoked' },
   incompatible: { glyph: 'error', label: 'Needs an update' },
 }
+
+const AT_REST = { glyph: 'idle', label: 'Not connected' }
 
 const TIERS = [
   { value: 'prefer', label: 'Prefer' },
@@ -413,7 +415,7 @@ function MachineCard({
     }
   }, [machine.id, machine.status, onChanged])
 
-  const status = STATUS[machine.status]
+  const status = atRest(machine) ? AT_REST : STATUS[machine.status]
   const overSsh = machine.routes[0]?.kind === 'ssh'
   const version = inventory?.version?.ariVersion ?? machine.identity?.ariVersion
   const facts = [

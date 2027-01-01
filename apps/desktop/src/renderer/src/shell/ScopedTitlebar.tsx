@@ -4,6 +4,7 @@ import { SessionClientProvider, type SessionScope } from '../features/session/se
 import { useSourceControl } from '../features/changes/use-source-control'
 import { GitControl } from '../features/changes/GitControl'
 import { Titlebar } from './Titlebar'
+import { machineLabel } from '../features/machines/reaching'
 import { useMachines } from '../features/machines/use-machines'
 type Props = Omit<ComponentProps<typeof Titlebar>, 'git'> & {
   scope: SessionScope | null
@@ -23,8 +24,7 @@ function ScopedTitlebarContent({ scope, gitScope, onReview, onRequests, hideGit 
   const changes = useSourceControl(gitScope, 'summary', hideGit)
   const { machines } = useMachines()
   const machine = scope?.kind === 'remote' ? machines.find((item) => item.id === scope.machineId) : null
-  const machineLabel = scope?.kind === 'remote' ? `${machine?.name ?? 'Remote machine'}${machine?.status === 'connected' ? '' : ` · ${machine?.status ?? 'unavailable'}`}` : undefined
-  return <Titlebar {...props} machineLabel={machineLabel}
+  return <Titlebar {...props} machineLabel={scope?.kind === 'remote' ? machineLabel(machine) : undefined}
     git={!hideGit && gitScope && changes.summary ? <GitControl scope={gitScope} summary={changes.summary}
       refresh={changes.refresh} onReview={onReview} onPullRequests={onRequests} /> : undefined} />
 }

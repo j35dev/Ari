@@ -926,7 +926,7 @@ export function ProjectDraft({
           <p className="mb-3 px-1 text-[13px] text-fg-subtle">
             {selectedHost.connected
               ? `The project is cloned on ${selectedHost.name} when you send.`
-              : `${selectedHost.name} is offline. Ari connects it when you send.`}
+              : `Ari connects ${selectedHost.name} when you send.`}
           </p>
         )}
         {machine?.status === 'failed' && !waiting && (

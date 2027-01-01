@@ -527,7 +527,9 @@ function SessionRow({
           className={cx(
             'flex shrink-0',
             // Not connected is how a sleeping machine rests, and nothing to fix.
-            host.readOnly && host.status !== 'offline' ? 'text-warning' : 'text-fg-subtle',
+            host.readOnly && !['offline', 'not connected'].includes(host.status)
+              ? 'text-warning'
+              : 'text-fg-subtle',
           )}
           title={`${host.name} · ${host.status}`}
         >

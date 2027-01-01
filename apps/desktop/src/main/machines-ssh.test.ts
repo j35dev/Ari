@@ -711,7 +711,8 @@ describe('a computer that is asleep', () => {
     expect(machines.list()[0]?.status).toBe('connected')
     await expect(machines.query(id, { op: 'session.list' })).rejects.toThrow()
     expect(ssh.calls).toHaveLength(before)
-    expect(machines.list()[0]?.status).toBe('offline')
+    // That is how a computer falls asleep, so nothing went wrong.
+    expect(machines.list()[0]).toMatchObject({ status: 'offline', error: null })
   }, 30_000)
 
   it('says that a command never left when the tunnel was gone before it', async () => {

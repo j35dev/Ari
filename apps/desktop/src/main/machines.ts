@@ -1290,7 +1290,7 @@ export class MachinesService {
             this.#set(
               machineId,
               machineStatus(state),
-              state === 'connected' ? null : stateError(state),
+              rests(route, machineStatus(state)) ? null : stateError(state),
               session.allowTerminal,
             )
           }
@@ -1604,6 +1604,7 @@ export class MachinesService {
       // Left open, it would go on talking to a computer that Ari calls offline.
       this.#closeTunnel(connection.route)
       this.#failed(id, error)
+      if (rests(connection.route, this.#views.get(id)?.status)) this.#set(id, 'offline', null)
     }
   }
   #closeSubscriptions(id: string): void {
@@ -1657,6 +1658,12 @@ export class MachinesService {
   }
 }
 
+/**
+ * An SSH connection that ends while nobody waits for it is how a computer goes
+ * to sleep. That is not a failure: the next message connects it again.
+ */
+const rests = (route: MachineRoute, status: MachineView['status'] | undefined): boolean =>
+  route.kind === 'ssh' && status === 'offline'
 /** The statuses a session moves on from by itself or once the user answers. */
 const OPEN_STATUSES: readonly unknown[] = ['queued', 'running', 'waiting-approval', 'waiting-input']
 /** Whether the user still has something to hear from this `session.list` row. */

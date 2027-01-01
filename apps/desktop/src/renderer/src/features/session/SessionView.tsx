@@ -106,7 +106,7 @@ import {
 } from './SessionStatusCapsule'
 import { useSourceControl } from '../changes/use-source-control'
 import { MachineLine } from '../machines/MachineLine'
-import { reachingText } from '../machines/reaching'
+import { machineLabel, reachingText } from '../machines/reaching'
 import { useMachines } from '../machines/use-machines'
 import {
   endWaitingSend,
@@ -671,12 +671,8 @@ function SessionViewContent({
       ? machines.find((item) => item.id === clientScope.machineId)
       : undefined
   const hostName = host?.name ?? 'this machine'
-  const machineLabel =
-    clientScope.kind === 'remote'
-      ? `${host?.name ?? 'Remote machine'}${host?.status === 'connected' ? '' : ` · ${host?.status ?? 'unavailable'}`}`
-      : machines.length > 0
-        ? 'This PC'
-        : null
+  const ownerLabel =
+    clientScope.kind === 'remote' ? machineLabel(host) : machines.length > 0 ? 'This PC' : null
   const modelLabel = useCallback(
     (kind: DriverKind, id: string) =>
       catalogModels
@@ -2264,7 +2260,7 @@ function SessionViewContent({
 
   const status = useMemo<SessionStatus>(
     () => ({
-      machine: machineLabel,
+      machine: ownerLabel,
       branch: git?.branch ?? null,
       additions: git?.additions,
       deletions: git?.deletions,
@@ -2277,7 +2273,7 @@ function SessionViewContent({
       hidden: centered,
     }),
     [
-      machineLabel,
+      ownerLabel,
       git?.branch,
       git?.additions,
       git?.deletions,

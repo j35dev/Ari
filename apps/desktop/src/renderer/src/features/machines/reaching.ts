@@ -38,6 +38,23 @@ export async function connectMachine(
   }
 }
 
+/**
+ * An SSH machine that nobody uses is let go, or went to sleep, and connects again
+ * by itself once it is needed. Only one that failed is offline.
+ */
+export const atRest = (machine: Pick<MachineView, 'status' | 'error' | 'routes'>): boolean =>
+  machine.status === 'offline' &&
+  !machine.error &&
+  machine.routes.some((route) => route.kind === 'ssh')
+
+/** A machine as the title bar and the composer name it, with what is wrong, if anything. */
+export const machineLabel = (machine: MachineView | null | undefined): string => {
+  if (!machine) return 'Remote machine · unavailable'
+  return machine.status === 'connected' || atRest(machine)
+    ? machine.name
+    : `${machine.name} · ${machine.status}`
+}
+
 /** The same words wherever somebody waits for a machine. */
 export const reachingText = (name: string, phase: MachineView['reaching']): string =>
   phase === 'waking' ? `Waking up ${name}…` : `Connecting to ${name}…`

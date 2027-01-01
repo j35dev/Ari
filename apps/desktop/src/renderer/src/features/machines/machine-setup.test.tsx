@@ -415,7 +415,7 @@ describe('an offline machine', () => {
     render(<Draft />)
     expect(screen.getByRole('button', { name: 'Execution machine' })).toHaveTextContent('Sandbox')
     expect(
-      await screen.findByText('Sandbox is offline. Ari connects it when you send.'),
+      await screen.findByText('Ari connects Sandbox when you send.'),
     ).toBeInTheDocument()
     expect(connects()).toHaveLength(0)
     await write('Hello')
@@ -519,7 +519,7 @@ describe('what the picker says', () => {
       'is offline with the project',
       { connected: false, connects: true, hasProject: true, cloneReason: 'No Git remote.' },
       true,
-      'Offline. Connects when you choose it.',
+      'Connects when you choose it.',
     ],
     [
       'is revoked',
