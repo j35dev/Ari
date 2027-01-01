@@ -20,6 +20,7 @@ it('calls only a machine that failed offline, not one that nobody uses', () => {
   expect(machineLabel(machine('ssh', { error: 'The host key has changed.' }))).toBe(
     'sandbox · offline',
   )
+  expect(machineLabel(machine('ssh', { error: 'Refused.', reaching: 'waking' }))).toBe('sandbox')
   expect(machineLabel(machine('https', {}))).toBe('sandbox · offline')
   expect(machineLabel(machine('ssh', { status: 'revoked' }))).toBe('sandbox · revoked')
   expect(machineLabel(undefined)).toBe('Remote machine · unavailable')
