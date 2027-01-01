@@ -199,3 +199,20 @@ it('cannot be handed to code that reads what was said', () => {
   // @ts-expect-error An outline has no messages.
   expect(() => finalAssistantText(outline, 'turn1', 10)).toThrow()
 })
+
+it('knows when the running turn began, without opening the transcript', async () => {
+  const writer = open()
+  await write(writer, 'one')
+  const turnId = 'turn3'
+  const began = (await writer.append('one', { type: 'turn.started', turnId, at: 77 })).at
+  expect(began).toBe(77)
+  expect(await writer.turnStartedAt('one', turnId)).toBe(began)
+  await writer.close()
+
+  const transcript = vi.spyOn(ConversationDatabase.prototype, 'get')
+  const store = open()
+  expect(await store.turnStartedAt('one', turnId)).toBe(began)
+  expect(await store.turnStartedAt('one', 'turn1')).toBeNull()
+  expect(await store.turnStartedAt('missing', turnId)).toBeNull()
+  expect(transcript).not.toHaveBeenCalledWith('one')
+})

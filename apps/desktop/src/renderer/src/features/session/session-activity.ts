@@ -1,7 +1,9 @@
 /**
- * Live per-session activity for the sidebar. Derived only from in-process
- * `session.events` — never from the journal sidecar — so a crash cannot leave
- * a row spinning after the turn is gone (same rule as RunningTurnCounter).
+ * Live per-session activity for the sidebar. Derived from in-process
+ * `session.events` — never from a journal — so a crash cannot leave a row
+ * spinning after the turn is gone (same rule as RunningTurnCounter). What ran
+ * before the window could listen comes from `session.running`, which names only
+ * turns that really go on.
  */
 
 export type SessionActivityPhase = 'queued' | 'working' | 'paused' | 'done' | 'error'
@@ -12,8 +14,8 @@ export interface SessionActivity {
   startedAt: number | null
   pauseReason?: 'approval' | 'input'
   settledAt?: number
-  /** Outstanding messages observed on the live feed; never hydrated from a journal. */
-  queuedCount?: number
+  /** The messages still waiting, by id; older events carry none, which reads as ''. */
+  queued?: readonly string[]
 }
 
 /** Subset of journal events the sidebar reducer cares about. */
@@ -26,6 +28,9 @@ export interface ActivityEvent {
   kind?: string
   status?: string
   delivery?: string
+  /** Of the message that was queued or taken off. */
+  id?: string
+  message?: { id?: string }
 }
 
 /**
@@ -45,29 +50,42 @@ export function reduceSessionActivity(
   event: ActivityEvent,
   now: number,
 ): SessionActivity | undefined {
-  const queuedCount = Math.max(
-    0,
-    (prev?.queuedCount ?? 0) +
-      (event.type === 'message.enqueued'
-        ? 1
-        : // Still queued, only told apart by how it will reach the agent.
-          event.type === 'message.dequeued' &&
-            event.delivery !== 'sending' &&
-            event.delivery !== 'waiting'
-          ? -1
-          : 0),
-  )
+  const before = prev?.queued ?? NONE
+  const queued = reduceQueue(before, event)
   let next = reduceActivityPhase(prev, event, now)
-  if (next === prev && queuedCount === (prev?.queuedCount ?? 0)) return prev
-  if (queuedCount > 0) {
+  // In the chat it no longer waits, also when no `message.dequeued` ever follows.
+  if (event.type === 'user.message.added' && queued !== before && next?.phase === 'queued')
+    next = undefined
+  if (next === prev && queued === before) return prev
+  if (queued.length > 0) {
     if (next === undefined || next.phase === 'done') next = { phase: 'queued', startedAt: null }
-    return { ...next, queuedCount }
+    return { ...next, queued }
   }
-  if (next?.queuedCount !== undefined) {
+  if (next?.queued !== undefined) {
     next = { ...next }
-    delete next.queuedCount
+    delete next.queued
   }
   return next
+}
+
+const NONE: readonly string[] = []
+
+/**
+ * The same queue as `foldPending` keeps, by id alone. Two events tell that one
+ * message left it, in either order, and it leaves once.
+ */
+function reduceQueue(queued: readonly string[], event: ActivityEvent): readonly string[] {
+  if (event.type === 'message.enqueued') return [...queued, event.id ?? '']
+  // Still queued, only told apart by how it will reach the agent.
+  const stays = event.delivery === 'sending' || event.delivery === 'waiting'
+  const left =
+    event.type === 'message.dequeued' && !stays
+      ? (event.id ?? '')
+      : event.type === 'user.message.added'
+        ? event.message?.id
+        : undefined
+  const at = left === undefined ? -1 : queued.indexOf(left)
+  return at < 0 ? queued : queued.toSpliced(at, 1)
 }
 
 function reduceActivityPhase(

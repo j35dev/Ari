@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { SessionEventFrame } from '@ari/contracts/rpc'
+import type { RunningSession, SessionEventFrame } from '@ari/contracts/rpc'
 import { rpc } from '../../lib/rpc'
 import { createSessionClient, parseSessionViewKey } from './session-client'
 import { reduceSessionAttention } from './session-attention'
@@ -10,10 +10,35 @@ import {
   type SessionActivity,
 } from './session-activity'
 
+type EarlyFrame = Pick<SessionEventFrame, 'sessionId' | 'event' | 'betweenTurns'>
+
+/** A session that already ran, as the live events that would have led there. */
+function framesOf(session: RunningSession): EarlyFrame[] {
+  const events: (ActivityEvent & { approvalId?: string; inputId?: string })[] = [
+    ...session.queued.map((id) => ({ type: 'message.enqueued', id })),
+    ...(session.turn ? [{ type: 'turn.started', at: session.turn.startedAt ?? Date.now() }] : []),
+    ...session.subagents.map(({ taskId, startedAt: at }) => ({
+      type: 'background.task.updated',
+      kind: 'subagent',
+      status: 'running',
+      taskId,
+      at,
+    })),
+    ...session.inputs.map((inputId) => ({ type: 'input.requested', inputId })),
+    ...session.approvals.map((approvalId) => ({ type: 'approval.requested', approvalId })),
+  ]
+  const { sessionId } = session
+  return [
+    ...events.map((event) => ({ sessionId, event })),
+    ...(session.betweenTurns ? [{ sessionId, betweenTurns: true }] : []),
+  ]
+}
+
 /**
  * Live overlay of which sidebar sessions are working, paused on the user,
- * or just settled. Hydrates from the global `session.events` feed (no
- * journal replay — a reload never resurrects a dead turn).
+ * or just settled. Follows the global `session.events` feed (no journal
+ * replay — a reload never resurrects a dead turn), from what `session.running`
+ * says went on already when the window opened.
  *
  * Settled badges stick: a session the user cannot see keeps its done/error mark
  * until they visit it (`acknowledge`) or start a new turn there. Every session
@@ -48,6 +73,8 @@ export function useSessionActivity(
   const betweenTurnsRef = useRef(new Map<string, number>())
   const visibleRef = useRef<ReadonlySet<string>>(new Set())
   visibleRef.current = new Set(visibleSessionIds)
+  /** Live frames since the window asked what already ran; null once it knows. A deleted chat holds none. */
+  const earlyRef = useRef<Map<string, EarlyFrame[] | 'deleted'> | null>(null)
   /** One fade timer per visible session, so two panes settling together both play out. */
   const fadeTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
 
@@ -87,13 +114,13 @@ export function useSessionActivity(
     (sessionId: string): void => {
       const current = byIdRef.current.get(sessionId)
       if (current?.phase !== 'done' && current?.phase !== 'error') return
-      if (current.queuedCount) {
+      if (current.queued) {
         clearFade(sessionId)
         const next = new Map(byIdRef.current)
         const queued: SessionActivity = {
           phase: 'queued',
           startedAt: null,
-          queuedCount: current.queuedCount,
+          queued: current.queued,
         }
         next.set(sessionId, queued)
         ownActivityRef.current.set(sessionId, queued)
@@ -109,6 +136,7 @@ export function useSessionActivity(
   /** Dropping a session (delete) clears whatever mark it held. */
   const forget = useCallback(
     (sessionId: string): void => {
+      earlyRef.current?.set(sessionId, 'deleted')
       remove(sessionId)
     },
     [remove],
@@ -221,7 +249,7 @@ export function useSessionActivity(
           : {
               phase: 'working',
               startedAt: Math.min(...since),
-              ...(own?.queuedCount ? { queuedCount: own.queuedCount } : {}),
+              ...(own?.queued ? { queued: own.queued } : {}),
             }
 
       const next = new Map(byIdRef.current)
@@ -249,14 +277,41 @@ export function useSessionActivity(
       }
     }
     consumeRef.current = onFrame
-    const unsubscribe = rpc.subscribe('session.events', {}, onFrame)
+    const early = new Map<string, EarlyFrame[] | 'deleted'>()
+    earlyRef.current = early
+    const unsubscribe = rpc.subscribe('session.events', {}, (payload) => {
+      onFrame(payload)
+      const frame = payload as EarlyFrame
+      if (earlyRef.current !== early) return
+      const frames = early.get(frame.sessionId)
+      if (frames === undefined) early.set(frame.sessionId, [frame])
+      else if (frames !== 'deleted') frames.push(frame)
+    })
+    // Asked after subscribing, so nothing falls between the two. What came live
+    // meanwhile is newer than the answer and goes on top of it.
+    void Promise.resolve(rpc.invoke('session.running'))
+      .catch(() => [])
+      .then((sessions) => {
+        if (earlyRef.current !== early) return
+        earlyRef.current = null
+        for (const session of sessions ?? []) {
+          const frames = early.get(session.sessionId) ?? []
+          if (frames === 'deleted') continue
+          remove(session.sessionId)
+          for (const frame of framesOf(session)) onFrame(frame)
+          for (const frame of frames)
+            if (((frame.event as { seq?: number } | undefined)?.seq ?? Infinity) > session.lastSeq)
+              onFrame(frame)
+        }
+      })
 
     return () => {
+      earlyRef.current = null
       unsubscribe()
       for (const timer of fadeTimersRef.current.values()) clearTimeout(timer)
       fadeTimersRef.current.clear()
     }
-  }, [acknowledge, clearFade])
+  }, [acknowledge, clearFade, remove])
 
   const remoteKeys = scopedSessionKeys
     .filter((key) => parseSessionViewKey(key)?.kind === 'remote')

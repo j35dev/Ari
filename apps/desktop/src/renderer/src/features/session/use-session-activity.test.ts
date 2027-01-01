@@ -1,11 +1,13 @@
 import { act, renderHook } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
+import type { RunningSession } from '@ari/contracts/rpc'
 import { ACTIVE_SETTLE_LINGER_MS } from './session-activity'
 import { useSessionActivity } from './use-session-activity'
 
 const rpcMocks = vi.hoisted(() => ({
   subscribe: vi.fn(),
+  invoke: vi.fn(),
 }))
 
 vi.mock('../../lib/rpc', () => ({ rpc: rpcMocks }))
@@ -43,6 +45,9 @@ function renderActivity(visible: readonly string[] = []): {
   }
 }
 
+beforeEach(() => {
+  rpcMocks.invoke.mockReset().mockResolvedValue([])
+})
 afterEach(() => {
   vi.useRealTimers()
 })
@@ -168,7 +173,7 @@ describe('useSessionActivity', () => {
       api().acknowledge('s1')
       vi.advanceTimersByTime(ACTIVE_SETTLE_LINGER_MS)
     })
-    expect(api().activityOf('s1')).toEqual({ phase: 'queued', startedAt: null, queuedCount: 1 })
+    expect(api().activityOf('s1')).toEqual({ phase: 'queued', startedAt: null, queued: [''] })
     fire({ sessionId: 's1', event: { type: 'message.dequeued' } })
     expect(api().activityOf('s1')).toBeUndefined()
     fire({ sessionId: 's1', event: { type: 'turn.started', at: 30 } })
@@ -188,7 +193,7 @@ describe('useSessionActivity', () => {
         if (visible) vi.advanceTimersByTime(ACTIVE_SETTLE_LINGER_MS)
         else api().acknowledge('s1')
       })
-      expect(api().activityOf('s1')).toEqual({ phase: 'queued', startedAt: null, queuedCount: 1 })
+      expect(api().activityOf('s1')).toEqual({ phase: 'queued', startedAt: null, queued: [''] })
       act(() => {
         api().forget('s1')
       })
@@ -279,5 +284,122 @@ describe('useSessionActivity', () => {
       api().forget('s1')
     })
     expect(api().activityOf('s1')).toBeUndefined()
+  })
+})
+
+describe('what already ran when the window opened', () => {
+  const running = (sessionId: string, more: Partial<RunningSession> = {}): RunningSession => ({
+    sessionId,
+    lastSeq: 10,
+    turn: { startedAt: 5 },
+    approvals: [],
+    inputs: [],
+    queued: [],
+    subagents: [],
+    betweenTurns: false,
+    ...more,
+  })
+  /** The answer comes when the test says so, as live events may be faster. */
+  function opening(visible: readonly string[] = []) {
+    let answer!: (sessions: RunningSession[]) => void
+    let refuse!: (error: Error) => void
+    rpcMocks.invoke.mockImplementation(
+      () =>
+        new Promise<RunningSession[]>((resolve, reject) => {
+          answer = resolve
+          refuse = reject
+        }),
+    )
+    return {
+      ...renderActivity(visible),
+      answer: (...sessions: RunningSession[]) => act(async () => answer(sessions)),
+      refuse: () => act(async () => refuse(new Error('closed'))),
+    }
+  }
+
+  it('marks working, waiting and queued agents before anything happens live', async () => {
+    const { api, answer } = opening()
+    expect(rpcMocks.invoke.mock.calls).toEqual([['session.running']])
+    await answer(
+      running('working'),
+      running('asks', { inputs: ['q'] }),
+      running('approval', { approvals: ['a'], inputs: ['q'], queued: ['m'] }),
+      running('queued', { turn: null, queued: ['m1', 'm2'] }),
+      running('helpers', { turn: null, subagents: [{ taskId: 't', startedAt: 7 }] }),
+      running('between', { turn: null, betweenTurns: true }),
+    )
+    expect(api().activityOf('working')).toEqual({ phase: 'working', startedAt: 5 })
+    expect(api().activityOf('asks')).toEqual({
+      phase: 'paused',
+      startedAt: 5,
+      pauseReason: 'input',
+    })
+    expect(api().attentionCountOf('asks')).toBe(1)
+    expect(api().activityOf('approval')).toMatchObject({ phase: 'paused', queued: ['m'] })
+    expect(api().attentionCountOf('approval')).toBe(2)
+    expect(api().activityOf('queued')).toEqual({
+      phase: 'queued',
+      startedAt: null,
+      queued: ['m1', 'm2'],
+    })
+    expect(api().activityOf('helpers')).toEqual({ phase: 'working', startedAt: 7 })
+    expect(api().activityOf('between')?.phase).toBe('working')
+    expect(api().activityOf('idle')).toBeUndefined()
+  })
+
+  it('goes on from there with live events', async () => {
+    const { api, fire, answer } = opening()
+    await answer(running('s1', { inputs: ['q'], queued: ['m'] }))
+    fire({ sessionId: 's1', event: { type: 'input.responded', inputId: 'q', seq: 11 } })
+    expect(api().activityOf('s1')).toEqual({ phase: 'working', startedAt: 5, queued: ['m'] })
+    expect(api().attentionCountOf('s1')).toBe(0)
+    fire({ sessionId: 's1', event: { type: 'user.message.added', message: { id: 'm' }, seq: 12 } })
+    fire({ sessionId: 's1', event: { type: 'turn.settled', stopReason: 'completed', seq: 13 } })
+    expect(api().activityOf('s1')?.phase).toBe('done')
+  })
+
+  it('lets a live event that came first win over the older answer', async () => {
+    const { api, fire, answer } = opening()
+    const settled = { type: 'turn.settled', stopReason: 'interrupted', seq: 11 }
+    fire({ sessionId: 'settled', event: settled })
+    fire({ sessionId: 'answered', event: { type: 'input.responded', inputId: 'q', seq: 11 } })
+    fire({ sessionId: 'rested', betweenTurns: false })
+    await answer(
+      running('settled', { inputs: ['q'] }),
+      running('answered', { inputs: ['q'] }),
+      running('rested', { turn: null, betweenTurns: true }),
+    )
+    expect(api().activityOf('settled')).toBeUndefined()
+    expect(api().attentionCountOf('settled')).toBe(0)
+    expect(api().activityOf('answered')).toEqual({ phase: 'working', startedAt: 5 })
+    expect(api().attentionCountOf('answered')).toBe(0)
+    // It reported back, which is news just as it is live.
+    expect(api().activityOf('rested')?.phase).toBe('done')
+  })
+
+  it('does not count an event twice that the answer already holds', async () => {
+    const { api, fire, answer } = opening()
+    fire({ sessionId: 's1', event: { type: 'turn.settled', stopReason: 'completed', seq: 8 } })
+    fire({ sessionId: 's1', event: { type: 'turn.started', at: 5, seq: 9 } })
+    fire({ sessionId: 's1', event: { type: 'message.enqueued', id: 'm', seq: 10 } })
+    fire({ sessionId: 's1', event: { type: 'message.enqueued', id: 'n', seq: 11 } })
+    await answer(running('s1', { queued: ['m'] }))
+    expect(api().activityOf('s1')).toEqual({ phase: 'working', startedAt: 5, queued: ['m', 'n'] })
+  })
+
+  it('gives a chat that was deleted meanwhile no mark back', async () => {
+    const { api, fire, answer } = opening()
+    fire({ sessionId: 's1', event: { type: 'turn.started', at: 5, seq: 10 } })
+    act(() => api().forget('s1'))
+    await answer(running('s1', { inputs: ['q'] }))
+    expect(api().activityOf('s1')).toBeUndefined()
+    expect(api().attentionCountOf('s1')).toBe(0)
+  })
+
+  it('keeps the live marks when there is no answer', async () => {
+    const { api, fire, refuse } = opening()
+    fire({ sessionId: 's1', event: { type: 'turn.started', at: 5, seq: 10 } })
+    await refuse()
+    expect(api().activityOf('s1')).toEqual({ phase: 'working', startedAt: 5 })
   })
 })

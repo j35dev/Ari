@@ -534,6 +534,23 @@ export const appNavigationValidationSchema = z.discriminatedUnion('allowed', [
   z.object({ allowed: z.literal(false), receipt: appOpenReceiptSchema }).strict(),
 ])
 
+/** A session in which something really goes on, as its own saved state has it. */
+export interface RunningSession {
+  sessionId: string
+  /** Live events up to this one are already in it. */
+  lastSeq: number
+  /** The running turn; its start is null when that is not known. */
+  turn: { startedAt: number | null } | null
+  /** Ids of what waits for the user. */
+  approvals: string[]
+  inputs: string[]
+  /** Ids of the messages waiting to be read; '' for one from before they had any. */
+  queued: string[]
+  /** Native sub-agents still at work. */
+  subagents: { taskId: string; startedAt: number }[]
+  betweenTurns: boolean
+}
+
 /** Payload delivered on the session.events stream. */
 export interface SessionEventFrame {
   sessionId: string
@@ -943,6 +960,8 @@ export const rpcParams = {
   /** Quit and relaunch into a release already staged by `download`. */
   'app.update.install': z.undefined(),
   'session.list': z.undefined(),
+  /** What goes on already when a window opens; from then on it follows `session.events`. */
+  'session.running': z.undefined(),
   'aria.open': sessionCreateParamsSchema
     .omit({ projectId: true, title: true, lead: true })
     .optional(),
@@ -1547,6 +1566,7 @@ export interface RpcResults
   'app.update.download': UpdateStart
   'app.update.install': UpdateStart
   'session.list': SessionSummary[]
+  'session.running': RunningSession[]
   'aria.open': { sessionId: string }
   'aria.newChat': { sessionId: string }
   'session.create': {
