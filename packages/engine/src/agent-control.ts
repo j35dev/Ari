@@ -58,6 +58,7 @@ import { initialReadModel, type SessionReadModel, type UnstampedEvent } from './
 import { checkDelegation, sessionLineage } from './control-policy'
 import { waitForTurn, type WaitOutcome } from './control-wait'
 import {
+  childAtWork,
   onMachine,
   type ControlMachines,
   type MachineSession,
@@ -974,6 +975,28 @@ export class AgentControlService {
       return this.#target(caller, id, ancestors)
     if (steering) this.#checkReachPermission(caller, target)
     return target
+  }
+
+  /** A child whose changes the caller may have; `launched` when it has no folder for them. */
+  async #childWithCode(
+    caller: Session,
+    id: string,
+  ): Promise<{ child: Session; launched: boolean }> {
+    // Aria and bots have no folder. What they started on a machine lands in its project.
+    const launched = isCoordinatorSession(caller) && (await this.#get(id)).machine !== undefined
+    const child = launched
+      ? await this.#reach(caller, id, false, true)
+      : await this.#target(caller, id)
+    if (
+      launched
+        ? child.createdBy?.kind !== 'session' || child.createdBy.sessionId !== caller.id
+        : child.parentSessionId !== caller.id
+    )
+      throw new ControlFailure(
+        'scope_denied',
+        'Only direct child changes may be inspected or integrated.',
+      )
+    return { child, launched }
   }
 
   /** `#reach` for opening a view: a bot's chat opens in the Bots space, not as a session. */
@@ -1951,26 +1974,9 @@ export class AgentControlService {
       case 'session.diff':
       case 'session.integrate': {
         const p = raw as ControlParams<'session.integrate'> & ControlParams<'session.diff'>
-        // Aria and bots have no folder. What they started on a machine lands in its project.
-        const launched =
-          isCoordinatorSession(caller) && (await this.#get(p.targetSessionId)).machine !== undefined
-        const child = launched
-          ? await this.#reach(caller, p.targetSessionId, false, true)
-          : await this.#target(caller, p.targetSessionId)
-        if (
-          launched
-            ? child.createdBy?.kind !== 'session' || child.createdBy.sessionId !== caller.id
-            : child.parentSessionId !== caller.id
-        )
-          throw new ControlFailure(
-            'scope_denied',
-            'Only direct child changes may be inspected or integrated.',
-          )
+        const { child, launched } = await this.#childWithCode(caller, p.targetSessionId)
         if ((await this.host.store.load(child.id)).activeTurnId || this.host.isRunning?.(child.id))
-          throw new ControlFailure(
-            'invalid_request',
-            'Wait for the child to settle before inspecting its snapshot.',
-          )
+          throw childAtWork()
         return method === 'session.diff'
           ? this.host.diff(child, p.patch)
           : this.host.integrate(
@@ -2558,6 +2564,7 @@ export class AgentControlService {
     const target = await this.#get(targetSessionId)
     if (!onMachine(target)) return
     if (method === 'session.message') await this.#messageTarget(caller, target.id)
+    else if (code) await this.#childWithCode(caller, target.id)
     else await this.#reach(caller, target.id)
     const machines = this.#machines()
     // Taking work back or ending it stays possible when the user turned the switch off.

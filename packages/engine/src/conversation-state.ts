@@ -63,6 +63,7 @@ export const conversationStateSchema = z.object({
       stopReason: z.enum(['completed', 'interrupted', 'error']),
       settledAt: time,
       errorMessage: id.nullable().optional(),
+      cutOff: z.literal(true).optional(),
     })
     .optional(),
   inbox: z.record(id, coordinationMessageSchema).optional(),

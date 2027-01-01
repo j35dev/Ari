@@ -22,6 +22,7 @@ import {
 } from '@ari/contracts/remote'
 import { sessionSummarySchema, type Session, type SessionWorkspace } from '@ari/contracts/session'
 import {
+  childAtWork,
   onMachine,
   type ControlMachines,
   type MachineProvider,
@@ -83,7 +84,7 @@ export interface MachineAgentsDeps {
   ended(sessionId: string, reason: string): Promise<void>
   /** Its machine is connected, so what waits for it can go out. */
   connected(sessionId: string): void
-  timing?: { noticeMs?: number; reconnectMs?: readonly number[] }
+  timing?: { noticeMs?: number; reconnectMs?: readonly number[]; catchUpMs?: number }
 }
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -106,6 +107,8 @@ export class MachineAgents implements ControlMachines, MachineSessions {
   readonly #online = new Set<string>()
   #known = new Set<string>()
   readonly #fetches = new Map<string, Promise<void>>()
+  /** Agents whose turn ended there, which shows here once its code has come. */
+  readonly #collecting = new Set<string>()
   readonly #removals = new Map<string, Promise<void>>()
   readonly #notices = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #reconnects = new Map<
@@ -756,34 +759,20 @@ export class MachineAgents implements ControlMachines, MachineSessions {
 
   async sync(session: MachineSession, reach: boolean): Promise<void> {
     const { workspaces, store } = this.#deps
-    const lastTurn = async () => (await store.load(session.id)).lastTurn?.turnId
-    let turnId = await lastTurn()
+    const { activeTurnId, lastTurn } = await store.load(session.id)
     const connected = this.connected(session.machine.id)
-    if (!reach || !connected) {
+    if (!reach || (!connected && activeTurnId === null)) {
       const repo = await workspaces.repository(session)
-      if (turnId !== undefined && (await workspaces.kept(repo, session.id, `turns/${turnId}`)))
-        return
+      if (lastTurn && (await workspaces.kept(repo, session.id, `turns/${lastTurn.turnId}`))) return
     }
+    if (reach) return this.#syncNow(session)
     const late = (why: string) =>
       new ControlFailure(
         'snapshot_unavailable',
         `The result is still on ${session.machine.name}, which ${why}.`,
       )
-    if (!connected) {
-      if (!reach) throw late('is not connected')
-      // The agent may have ended its turn, or done another one, without this PC knowing.
-      await this.refresh(session)
-      turnId = await lastTurn()
-    }
-    const fetched = this.#fetch(session)
-      .catch((error: unknown) => {
-        // It may have begun on a connection that ended, while there is a new one by now.
-        const again = error instanceof ControlFailure && error.code === 'machine_unreachable'
-        if (!again || !this.connected(session.machine.id)) throw error
-        return this.#fetch(session)
-      })
-      .then(() => this.#keepTurn(session, turnId))
-    if (reach) return fetched
+    if (!connected) throw late('is not connected')
+    const fetched = this.#fetchTurn(session, lastTurn?.turnId)
     const limit = AbortSignal.timeout(HELD_MS)
     await abortable(fetched, limit).catch((error: unknown) => {
       if (!limit.aborted) throw error
@@ -794,6 +783,49 @@ export class MachineAgents implements ControlMachines, MachineSessions {
       )
       throw late('is still sending it')
     })
+  }
+
+  /** For somebody who asked: connects, and never waits for a turn to end. */
+  async #syncNow(session: MachineSession): Promise<void> {
+    const { store } = this.#deps
+    if (!this.connected(session.machine.id)) await this.reach(session.machine.id)
+    this.#follower.listen(session.id)
+    // The agent may have ended its turn, or done another one, without this PC knowing.
+    // That look is short, unless a turn did end and only its code is still on the way.
+    const limitMs = this.#deps.timing?.catchUpMs ?? CATCH_UP_MS
+    const collecting = () => this.#collecting.has(session.id)
+    let ended: boolean
+    do ended = collecting()
+    while (!(await this.#follower.catchUp(session.id, limitMs, true)) && (ended || collecting()))
+    const begun = new AbortController()
+    const unsubscribe = store.subscribe((event) => {
+      if (event.sessionId === session.id && event.type === 'turn.started') begun.abort()
+    })
+    try {
+      const { activeTurnId, lastTurn } = await store.load(session.id)
+      if (activeTurnId !== null) throw childAtWork()
+      await abortable(this.#fetchTurn(session, lastTurn?.turnId, begun.signal), begun.signal)
+    } catch (error) {
+      throw begun.signal.aborted ? childAtWork() : error
+    } finally {
+      unsubscribe()
+    }
+  }
+
+  /** Fetches the code, and files it as the result of a turn that is over. */
+  #fetchTurn(
+    session: MachineSession,
+    turnId: string | undefined,
+    begun?: AbortSignal,
+  ): Promise<void> {
+    return this.#fetch(session, begun)
+      .catch((error: unknown) => {
+        // It may have begun on a connection that ended, while there is a new one by now.
+        const again = error instanceof ControlFailure && error.code === 'machine_unreachable'
+        if (!again || !this.connected(session.machine.id)) throw error
+        return this.#fetch(session, begun)
+      })
+      .then(() => this.#keepTurn(session, turnId))
   }
 
   /** Files the code here as the result of a turn, which then needs no machine. */
@@ -807,6 +839,7 @@ export class MachineAgents implements ControlMachines, MachineSessions {
 
   /** The report of a turn never waits longer than this for its code, and goes out without it. */
   async #collect(session: MachineSession, turnId: string, signal: AbortSignal): Promise<void> {
+    this.#collecting.add(session.id)
     try {
       const limited = AbortSignal.any([signal, AbortSignal.timeout(COLLECT_MS)])
       // One that somebody asked for before may take longer, and goes on.
@@ -817,6 +850,8 @@ export class MachineAgents implements ControlMachines, MachineSessions {
         sessionId: session.id,
         error: String(error),
       })
+    } finally {
+      this.#collecting.delete(session.id)
     }
   }
 
@@ -842,6 +877,8 @@ export class MachineAgents implements ControlMachines, MachineSessions {
     let result = await this.#query(machineId, { op: 'agent.result', sessionId: session.id })
     while (result?.state === 'working') {
       signal.throwIfAborted()
+      // It packs the code. Or somebody there gave it more work, which this PC then hears.
+      this.#follower.follow(session.id)
       await pause(500)
       result = await this.#query(machineId, { op: 'agent.result', sessionId: session.id })
     }

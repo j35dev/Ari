@@ -125,6 +125,8 @@ export const journalEventSchema = z.discriminatedUnion('type', [
     turnId: z.string(),
     stopReason: z.enum(['completed', 'interrupted', 'error']),
     errorMessage: z.string().nullable().default(null),
+    /** It was interrupted because Ari closed or crashed. Without this, somebody stopped it. */
+    cutOff: z.literal(true).optional(),
   }),
   eventBase.extend({
     type: z.literal('usage.recorded'),

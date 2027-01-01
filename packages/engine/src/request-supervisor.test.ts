@@ -123,6 +123,7 @@ beforeEach(async () => {
   host = {
     store,
     policy: () => delegationSettingsSchema.parse({ approvalMode: 'never' }),
+    endCutOffTurn: async () => ({ accepted: false }),
     record: (id, event) => store.append(id, event),
     subscribe: (listener) => store.subscribe(listener),
     requestDelayMs: 60_000,
@@ -831,3 +832,46 @@ it('awaits in-flight request persistence on shutdown and starts no late coordina
   expect(await notices('aria')).toHaveLength(0)
   expect(await inbox('lead')).toHaveLength(1)
 })
+
+it.each([
+  ['cut off by Ari', 'from another machine', true, 'box', 1],
+  ['cut off by Ari', 'from here', true, undefined, 0],
+  ['stopped by the user', 'from another machine', false, 'box', 0],
+] as const)(
+  'after a turn that was %s, a question %s that comes in later starts a turn or not',
+  async (_, __, cutOff, machine, count) => {
+    await start('aria')
+    if (machine)
+      await store.append('worker', {
+        type: 'session.created',
+        session: { ...session('worker', 'lead'), machine: { id: 'm', name: machine } },
+      })
+    await question('worker', 'before')
+    supervisor.start()
+    await ready()
+    const turnId = (await store.load('aria')).activeTurnId!
+    await store.append('aria', {
+      type: 'turn.settled',
+      turnId,
+      stopReason: 'interrupted',
+      errorMessage: null,
+      ...(cutOff ? { cutOff } : {}),
+    })
+    await restart()
+    await supervisor.evaluate('aria')
+    // It waited already when Ari ended, and nothing starts only because Ari opened.
+    expect(await notices('aria')).toHaveLength(0)
+    await question('worker', 'after')
+    await expect.poll(async () => (await inbox('aria')).length).toBe(2)
+    await supervisor.evaluate('aria')
+    await supervisor.evaluate('aria')
+    const sent = await notices('aria')
+    expect(sent).toHaveLength(count)
+    for (const { origin } of sent)
+      expect(origin).toMatchObject({ messageIds: [expect.any(String)] })
+    await start('aria')
+    await settle('aria')
+    await supervisor.evaluate('aria')
+    expect(await notices('aria')).toHaveLength(count + 1)
+  },
+)

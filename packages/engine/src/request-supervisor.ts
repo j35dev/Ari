@@ -263,9 +263,11 @@ export class RequestSupervisor {
         parent.session.archived ||
         parent.activeTurnId ||
         parent.queuedMessages.length ||
-        parent.lastTurn?.stopReason !== 'completed'
+        !parent.lastTurn
       )
         return
+      const { stopReason, cutOff, settledAt } = parent.lastTurn
+      if (stopReason !== 'completed' && !cutOff) return
       if (isCoordinatorSession(parent.session)) {
         let automatic = 0
         for (const { origin } of [...parent.asks].reverse()) {
@@ -281,6 +283,9 @@ export class RequestSupervisor {
           message.status !== 'pending' ||
           (message.request && message.request.resolvedAt !== null)
         )
+          continue
+        // Agents on other machines went on when Ari cut this turn off, and only they did.
+        if (cutOff && (message.createdAt < settledAt || !(await this.#fromMachine(message))))
           continue
         if (!(await this.#eligible(message, id))) continue
         // A cooperative wait reads the inbox itself, so never add a second provider turn.
@@ -383,6 +388,11 @@ export class RequestSupervisor {
         this.#schedule(id, 15_000)
       }
     })
+  }
+
+  async #fromMachine(message: CoordinationMessage): Promise<boolean> {
+    const source = await this.#reads.store.loadOutline(message.senderSessionId)
+    return source?.session?.machine !== undefined
   }
 
   async #eligible(message: CoordinationMessage, recipientId: string): Promise<boolean> {

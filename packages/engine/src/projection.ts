@@ -88,6 +88,8 @@ export interface SessionReadModel {
     settledAt: number
     /** Provider failure text for an `error` settle; absent on older folds. */
     errorMessage?: string | null
+    /** Ari closed or crashed during the turn; nobody stopped it. */
+    cutOff?: true
   }
   childEvents?: Extract<JournalEvent, { type: `child.session.${string}` }>[]
   /**
@@ -253,6 +255,7 @@ export function applyEvent(state: SessionReadModel, event: JournalEvent): Sessio
         stopReason: event.stopReason,
         settledAt: event.at,
         errorMessage: event.errorMessage ?? null,
+        ...(event.cutOff ? { cutOff: true } : {}),
       }
       next.activeTurnId = null
       next.streamingMessageId = null

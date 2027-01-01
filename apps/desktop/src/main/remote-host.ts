@@ -457,6 +457,8 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       ...metadata
     } = result
     const session = metadata.session
+    // Devices with an earlier Ari refuse a field that they do not know.
+    const { cutOff: _cutOff, ...lastTurn } = model.lastTurn ?? {}
     return remoteDesktopSessionResultSchema.parse({
       ...metadata,
       session: {
@@ -475,7 +477,7 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
       },
       lastTurn: model.lastTurn
         ? {
-            ...model.lastTurn,
+            ...lastTurn,
             ...(model.lastTurn.errorMessage
               ? { errorMessage: model.lastTurn.errorMessage.slice(0, 8000) }
               : {}),

@@ -95,7 +95,10 @@ it('interrupts a live provider, awaits disposal, and does not start queued work 
     await shutdown
     expect(create).toHaveBeenCalledOnce()
     expect(engine.hasLiveTurn('s')).toBe(false)
-    expect((await store.load('s')).lastTurn?.stopReason).toBe('interrupted')
+    expect((await store.load('s')).lastTurn).toMatchObject({
+      stopReason: 'interrupted',
+      cutOff: true,
+    })
     expect((await store.load('s')).queuedMessages.map((message) => message.text)).toEqual(['next'])
   } finally {
     finish.resolve()
@@ -269,5 +272,84 @@ it('still disposes a provider that throws while being cancelled', async () => {
     expect((await store.load('s')).activeTurnId).toBeNull()
   } finally {
     finish.resolve()
+  }
+})
+
+it('tells in the journal a turn that somebody stopped from one that closing cut off', async () => {
+  const started = gate()
+  const finish = gate()
+  registry.register({
+    kind: 'claude',
+    create: async () => ({
+      start: () => ({
+        async *[Symbol.asyncIterator]() {
+          started.resolve()
+          await finish.promise
+          yield { type: 'done' as const }
+        },
+      }),
+      interrupt: () => undefined,
+      dispose: async () => finish.resolve(),
+    }),
+  })
+  await engine.dispatch({ type: 'turn.start', sessionId: 's', text: 'work', attachments: [] })
+  await started.promise
+  // The stop is on its way when Ari closes.
+  const stop = engine.dispatch({ type: 'turn.interrupt', sessionId: 's' })
+  await Promise.all([stop, engine.shutdown()])
+  const { lastTurn } = await store.load('s')
+  expect(lastTurn).toMatchObject({ stopReason: 'interrupted' })
+  expect(lastTurn).not.toHaveProperty('cutOff')
+})
+
+it('tells it also of a turn that ends by itself because Ari is closing', async () => {
+  const preparing = gate()
+  const prepared = gate()
+  const admitting = gate()
+  const admitted = gate()
+  registry.register({ kind: 'claude', create: vi.fn<() => Promise<ProviderAdapter>>() })
+  engine = new Engine({
+    store,
+    registry,
+    publish: () => undefined,
+    resolveWorkspace: async () => directory,
+    runtimeEnvironment: async () => {
+      preparing.resolve()
+      await prepared.promise
+      return {}
+    },
+    authorizeTurn: async (session) => {
+      if (session.id === 's') return null
+      admitting.resolve()
+      await admitted.promise
+      return 'No room.'
+    },
+    git: { captureCheckpoint: async () => ({ ok: true, value: null }) },
+  })
+  await engine.createSession({ ...(await store.load('s')).session!, id: 'other' })
+  try {
+    await engine.dispatch({ type: 'turn.start', sessionId: 's', text: 'work', attachments: [] })
+    await preparing.promise
+    // Closing waits for what was asked for before, and this turn sees it sooner.
+    const other = engine.dispatch({
+      type: 'turn.start',
+      sessionId: 'other',
+      text: 'work',
+      attachments: [],
+    })
+    await admitting.promise
+    const shutdown = engine.shutdown()
+    prepared.resolve()
+    await vi.waitFor(async () => expect((await store.load('s')).activeTurnId).toBeNull())
+    admitted.resolve()
+    await Promise.all([other, shutdown])
+    expect((await store.load('s')).lastTurn).toMatchObject({
+      stopReason: 'interrupted',
+      cutOff: true,
+    })
+  } finally {
+    prepared.resolve()
+    admitted.resolve()
+    await store.closeJournal('other')
   }
 })
