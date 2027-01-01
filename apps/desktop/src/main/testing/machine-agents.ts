@@ -48,7 +48,15 @@ export function git(cwd: string, ...args: string[]): string {
     cwd,
     windowsHide: true,
     encoding: 'utf8',
-    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' },
+    env: {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.test',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.test',
+    },
   }).trim()
 }
 
@@ -116,8 +124,6 @@ function driver(agent: () => FakeAgent) {
 async function repository(path: string, files: Record<string, string>): Promise<void> {
   await mkdir(path, { recursive: true })
   git(path, 'init', '-q', '-b', 'main')
-  git(path, 'config', 'user.email', 'test@example.test')
-  git(path, 'config', 'user.name', 'Test')
   git(path, 'config', 'core.autocrlf', 'false')
   git(path, 'remote', 'add', 'origin', REMOTE)
   for (const [name, text] of Object.entries(files)) writeFileSync(join(path, name), text)
