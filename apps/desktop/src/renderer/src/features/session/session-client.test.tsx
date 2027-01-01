@@ -17,6 +17,7 @@ const stop = vi.fn()
 const scope = { kind: 'remote' as const, machineId: 'host-a', sessionId: 'sess_same' }
 const commands = () => bridge.invoke.mock.calls.filter(([method]) => method === 'machines.command')
 const success = (result: unknown) => ({ ok: true, result })
+const connected = (machineId: string) => machines.find((machine) => machine.id === machineId)
 const event = (seq: number, text = `row ${seq}`): JournalEvent => ({
   type: 'user.message.added', sessionId: scope.sessionId, at: seq, seq,
   message: { id: `message_${seq}`, sessionId: scope.sessionId, turnId: null, role: 'user',
@@ -35,6 +36,7 @@ beforeEach(async () => {
   })
   bridge.invoke.mockImplementation(async (method, params) => {
     if (method === 'machines.list') return machines
+    if (method === 'machines.connect') return connected(params.machineId)
     if (method === 'machines.command') return success(params.command.op === 'session.provider.switch'
       ? { accepted: true, switchTiming: { effective: 'ready', afterTurnId: null } } : { accepted: true })
     if (method === 'machines.query' && params.query.op === 'models.list') return success(catalogFixture)
@@ -78,7 +80,7 @@ describe('normal session host boundary', () => {
     for (const command of [
       { type: 'turn.start', text: 'send' }, { type: 'message.dequeue', text: 'queued' },
       { type: 'message.steer', text: 'text steer' }, { type: 'message.steer', text: 'image steer', attachments: [attachment] },
-      { type: 'turn.interrupt' }, { type: 'approval.respond', approvalId: 'approval', optionId: 'host-option' },
+      { type: 'turn.interrupt', keepWorkers: true }, { type: 'approval.respond', approvalId: 'approval', optionId: 'host-option' },
       { type: 'input.respond', inputId: 'question', value: 'answer' },
       { type: 'session.provider.switch', driverKind: 'codex', modelId: 'gpt-6.1-sol', effort: 'high' },
     ]) await client.invoke('command.dispatch', { command: { ...command, sessionId: scope.sessionId } })
@@ -103,6 +105,7 @@ describe('normal session host boundary', () => {
   it('retains the exact unknown receipt and only queries its original status', async () => {
     bridge.invoke.mockImplementation(async (method) => {
       if (method === 'machines.list') return machines
+      if (method === 'machines.connect') return machines[0]
       if (method === 'machines.command') throw new Error('response lost after execution')
       return { ok: false, error: { code: 'not_found', message: 'evicted result' } }
     })
@@ -119,7 +122,7 @@ describe('normal session host boundary', () => {
   })
 
   it('uses the host paste destination and never grants authority to a generated client path', async () => {
-    bridge.invoke.mockImplementation(async (method) => method === 'machines.list' ? machines : success({ path: 'pastes/host-owned.txt', bytesWritten: 12 }))
+    bridge.invoke.mockImplementation(async (method) => method === 'machines.list' ? machines : method === 'machines.connect' ? machines[0] : success({ path: 'pastes/host-owned.txt', bytesWritten: 12 }))
     const result = await createSessionClient(scope).invoke('fs.writeTextFile', { sessionId: scope.sessionId, path: 'C:/client-generated.txt', content: 'pasted bytes' })
     expect(result).toEqual({ path: 'pastes/host-owned.txt', bytesWritten: 12 })
     expect(commands()[0]?.[1]).toMatchObject({ machineId: 'host-a', command: { op: 'pastes.stage', sessionId: scope.sessionId, text: 'pasted bytes' } })

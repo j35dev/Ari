@@ -8,9 +8,9 @@ import { queryMachineMetadata } from './machine-inventory'
 import {
   canSetUpProjects,
   cloneProject,
-  connectMachine,
   UPDATE_FOR_PROJECTS,
 } from './machine-projects'
+import { connectMachine } from './reaching'
 import { messageOf } from './remote-client'
 import { remoteCheckout, repositoryGroupKey } from './repository-groups'
 
@@ -26,8 +26,6 @@ export interface MachineSetup {
   hostName: string
   groupId: string
   status: 'connecting' | 'checking' | 'cloning' | 'ready' | 'failed'
-  /** A first attempt was refused; a paused machine may be waking up. */
-  waking: boolean
   clone: Pick<ProjectClone, 'stage' | 'percent'> | null
   /** The machine had the repository already, so nothing was cloned. */
   existing: boolean
@@ -71,7 +69,6 @@ export function startMachineSetup(draftId: string, input: MachineSetupInput): vo
       hostName: input.hostName,
       groupId: input.groupId,
       status: 'connecting',
-      waking: false,
       clone: null,
       existing: false,
       unpushed: false,
@@ -133,7 +130,7 @@ async function run(
   signal: AbortSignal,
   onChange: (next: Partial<MachineSetup>) => void,
 ): Promise<string> {
-  const machine = await connectMachine(hostId, signal, () => onChange({ waking: true }))
+  const machine = await connectMachine(hostId, signal)
   if (isLooseGroup(groupId)) {
     if (machine.identity?.looseChats !== true)
       throw new Error('Update Ari on this machine to start chats without a project there.')

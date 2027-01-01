@@ -12,6 +12,7 @@ import {
 } from '@ari/contracts/remote'
 import { fileToBase64 } from '@ari/ui/file-base64'
 import { rpc as localRpc } from '../../lib/rpc'
+import { connectMachine } from '../machines/reaching'
 import { remoteQuery, sendRemote, readReceipt, resolveReceipt, type RemoteAction, type RemoteReceipt } from '../machines/remote-client'
 import { sessionViewKey, type SessionScope } from './session-scope'
 import { readEarlier, readLastSeq, readNewest, type ReadPage } from './saved-transcript'
@@ -31,10 +32,12 @@ export interface SessionClient {
   readonly authorizationEpoch: number
   readonly invoke: typeof localRpc.invoke
   readonly subscribe: typeof localRpc.subscribe
-  capabilityReason(operation: string): string | null
+  /** `whenAwake`: what stands in the way once a machine that is offline is connected. */
+  capabilityReason(operation: string, whenAwake?: boolean): string | null
   receipt(scope?: string): RemoteReceipt | null
   checkReceipt(scope?: string): Promise<unknown>
-  reconnect(): Promise<void>
+  /** Only for what a person does: this wakes a machine that is asleep. */
+  reconnect(signal?: AbortSignal): Promise<void>
   stageImages(files: File[]): Promise<z.infer<typeof attachmentRefSchema>[]>
 }
 
@@ -87,7 +90,24 @@ export function createSessionClient(requested: SessionScope): SessionClient {
       return remoteDesktopQueryResultSchemas[parsed.op as keyof typeof remoteDesktopQueryResultSchemas].parse(result)
     return result
   }
-  const act = async (action: RemoteAction): Promise<unknown> => {
+  let acting: Promise<unknown> = Promise.resolve()
+  /** One after the other, so a model chosen before a message is also set before it. */
+  const act = (action: RemoteAction): Promise<unknown> => {
+    const turn = acting.then(async () => {
+      await client.reconnect()
+      try {
+        return await dispatch(action)
+      } catch (error) {
+        // The machine went away before the action left, so it may still go out, once.
+        if (!neverLeft(error) || client.availability !== 'offline') throw error
+        await client.reconnect()
+        return dispatch(action)
+      }
+    })
+    acting = turn.catch(() => undefined)
+    return turn
+  }
+  const dispatch = async (action: RemoteAction): Promise<unknown> => {
     if (client.readOnly) throw new Error('This remote session is read-only. Reconnect to a compatible host to continue.')
     const epoch = await assertMachineOperation(machineId, action.op)
     if (client.readOnly) throw new Error('Access changed before dispatching this session action.')
@@ -123,7 +143,8 @@ export function createSessionClient(requested: SessionScope): SessionClient {
             throw new Error('Select the exact host approval option.')
           if (command.type === 'input.respond' && command.expectedTurnId !== undefined)
             throw new Error('This host does not support fenced coordination answers.')
-          action = { op, sessionId, ...fields }
+          // The host keeps background agents by itself, and takes no word about them.
+          action = command.type === 'turn.interrupt' ? { op, sessionId } : { op, sessionId, ...fields }
         }
         result = await act(action as RemoteAction)
         break
@@ -221,13 +242,20 @@ export function createSessionClient(requested: SessionScope): SessionClient {
         machine.status === 'revoked' || machine.status === 'unpaired' ? 'revoked' : 'offline'
     },
     get readOnly() { return client.availability !== 'available' || client.capabilityReason('events.desktop.subscribe') !== null },
-    capabilityReason(operation) { return machineCapabilityReason(sessionMachine(machineId), sessionOperation(operation)) },
+    capabilityReason(operation, whenAwake) { return machineCapabilityReason(sessionMachine(machineId), sessionOperation(operation), whenAwake) },
     receipt(receiptScope = sessionId) { return readReceipt(machineId, receiptScope) },
     async checkReceipt(receiptScope = sessionId) {
       await assertMachineOperation(machineId, 'command.status')
       return resolveReceipt(machineId, receiptScope)
     },
-    async reconnect() { await localRpc.invoke('machines.connect', { machineId }); await refreshMachineInventory() },
+    async reconnect(signal) {
+      try { await connectMachine(machineId, signal) } catch (error) {
+        await refreshMachineInventory().catch(() => undefined)
+        throw error
+      }
+      // The news that it is connected may still be on its way.
+      if (client.availability !== 'available') await refreshMachineInventory()
+    },
     async stageImages(files) { return (await typedInvoke('attachments.stage', { files: await encodeImages(files) })).attachments },
     subscribe(name, params, onEvent) {
       if (name !== 'session.events') return () => {}
@@ -339,6 +367,10 @@ export function createSessionClient(requested: SessionScope): SessionClient {
   }
   return client
 }
+
+/** Refused on this PC, because the machine was not connected. */
+const neverLeft = (error: unknown): boolean =>
+  error instanceof Error && 'code' in error && error.code === 'unauthenticated'
 
 export async function encodeImages(files: File[]): Promise<{ name: string; mimeType: string; dataBase64: string }[]> {
   return Promise.all(files.map(async (file) => ({

@@ -14,11 +14,8 @@ import { remoteQuery, resultOf, type RemoteAction } from './remote-client'
 /** Puts projects on a machine, or on this PC where its id is `local`. */
 type ProjectAction = Extract<RemoteAction, { op: RemoteProjectOperation }>
 
-const CONNECT_LIMIT_MS = 60_000
-/** How long to wait before each further attempt, and between looks at a clone. */
-export const PAUSES_MS = { connect: [1500, 3000, 5000], ask: [1000, 2000, 4000, 8000], poll: 1000 }
-/** Trying again changes none of these. */
-const SETTLED = /host key|not installed|too old|No SSH client/i
+/** How long to wait before asking again, and between looks at a clone. */
+export const PAUSES_MS = { ask: [1000, 2000, 4000, 8000], poll: 1000 }
 /** The machine answered, and the answer stays the same. */
 const REFUSED = new Set(['unsupported_capability', 'conflict', 'invalid_request', 'not_found'])
 
@@ -41,37 +38,6 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
     if (signal.aborted) stop()
     else signal.addEventListener('abort', stop, { once: true })
   })
-}
-
-/**
- * Connects a machine somebody just chose. A paused sandbox wakes on the first
- * attempt and refuses it, so a few more follow; nothing connects by itself.
- */
-export async function connectMachine(
-  machineId: string,
-  signal: AbortSignal,
-  onRetry?: () => void,
-): Promise<MachineView> {
-  const known = (await rpc.invoke('machines.list')).find((machine) => machine.id === machineId)
-  signal.throwIfAborted()
-  if (known?.status === 'connected') return known
-  const started = Date.now()
-  for (let attempt = 0; ; attempt++) {
-    const machine = await rpc.invoke('machines.connect', { machineId })
-    signal.throwIfAborted()
-    if (machine.status === 'connected') return machine
-    const reason = machine.error ?? 'This machine did not answer.'
-    const pause = PAUSES_MS.connect[attempt]
-    if (
-      machine.status !== 'offline' ||
-      SETTLED.test(reason) ||
-      pause === undefined ||
-      Date.now() - started > CONNECT_LIMIT_MS
-    )
-      throw new Error(reason)
-    onRetry?.()
-    await wait(pause, signal)
-  }
 }
 
 /** Repeats a request whose answer was lost. Every one of them is safe to ask twice. */

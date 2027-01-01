@@ -11,11 +11,11 @@ import {
   canSetUpProjects,
   cloneProgress,
   cloneProject,
-  connectMachine,
   createRemoteProject,
   foundRepositories,
   UPDATE_FOR_PROJECTS,
 } from '../machines/machine-projects'
+import { connectMachine, reachingText, useReaching } from '../machines/reaching'
 import { TextPicker } from '../session/TextPicker'
 import { projectPathKey } from '../onboarding/project-path-key'
 import { EmojiPanel, nameOf, namingOf, ProjectNameField } from './ProjectNameField'
@@ -55,7 +55,7 @@ export interface NewProjectPopupProps {
 
 /** What another machine said about the projects it can take. */
 type Remote =
-  | { status: 'connecting'; waking: boolean }
+  | { status: 'connecting' }
   | { status: 'ready'; repositories: FoundRepositories['repositories'] }
   | { status: 'failed'; message: string; retry: boolean }
 
@@ -94,9 +94,10 @@ function NewProject({
   const alive = useRef(true)
   const name = nameOf(naming)
   const [hostId, setHostId] = useState('local')
+  const reaching = useReaching(hostId)
   const hostName = machines.find((machine) => machine.id === hostId)?.name ?? 'This PC'
   const away = hostId !== 'local'
-  const [remote, setRemote] = useState<Remote>({ status: 'connecting', waking: false })
+  const [remote, setRemote] = useState<Remote>({ status: 'connecting' })
   const [asked, setAsked] = useState(0)
   const [cloning, setCloning] = useState<{
     name: string
@@ -134,11 +135,9 @@ function NewProject({
     const tell = (next: Remote): void => {
       if (!stop.signal.aborted) setRemote(next)
     }
-    tell({ status: 'connecting', waking: false })
+    tell({ status: 'connecting' })
     void (async () => {
-      const machine = await connectMachine(hostId, stop.signal, () =>
-        tell({ status: 'connecting', waking: true }),
-      )
+      const machine = await connectMachine(hostId, stop.signal)
       if (!canSetUpProjects(machine))
         return tell({ status: 'failed', message: UPDATE_FOR_PROJECTS, retry: false })
       const listed = await foundRepositories(hostId, stop.signal)
@@ -411,11 +410,7 @@ function NewProject({
           {away && remote.status !== 'ready' ? (
             <div className="flex min-h-12 items-center gap-2.5 px-2.5 py-2 text-[13px] leading-snug text-fg-subtle">
               <p role="status" className="min-w-0 flex-1">
-                {remote.status === 'failed'
-                  ? remote.message
-                  : remote.waking
-                    ? `Connecting to ${hostName}. It may be waking up…`
-                    : `Connecting to ${hostName}…`}
+                {remote.status === 'failed' ? remote.message : reachingText(hostName, reaching)}
               </p>
               {remote.status === 'failed' && remote.retry ? (
                 <button

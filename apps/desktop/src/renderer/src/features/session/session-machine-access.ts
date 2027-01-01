@@ -65,9 +65,10 @@ export async function refreshMachineInventory(): Promise<void> {
   if (started === request) adopt(next)
 }
 
-export function machineCapabilityReason(machine: SessionMachine | MachineView | null, operation: string): string | null {
+/** With `whenAwake`, a machine that is offline answers for what it could do once it is connected. */
+export function machineCapabilityReason(machine: SessionMachine | MachineView | null, operation: string, whenAwake = false): string | null {
   if (!machine) return 'This machine is unavailable or was removed.'
-  if (machine.status !== 'connected') return machine.error ??
+  if (machine.status !== 'connected' && !(whenAwake && machine.status === 'offline' && machine.identity)) return machine.error ??
     (machine.status === 'incompatible' ? 'This host version is incompatible. Cached content is read-only.' :
       machine.status === 'revoked' ? 'Access to this machine was revoked.' : 'Reconnect to this machine to continue.')
   const extension = machinesExtensionOperationSchema.safeParse(operation)

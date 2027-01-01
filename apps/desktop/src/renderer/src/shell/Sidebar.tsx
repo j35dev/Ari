@@ -524,7 +524,11 @@ function SessionRow({
       {/* A session on another machine says which, in the same quiet ink as a pin. */}
       {host ? (
         <span
-          className={cx('flex shrink-0', host.readOnly ? 'text-warning' : 'text-fg-subtle')}
+          className={cx(
+            'flex shrink-0',
+            // Not connected is how a sleeping machine rests, and nothing to fix.
+            host.readOnly && host.status !== 'offline' ? 'text-warning' : 'text-fg-subtle',
+          )}
           title={`${host.name} · ${host.status}`}
         >
           <Monitor size={11} aria-hidden />

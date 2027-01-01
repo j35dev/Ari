@@ -38,6 +38,7 @@ beforeEach(async () => {
   })
   bridge.invoke.mockImplementation(async (method, params) => {
     if (method === 'machines.list') return machines
+    if (method === 'machines.connect') return machines[0]
     if (method === 'settings.get') return { notifications: { settleSound: false }, appearance: {} }
     if (method === 'machines.command') {
       if (failCommands) throw new Error('response lost after host execution')
@@ -89,7 +90,7 @@ describe('normal remote SessionView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     await waitFor(() => expect(commands()).toHaveLength(2))
     expect(commands()[1]?.[1]).toMatchObject({ command: { op: 'session.queue', sessionId: 'sess_remote', text: 'Queue on host' } })
-    expect(bridge.invoke.mock.calls.every(([method]) => ['machines.list', 'machines.query', 'machines.command', 'settings.get'].includes(method))).toBe(true)
+    expect(bridge.invoke.mock.calls.every(([method]) => ['machines.list', 'machines.connect', 'machines.query', 'machines.command', 'settings.get'].includes(method))).toBe(true)
   })
 
   it('keeps uncertain submissions read-only and status checks never send the prompt again', async () => {
@@ -113,7 +114,8 @@ describe('normal remote SessionView', () => {
     machines = [{ ...desktopMachineFixture(), status: 'offline' }]
     await act(() => refreshMachineInventory())
     expect(screen.getByText('Authorized cached row')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Later' } })
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
     machines = [{ ...desktopMachineFixture(), status: 'revoked' }]
     await act(() => refreshMachineInventory())
     expect(screen.queryByText('Authorized cached row')).toBeNull()
@@ -236,6 +238,6 @@ describe('normal remote SessionView', () => {
     await waitFor(() => expect(screen.getByLabelText('Message')).toHaveValue('@.ari/pastes/host-paste.txt '))
     expect(commands()[0]?.[1]).toMatchObject({ machineId: 'host-a', command: { op: 'pastes.stage', sessionId: scope.sessionId, text } })
     expect(commands()[0]?.[1].command).not.toHaveProperty('path')
-    expect(bridge.invoke.mock.calls.every(([method]) => ['machines.list', 'machines.query', 'machines.command', 'settings.get'].includes(method))).toBe(true)
+    expect(bridge.invoke.mock.calls.every(([method]) => ['machines.list', 'machines.connect', 'machines.query', 'machines.command', 'settings.get'].includes(method))).toBe(true)
   })
 })

@@ -44,6 +44,7 @@ import {
   startMachineSetup,
   type MachineSetup,
 } from './machine-setup'
+import { reachingText, useReaching } from './reaching'
 import { MachineSetupFailure, MachineSetupLine } from './MachineSetupLine'
 
 /** The session owner's draft facade supplies these narrow operations. */
@@ -395,6 +396,7 @@ export function ProjectDraft({
   const [handingOff, setHandingOff] = useState(false)
   const [autoSampling, setAutoSampling] = useState(false)
   const pendingRef = useRef(false)
+  const reaching = useReaching(selection.hostId ?? '')
   const waiting = pending || machine?.held === true
   const autoGeneration = useRef(0)
   const defaultAutoHandled = useRef(
@@ -961,7 +963,17 @@ export function ProjectDraft({
             waiting || handingOff || autoSampling || attempt !== null || restored.error !== null
           }
           sendPending={waiting || handingOff || (finding && !preparing)}
-          sendNote={preparing ? null : finding ? (pick ? 'Finding your agents…' : null) : undefined}
+          sendNote={
+            preparing
+              ? null
+              : finding
+                ? pick
+                  ? 'Finding your agents…'
+                  : null
+                : reaching
+                  ? reachingText(selectedHost?.name ?? 'this machine', reaching)
+                  : undefined
+          }
           onSend={send}
           placeholder={
             loose

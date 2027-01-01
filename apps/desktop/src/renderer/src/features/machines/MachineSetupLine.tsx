@@ -1,6 +1,7 @@
 import { outlineButton, quietButton } from '../../lib/recipes'
 import { cloneProgress } from './machine-projects'
 import type { MachineSetup } from './machine-setup'
+import { reachingText, useReaching } from './reaching'
 
 const NOT_PUSHED = 'Only pushed work is there, and this PC has changes that are not pushed.'
 
@@ -14,15 +15,14 @@ export function MachineSetupLine({
   onCancel?: () => void
 }) {
   const { hostName, status, clone } = setup
+  const reaching = useReaching(setup.hostId)
   const notes = [
     setup.held && status !== 'ready' ? 'Your message goes out when it is ready.' : null,
     setup.unpushed ? NOT_PUSHED : null,
     setup.existing ? `${hostName} already had this repository, so Ari uses that folder.` : null,
   ].filter((note) => note !== null)
   const doing = {
-    connecting: setup.waking
-      ? `Connecting to ${hostName}. It may be waking up…`
-      : `Connecting to ${hostName}…`,
+    connecting: reachingText(hostName, reaching),
     checking: `Looking for the project on ${hostName}…`,
     cloning: `Cloning the project on ${hostName}`,
     ready: null,

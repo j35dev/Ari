@@ -114,6 +114,8 @@ export function createTerminalSessionAdapter(client: SessionClient) {
       throw new Error('Check the original shell creation receipt before using this terminal.')
     }
     const op = method as 'terminal.write' | 'terminal.resize' | 'terminal.kill'
+    // The window resizes a terminal by itself, and that never wakes a machine.
+    if (op !== 'terminal.resize') await client.reconnect()
     await guard(op)
     if (readReceipt(machineId, receiptScope(id)))
       throw new Error(

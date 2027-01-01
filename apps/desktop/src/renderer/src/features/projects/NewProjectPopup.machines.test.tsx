@@ -44,7 +44,7 @@ let state: ProjectClone
 let commands: RemoteCommand[]
 
 beforeEach(() => {
-  Object.assign(PAUSES_MS, { connect: [10, 10, 10], ask: [10, 10, 10, 10], poll: 20 })
+  Object.assign(PAUSES_MS, { ask: [10, 10, 10, 10], poll: 20 })
   connected = view()
   found = {
     repositories: [

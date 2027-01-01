@@ -1,7 +1,9 @@
+import { useEffect, useState } from 'react'
 import { Pencil, X } from 'lucide-react'
 import type { QueuedMessage } from '@ari/contracts/attachments'
 import { pendingStatus } from '@ari/contracts/pending-messages'
 import { cx, iconButton, quietButton } from '../../lib/recipes'
+import type { DraftImage } from '../composer/draft-recovery-store'
 import { ImageRow, UserBubble } from './TranscriptView'
 
 /** A message sent to the agent that it has not read yet. */
@@ -135,5 +137,60 @@ export function PendingMessages({
         )
       })}
     </ul>
+  )
+}
+
+/** Your message while its machine is being connected, and how to take it back. */
+export function WaitingMessage({
+  text,
+  images,
+  status,
+  onCancel,
+}: {
+  text: string
+  images: readonly DraftImage[]
+  status: string
+  /** Absent once the message is on its way. */
+  onCancel?: () => void
+}) {
+  const [urls, setUrls] = useState<string[]>([])
+  useEffect(() => {
+    const next = images.flatMap((image) => (image.file ? [URL.createObjectURL(image.file)] : []))
+    setUrls(next)
+    return () => next.forEach((url) => URL.revokeObjectURL(url))
+  }, [images])
+  return (
+    <div className="ari-chat-column" data-delivery="waiting">
+      {urls.length > 0 ? (
+        <div className="mb-1 mt-7 flex flex-wrap justify-end gap-2">
+          {urls.map((url, index) => (
+            <img
+              key={url}
+              src={url}
+              alt={images[index]?.metadata.name ?? ''}
+              className={cx(
+                'rounded-xl',
+                urls.length > 1 ? 'size-24 object-cover' : 'max-h-56 max-w-[22rem]',
+              )}
+            />
+          ))}
+        </div>
+      ) : null}
+      {text ? (
+        <div data-prompt={urls.length > 0 ? 'more' : undefined}>
+          <UserBubble text={text} />
+        </div>
+      ) : null}
+      <div className="-mt-3 mb-4 flex h-6 items-center justify-end gap-0.5 text-xs text-fg-subtle">
+        <span role="status" className="pe-1">
+          {status}
+        </span>
+        {onCancel ? (
+          <button type="button" onClick={onCancel} className={cx(quietButton, 'h-6 px-2 text-xs')}>
+            Cancel
+          </button>
+        ) : null}
+      </div>
+    </div>
   )
 }

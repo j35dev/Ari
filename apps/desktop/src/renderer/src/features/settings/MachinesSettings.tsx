@@ -14,6 +14,7 @@ import {
 import { rpc } from '../../lib/rpc'
 import { cx, iconButton, tab as tabClass, tabSelected, textButton } from '../../lib/recipes'
 import { useMachines } from '../machines/use-machines'
+import { connectMachine, reachingText } from '../machines/reaching'
 import { messageOf } from '../machines/remote-client'
 import { NoticeRow } from './NoticeRow'
 import { SettingsPage } from './SettingsPage'
@@ -446,7 +447,7 @@ function MachineCard({
               <h3 className={cx(SETTINGS_LABEL_CLASS, 'truncate')}>{machine.name}</h3>
               <span className="flex shrink-0 items-center gap-1 text-xs text-fg-subtle">
                 <span aria-hidden className="ari-status" data-status={status.glyph} />
-                {status.label}
+                {machine.reaching ? reachingText(machine.name, machine.reaching) : status.label}
               </span>
             </div>
             {machine.routes[0] ? (
@@ -476,9 +477,7 @@ function MachineCard({
                 size="sm"
                 variant="ghost"
                 disabled={busy}
-                onClick={() =>
-                  void run(() => rpc.invoke('machines.connect', { machineId: machine.id }))
-                }
+                onClick={() => void run(() => connectMachine(machine.id))}
               >
                 Reconnect
               </Button>
