@@ -1,4 +1,4 @@
-import { RemoteError, type GatewayClient } from './gateway-client'
+import { RemoteError, type GatewayClient, type RemoteFailure } from './gateway-client'
 import type { DeviceCredential, LeaseAdapter } from './credential'
 import type { RemoteServerMessage } from '@ari/contracts/remote'
 import type { DeviceAuthorization } from './route-auth'
@@ -67,6 +67,10 @@ const CONNECT_RETRY_MS = 900
 const RESUME_TOKEN_AGE_MS = 11 * 60 * 60 * 1000
 /** A resume that is followed by another drop this soon gets a full authorization. */
 const RESUME_COOLDOWN_MS = 30_000
+/** A route token and a lease live a minute, and a stream ends with them. */
+const STREAM_RENEW_MS = 45_000
+/** A stream is opened with what is there when it lasts this long, and with a new token otherwise. */
+const STREAM_MIN_MS = 15_000
 
 export class RemoteSession {
   readonly #client: GatewayClient
@@ -398,7 +402,7 @@ export class RemoteSession {
       } catch (error) {
         signal.throwIfAborted()
         if (!(error instanceof RemoteError)) throw error
-        if (error.code === 'unauthenticated' || error.code === 'authentication_expired') {
+        if (TOKEN_EXPIRED.includes(error.code)) {
           // The token aged out. Renewing it is invisible to the user, and is
           // why the device key exists.
           await this.#reauth(signal)
@@ -421,26 +425,40 @@ export class RemoteSession {
     )
   }
 
-  /** A read, renewed once if the token has aged out. */
-  async query<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+  /**
+   * A read, renewed once if the token has aged out. Ari 0.6.0 and older say
+   * `access_revoked` when that happens while the read waits. Signing in again
+   * finds out whether it is true: a revoked device is refused there.
+   */
+  query<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+    return this.#renewed(() => this.#client.query<T>(op, params), [...TOKEN_EXPIRED, 'access_revoked'])
+  }
+
+  /**
+   * One attempt at a command whose receipt the caller keeps, and so also what
+   * became of it when the answer is lost. A token that has aged out is refused
+   * before anything is carried out, so that alone is renewed and sent again.
+   */
+  command<T>(envelope: Parameters<GatewayClient['command']>[0]): Promise<T> {
+    return this.#renewed(() => this.#client.command<T>(envelope), TOKEN_EXPIRED)
+  }
+
+  async #renewed<T>(ask: () => Promise<T>, refusals: readonly RemoteFailure[]): Promise<T> {
     const signal = this.#operationSignal()
     await this.#renewLease(false, signal)
-    try {
-      const result = await this.#client.query<T>(op, params)
-      signal.throwIfAborted()
-      return result
-    } catch (error) {
-      signal.throwIfAborted()
-      if (
-        error instanceof RemoteError &&
-        (error.code === 'unauthenticated' || error.code === 'authentication_expired')
-      ) {
-        await this.#reauth(signal)
-        const result = await this.#client.query<T>(op, params)
+    const answer = async (): Promise<T> => {
+      try {
+        return await ask()
+      } finally {
         signal.throwIfAborted()
-        return result
       }
-      throw error
+    }
+    try {
+      return await answer()
+    } catch (error) {
+      if (!(error instanceof RemoteError) || !refusals.includes(error.code)) throw error
+      await this.#reauth(signal)
+      return await answer()
     }
   }
 
@@ -494,6 +512,31 @@ export class RemoteSession {
         this.#set('reconnecting')
       options.onClose(info)
     }
+    const left = (): number =>
+      this.#routeAuthorize === undefined
+        ? STREAM_RENEW_MS
+        : STREAM_RENEW_MS - (Date.now() - this.#authorizedAt)
+    const renew = (): void => {
+      renewal = null
+      void (
+        this.#routeAuthorize === undefined ? this.#renewLease(true, signal) : this.#reauth(signal)
+      )
+        .then(() => {
+          if (!disposed && !signal.aborted) {
+            close?.()
+            open()
+          }
+        })
+        .catch((error: unknown) => {
+          if (!disposed && !signal.aborted) {
+            close?.()
+            onClose({
+              code: 1013,
+              reason: error instanceof Error ? error.message : 'Membership renewal failed.',
+            })
+          }
+        })
+    }
     const open = (): void => {
       if (disposed || signal.aborted) return
       close = this.#client.subscribe(sessionId, {
@@ -503,31 +546,10 @@ export class RemoteSession {
         onClose,
       })
       if (this.#managed !== null || this.#routeAuthorize !== undefined)
-        renewal = setTimeout(() => {
-          renewal = null
-          void (
-            this.#routeAuthorize === undefined
-              ? this.#renewLease(true, signal)
-              : this.#reauth(signal)
-          )
-            .then(() => {
-              if (!disposed && !signal.aborted) {
-                close?.()
-                open()
-              }
-            })
-            .catch((error: unknown) => {
-              if (!disposed && !signal.aborted) {
-                close?.()
-                onClose({
-                  code: 1013,
-                  reason: error instanceof Error ? error.message : 'Membership renewal failed.',
-                })
-              }
-            })
-        }, 45000)
+        renewal = setTimeout(renew, left())
     }
-    open()
+    if (left() < STREAM_MIN_MS) renew()
+    else open()
     const unsubscribe = (): void => {
       disposed = true
       renewalController.abort()
@@ -696,6 +718,9 @@ function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
 function retryable(error: unknown): boolean {
   return error instanceof RemoteError && error.retryable
 }
+
+/** Refused before anything was done, because the token is not known any more. */
+const TOKEN_EXPIRED: readonly RemoteFailure[] = ['unauthenticated', 'authentication_expired']
 
 function stateForError(error: unknown): ConnectionState {
   if (!(error instanceof RemoteError)) return 'unreachable'
