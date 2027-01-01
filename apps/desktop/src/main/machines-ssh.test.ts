@@ -860,6 +860,62 @@ describe('a computer that is asleep', () => {
     ).rejects.toMatchObject({ code: 'unauthenticated' })
   }, 30_000)
 
+  /** Left alone, it stays for the whole time from now on, and not longer. */
+  const staysItsTime = async (machines: MachinesService, pass: (ms: number) => void) => {
+    const { id } = machines.list()[0]!
+    pass(599_000)
+    await machines.precheck()
+    expect(machines.list()[0]?.status).toBe('connected')
+    // What Ari reads by itself is no use.
+    await machines.query(id, { op: 'session.list' })
+    pass(2000)
+    await machines.precheck()
+    expect(machines.list()[0]).toMatchObject({ status: 'offline', error: null })
+  }
+
+  it('is kept for its time from when it was paired, however long that took', async () => {
+    let now = 1_000_000_000
+    let asked = false
+    const { machines } = await paired({
+      now: () => now,
+      onChange: ([view]) => {
+        if (asked || view?.status !== 'pairing') return
+        asked = true
+        now += 290_000
+      },
+    })
+    expect(asked).toBe(true)
+    await staysItsTime(machines, (ms) => (now += ms))
+  }, 30_000)
+
+  it('is kept for its time after one click, an update of Ari there, and a reconnect', async () => {
+    let now = 1_000_000_000
+    const pass = (ms: number) => (now += ms)
+    const box = await host()
+    const ssh = fakeSsh(() => ({ endpoint: box.endpoint }))
+    const secrets = aesGcmSecretBox(randomBytes(32))
+    const deps = { now: () => now, secretBox: () => secrets }
+    const first = client(ssh.deps, undefined, deps)
+    const click = {
+      ...{ address: 'my-box', allowTerminal: false, install: false },
+      ...{ stopSessions: false, withoutSandbox: false },
+    }
+    expect(await first.machines.sshSetup(click)).toMatchObject({ ok: true })
+    await staysItsTime(first.machines, pass)
+    pass(3_600_000)
+    // An update ends the same way: Ari there is ready, and this computer connects to it again.
+    expect(await first.machines.sshSetup(click)).toMatchObject({ ok: true })
+    await staysItsTime(first.machines, pass)
+    await first.machines.dispose()
+
+    const { machines } = client(ssh.deps, first.dir, deps)
+    const before = ssh.calls.length
+    await machines.precheck()
+    expect(ssh.calls).toHaveLength(before)
+    expect(await machines.reach(machines.list()[0]!.id)).toMatchObject({ status: 'connected' })
+    await staysItsTime(machines, pass)
+  }, 40_000)
+
   it('is let go once nobody used it for a while, unless something runs there', async () => {
     let now = 1_000_000
     let sessions: unknown[] = [session('running')]
