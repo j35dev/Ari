@@ -23,6 +23,10 @@ import {
 const BRIDGE_READY = 'ari-bridge 1'
 const START_TIMEOUT_MS = 45_000
 const STREAM_TIMEOUT_MS = 15_000
+/** A paused computer leaves its tunnel open and silent, so it is asked before it is used. */
+const PING_TIMEOUT_MS = 3000
+/** An answer this recent is as good as a new one. */
+const HEARD_MS = 5000
 const MAX_OUTPUT_BYTES = 64 * 1024
 const MAX_STDERR_BYTES = 8 * 1024
 const WINDOW_BYTES = 4 * 1024 * 1024
@@ -55,7 +59,8 @@ export function findSsh(
   return folders.map((folder) => join(folder, name)).find(isFile) ?? null
 }
 
-export type SshReason = 'host_not_running' | 'sign_in' | 'host_key' | 'no_answer' | 'other'
+export type SshReason =
+  'host_not_running' | 'not_ready' | 'sign_in' | 'host_key' | 'no_answer' | 'other'
 
 /** An SSH failure, with what a person can do about it. */
 export class SshError extends RemoteError {
@@ -95,7 +100,10 @@ export function sshFailure(
         `Ari is installed on ${target}, but its host is not running. Press Reconnect to start it.`,
       )
     if (code === 'gateway_unavailable')
-      return unreachable(`The Ari host on ${target} is not ready yet. Try again in a moment.`)
+      return new SshError(
+        'not_ready',
+        `The Ari host on ${target} is not ready yet. Try again in a moment.`,
+      )
     if (code === 'invalid_request')
       return unreachable(
         `Ari on ${target} is too old for SSH. Add it again in Settings, Machines to update it.`,
@@ -134,12 +142,14 @@ export function sshFailure(
     return unreachable(
       `Ari is not installed on ${target}. Add it again in Settings, Machines to install it.`,
     )
-  return unreachable(`The SSH connection to ${target} ended before Ari answered.`)
+  return new SshError('not_ready', `The SSH connection to ${target} ended before Ari answered.`)
 }
 
 export interface SshTunnelDeps {
   ssh?: () => string | null
   startTimeoutMs?: number
+  pingTimeoutMs?: number
+  heardMs?: number
   /** Test seam: a stand-in process that receives the same arguments. */
   spawn?: (
     file: string,
@@ -151,6 +161,9 @@ export interface SshTunnelDeps {
 interface Tunnel {
   child: ChildProcessWithoutNullStreams
   session: ClientHttp2Session
+  /** When the other end last answered. */
+  heardAt: number
+  ping?: Promise<boolean>
 }
 
 /**
@@ -168,14 +181,44 @@ export class SshTunnels {
     this.#deps = deps
   }
 
-  /** Opens the tunnel, or joins the one already there. A lost one is opened again. */
+  /** Opens the tunnel, or joins the one already there. The only way an SSH process starts. */
   async open(origin: string): Promise<void> {
     await this.#tunnel(origin)
   }
 
-  /** A fresh connection to the gateway at the other end. */
+  /**
+   * Whether the other end still answers. A tunnel that does not is closed.
+   * `patience` is for one that carries a request: closing it loses the answer.
+   */
+  async alive(origin: string, patience = 1): Promise<boolean> {
+    const opening = this.#open.get(origin)
+    const tunnel = await opening?.catch(() => undefined)
+    if (tunnel === undefined || tunnel.session.destroyed) return false
+    if (Date.now() - tunnel.heardAt < (this.#deps.heardMs ?? HEARD_MS)) return true
+    tunnel.ping ??= answers(
+      tunnel,
+      (this.#deps.pingTimeoutMs ?? PING_TIMEOUT_MS) * patience,
+    ).finally(() => (tunnel.ping = undefined))
+    if (await tunnel.ping) {
+      tunnel.heardAt = Date.now()
+      return true
+    }
+    if (this.#open.get(origin) === opening) this.#open.delete(origin)
+    tunnel.child.kill()
+    return false
+  }
+
+  /**
+   * A fresh connection to the gateway at the other end. It never opens a lost
+   * tunnel again: polls and event streams come through here too, and an SSH
+   * connection wakes a computer that is asleep.
+   */
   async connect(origin: string): Promise<Duplex> {
-    const { session } = await this.#tunnel(origin)
+    const opening = this.#open.get(origin)
+    if (opening === undefined)
+      throw unreachable('The SSH connection to this computer has ended. Reconnect to continue.')
+    const tunnel = await opening
+    const { session } = tunnel
     return await new Promise<Duplex>((resolve, reject) => {
       const stream = session.request({ ':method': 'CONNECT', ':authority': 'gateway' })
       const fail = (): void => {
@@ -187,6 +230,7 @@ export class SshTunnels {
       stream.once('error', fail)
       stream.once('close', fail)
       stream.once('response', (headers) => {
+        tunnel.heardAt = Date.now()
         if (headers[':status'] !== 200) return fail()
         clearTimeout(timer)
         stream.off('close', fail)
@@ -284,7 +328,7 @@ export class SshTunnels {
     // Node write to a stream that is already ending, which it treats as fatal.
     child.once('close', () => wire.destroy())
     if (child.exitCode !== null || child.signalCode !== null) wire.destroy()
-    return { child, session }
+    return { child, session, heardAt: Date.now() }
   }
 
   #spawn(address: SshAddress, command: string): ChildProcessWithoutNullStreams {
@@ -379,6 +423,20 @@ export class SshTunnels {
       child.once('error', failed)
     })
   }
+}
+
+/** A slow network that still delivers something counts as an answer. */
+function answers({ child, session }: Tunnel, deadlineMs: number): Promise<boolean> {
+  const wire = child.stdout as { bytesRead?: number }
+  const read = wire.bytesRead
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(wire.bytesRead !== read), deadlineMs)
+    const settle = (error: Error | null): void => {
+      clearTimeout(timer)
+      resolve(error === null)
+    }
+    if (session.destroyed || !session.ping(settle)) settle(new Error('The tunnel is closed.'))
+  })
 }
 
 function timedOut(address: SshAddress): SshError {
