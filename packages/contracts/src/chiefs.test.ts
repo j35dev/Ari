@@ -51,6 +51,16 @@ it('refuses to move a Chief to another project or chat through an edit', () => {
   ).toBe(false)
 })
 
+it('takes what a window made for Ari 0.6.0 still sends, and refuses any other field', () => {
+  const made = { projectId: 'p1', name: 'Morgan', driverKind: 'claude', modelId: 'opus' }
+  for (const agents of [null, { driverKind: 'codex', modelId: null, effort: 'low' }]) {
+    expect(chiefCreateSchema.safeParse({ ...made, agents }).success).toBe(true)
+    expect(chiefPatchSchema.safeParse({ agents }).success).toBe(true)
+  }
+  expect(chiefCreateSchema.safeParse({ ...made, helpers: null }).success).toBe(false)
+  expect(chiefPatchSchema.safeParse({ helpers: null }).success).toBe(false)
+})
+
 it("fills in what a launch leaves out from the Chief's own provider and model", () => {
   const own = { driverKind: 'claude', modelId: 'opus', effort: 'high' }
   expect(withChiefAgent({}, chief)).toEqual(own)

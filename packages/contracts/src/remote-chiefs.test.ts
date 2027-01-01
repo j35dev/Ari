@@ -34,14 +34,20 @@ describe('Chiefs on a paired phone', () => {
     ).toBe(true)
   })
 
-  it("no longer takes a separate model for the Chief's agents", () => {
-    const agents = { driverKind: 'codex', modelId: 'model-b', effort: null }
-    expect(accepts({ op: 'chiefs.create', projectId: 'proj_1', chief: { ...chief, agents } })).toBe(
-      false,
-    )
-    expect(accepts({ op: 'chiefs.update', chiefId: 'chief_atlas1', patch: { agents: null } })).toBe(
-      false,
-    )
+  it("takes what the phone app of Ari 0.6.0 still sends for the Chief's agents, and nothing else", () => {
+    // As its ChiefSheet builds them: `agents` is always there when a Chief is made.
+    const made = { ...chief, effort: null, instructions: '' }
+    for (const agents of [null, { driverKind: 'codex', modelId: 'model-b', effort: null }]) {
+      const create = { op: 'chiefs.create', projectId: 'proj_1', chief: { ...made, agents } }
+      expect(accepts(create)).toBe(true)
+      expect(accepts({ ...create, chief: { ...create.chief, helpers: null } })).toBe(false)
+      const update = { op: 'chiefs.update', chiefId: 'chief_atlas1', patch: { agents } }
+      expect(accepts(update)).toBe(true)
+      expect(accepts({ ...update, patch: { agents, helpers: null } })).toBe(false)
+    }
+    expect(
+      accepts({ op: 'chiefs.create', projectId: 'proj_1', chief: { ...made, agents: 'codex' } }),
+    ).toBe(false)
   })
 
   it('leaves permissions, the agent limit and taking over a chat to the desktop', () => {

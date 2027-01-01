@@ -98,10 +98,9 @@ export class ChiefStore {
         const state = await this.#load()
         const chiefs = new Map(state.chiefs)
         const result = change(chiefs)
-        await writeAtomic(
-          this.#path,
-          JSON.stringify([...chiefs.values(), ...state.unread], null, 2),
-        )
+        // Ari 0.6.0 cannot read a Chief without `agents`, so going back to it would lose them all.
+        const saved = [...chiefs.values()].map((chief) => ({ ...chief, agents: null }))
+        await writeAtomic(this.#path, JSON.stringify([...saved, ...state.unread], null, 2))
         this.#state = Promise.resolve({ ...state, chiefs })
         return result
       })
