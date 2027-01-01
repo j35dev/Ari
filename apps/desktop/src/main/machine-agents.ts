@@ -274,7 +274,8 @@ export class MachineAgents implements ControlMachines, MachineSessions {
   /** What went wrong with a machine, in words an agent can pass on. */
   #failure(machineId: string, error: unknown): ControlFailure {
     if (error instanceof ControlFailure) return error
-    const name = plain(this.#view(machineId)?.name ?? 'That machine')
+    const view = this.#view(machineId)
+    const name = plain(view?.name ?? 'That machine')
     // The client gives up what was on its way when its connection ends.
     const cut = error instanceof DOMException && error.name === 'AbortError'
     if (!(error instanceof RemoteError) && !cut) {
@@ -285,7 +286,14 @@ export class MachineAgents implements ControlMachines, MachineSessions {
       )
     }
     const message = cut ? 'The connection was lost.' : plain(error.message)
-    switch (cut ? 'unreachable' : error.code) {
+    // Also said of a paired machine that there is no connection to.
+    const away =
+      cut ||
+      (error.code === 'unauthenticated' &&
+        view !== undefined &&
+        view.status !== 'unpaired' &&
+        view.status !== 'revoked')
+    switch (away ? 'unreachable' : error.code) {
       case 'unsupported_version':
         return new ControlFailure(
           'machine_outdated',
@@ -1059,6 +1067,11 @@ export class MachineAgents implements ControlMachines, MachineSessions {
   async #warn(sessionId: string): Promise<void> {
     const model = await this.#deps.store.loadExisting(sessionId)
     if (this.#closed || !model || !onMachine(model.session) || !hasOpenWork(model)) return
+    // One that waits for an answer from here has nothing to send before it gets one.
+    if (model.pendingInputs.length + model.pendingApprovals.length > 0) {
+      this.#notices.delete(sessionId)
+      return
+    }
     const { id, name } = model.session.machine
     const next = this.#deps.machines.mayAnswerLater(id)
       ? `Sending it a message with \`ari session message ${sessionId} "..."\` tries to connect`

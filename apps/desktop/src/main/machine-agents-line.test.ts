@@ -2,6 +2,7 @@
 // @vitest-environment node
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { RemoteError } from '@ari/remote-client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   git,
@@ -73,6 +74,27 @@ describe('a connection that is lost during a launch', () => {
       work.finish()
       await sides.report('Finished there.')
       expect(work.started).toHaveLength(1)
+      expect((await sides.host.store.listSessions()).map(({ id }) => id)).toEqual([child.id])
+    },
+  )
+
+  it.each(['query', 'command'] as const)(
+    'connects again when the connection is gone before a %s leaves',
+    async (method) => {
+      const sides = await pair()
+      const gone = new RemoteError('unauthenticated', 'Reconnect or pair this computer first.')
+      const real = sides.service[method].bind(sides.service) as (...args: unknown[]) => never
+      let lost = false
+      vi.spyOn(sides.service, method).mockImplementation(async (...args: unknown[]) => {
+        if (lost || !/^agent\./.test((args[1] as { op: string }).op)) return real(...args)
+        lost = true
+        await sides.cut()
+        sides.network.cut = false
+        throw gone
+      })
+      const { child } = await sides.spawn()
+      expect(lost).toBe(true)
+      expect(sides.reached).toHaveLength(1)
       expect((await sides.host.store.listSessions()).map(({ id }) => id)).toEqual([child.id])
     },
   )
@@ -187,6 +209,30 @@ describe('a connection that is lost while an agent works', () => {
     })
     await sides.report('It is green.')
     expect(sides.reports().filter((text) => text.includes('is waiting for you'))).toHaveLength(1)
+  })
+
+  it('says nothing of a silent machine while its agent waits for an answer from here', async () => {
+    const sides = await pair({
+      there: async function* (turn) {
+        return `It is ${yield* turn.ask('Which colour?')}.`
+      },
+      timing: { noticeMs: 100, reconnectMs: [] },
+    })
+    const { child } = await sides.spawn()
+    const question = await sides.report('Which colour?')
+    await sides.pc.engine.quiesce('parent')
+    await sides.cut()
+    await sides.restartPc()
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    await sides.reconnect()
+    await sides.pc.call('parent', 'session.answer', {
+      targetSessionId: child.id,
+      inputId: /--input (\S+)/.exec(question)![1],
+      value: 'green',
+      idempotencyKey: 'answer',
+    })
+    await sides.report('It is green.')
+    expect(sides.reports().filter((text) => text.includes('has not answered'))).toEqual([])
   })
 
   it('loses no entry and writes none twice when answers are lost on the way', async () => {
