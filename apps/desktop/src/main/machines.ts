@@ -10,6 +10,9 @@ import {
   type MachineView,
   type MachineAutoPreference,
   type MachinesPreferences,
+  type SshCheckResult,
+  type SshSetupProgress,
+  type SshSetupResult,
 } from '@ari/contracts/machines'
 import {
   REMOTE_ANONYMOUS_OPERATIONS,
@@ -38,6 +41,9 @@ import {
   tailnetPeerRoutes,
   type TailnetRunner,
 } from './machines-network'
+import { sshAddressOf } from './ssh-address'
+import { isOlder, setupFailure, SshSetup, SshSetupError, type AriRelease } from './ssh-setup'
+import { SshError } from './ssh-tunnel'
 
 interface PendingRouteAttempt {
   machineId: string
@@ -52,6 +58,8 @@ interface Connection extends PendingRouteAttempt {
   session: RemoteSession
   connecting?: Promise<MachineView>
   pairing?: Promise<void>
+  /** Told the confirmation code of a pairing this computer approves itself. */
+  onCode?: (code: string) => void
 }
 interface Subscription {
   machineId: string
@@ -62,6 +70,10 @@ interface Subscription {
 }
 export interface MachinesServiceDeps {
   dir: string
+  /** What Ari installs on a Linux computer over SSH: its own version and no other. */
+  ariVersion?: string
+  /** Test seam for the published release. */
+  sshRelease?: (version: string) => Promise<AriRelease>
   /** Only an OS-backed safeStorage box; null refuses pairing. */
   secretBox: () => SecretBox | null
   onChange?: (machines: MachineView[]) => void
@@ -81,6 +93,8 @@ export class MachinesService {
   readonly #deps: MachinesServiceDeps
   readonly #storedRegistry: MachinesRegistry | null
   readonly #network: MachineNetwork
+  readonly #ssh: SshSetup
+  readonly #settingUp = new Set<string>()
   readonly #connections = new Map<string, Connection>()
   readonly #pendingConnections = new Set<Connection>()
   readonly #pendingRouteAttempts = new Set<PendingRouteAttempt>()
@@ -106,6 +120,11 @@ export class MachinesService {
       this.#storedRegistry = null
     }
     this.#network = deps.network ?? new MachineNetwork({ allowLoopback: deps.allowLoopback })
+    this.#ssh = new SshSetup({
+      version: deps.ariVersion ?? '',
+      tunnels: this.#network.tunnels,
+      ...(deps.sshRelease === undefined ? {} : { release: deps.sshRelease }),
+    })
     this.#precheckTimer = setInterval(() => {
       void this.precheck().catch(() => undefined)
     }, deps.precheckIntervalMs ?? 60_000)
@@ -119,7 +138,77 @@ export class MachinesService {
     return this.#registry.list().map((row) => this.#view(row))
   }
 
-  async add(address: string, name?: string): Promise<MachineView> {
+  /** Looks at a computer over SSH. Nothing there changes. */
+  async sshCheck(address: string): Promise<SshCheckResult> {
+    this.#assertOpen()
+    try {
+      return { ok: true, check: await this.#ssh.check(address) }
+    } catch (error) {
+      return { ok: false, failure: setupFailure(error) }
+    }
+  }
+  sshProgress(address: string): SshSetupProgress | null {
+    return this.#ssh.progress(sshAddressOf(address).origin)
+  }
+  /** One click: installs or starts Ari there as asked, then pairs and approves this computer. */
+  async sshSetup(params: {
+    address: string
+    allowTerminal: boolean
+    install: boolean
+    stopSessions: boolean
+    withoutSandbox: boolean
+  }): Promise<SshSetupResult> {
+    this.#assertOpen()
+    let origin: string
+    try {
+      origin = sshAddressOf(params.address).origin
+    } catch (error) {
+      return { ok: false, failure: setupFailure(new SshSetupError('connect', messageOf(error))) }
+    }
+    if (this.#settingUp.has(origin))
+      return {
+        ok: false,
+        failure: setupFailure(
+          new SshSetupError('connect', 'This computer is already being set up. Wait for it.'),
+        ),
+      }
+    this.#settingUp.add(origin)
+    this.#ssh.report(origin, { step: 'connect', percent: null })
+    try {
+      await this.#ssh.prepare(origin, params)
+      this.#ssh.report(origin, { step: 'pair', percent: null })
+      // A tunnel from before leads to a host that may have been replaced.
+      if (params.install) this.#network.release({ kind: 'ssh', origin })
+      return { ok: true, machine: await this.#addApproved(origin, params.allowTerminal) }
+    } catch (error) {
+      return { ok: false, failure: setupFailure(error, 'pair') }
+    } finally {
+      this.#settingUp.delete(origin)
+      this.#ssh.report(origin, null)
+    }
+  }
+  async #addApproved(origin: string, allowTerminal: boolean): Promise<MachineView> {
+    try {
+      const { id } = await this.add(origin, undefined, { allowTerminal })
+      await this.#connections.get(id)?.pairing
+      const view = this.#view(this.#registry.get(id))
+      if (view.status === 'connected') return view
+      throw new SshSetupError(
+        'pair',
+        this.pairStatus(id).error ?? view.error ?? 'This computer could not be paired. Try again.',
+      )
+    } catch (error) {
+      if (error instanceof SshSetupError || error instanceof SshError) throw error
+      throw new SshSetupError('pair', publicFailure(error), null, false)
+    }
+  }
+
+  async add(
+    address: string,
+    name?: string,
+    /** Approve this computer there too, over the same SSH account. */
+    approve?: { allowTerminal: boolean },
+  ): Promise<MachineView> {
     this.#assertOpen()
     const { route, invitationId } = parseMachineAddress(address, this.#deps.allowLoopback)
     const previous = this.#registry
@@ -127,7 +216,7 @@ export class MachinesService {
       .find((row) => row.routes.some((item) => item.origin === route.origin))
     if (previous !== undefined) {
       if (invitationId !== undefined) this.#invitations.set(previous.id, invitationId)
-      if (route.kind === 'ssh') return this.#pairOverSsh(previous.id)
+      if (route.kind === 'ssh') return this.#pairOverSsh(previous.id, approve)
       return this.#view(previous)
     }
     let identity: MachineIdentity | null = null
@@ -185,14 +274,18 @@ export class MachinesService {
     })
     this.#changed()
     if (route.kind === 'ssh' && this.#views.get(row.id)?.status === 'unpaired')
-      return this.#pairOverSsh(row.id)
+      return this.#pairOverSsh(row.id, approve)
     return this.#view(this.#registry.get(row.id))
   }
   /** SSH can fetch the invitation itself, so adding the address already asks to pair. */
-  async #pairOverSsh(machineId: string): Promise<MachineView> {
+  async #pairOverSsh(
+    machineId: string,
+    approve?: { allowTerminal: boolean },
+  ): Promise<MachineView> {
     const view = await this.connect(machineId)
-    if (view.status !== 'unpaired') return view
-    await this.pair({ machineId, displayName: `Ari on ${hostname()}`.slice(0, 80) })
+    if (view.status !== 'unpaired' && !(approve !== undefined && view.status === 'revoked'))
+      return view
+    await this.pair({ machineId, displayName: `Ari on ${hostname()}`.slice(0, 80) }, approve)
     return this.#view(this.#registry.get(machineId))
   }
 
@@ -235,12 +328,15 @@ export class MachinesService {
     return this.#disposed ? [] : results
   }
 
-  async pair(params: {
-    machineId: string
-    displayName: string
-    invitationId?: string
-    code?: string
-  }): Promise<MachinePairingView> {
+  async pair(
+    params: {
+      machineId: string
+      displayName: string
+      invitationId?: string
+      code?: string
+    },
+    approve?: { allowTerminal: boolean },
+  ): Promise<MachinePairingView> {
     this.#assertOpen()
     const pairingRow = this.#registry.get(params.machineId)
     if (
@@ -275,7 +371,11 @@ export class MachinesService {
         expiresAt: null,
         error: null,
       }
-    let invitationId = params.invitationId ?? this.#invitations.get(params.machineId)
+    // Only an invitation fetched here and now may be approved from here.
+    let invitationId =
+      approve === undefined
+        ? (params.invitationId ?? this.#invitations.get(params.machineId))
+        : undefined
     if (params.code !== undefined)
       invitationId = await connection.session.resolvePairingCode(params.code)
     if (invitationId === undefined && connection.route.kind === 'ssh') {
@@ -295,8 +395,12 @@ export class MachinesService {
       error: null,
     })
     this.#set(params.machineId, 'pairing', null)
-    const paired = connection.session
-      .pair(invitationId, params.displayName, connection.controller.signal)
+    const { signal } = connection.controller
+    const requested =
+      approve === undefined || connection.route.kind !== 'ssh'
+        ? connection.session.pair(invitationId, params.displayName, signal)
+        : this.#pairApproved(connection, invitationId, params.displayName, approve.allowTerminal)
+    const paired = requested
       .then(() => {
         if (!this.#active(params.machineId, connection)) return
         this.#pairing.set(params.machineId, {
@@ -331,6 +435,32 @@ export class MachinesService {
     connection.pairing = paired
     return this.pairStatus(params.machineId)
   }
+  /** Pairs, and approves exactly that invitation with the code this request was given. */
+  async #pairApproved(
+    connection: Connection,
+    invitationId: string,
+    displayName: string,
+    allowTerminal: boolean,
+  ): Promise<void> {
+    const refused = new AbortController()
+    const approval = new Promise<never>((_resolve, reject) => {
+      connection.onCode = (code) => {
+        connection.onCode = undefined
+        this.#ssh
+          .approve(connection.route.origin, { invitationId, code, allowTerminal })
+          .catch((error: unknown) => {
+            reject(
+              error instanceof SshSetupError
+                ? new RemoteError('unreachable', error.message)
+                : (error as Error),
+            )
+            refused.abort()
+          })
+      }
+    })
+    const signal = AbortSignal.any([connection.controller.signal, refused.signal])
+    await Promise.race([connection.session.pair(invitationId, displayName, signal), approval])
+  }
   pairStatus(machineId: string): MachinePairingView {
     this.#registry.get(machineId)
     return structuredClone(
@@ -344,19 +474,27 @@ export class MachinesService {
     )
   }
 
-  async connect(machineId: string): Promise<MachineView> {
+  /**
+   * `start` is for a person who asked for this computer: an Ari that is
+   * installed there but stopped is started again. Nothing else starts one.
+   */
+  async connect(machineId: string, start = false): Promise<MachineView> {
     this.#assertOpen()
     const existing = this.#walks.get(machineId)
-    if (existing !== undefined) return existing
+    if (existing !== undefined) {
+      const view = await existing
+      if (!start || view.status !== 'offline') return view
+      return this.#walks.get(machineId) ?? this.connect(machineId, start)
+    }
     const record = this.#registry.get(machineId)
     if (this.#connections.get(machineId)?.pairing !== undefined) return this.#view(record)
-    const walk = this.#walk(machineId).finally(() => {
+    const walk = this.#walk(machineId, start).finally(() => {
       if (this.#walks.get(machineId) === walk) this.#walks.delete(machineId)
     })
     this.#walks.set(machineId, walk)
     return walk
   }
-  async #walk(machineId: string): Promise<MachineView> {
+  async #walk(machineId: string, start: boolean): Promise<MachineView> {
     const row = this.#registry.get(machineId)
     const prior = this.#connections.get(machineId)
     if (prior !== undefined) this.#drop(machineId, prior, true)
@@ -369,7 +507,16 @@ export class MachinesService {
       this.#registry.get(machineId)
       let connection: Connection | undefined
       try {
-        connection = await this.#createConnection(machineId, route)
+        // SSH can outlive the host behind it, and only a new tunnel finds that out.
+        if (start && !this.#settingUp.has(route.origin)) this.#network.release(route)
+        connection = await this.#createConnection(machineId, route).catch(
+          async (error: unknown) => {
+            if (!start || !(error instanceof SshError) || error.reason !== 'host_not_running')
+              throw error
+            await this.#startOverSsh(route.origin)
+            return this.#createConnection(machineId, route)
+          },
+        )
         this.#ensureRouteAttempt(connection)
         if (connection.credential.deviceId === null && route.origin !== row.credentialOrigin) {
           connection.controller.abort()
@@ -406,6 +553,24 @@ export class MachinesService {
     this.#failed(machineId, lastFailure)
     this.#failSubscriptions(machineId)
     return this.#view(this.#registry.get(machineId))
+  }
+
+  async #startOverSsh(origin: string): Promise<void> {
+    try {
+      await this.#ssh.prepare(origin, {
+        install: false,
+        stopSessions: false,
+        withoutSandbox: false,
+      })
+    } catch (error) {
+      if (!(error instanceof SshSetupError)) throw error
+      throw new RemoteError(
+        'unreachable',
+        error.command === null ? error.message : `${error.message} ${error.command}`,
+      )
+    } finally {
+      this.#ssh.report(origin, null)
+    }
   }
 
   preferences(): MachinesPreferences {
@@ -959,6 +1124,7 @@ export class MachinesService {
           if (pairing !== undefined && !controller.signal.aborted) {
             pairing.confirmationCode = confirmationCode
             this.#changed()
+            connection?.onCode?.(confirmationCode)
           }
         },
       })
@@ -1206,6 +1372,10 @@ export class MachinesService {
       projectIds: connected ? [...connection.session.projectIds] : [],
       autoPreference: this.#registry.preferences().hostTiers[row.id] ?? 'normal',
       allProjects: connected && connection.session.allProjects === true,
+      ...(row.routes.some((route) => route.kind === 'ssh') &&
+      isOlder(row.identity?.ariVersion, this.#deps.ariVersion ?? '')
+        ? { sshUpdate: true }
+        : {}),
     }
   }
   #set(
@@ -1307,6 +1477,9 @@ function registryUnavailable(): RemoteError {
     'Saved computers could not be loaded. The registry has been preserved; restore it from a backup and restart Ari.',
   )
 }
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : 'This address could not be read.'
 
 function publicFailure(error: unknown): string {
   // Transport exceptions can contain local implementation paths; only named

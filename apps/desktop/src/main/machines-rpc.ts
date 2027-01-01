@@ -3,6 +3,7 @@ import { RemoteError } from '@ari/remote-client'
 import { remoteErrorCodeSchema } from '@ari/contracts/remote'
 import type { RpcRegistry, ParsedParams } from './rpc-registry'
 import type { MachinesService } from './machines'
+import { sshConfigHosts } from './ssh-config'
 
 /** No Engine access: all renderer machine calls enter the remote allowlist. */
 export function registerMachinesRpc(registry: RpcRegistry, machines: MachinesService): void {
@@ -11,7 +12,12 @@ export function registerMachinesRpc(registry: RpcRegistry, machines: MachinesSer
   registry.register('machines.add', (params) => machines.add(params.address, params.name))
   registry.register('machines.pair', (params) => machines.pair(params))
   registry.register('machines.pairStatus', (params) => machines.pairStatus(params.machineId))
-  registry.register('machines.connect', (params) => machines.connect(params.machineId))
+  // A person asked for this computer, so a host that stopped there may start again.
+  registry.register('machines.connect', (params) => machines.connect(params.machineId, true))
+  registry.register('machines.sshHosts', () => sshConfigHosts())
+  registry.register('machines.sshCheck', (params) => machines.sshCheck(params.address))
+  registry.register('machines.sshSetup', (params) => machines.sshSetup(params))
+  registry.register('machines.sshProgress', (params) => machines.sshProgress(params.address))
   registry.register('machines.addRoute', (params) =>
     machines.addRoute(params.machineId, params.address),
   )
