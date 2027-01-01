@@ -63,7 +63,7 @@ export class MachineAgentFollower {
   readonly #cursors = new Map<string, number>()
   /** Sessions whose copy is complete as far as their machine has told. */
   readonly #current = new Set<string>()
-  readonly #waiting = new Map<string, (() => void)[]>()
+  readonly #waiting = new Map<string, ((complete: boolean) => void)[]>()
   /** How often each agent turned to its parent since this PC last wrote to it. */
   readonly #unasked = new Map<string, number>()
   #closed = false
@@ -89,7 +89,7 @@ export class MachineAgentFollower {
       .then(() => {
         this.#runs.delete(sessionId)
         this.#current.delete(sessionId)
-        this.#release(sessionId)
+        this.#release(sessionId, false)
         if (this.#again.delete(sessionId) && !stop.signal.aborted) this.follow(sessionId)
       })
     this.#runs.set(sessionId, { stop, done })
@@ -104,15 +104,16 @@ export class MachineAgentFollower {
     return (this.#unasked.get(sessionId) ?? 0) > MAX_UNASKED
   }
 
-  /** Resolves once everything the machine has now is here, or after `limitMs`. */
-  async catchUp(sessionId: string, limitMs: number): Promise<void> {
-    if (this.#current.has(sessionId) || this.#muted(sessionId)) return
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, limitMs)
+  /** Waits until everything the machine has now is here; false if it is not after `limitMs`. */
+  async catchUp(sessionId: string, limitMs: number): Promise<boolean> {
+    if (this.#current.has(sessionId)) return true
+    if (this.#muted(sessionId)) return false
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), limitMs)
       const waiting = this.#waiting.get(sessionId) ?? []
-      waiting.push(() => {
+      waiting.push((complete) => {
         clearTimeout(timer)
-        resolve()
+        resolve(complete)
       })
       this.#waiting.set(sessionId, waiting)
       this.follow(sessionId)
@@ -147,8 +148,8 @@ export class MachineAgentFollower {
     await Promise.all([...this.#runs.keys()].map((id) => this.stop(id)))
   }
 
-  #release(sessionId: string): void {
-    for (const resolve of this.#waiting.get(sessionId) ?? []) resolve()
+  #release(sessionId: string, complete: boolean): void {
+    for (const resolve of this.#waiting.get(sessionId) ?? []) resolve(complete)
     this.#waiting.delete(sessionId)
   }
 
@@ -190,7 +191,7 @@ export class MachineAgentFollower {
       if (answer.more) continue
       caughtUp = true
       this.#current.add(sessionId)
-      this.#release(sessionId)
+      this.#release(sessionId, true)
     }
   }
 

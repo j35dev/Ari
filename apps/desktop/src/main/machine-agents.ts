@@ -639,21 +639,24 @@ export class MachineAgents implements ControlMachines, MachineSessions {
 
   async send(session: MachineSession, message: MachineMessage): Promise<boolean> {
     this.#follower.listen(session.id)
-    // A task may have waited here since before the user turned the switch off.
+    if (!this.connected(session.machine.id)) {
+      // Nothing to copy, but somebody waits: this looks for the machine, and says so if it stays away.
+      this.#follower.follow(session.id)
+      return false
+    }
+    // A task may have waited here since before the user turned the switch off. Or it
+    // did go out, and the line was lost before this PC saw it in the chat there.
     if (
       message.kind === 'prompt' &&
       message.from === 'parent' &&
       !this.#deps.saved.allows(session.machine.id)
     ) {
-      await this.#deps.ended(
-        session.id,
-        `The task was not started: the user no longer lets agents work on ${session.machine.name}.`,
-      )
-      return false
-    }
-    if (!this.connected(session.machine.id)) {
-      // Nothing to copy, but somebody waits: this looks for the machine, and says so if it stays away.
-      this.#follower.follow(session.id)
+      if (!(await this.#follower.catchUp(session.id, CATCH_UP_MS))) this.#sendLater(session)
+      else if (await this.#waitsHere(session.id, message.id))
+        await this.#deps.ended(
+          session.id,
+          `The task was not started: the user no longer lets agents work on ${session.machine.name}.`,
+        )
       return false
     }
     try {
@@ -669,17 +672,25 @@ export class MachineAgents implements ControlMachines, MachineSessions {
       const failure = this.#failure(session.machine.id, error)
       log.info('message did not reach its machine', { sessionId: session.id, code: failure.code })
       if (failure.code === 'machine_refused') await this.#deps.ended(session.id, failure.message)
-      // Connecting again sends it again. One that failed without losing the connection is tried here.
-      else
-        setTimeout(() => {
-          if (this.connected(session.machine.id) && !this.#closed) this.#deps.connected(session.id)
-        }, RESEND_MS).unref?.()
+      else this.#sendLater(session)
       return false
     } finally {
       // Also after a failure: the message may have arrived, and its answer got lost.
       this.#follower.follow(session.id)
     }
     return true
+  }
+
+  /** Connecting again sends it again. One that failed without losing the connection is tried here. */
+  #sendLater(session: MachineSession): void {
+    setTimeout(() => {
+      if (this.connected(session.machine.id) && !this.#closed) this.#deps.connected(session.id)
+    }, RESEND_MS).unref?.()
+  }
+
+  async #waitsHere(sessionId: string, messageId: string): Promise<boolean> {
+    const model = await this.#deps.store.loadOutline(sessionId)
+    return model?.queuedMessages.some(({ id }) => id === messageId) ?? false
   }
 
   async forward(session: MachineSession, command: Command): Promise<void> {
