@@ -44,6 +44,11 @@ function temporary(): string {
   })
   return dir
 }
+/**
+ * The times of a proof, from one look at the clock, as a host does it. With two
+ * looks the proof can last a millisecond longer than the 30 seconds allowed.
+ */
+const lifetime = (issuedAt = Date.now()) => ({ issuedAt, expiresAt: issuedAt + 30_000 })
 const host: RemoteHost = {
   capabilities: () => ['project.list', 'gateway.info'],
   listProjects: async () => [{ id: 'project', name: 'Host checkout', sessionCount: 0 }],
@@ -262,8 +267,7 @@ describe('verified ordered Machines routes', () => {
           audience: failure === 'audience' ? f.a.origin : f.b.origin,
           nonce:
             failure === 'nonce' ? 'different-nonce-that-is-at-least-32-characters' : body.nonce,
-          issuedAt: failure === 'expired' ? Date.now() - 40_000 : Date.now(),
-          expiresAt: failure === 'expired' ? Date.now() - 10_000 : Date.now() + 30_000,
+          ...lifetime(Date.now() - (failure === 'expired' ? 40_000 : 0)),
           protocolVersion: 1,
         }
         return Response.json({ ok: true, result: { payload, signature: f.signer.sign(payload) } })
@@ -297,8 +301,7 @@ describe('verified ordered Machines routes', () => {
         hostId: f.pin.hostId,
         audience: f.a.origin,
         nonce: body.nonce,
-        issuedAt: Date.now(),
-        expiresAt: Date.now() + 30_000,
+        ...lifetime(),
         protocolVersion: 99,
       }
       return Response.json({ ok: true, result: { payload, signature: attacker.sign(payload) } })
@@ -321,8 +324,7 @@ describe('verified ordered Machines routes', () => {
         hostId: f.pin.hostId,
         audience: f.a.origin,
         nonce: body.nonce,
-        issuedAt: Date.now(),
-        expiresAt: Date.now() + 30_000,
+        ...lifetime(),
         protocolVersion: 99,
       }
       return Response.json({ ok: true, result: { payload, signature: f.signer.sign(payload) } })
