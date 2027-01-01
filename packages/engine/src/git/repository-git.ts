@@ -11,6 +11,8 @@ export interface GitRunOptions {
   maxBytes?: number
   timeoutMs?: number
   env?: NodeJS.ProcessEnv
+  /** `latin1` keeps every byte of an answer that is not text. */
+  encoding?: 'utf8' | 'latin1'
   allowExitOne?: boolean
   /** Appends the tail of Git's stderr to a failure (hook output, push rejections). */
   detail?: boolean
@@ -123,7 +125,7 @@ export class RepositoryGit {
                 : `Git ${args[0] ?? 'operation'} failed. Check repository state and credentials.`,
             }),
           )
-        } else finish(ok(Buffer.concat(chunks).toString('utf8')))
+        } else finish(ok(Buffer.concat(chunks).toString(options.encoding ?? 'utf8')))
       })
       child.stdin.end(options.input)
     })
