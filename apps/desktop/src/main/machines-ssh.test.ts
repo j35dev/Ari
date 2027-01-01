@@ -272,8 +272,11 @@ describe('computers over SSH', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     stdout.end()
     await new Promise((resolve) => setTimeout(resolve, 0))
+    // Node takes the process down if anything is written to a socket that is ending.
+    const late = expect(tunnels.connect('ssh://box')).rejects.toThrow()
+    await new Promise((resolve) => setTimeout(resolve, 20))
     child.emit('close', 0)
-    await lost
+    await Promise.all([lost, late])
     await vi.waitFor(() => expect(child.kill).toHaveBeenCalled())
   })
 

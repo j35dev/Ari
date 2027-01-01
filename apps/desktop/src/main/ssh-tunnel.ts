@@ -314,9 +314,7 @@ export class SshTunnels {
     const address = parseSshAddress(origin)
     const child = this.#spawn(address, REMOTE_BRIDGE)
     await this.#bridgeReady(address, child)
-    // Node takes a pair of its own streams here; its types only name the web ones.
-    const wire = Duplex.from({ readable: child.stdout, writable: child.stdin } as never)
-    wire.on('error', () => undefined)
+    const wire = wireOf(child)
     const session = connect('http://gateway', {
       createConnection: () => wire,
       settings: { initialWindowSize: WINDOW_BYTES, enablePush: false },
@@ -324,8 +322,6 @@ export class SshTunnels {
     session.on('error', () => undefined)
     session.once('connect', () => session.setLocalWindowSize(WINDOW_BYTES))
     session.once('close', () => child.kill())
-    // Ending the wire closes the session. Destroying the session here instead makes
-    // Node write to a stream that is already ending, which it treats as fatal.
     child.once('close', () => wire.destroy())
     if (child.exitCode !== null || child.signalCode !== null) wire.destroy()
     return { child, session, heardAt: Date.now() }
@@ -423,6 +419,26 @@ export class SshTunnels {
       child.once('error', failed)
     })
   }
+}
+
+/**
+ * The process as one stream. It closes as soon as the output ends and never
+ * ends by itself: an ended stream makes Node shut the socket down, and the next
+ * frame written to it, such as that of a request that gives up, is then fatal.
+ */
+function wireOf({ stdin, stdout }: ChildProcessWithoutNullStreams): Duplex {
+  const wire = new Duplex({
+    read: () => void stdout.resume(),
+    write: (chunk: Buffer, _encoding, done) => void stdin.write(chunk, done),
+    final: (done) => void stdin.end(done),
+  })
+  wire.on('error', () => undefined)
+  stdout.on('data', (chunk: Buffer) => {
+    if (!wire.push(chunk)) stdout.pause()
+  })
+  stdout.once('end', () => wire.destroy())
+  stdout.once('close', () => wire.destroy())
+  return wire
 }
 
 /** A slow network that still delivers something counts as an answer. */
