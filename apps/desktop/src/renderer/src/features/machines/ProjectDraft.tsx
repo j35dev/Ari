@@ -339,7 +339,9 @@ export function ProjectDraft({
         : machine?.projectId && choices.some((row) => row.projectId === machine.projectId)
           ? machine.projectId
           : null
-  const [catalog, setCatalog] = useState<RemoteModelCatalog | null>(null)
+  const [listed, setListed] = useState<{ hostId: string; catalog: RemoteModelCatalog } | null>(null)
+  // Another machine's agents must not be proposed in the moment after switching.
+  const catalog = listed?.hostId === selection.hostId ? listed.catalog : null
   const [catalogFailed, setCatalogFailed] = useState(false)
   // Setup may have connected an agent since the catalog was read.
   const [setupRuns, setSetupRuns] = useState(0)
@@ -365,7 +367,7 @@ export function ProjectDraft({
     // Finishing setup is a choice, so its agent takes the place of the proposed one.
     setSetupAgent(setup.driverKind)
     setOffer(null)
-    setCatalog(null)
+    setListed(null)
     setSetupRuns((n) => n + 1)
   }, [setup])
   // With another machine to choose, the picker below the composer has to stay.
@@ -523,13 +525,14 @@ export function ProjectDraft({
 
   useEffect(() => {
     let alive = true
-    setCatalog(null)
+    const hostId = selection.hostId
+    setListed(null)
     setCatalogFailed(false)
-    if (!client || !selectedHost?.connected || !selectedHost.compatible) return
+    if (!client || !hostId || !selectedHost?.connected || !selectedHost.compatible) return
     void client
       .catalog()
       .then((next) => {
-        if (alive) setCatalog(next)
+        if (alive) setListed({ hostId, catalog: next })
       })
       .catch((error) => {
         if (!alive) return
@@ -539,7 +542,7 @@ export function ProjectDraft({
     return () => {
       alive = false
     }
-  }, [client, selectedHost?.connected, selectedHost?.compatible, setupRuns])
+  }, [client, selection.hostId, selectedHost?.connected, selectedHost?.compatible, setupRuns])
   useEffect(() => {
     let alive = true
     setWorkspaces(null)

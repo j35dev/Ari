@@ -94,6 +94,7 @@ const finish = (fields: Partial<ProjectClone> = {}): void => {
 }
 
 let client: ProjectDraftClient
+let clientOn: (hostId: string) => ProjectDraftClient
 let hosts: SelectionHost[]
 const onCreated = vi.fn()
 const onRememberHost = vi.fn()
@@ -127,7 +128,7 @@ function Draft({ id = 'draft-one' }: { id?: string }) {
       hosts={hosts}
       autoEnabled={false}
       refreshHosts={async () => hosts}
-      clientFor={() => client}
+      clientFor={clientOn}
       defaultFor={() => null}
       onRememberHost={onRememberHost}
       onCreated={onCreated}
@@ -143,6 +144,7 @@ beforeEach(() => {
   onCreated.mockReset()
   onRememberHost.mockReset()
   hosts = [base, sandbox]
+  clientOn = () => client
   machine = {
     view: view(),
     connects: [],
@@ -315,6 +317,28 @@ describe('a machine without the project', () => {
       timeout: 15_000,
     })
     expect(clones()).toHaveLength(1)
+  })
+
+  it('proposes an agent the machine has, not the one of this PC', async () => {
+    const provider = catalogFixture.providers[0]!
+    const local = {
+      ...client,
+      catalog: vi.fn(async () =>
+        remoteModelCatalogSchema.parse({
+          providers: [{ ...provider, driverKind: 'claude', defaultModelId: null, models: [] }],
+        }),
+      ),
+    }
+    clientOn = (hostId) => (hostId === 'local' ? local : client)
+    render(<Draft />)
+    await waitFor(() => expect(local.catalog).toHaveBeenCalled())
+    await screen.findByRole('button', { name: /Model: Claude/ })
+    await pickSandbox()
+    await screen.findByRole('button', { name: /Model: Codex/ })
+    await write('Hello')
+    finish()
+    await waitFor(() => expect(client.prompt).toHaveBeenCalledOnce(), { timeout: 15_000 })
+    expect(vi.mocked(client.create).mock.calls[0]![0].pick).toMatchObject({ driverKind: 'codex' })
   })
 
   it('uses a project that is there already, and a folder that was not in Ari yet', async () => {
