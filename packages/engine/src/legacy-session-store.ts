@@ -156,6 +156,7 @@ export function entryFrom(model: SessionReadModel, journalBytes: number): Sessio
         : {}),
       modelId: model.session?.modelId ?? null,
       ...(model.session?.role ? { role: model.session.role } : {}),
+      ...(model.session?.machine ? { machine: model.session.machine } : {}),
       workspaceKind: model.session?.workspace?.kind ?? 'project',
       workspacePath:
         model.session?.workspace?.kind === 'managed-worktree' ? model.session.workspace.path : null,

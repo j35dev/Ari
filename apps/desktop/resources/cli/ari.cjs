@@ -121,6 +121,7 @@ function parse(argv) {
     'effort',
     'permission',
     'workspace',
+    'machine',
     'instructions',
     'max-agents',
     'shape',
@@ -165,10 +166,15 @@ function parse(argv) {
   for (const name of Object.keys(flags))
     if (!allowed.has(name)) throw new Error(`Unknown option --${name}`)
   const key = flags.key || randomUUID()
+  const [group, verb, target, ...rest] = positional
+  if (
+    flags.machine &&
+    !['session spawn', 'task launch', 'orchestration launch'].includes(`${group} ${verb}`)
+  )
+    throw new Error('--machine goes with session spawn and task launch')
   const timeoutMs = flags.timeout === undefined ? 60_000 : Number(flags.timeout) * 1000
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3_600_000)
     throw new Error('Timeout must be between 0.001 and 3600 seconds')
-  const [group, verb, target, ...rest] = positional
   const readInputFile = (filename) => {
     const stat = fsSync.statSync(filename)
     if (!stat.isFile() || stat.size > 1024 * 1024)
@@ -311,6 +317,14 @@ function parse(argv) {
   } else if (group === 'agents' || group === 'providers') {
     method = 'providers.list'
     params = {}
+  } else if (group === 'machines') {
+    if (flags.help) throw new Error('Use ari machines [<name>] [--project <id>] [--json]')
+    const name = positional.slice(1).join(' ')
+    method = 'machines.list'
+    params = {
+      ...(name ? { machine: name } : {}),
+      ...(flags.project ? { projectId: flags.project } : {}),
+    }
   } else if (group === 'projects') {
     method = 'projects.list'
     params = {}
@@ -426,6 +440,7 @@ function parse(argv) {
     if (!params || Array.isArray(params) || typeof params !== 'object')
       throw new Error('--params must be a JSON object')
     params.sessionId = flags.session || params.sessionId || 'self'
+    if (flags.machine) params.machine = flags.machine
     if (!['view', 'inbox', 'context.get', 'diff', 'routine.list'].includes(verb))
       params.idempotencyKey = flags.key || params.idempotencyKey || key
   } else if (group === 'session') {
@@ -458,6 +473,7 @@ function parse(argv) {
           ...(flags.effort ? { effort: flags.effort } : {}),
           ...(flags.permission ? { permissionMode: flags.permission } : {}),
           ...(flags.workspace ? { workspaceMode: flags.workspace } : {}),
+          ...(flags.machine ? { machine: flags.machine } : {}),
           ...(flags.prompt || flags['prompt-file'] ? { prompt: promptText(flags.prompt) } : {}),
         }
         break
@@ -883,9 +899,26 @@ function parse(argv) {
     } else throw new Error('Unknown routine command')
   } else
     throw new Error(
-      'Use ari env, ari agents, ari image show <path>, ari projects, ari project <command>, ari sessions, ari session <command>, ari bot <command>, ari chief <command>, ari routine <command>, ari theme <command>, ari widget <command>, ari frontend <command>, or ari --skill',
+      'Use ari env, ari agents, ari machines, ari image show <path>, ari projects, ari project <command>, ari sessions, ari session <command>, ari bot <command>, ari chief <command>, ari routine <command>, ari theme <command>, ari widget <command>, ari frontend <command>, or ari --skill',
     )
   return { method, params, flags, timeoutMs }
+}
+
+// Waking another machine, cloning the project there and sending the code takes a while.
+const MACHINE_LAUNCH_MS = 900_000
+const MACHINE_REACH_MS = 150_000
+const REACHING = ['prompt', 'message', 'answer', 'stop', 'diff', 'integrate'].map(
+  (verb) => `session.${verb}`,
+)
+
+/** How long a command may take, when the caller did not say. */
+function patience({ method, params, flags, timeoutMs }) {
+  if (flags.timeout !== undefined) return timeoutMs
+  if (params.machine && ['session.spawn', 'orchestration.launch'].includes(method))
+    return MACHINE_LAUNCH_MS
+  // Starts on the machine of the task, which the command does not name.
+  if (method === 'orchestration.retry') return MACHINE_LAUNCH_MS
+  return REACHING.includes(method) ? MACHINE_REACH_MS : timeoutMs
 }
 
 function request(method, params, timeoutMs, env = process.env) {
@@ -990,7 +1023,17 @@ async function main(argv) {
     return
   }
   const command = parse(argv)
-  let result = await request(command.method, command.params, command.timeoutMs)
+  let result = await request(command.method, command.params, patience(command))
+  // The launch is the same one again with its key, and goes on where it was.
+  if (
+    result.error?.code === 'control_timeout' &&
+    command.params.machine &&
+    command.params.idempotencyKey
+  )
+    result = failure(
+      'control_timeout',
+      `The launch on ${command.params.machine} takes longer. Run the same command with --key ${command.params.idempotencyKey} to go on with it.`,
+    )
   if (
     result.ok &&
     command.flags.wait &&

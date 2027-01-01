@@ -71,6 +71,7 @@ export function decideCommand(
     case 'turn.start': {
       if (command.sessionId !== model.session.id) return reject('session id mismatch')
       if (model.activeTurnId) return reject('a turn is already active')
+      if (model.session.machine) return queueForMachine(model.session, command, ids, origin)
       return startTurn(
         model,
         command.text,
@@ -100,6 +101,7 @@ export function decideCommand(
           },
         ])
       }
+      if (model.session.machine) return queueForMachine(model.session, command, ids, origin)
       // A send that races a settle must never be lost. With no active turn the
       // message simply *is* the next turn, so decide it as one instead of
       // rejecting a command the user has no way to retry.
@@ -138,7 +140,7 @@ export function decideCommand(
       if (command.sessionId !== model.session.id) return reject('session id mismatch')
       const pending = findPending(pendingOf(model), command)
       if (pending === undefined) return reject('message is no longer pending')
-      if (!model.activeTurnId) {
+      if (!model.activeTurnId && !model.session.machine) {
         const turn = startTurn(
           model,
           pending.text,
@@ -425,6 +427,30 @@ function startTurn(
     })
   }
   return { accepted: true, startsTurn: true, events }
+}
+
+/**
+ * A message for an agent on another machine. Its turn starts there, and joins
+ * the chat here when that machine says so.
+ */
+function queueForMachine(
+  session: Session,
+  command: Extract<Command, { type: 'turn.start' | 'message.enqueue' }>,
+  ids: DispatchIds,
+  origin?: MessageOrigin,
+): DispatchDecision {
+  const person = origin === undefined || origin.kind === 'human'
+  return accept([
+    ...restoreEvents(session, origin),
+    {
+      type: 'message.enqueued',
+      id: ids.messageId,
+      ...(person ? { delivery: 'sending' as const } : { held: true }),
+      text: command.text,
+      attachments: command.attachments ?? [],
+      ...(origin ? { origin } : {}),
+    },
+  ])
 }
 
 function restoreEvents(

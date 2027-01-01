@@ -37,8 +37,27 @@ export interface ControlServerOptions {
  */
 const SPAWN_APPROVAL_CEILING_MS = 330_000
 
+/** A launch on another machine wakes it, clones the project and sends the code first. */
+const MACHINE_LAUNCH_MS = 15 * 60_000
+/** What these do to an agent on another machine may have to wake that first. */
+const MACHINE_REACH_MS = 150_000
+const REACHING = new Set<ControlMethod>([
+  'session.prompt',
+  'session.message',
+  'session.answer',
+  'session.stop',
+  'session.diff',
+  'session.integrate',
+])
+
 function requestDeadlineMs(method: ControlMethod, params: unknown, fallbackMs: number): number {
+  const named = typeof params === 'object' && params !== null && 'machine' in params
+  if (named && (method === 'session.spawn' || method === 'orchestration.launch'))
+    return Math.max(fallbackMs, MACHINE_LAUNCH_MS)
+  // Starts on the machine of the task, which the request does not name.
+  if (method === 'orchestration.retry') return Math.max(fallbackMs, MACHINE_LAUNCH_MS)
   if (method === 'session.spawn') return Math.max(fallbackMs, SPAWN_APPROVAL_CEILING_MS)
+  if (REACHING.has(method)) return Math.max(fallbackMs, MACHINE_REACH_MS)
   if (method !== 'session.wait' && method !== 'bot.team.wait') return fallbackMs
   if (typeof params !== 'object' || params === null) return fallbackMs
   const timeoutMs = 'timeoutMs' in params ? params.timeoutMs : undefined

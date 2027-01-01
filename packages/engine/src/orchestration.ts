@@ -416,9 +416,15 @@ export class OrchestrationService {
       if (state.session.workspace?.kind === 'managed-worktree') {
         try {
           diff = (await this.options.host.diff(state.session, false)) as OrchestrationDiff
-        } catch {
+        } catch (error) {
+          const { machine } = state.session
+          // The result is taken down once its files arrived from the machine.
+          if (machine && error instanceof ControlFailure && error.code === 'snapshot_unavailable')
+            continue
           snapshotError =
-            'Worker snapshot is unavailable. Restore its workspace or retry in a new session.'
+            machine && error instanceof ControlFailure
+              ? error.message
+              : 'Worker snapshot is unavailable. Restore its workspace or retry in a new session.'
         }
       }
       const resultId = stableId('result', `${task.taskId}:${state.lastTurn.turnId}`)
@@ -527,6 +533,7 @@ export class OrchestrationService {
             effort: task.effort,
             workspaceMode: task.workspaceMode,
             permissionMode: task.permissionMode,
+            ...(task.machine ? { machine: task.machine } : {}),
             idempotencyKey: attempt.attemptId,
             baseSnapshotCommit: task.baseSnapshotCommit,
           })) as { child: Session }
@@ -736,6 +743,7 @@ export class OrchestrationService {
       (await this.options.host.chiefs?.find({ sessionId: parent.id })) ?? null,
     )
     if (!p.driverKind) throw new ControlFailure('invalid_request', 'Tasks require --agent.')
+    if (p.machine) await this.options.control.checkMachine(parent.id, p.machine)
     const taskId = stableId('task', `${parent.id}:${p.idempotencyKey}`)
     const attemptId = stableId('attempt', taskId)
     if (
@@ -785,6 +793,7 @@ export class OrchestrationService {
       modelId: p.modelId,
       effort: p.effort,
       workspaceMode: p.workspaceMode,
+      ...(p.machine ? { machine: p.machine } : {}),
       ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
       attempts: [
         {
