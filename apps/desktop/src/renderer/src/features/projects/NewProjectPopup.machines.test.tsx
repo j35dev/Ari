@@ -127,6 +127,26 @@ describe('a project on another machine', () => {
     expect(commands).toMatchObject([{ op: 'project.new', name: 'Space game' }])
   })
 
+  it.each(['/home/dev/x.git', '~/work/x', 'team/x', 'work\\x'])(
+    'offers no project for the path %s, and says what to type',
+    async (path) => {
+      const user = userEvent.setup()
+      open()
+      await chooseSandbox(user)
+      await screen.findByText('Found on Sandbox')
+      await user.click(screen.getByRole('textbox', { name: 'Project name' }))
+      await user.paste(path)
+      expect(screen.getByText(/Type a plain name, or a full Git URL/)).toBeInTheDocument()
+      expect(screen.queryByText(/^Create “/)).toBeNull()
+      await user.keyboard('{Enter}')
+      expect(commands).toEqual([])
+      await user.clear(screen.getByRole('textbox', { name: 'Project name' }))
+      await user.paste('Space game')
+      expect(screen.queryByText(/Type a plain name/)).toBeNull()
+      expect(screen.getByText('Create “Space game”')).toBeInTheDocument()
+    },
+  )
+
   it('adds a repository found there with the arrow keys', async () => {
     const user = userEvent.setup()
     const { onReady } = open()

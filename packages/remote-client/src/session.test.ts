@@ -353,6 +353,121 @@ describe('RemoteSession disposal boundary', () => {
   })
 })
 
+describe('RemoteSession and a token that runs out', () => {
+  const refusal = (code: string, status: number) =>
+    Response.json({ ok: false, error: { code, message: 'refused' } }, { status })
+  /** Connected to a host whose answers to reads and commands the test gives. */
+  async function connected(answers: (() => Response)[], signIn = () => success(authorized)) {
+    let signIns = 0
+    const asked: string[] = []
+    const states: string[] = []
+    const request: typeof fetch = async (input, init) => {
+      const path = requestUrl(input)
+      if (path.endsWith('/info')) return success(info)
+      if (path.endsWith('/device/challenge')) return success({ nonce: 'fixture_nonce' })
+      if (path.endsWith('/device/authorize'))
+        return ++signIns === 1 ? success(authorized) : signIn()
+      asked.push(requestBody(init))
+      return answers.shift()!()
+    }
+    const session = new RemoteSession({
+      client: new GatewayClient({ origin: 'https://a.tailnet.ts.net', fetch: request }),
+      keyring: keyring(),
+      onState: (state) => states.push(state),
+    })
+    await session.connect()
+    states.length = 0
+    return { session, asked, states, signIns: () => signIns }
+  }
+  const command = { op: 'agent.send', clientCommandId: 'same', idempotencyKey: 'same' }
+
+  it('reads again when a host of Ari 0.6.0 calls that revoked', async () => {
+    const h = await connected([() => refusal('access_revoked', 403), () => success(['chat'])])
+    expect(await h.session.query('session.list')).toEqual(['chat'])
+    expect(h.signIns()).toBe(2)
+    expect(h.states).toEqual([])
+  })
+
+  it('believes it when signing in is refused', async () => {
+    const h = await connected([() => refusal('access_revoked', 403)], () =>
+      refusal('access_revoked', 403),
+    )
+    await expect(h.session.query('session.list')).rejects.toMatchObject({ code: 'access_revoked' })
+    expect(h.asked).toHaveLength(1)
+    expect(h.states).toEqual(['revoked'])
+  })
+
+  it('believes it when the repeated read is refused too', async () => {
+    const h = await connected([
+      () => refusal('access_revoked', 403),
+      () => refusal('access_revoked', 403),
+    ])
+    await expect(h.session.query('session.list')).rejects.toMatchObject({ code: 'access_revoked' })
+    expect(h.asked).toHaveLength(2)
+    expect(h.signIns()).toBe(2)
+  })
+
+  it('sends a command again only when it was refused before it was carried out', async () => {
+    const h = await connected([() => refusal('unauthenticated', 401), () => success('done')])
+    expect(await h.session.command(command)).toBe('done')
+    expect(h.asked).toEqual([JSON.stringify(command), JSON.stringify(command)])
+  })
+
+  it.each([
+    ['access_revoked', () => refusal('access_revoked', 403)],
+    ['conflict', () => refusal('conflict', 409)],
+    [
+      'unreachable',
+      () => {
+        throw new TypeError('answer lost after execution')
+      },
+    ],
+  ])('leaves a command that ended with %s to its receipt', async (code, answer) => {
+    const h = await connected([answer])
+    await expect(h.session.command(command)).rejects.toMatchObject({ code })
+    expect(h.asked).toHaveLength(1)
+    expect(h.signIns()).toBe(1)
+  })
+
+  it.each([
+    [10_000, 1, 35_000],
+    [40_000, 2, 45_000],
+    [70_000, 2, 45_000],
+  ])(
+    'opens a stream %i ms after signing in with a token that lasts',
+    async (age, signIns, lasts) => {
+      vi.useFakeTimers()
+      let tokens = 0
+      const opened: string[] = []
+      const session = new RemoteSession({
+        client: new GatewayClient({
+          origin: 'https://a.tailnet.ts.net',
+          fetch: async () => success(info),
+          webSocket: (_url, protocols) => {
+            opened.push(protocols.at(-1)!)
+            return Object.assign(new EventTarget(), {
+              send: vi.fn(),
+              close: vi.fn(),
+            }) as unknown as WebSocket
+          },
+        }),
+        keyring: keyring(),
+        authorize: async () => ({ ...authorized, token: `token_${++tokens}` }),
+      })
+      await session.connect()
+      await vi.advanceTimersByTimeAsync(age)
+      const close = session.subscribe('same', { onFrame: vi.fn(), onClose: vi.fn() })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(opened).toEqual([`bearer.token_${signIns}`])
+      await vi.advanceTimersByTimeAsync(lasts - 1)
+      expect(opened).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(opened).toHaveLength(2)
+      close()
+    },
+  )
+})
+
 describe('RemoteSession uncertain mutation receipts', () => {
   it.each(['not_found', 'access_revoked', 'authentication_expired'] as const)(
     'never resends a mutation when receipt lookup returns %s',

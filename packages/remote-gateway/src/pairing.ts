@@ -91,6 +91,14 @@ export interface PersistedPairing {
   revoked: { deviceId: string; revokedAt: number }[]
 }
 
+/** What is kept of a bearer token. The token itself is not. */
+export interface TokenRecord {
+  deviceId: string
+  expiresAt: number
+  /** The one address it is good for. */
+  audience?: string
+}
+
 export interface PairingPersistence {
   save(state: PersistedPairing): void
 }
@@ -153,7 +161,7 @@ export class PairingService {
    * hashed so a copy of the process's memory does not hand out working
    * credentials, and the digest is what a lookup compares.
    */
-  readonly #tokens = new Map<string, { deviceId: string; expiresAt: number; audience?: string }>()
+  readonly #tokens = new Map<string, TokenRecord>()
   /**
    * Nonces this server issued, to be signed back. A nonce is the only thing
    * that makes a proof fresh: without one, a signature captured from an
@@ -515,17 +523,24 @@ export class PairingService {
    * takes effect here rather than needing a second check at the call site.
    */
   authenticate(token: string, audience?: string | null): PairedDevice | undefined {
-    if (this.#authorizationSuspended) return undefined
-    if (token.length === 0) return undefined
+    const credential = this.credential(token)
+    return credential === undefined ? undefined : this.holder(credential, audience)
+  }
+
+  /** What a token stands for while its clock runs. A request keeps this until it is answered. */
+  credential(token: string): TokenRecord | undefined {
     const digest = tokenDigest(token)
     const entry = this.#tokens.get(digest)
-    if (entry === undefined) return undefined
-    if (entry.audience !== undefined && entry.audience !== audience) return undefined
-    if (entry.expiresAt <= this.#now()) {
-      this.#tokens.delete(digest)
-      return undefined
-    }
-    const device = this.#devices.get(entry.deviceId)
+    if (entry === undefined || entry.expiresAt > this.#now()) return entry
+    this.#tokens.delete(digest)
+    return undefined
+  }
+
+  /** The device that holds a credential now: `undefined` once it was revoked, whatever the clock. */
+  holder(credential: TokenRecord, audience?: string | null): PairedDevice | undefined {
+    if (this.#authorizationSuspended) return undefined
+    if (credential.audience !== undefined && credential.audience !== audience) return undefined
+    const device = this.#devices.get(credential.deviceId)
     return device === undefined ? undefined : this.#publicDevice(device)
   }
 

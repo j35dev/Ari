@@ -1,4 +1,5 @@
 import { ControlFailure, type CreatedProject } from '@ari/contracts/agent-control'
+import { hasPathCharacters } from '@ari/contracts/project'
 import {
   REMOTE_PROJECT_OPERATIONS,
   remoteProjectCommandResultSchemas,
@@ -80,6 +81,12 @@ export async function executeRemoteProject(
           message: 'That repository moved, or the list is old. Open the list again.',
         }
   }
+  if (hasPathCharacters(command.name))
+    return {
+      ok: false,
+      code: 'unsupported_capability',
+      message: 'A project’s name cannot be a folder path.',
+    }
   try {
     const { projectId, name } = await host.create(command.name)
     return done({ projectId, name })

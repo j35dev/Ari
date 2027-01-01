@@ -1164,7 +1164,7 @@ export class MachinesService {
     try {
       // A lost response is uncertain: preserve the caller's keys and let its
       // machine-scoped command.status receipt resolve it. Never auto-resubmit.
-      const result = await connection.client.command(command)
+      const result = await connection.session.command(command)
       this.#ensureActive(machineId, connection)
       return result
     } catch (error) {
