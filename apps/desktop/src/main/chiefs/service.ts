@@ -137,12 +137,13 @@ export class ChiefService {
       return rows.filter((row) => row.lead !== true || Boolean(row.parentSessionId))
     }
     const marks = new Map<string, ChiefMark>()
-    for (const { id, name, look, sessionId } of chiefs)
+    for (const { id, name, look, createdAt, sessionId } of chiefs)
       if (sessionId)
         marks.set(sessionId, {
           id,
           name,
           look,
+          createdAt,
           ...(!this.enabled && (await this.#waiting(sessionId)) ? { waiting: true } : {}),
         })
     return rows.map((row) => {

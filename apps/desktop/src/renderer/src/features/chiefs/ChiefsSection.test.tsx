@@ -70,13 +70,15 @@ describe('ChiefsSection', () => {
   it('has its tiles from the chats alone, and keeps them when the Chiefs cannot be read', async () => {
     let fail: (error: Error) => void = () => undefined
     invoke.mockReturnValue(new Promise((_resolve, reject) => (fail = reject)))
-    const { id, name, look } = rhea.chief
-    const onOpen = show('', null, vi.fn(), new Map([['sess_rhea', { id, name, look }]]))
+    const { id, name, look, createdAt } = rhea.chief
+    const onOpen = show('', null, vi.fn(), new Map([['sess_rhea', { id, name, look, createdAt }]]))
     const tile = screen.getByRole('button', { name: 'Rhea, Chief' })
     expect(tile.querySelector('[data-dot]')).toBeNull()
     await act(async () => fail(new Error('unreadable')))
     await userEvent.click(screen.getByRole('button', { name: 'Rhea, Chief' }))
-    expect(onOpen).toHaveBeenCalledWith({ chief: { id, name, look, sessionId: 'sess_rhea' } })
+    expect(onOpen).toHaveBeenCalledWith({
+      chief: { id, name, look, createdAt, sessionId: 'sess_rhea' },
+    })
   })
 
   it('offers to set one up when there is none', async () => {

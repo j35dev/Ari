@@ -93,7 +93,7 @@ export function useChiefs(on = true): ChiefsState {
 
 /** A Chief known from its chat alone: how it is doing has not been read yet. */
 export interface UnreadChief {
-  chief: Pick<Chief, 'id' | 'name' | 'look' | 'sessionId'>
+  chief: Pick<Chief, 'id' | 'name' | 'look' | 'createdAt' | 'sessionId'>
 }
 
 /**
@@ -110,8 +110,16 @@ export function useChiefChats(
   for (const { id, chief } of sessions) if (chief) chats.set(id, chief)
   for (const { chief } of chiefs ?? [])
     if (chief.sessionId)
-      chats.set(chief.sessionId, { id: chief.id, name: chief.name, look: chief.look })
-  const key = JSON.stringify([...chats])
+      chats.set(chief.sessionId, {
+        id: chief.id,
+        name: chief.name,
+        look: chief.look,
+        createdAt: chief.createdAt,
+      })
+  // In the order the Chiefs are read in, so no tile moves once they are.
+  const key = JSON.stringify(
+    [...chats].sort(([, a], [, b]) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
+  )
   return useMemo(() => new Map(JSON.parse(key) as [string, ChiefMark][]), [key])
 }
 

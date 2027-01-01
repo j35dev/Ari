@@ -403,11 +403,17 @@ describe('Shell session navigation keys', () => {
       const result = await base(method, params)
       if (method !== 'session.list') return result
       const look = { shape: 'round', colour: 7 }
-      return (result as SessionSummary[]).map((row) =>
+      const rows = (result as SessionSummary[]).map((row) =>
         row.id === 'sess_alpha'
-          ? { ...row, title: 'Rhea', chief: { id: 'chief_rhea01', name: 'Rhea', look } }
+          ? {
+              ...row,
+              title: 'Rhea',
+              chief: { id: 'chief_rhea01', name: 'Rhea', look, createdAt: 2 },
+            }
           : row,
       )
+      const older = { id: 'chief_otto01', name: 'Otto', look, createdAt: 1 }
+      return [...rows, { ...rows[1], id: 'sess_otto', title: 'Otto', chief: older }]
     })
     // Ari was closed with the Chief on the stage.
     splitLayoutActions.assign(splitLayoutSnapshot().focusedPaneId, 'sess_alpha')
@@ -418,6 +424,8 @@ describe('Shell session navigation keys', () => {
     expect(within(list).queryByText('Rhea')).toBeNull()
     const tiles = screen.getByRole('region', { name: 'Chiefs' })
     expect(within(tiles).getByRole('button', { name: 'Rhea, Chief' })).toBeInTheDocument()
+    // In the order they keep: the oldest first, however recent its chat is.
+    expect(tiles.textContent).toMatch(/Otto.*Rhea/)
     // The chat is already the Chief's: its name, its face and its board.
     expect(await screen.findByPlaceholderText('Message Rhea')).toBeInTheDocument()
     expect(await screen.findByRole('complementary', { name: 'Board' })).toBeInTheDocument()
@@ -442,7 +450,11 @@ describe('Shell session navigation keys', () => {
       const look = { shape: 'round', colour: 7 }
       return (result as SessionSummary[]).map((row) =>
         row.id === 'sess_alpha'
-          ? { ...row, title: 'Rhea', chief: { id: 'chief_rhea01', name: 'Rhea', look } }
+          ? {
+              ...row,
+              title: 'Rhea',
+              chief: { id: 'chief_rhea01', name: 'Rhea', look, createdAt: 2 },
+            }
           : row,
       )
     })
@@ -458,7 +470,12 @@ describe('Shell session navigation keys', () => {
 
   describe('with Chiefs turned off', () => {
     let settings = defaultSettings
-    const chief = { id: 'chief_rhea01', name: 'Rhea', look: { shape: 'round', colour: 7 } }
+    const chief = {
+      id: 'chief_rhea01',
+      name: 'Rhea',
+      look: { shape: 'round', colour: 7 },
+      createdAt: 2,
+    }
     const calls = (method: string) => invokeMock.mock.calls.filter(([name]) => name === method)
     beforeEach(() => {
       resetChiefsStore()

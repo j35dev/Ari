@@ -157,7 +157,12 @@ describe('Chiefs on home', () => {
       session.id === 'Refactor shell'
         ? {
             ...session,
-            chief: { id: 'chief_tile01', name: 'Chief 1', look: { shape: 'gem', colour: 1 } },
+            chief: {
+              id: 'chief_tile01',
+              name: 'Chief 1',
+              look: { shape: 'gem', colour: 1 },
+              createdAt: 1,
+            },
           }
         : session,
     )
@@ -172,7 +177,13 @@ describe('Chiefs on home', () => {
     app.sessions = [
       summary('Fix pairing', {
         status: 'running',
-        chief: { id: 'chief_1', name: 'Chief 1', look: { shape: 'gem', colour: 1 }, waiting: true },
+        chief: {
+          id: 'chief_1',
+          name: 'Chief 1',
+          look: { shape: 'gem', colour: 1 },
+          createdAt: 1,
+          waiting: true,
+        },
       }),
       summary('Speed up search', { parentSessionId: 'Fix pairing' }),
     ]

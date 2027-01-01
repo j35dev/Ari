@@ -669,7 +669,7 @@ it('marks a Chief’s chat in the session list without reading a single chat', a
     row('sess_plain', { lead: false }),
   ]
   expect(await chiefs(path).mark(rows)).toEqual([
-    { ...rows[0], chief: { id: 'chief_atlas1', name: 'Atlas', look } },
+    { ...rows[0], chief: { id: 'chief_atlas1', name: 'Atlas', look, createdAt: 1 } },
     rows[1],
     rows[2],
     rows[3],

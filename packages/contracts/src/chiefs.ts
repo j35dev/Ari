@@ -75,11 +75,13 @@ export const chiefSchema = z.object({
 })
 export type Chief = z.output<typeof chiefSchema>
 
-/** Who a Chief is, as the session list marks its chat. */
-export const chiefMarkSchema = chiefSchema.pick({ id: true, name: true, look: true }).extend({
-  /** Set only while Chiefs are turned off: this hidden chat waits for the user's answer. */
-  waiting: z.boolean().optional(),
-})
+/** Who a Chief is, as the session list marks its chat. Chiefs are listed oldest first. */
+export const chiefMarkSchema = chiefSchema
+  .pick({ id: true, name: true, look: true, createdAt: true })
+  .extend({
+    /** Set only while Chiefs are turned off: this hidden chat waits for the user's answer. */
+    waiting: z.boolean().optional(),
+  })
 export type ChiefMark = z.infer<typeof chiefMarkSchema>
 
 export const chiefCreateSchema = z.strictObject({
