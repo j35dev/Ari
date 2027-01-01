@@ -86,20 +86,28 @@ export function SshSetup({
   const [allowTerminal, setAllowTerminal] = useState(false)
   const [withoutSandbox, setWithoutSandbox] = useState(false)
   const alive = useRef(true)
+  /** The check whose answer still counts. */
+  const looking = useRef<symbol | null>(null)
 
   const look = useCallback(async () => {
+    const me = Symbol()
+    looking.current = me
     setBusy('check')
+    setProgress(null)
     setFailure(null)
     setCheck(null)
     try {
       const result = await rpc.invoke('machines.sshCheck', { address })
-      if (!alive.current) return
+      if (looking.current !== me) return
       if (result.ok) setCheck(result.check)
       else setFailure(result.failure)
     } catch (error) {
-      if (alive.current) setFailure(unnamed('check', error))
+      if (looking.current === me) setFailure(unnamed('check', error))
     } finally {
-      if (alive.current) setBusy(null)
+      if (looking.current === me) {
+        looking.current = null
+        setBusy(null)
+      }
     }
   }, [address])
 
@@ -108,11 +116,16 @@ export function SshSetup({
     void look()
     return () => {
       alive.current = false
+      // Nobody waits for the answer any more, so a computer that sleeps is left alone.
+      if (looking.current !== null) {
+        looking.current = null
+        void rpc.invoke('machines.sshCancel', { address }).catch(() => undefined)
+      }
     }
-  }, [look])
+  }, [address, look])
 
   useEffect(() => {
-    if (busy !== 'setup') return
+    if (busy === null) return
     const timer = setInterval(() => {
       void rpc.invoke('machines.sshProgress', { address }).then(
         (value) => {
@@ -151,14 +164,33 @@ export function SshSetup({
     }
   }
 
+  async function cancelSetup(): Promise<void> {
+    const cancelled = await rpc.invoke('machines.sshCancel', { address }).catch(() => false)
+    if (cancelled) onClose()
+  }
+
   const name = address.trim().replace(/^ssh:\/\//i, '')
   if (busy === 'setup' || (busy === 'check' && failure === null))
     return (
-      <div aria-live="polite" className="flex items-center gap-3 px-4 py-3.5 text-[13px] text-fg">
+      <div className="flex min-h-[52px] items-center gap-3 px-4 py-2 text-[13px] text-fg">
         <Spinner size="sm" className="shrink-0 text-fg-subtle" />
-        {busy === 'check'
-          ? `Checking ${name}`
-          : `${DOING[progress?.step ?? 'connect']}${progress?.percent == null ? '' : ` · ${progress.percent}%`}`}
+        <p aria-live="polite" className="min-w-0 flex-1">
+          {progress?.waking
+            ? `Waking up ${name}`
+            : busy === 'check'
+              ? `Checking ${name}`
+              : `${DOING[progress?.step ?? 'connect']}${progress?.percent == null ? '' : ` · ${progress.percent}%`}`}
+        </p>
+        {/* Once the setup itself runs there, it is not cut off half way. */}
+        {(busy === 'check' || progress?.waking) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={busy === 'check' ? onClose : () => void cancelSetup()}
+          >
+            Cancel
+          </Button>
+        )}
       </div>
     )
 

@@ -10,8 +10,10 @@ import {
   CHECK_SCRIPT,
   HOST_SERVICE,
   setupScript,
+  WAKE_SCRIPT,
   type SetupOptions,
 } from './ssh-scripts'
+import { retryRefused } from './ssh-retry'
 import { SshError, type SshTunnels } from './ssh-tunnel'
 
 const RELEASES = 'https://github.com/j35dev/Ari/releases/download'
@@ -185,6 +187,7 @@ export interface SshSetupDeps {
 export class SshSetup {
   readonly #deps: SshSetupDeps
   readonly #progress = new Map<string, SshSetupProgress>()
+  readonly #reaching = new Map<string, AbortController>()
   #release: Promise<AriRelease> | null = null
 
   constructor(deps: SshSetupDeps) {
@@ -197,6 +200,33 @@ export class SshSetup {
   report(origin: string, progress: SshSetupProgress | null): void {
     if (progress === null) this.#progress.delete(origin)
     else this.#progress.set(origin, progress)
+  }
+
+  /** Ends a check or the wait before a setup. A script that may change something is never cut off. */
+  cancel(origin: string): boolean {
+    const reaching = this.#reaching.get(origin)
+    reaching?.abort(new SshSetupError('connect', 'Cancelled.'))
+    return reaching !== undefined
+  }
+  /** Runs a script that changes nothing, again and again while the computer may be waking up. */
+  async #reach(origin: string, script: string): Promise<{ stdout: string }> {
+    const reaching = new AbortController()
+    const { signal } = reaching
+    this.#reaching.set(origin, reaching)
+    try {
+      return await retryRefused(
+        () => this.#deps.tunnels.run(origin, script, { timeoutMs: CHECK_TIMEOUT_MS, signal }),
+        {
+          signal,
+          onRefused: () => this.report(origin, { step: 'connect', percent: null, waking: true }),
+        },
+      )
+    } finally {
+      if (this.#reaching.get(origin) === reaching) {
+        this.#reaching.delete(origin)
+        this.report(origin, null)
+      }
+    }
   }
 
   #findRelease(): Promise<AriRelease> {
@@ -212,9 +242,7 @@ export class SshSetup {
   async check(typed: string): Promise<SshCheck> {
     const address = addressOf(typed)
     const { origin } = address
-    const { stdout } = await this.#deps.tunnels.run(origin, CHECK_SCRIPT, {
-      timeoutMs: CHECK_TIMEOUT_MS,
-    })
+    const { stdout } = await this.#reach(origin, CHECK_SCRIPT)
     const { values, missing } = readReport(stdout)
     const target = origin.slice('ssh://'.length)
     const system = values.get('system') ?? ''
@@ -308,6 +336,11 @@ export class SshSetup {
           ? 'ok'
           : sandbox,
     }
+  }
+
+  /** Waits until the computer lets SSH in, since a setup script is only ever sent once. */
+  async wake(origin: string): Promise<void> {
+    await this.#reach(origin, WAKE_SCRIPT)
   }
 
   /**

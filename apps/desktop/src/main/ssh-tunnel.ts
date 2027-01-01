@@ -59,8 +59,9 @@ export function findSsh(
   return folders.map((folder) => join(folder, name)).find(isFile) ?? null
 }
 
+/** Waiting can fix `no_answer` and `not_ready`; a person has to fix the others. */
 export type SshReason =
-  'host_not_running' | 'not_ready' | 'sign_in' | 'host_key' | 'no_answer' | 'other'
+  'host_not_running' | 'sign_in' | 'host_key' | 'no_answer' | 'not_ready' | 'other'
 
 /** An SSH failure, with what a person can do about it. */
 export class SshError extends RemoteError {
@@ -127,6 +128,12 @@ export function sshFailure(
         'sign_in',
         `SSH was refused by ${target}, or it asks for a password. Set up an SSH key, so that “${command}” signs in without a question.`,
         command,
+      )
+    // A name server that is away for now is not a typing mistake.
+    if (/Could not resolve hostname(?!.*(temporary failure|try again))/i.test(exit.stderr))
+      return new SshError(
+        'other',
+        `SSH does not know the name of ${target}. Check its spelling, and your SSH config.`,
       )
     return new SshError(
       'no_answer',
@@ -267,7 +274,7 @@ export class SshTunnels {
   async run(
     origin: string,
     script: string,
-    options: { onLine?: (line: string) => void; timeoutMs?: number } = {},
+    options: { onLine?: (line: string) => void; timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<{ code: number | null; stdout: string; stderr: string }> {
     const address = parseSshAddress(origin)
     const child = this.#spawn(address, REMOTE_SCRIPT)
@@ -277,8 +284,13 @@ export class SshTunnels {
       partial = lines.pop()!.slice(-MAX_OUTPUT_BYTES)
       for (const line of lines) options.onLine?.(line)
     })
+    const stop = (): void => void child.kill()
+    options.signal?.addEventListener('abort', stop)
     child.stdin.end(script)
-    const exit = await this.#finished(address, child, options.timeoutMs)
+    const exit = await this.#finished(address, child, options.timeoutMs).finally(() =>
+      options.signal?.removeEventListener('abort', stop),
+    )
+    options.signal?.throwIfAborted()
     // 255 is SSH's own; the scripts sent here never use it.
     if (exit.code === 255) throw sshFailure(address, { ...exit, stdout: '' })
     return exit

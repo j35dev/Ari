@@ -1,48 +1,55 @@
 import { RemoteError } from '@ari/remote-client'
-import { SshError } from './ssh-tunnel'
+import { SshError, type SshReason } from './ssh-tunnel'
 
+const PAUSE_MS = 2_000
 const LIMIT_MS = 90_000
-const PAUSES_MS = [1000, 2000, 3000, 5000]
+/** What waiting can fix: a sandbox that sleeps wakes for SSH, but refuses the first attempts. */
+const PASSING: readonly SshReason[] = ['no_answer', 'not_ready']
 
-/** A computer that is asleep or still starting answers later. Nothing else changes by itself. */
+/** Also true of a computer without SSH that did not answer. */
 export function waitingHelps(error: unknown): boolean {
   return error instanceof SshError
-    ? error.reason === 'no_answer' || error.reason === 'not_ready'
+    ? PASSING.includes(error.reason)
     : error instanceof RemoteError && error.code === 'unreachable'
 }
 
-/** Repeats an attempt that changes nothing when it fails, for as long as waiting can help. */
+/**
+ * Repeats a connection while the computer at the other end may be waking
+ * up, and fails at once on anything else. Only for an attempt that changes
+ * nothing there: one that was cut off may have run. No attempt starts after
+ * `limitMs`. An abort ends the wait; an attempt that runs has to end itself.
+ */
 export async function retryRefused<T>(
   attempt: () => Promise<T>,
-  options: {
-    signal: AbortSignal
-    onRefused?: (error: unknown) => void
-    limitMs?: number
-    pausesMs?: readonly number[]
-  },
+  {
+    signal,
+    onRefused,
+    limitMs = LIMIT_MS,
+  }: { signal: AbortSignal; onRefused?: () => void; limitMs?: number },
 ): Promise<T> {
-  const { signal, pausesMs = PAUSES_MS } = options
-  const end = Date.now() + (options.limitMs ?? LIMIT_MS)
-  for (let count = 0; ; count++) {
+  const end = Date.now() + limitMs
+  for (;;) {
     signal.throwIfAborted()
     try {
       return await attempt()
     } catch (error) {
       signal.throwIfAborted()
-      const pause = pausesMs[Math.min(count, pausesMs.length - 1)] ?? 0
-      if (!waitingHelps(error) || Date.now() + pause > end) throw error
-      options.onRefused?.(error)
-      await new Promise<void>((resolve, reject) => {
-        const stop = (): void => {
-          clearTimeout(timer)
-          reject(signal.reason as Error)
-        }
-        const timer = setTimeout(() => {
-          signal.removeEventListener('abort', stop)
-          resolve()
-        }, pause)
-        signal.addEventListener('abort', stop, { once: true })
-      })
+      if (!waitingHelps(error) || Date.now() + PAUSE_MS > end) throw error
     }
+    onRefused?.()
+    await pause(signal)
   }
+}
+
+function pause(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, PAUSE_MS)
+    signal.addEventListener('abort', done)
+    if (signal.aborted) done()
+  })
 }

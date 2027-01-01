@@ -30,6 +30,7 @@ afterEach(async () => {
 
 /** A real gateway, signing identity and control channel, reached only as a host is. */
 async function host(dir = tempDir('ari-ssh-host-')) {
+  const origins: string[] = [SSH_ROUTE_AUDIENCE]
   const remote = new RemoteService(
     {
       engine: {} as Engine,
@@ -47,10 +48,10 @@ async function host(dir = tempDir('ari-ssh-host-')) {
       listModels: async () => [],
       mintSessionId: () => 'sess_1',
       clientOrigin: () => null,
-      allowedOrigins: () => [SSH_ROUTE_AUDIENCE],
+      allowedOrigins: () => origins,
       routeSigning: {
         secretBox: () => hostSecretBox(dir),
-        servedOrigins: () => [SSH_ROUTE_AUDIENCE],
+        servedOrigins: () => origins,
       },
     },
     { port: 0 },
@@ -72,6 +73,7 @@ async function host(dir = tempDir('ari-ssh-host-')) {
   const box = {
     sessions: (): unknown[] => [],
     dir,
+    origins,
     remote,
     run,
     endpoint: control.path,
@@ -124,12 +126,13 @@ function client(
   tunnels: SshTunnelDeps,
   dir = tempDir('ari-ssh-client-'),
   deps: Partial<MachinesServiceDeps> = {},
+  network: ConstructorParameters<typeof MachineNetwork>[0] = {},
 ) {
   const box = aesGcmSecretBox(randomBytes(32))
   const machines = new MachinesService({
     dir,
     secretBox: () => box,
-    network: new MachineNetwork({ tunnels: new SshTunnels(tunnels) }),
+    network: new MachineNetwork({ tunnels: new SshTunnels(tunnels), ...network }),
     decisionPollMs: 5,
     ...deps,
   })
@@ -405,6 +408,40 @@ describe('setting up a computer over SSH', () => {
     expect(await machines.query(id, { op: 'project.list' })).toMatchObject([{ id: 'proj_1' }])
   }, 30_000)
 
+  it('waits for a sleeping computer after a click, and sends its setup script once', async () => {
+    const box = await host()
+    let refusals = 2
+    const ssh = fakeSsh(() => ({
+      endpoint: box.endpoint,
+      mode: refusals-- > 0 ? 'asleep' : 'run',
+    }))
+    const { machines } = client(ssh.deps)
+    const setup = machines.sshSetup(click)
+    await vi.waitFor(() => expect(machines.sshProgress('my-box')?.waking).toBe(true), 10_000)
+    expect(ssh.scripts.some((script) => script.includes('start_ari'))).toBe(false)
+    expect(await setup).toMatchObject({ ok: true })
+    expect(ssh.scripts.filter((script) => script.includes('start_ari'))).toHaveLength(1)
+
+    const { id } = machines.list()[0]!
+    for (const child of ssh.children) child.kill()
+    await Promise.all(ssh.children.map(ended))
+    refusals = 1
+    expect(await machines.connect(id)).toMatchObject({ status: 'offline' })
+    refusals = 2
+    expect(await machines.reach(id)).toMatchObject({ status: 'connected' })
+  }, 40_000)
+
+  it('ends a check that is cancelled, and its SSH process', async () => {
+    const ssh = fakeSsh(() => ({ mode: 'silent' }))
+    const { machines } = client(ssh.deps)
+    const checking = machines.sshCheck('my-box')
+    await vi.waitFor(() => expect(ssh.children).toHaveLength(1))
+    expect(machines.sshCancel('my-box')).toBe(true)
+    expect(await checking).toMatchObject({ ok: false, failure: { step: 'connect' } })
+    await ended(ssh.children[0]!)
+    expect(machines.sshCancel('my-box')).toBe(false)
+  })
+
   it('sends nothing for an address that is not one', async () => {
     const ssh = fakeSsh(() => ({}))
     const { machines } = client(ssh.deps)
@@ -431,7 +468,7 @@ describe('the SSH client', () => {
   it.each([
     [255, 'Host key verification failed.', /does not know the host key/],
     [255, 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!', /has changed/],
-    [255, 'Could not resolve hostname', /could not connect/],
+    [255, 'Could not resolve hostname', /does not know the name of box/],
     [1, 'Error: Cannot find module', /not installed/],
   ])('exit %i with %j is named', (code, stderr, message) => {
     expect(sshFailure(parseSshAddress('ssh://box'), { code, stdout: '', stderr }).message).toMatch(
@@ -442,19 +479,28 @@ describe('the SSH client', () => {
 
 describe('a computer that is asleep', () => {
   /** Paired and connected, with a switch for what SSH does next. */
-  async function paired(deps: Partial<MachinesServiceDeps> = {}, tunnel: SshTunnelDeps = {}) {
+  async function paired(
+    deps: Partial<MachinesServiceDeps> = {},
+    tunnel: SshTunnelDeps = {},
+    network: Parameters<typeof client>[3] = {},
+  ) {
     const box = await host()
     const pause = join(tempDir('ari-ssh-pause-'), 'paused')
     const modes: string[] = []
     const ssh = fakeSsh(() => ({ endpoint: box.endpoint, pause, mode: modes.shift() ?? 'run' }))
     const phases: (string | undefined)[] = []
-    const { machines } = client({ ...ssh.deps, heardMs: 0, ...tunnel }, undefined, {
-      wakingAfterMs: 60_000,
-      onChange: ([view]) => {
-        if (phases.at(-1) !== view?.reaching) phases.push(view?.reaching)
+    const { machines } = client(
+      { ...ssh.deps, heardMs: 0, ...tunnel },
+      undefined,
+      {
+        wakingAfterMs: 60_000,
+        onChange: ([view]) => {
+          if (phases.at(-1) !== view?.reaching) phases.push(view?.reaching)
+        },
+        ...deps,
       },
-      ...deps,
-    })
+      network,
+    )
     const { id } = await machines.add('ssh://my-box')
     const pending = await vi.waitFor(() => {
       expect(box.remote.state().pending).not.toBeNull()
@@ -548,6 +594,66 @@ describe('a computer that is asleep', () => {
     },
     30_000,
   )
+
+  describe('that has a second address', () => {
+    async function paired2() {
+      let down = false
+      const asleep = await paired(
+        { allowLoopback: true },
+        {},
+        {
+          allowLoopback: true,
+          resolve: async () => {
+            if (down) throw new Error('This address leads nowhere.')
+            return [{ address: '127.0.0.1', family: 4 }]
+          },
+        },
+      )
+      const origin = asleep.box.remote.state().origin!.replace('127.0.0.1', 'localhost')
+      // A host signs for one address at a time.
+      const servedAt = (address: string) => void asleep.box.origins.splice(0, 1, address)
+      servedAt(origin)
+      await asleep.machines.addRoute(asleep.id, origin)
+      servedAt(SSH_ROUTE_AUDIENCE)
+      down = true
+      await asleep.sleep()
+      const answers = () => {
+        servedAt(origin)
+        down = false
+      }
+      return { ...asleep, origin, answers }
+    }
+
+    it('is reached there before Ari waits for SSH', async () => {
+      const { answers, id, machines, modes, origin } = await paired2()
+      answers()
+      modes.push('asleep', 'asleep', 'asleep')
+      expect(await machines.reach(id)).toMatchObject({
+        status: 'connected',
+        effectiveRoute: origin,
+      })
+      expect(modes).toHaveLength(2)
+    }, 30_000)
+
+    it('is woken over SSH when that one does not answer', async () => {
+      const { id, machines, modes, phases } = await paired2()
+      modes.push('asleep', 'asleep')
+      expect(await machines.reach(id)).toMatchObject({
+        status: 'connected',
+        effectiveRoute: 'ssh://my-box',
+      })
+      expect(phases).toEqual(['connecting', 'waking', undefined])
+    }, 30_000)
+
+    it('fails at once when SSH says that waiting cannot help', async () => {
+      const { id, machines, modes } = await paired2()
+      modes.push('refused', 'asleep')
+      const view = await machines.reach(id)
+      expect(view).toMatchObject({ status: 'offline' })
+      expect(view.error).toMatch(/SSH was refused/)
+      expect(modes).toEqual(['asleep'])
+    }, 30_000)
+  })
 
   it('is given up after the limit, with what to check', async () => {
     const { id, machines, modes, sleep, ssh } = await paired({ reachLimitMs: 2500 })

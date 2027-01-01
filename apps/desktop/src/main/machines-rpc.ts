@@ -18,6 +18,7 @@ export function registerMachinesRpc(registry: RpcRegistry, machines: MachinesSer
   registry.register('machines.sshHosts', () => sshConfigHosts())
   registry.register('machines.sshCheck', (params) => machines.sshCheck(params.address))
   registry.register('machines.sshSetup', (params) => machines.sshSetup(params))
+  registry.register('machines.sshCancel', (params) => machines.sshCancel(params.address))
   registry.register('machines.sshProgress', (params) => machines.sshProgress(params.address))
   registry.register('machines.addRoute', (params) =>
     machines.addRoute(params.machineId, params.address),

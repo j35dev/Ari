@@ -179,6 +179,9 @@ export class MachinesService {
       return { ok: false, failure: setupFailure(error) }
     }
   }
+  sshCancel(address: string): boolean {
+    return this.#ssh.cancel(sshAddressOf(address).origin)
+  }
   sshProgress(address: string): SshSetupProgress | null {
     return this.#ssh.progress(sshAddressOf(address).origin)
   }
@@ -205,8 +208,8 @@ export class MachinesService {
         ),
       }
     this.#settingUp.add(origin)
-    this.#ssh.report(origin, { step: 'connect', percent: null })
     try {
+      await this.#ssh.wake(origin)
       await this.#ssh.prepare(origin, params)
       this.#ssh.report(origin, { step: 'pair', percent: null })
       // A tunnel from before leads to a host that may have been replaced.
@@ -538,19 +541,16 @@ export class MachinesService {
       try {
         return await retryRefused(
           async () => {
+            // Every saved route gets its turn before the next pause.
             const view = await this.connect(machineId, true)
-            if (view.status === 'offline')
-              throw this.#failures.get(machineId) ?? new RemoteError('unreachable', NO_ANSWER)
-            return view
+            if (view.status !== 'offline') return view
+            const failure =
+              this.#failures.get(machineId) ?? new RemoteError('unreachable', NO_ANSWER)
+            // One that was cut short says nothing about the computer.
+            if (!stop.signal.aborted) refusal = failure
+            throw failure
           },
-          {
-            signal: stop.signal,
-            limitMs,
-            onRefused: (error) => {
-              refusal = error
-              wakes()
-            },
-          },
+          { signal: stop.signal, limitMs, onRefused: wakes },
         )
       } catch (error) {
         // An attempt that was cut short ends first, so that it has no last word.
@@ -675,7 +675,7 @@ export class MachinesService {
         }
         return this.#view(this.#registry.get(machineId))
       } catch (error) {
-        lastFailure = error
+        if (weightOf(error) >= weightOf(lastFailure)) lastFailure = error
         if (connection !== undefined) this.#drop(machineId, connection, true)
         // A tunnel that led nowhere would only keep the computer awake.
         this.#closeTunnel(route)
@@ -1668,6 +1668,18 @@ function registryUnavailable(): RemoteError {
   )
 }
 
+/**
+ * Which of the failures of several routes to go by: a host that took the access
+ * away, then SSH, which knows whether the computer may only be asleep.
+ */
+const weightOf = (error: unknown): number =>
+  error instanceof SshError
+    ? 2
+    : !(error instanceof RemoteError) || error.code === 'unreachable'
+      ? 0
+      : error.code === 'access_revoked'
+        ? 3
+        : 1
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : 'This address could not be read.'
 

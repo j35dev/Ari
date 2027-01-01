@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { approveScript, CHECK_SCRIPT, setupScript, shellQuote } from './ssh-scripts'
 import { findRelease, isOlder, setupFailure, SshSetup, type AriRelease } from './ssh-setup'
-import { sshFailure } from './ssh-tunnel'
+import { sshFailure, type SshTunnels } from './ssh-tunnel'
 import { parseSshAddress } from './ssh-address'
 
 const release: AriRelease = {
@@ -150,6 +150,59 @@ describe('what a check finds', () => {
     const older = setup(lines({ ...linux, by: 'ari', version: '0.5.0' }), gone)
     expect(await older.ssh.check('box')).toMatchObject({ usable: true, install: null })
     await expect(setup(lines(linux), gone).ssh.check('box')).rejects.toThrow('none')
+  })
+})
+
+describe('a computer that is asleep', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const asleep = () =>
+    sshFailure(parseSshAddress('ssh://box'), { code: 255, stdout: '', stderr: 'Connection reset' })
+  const sleeper = () => {
+    vi.useFakeTimers()
+    const run = vi.fn<SshTunnels['run']>(async () => Promise.reject(asleep()))
+    return {
+      run,
+      ssh: new SshSetup({ version: '0.6.0', tunnels: { run }, release: async () => release }),
+    }
+  }
+
+  it('is checked again until it is awake, and says so meanwhile', async () => {
+    const { run, ssh } = sleeper()
+    const found = ssh.check('box')
+    await vi.advanceTimersByTimeAsync(2_500)
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(ssh.progress('ssh://box')).toEqual({ step: 'connect', percent: null, waking: true })
+    run.mockResolvedValue({ code: 0, stdout: lines(linux), stderr: '' })
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await found).toMatchObject({ address: 'ssh://box' })
+    expect(ssh.progress('ssh://box')).toBeNull()
+    expect(ssh.cancel('ssh://box')).toBe(false)
+  })
+
+  it('gives up after about 90 seconds', async () => {
+    const { ssh } = sleeper()
+    const failure = ssh.check('box').catch((error: unknown) => setupFailure(error))
+    await vi.advanceTimersByTimeAsync(92_000)
+    expect(await failure).toMatchObject({ step: 'connect', command: 'ssh box' })
+  })
+
+  it('is left alone once the wait is cancelled', async () => {
+    const { run, ssh } = sleeper()
+    const failure = ssh.wake('ssh://box').catch((error: unknown) => setupFailure(error))
+    await vi.advanceTimersByTimeAsync(2_500)
+    expect(ssh.cancel('ssh://box')).toBe(true)
+    expect(await failure).toMatchObject({ message: 'Cancelled.' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(run.mock.calls[0]![2]?.signal?.aborted).toBe(true)
+  })
+
+  it('never gets a setup script twice', async () => {
+    const { run, ssh } = sleeper()
+    await expect(ssh.prepare('ssh://box', options)).rejects.toThrow(/could not connect/)
+    expect(run).toHaveBeenCalledTimes(1)
   })
 })
 

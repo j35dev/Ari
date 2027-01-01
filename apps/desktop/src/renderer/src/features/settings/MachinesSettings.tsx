@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Monitor, Radar, RefreshCw } from 'lucide-react'
 import { Button } from '@ari/ui/button'
 import { Input } from '@ari/ui/input'
@@ -371,6 +371,8 @@ function MachineCard({
   const [removing, setRemoving] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  /** The user ended the last Reconnect, so that it did not connect is no news. */
+  const cancelled = useRef(false)
   const run = async (action: () => Promise<unknown>): Promise<void> => {
     setBusy(true)
     setFailure(null)
@@ -472,16 +474,36 @@ function MachineCard({
                 New session
               </Button>
             )}
-            {(machine.status === 'offline' || machine.status === 'connected') && (
+            {machine.reaching ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  cancelled.current = true
+                  void rpc
+                    .invoke('machines.stopConnecting', { machineId: machine.id })
+                    .catch(() => undefined)
+                }}
+              >
+                Cancel
+              </Button>
+            ) : machine.status === 'offline' || machine.status === 'connected' ? (
               <Button
                 size="sm"
                 variant="ghost"
                 disabled={busy}
-                onClick={() => void run(() => connectMachine(machine.id))}
+                onClick={() => {
+                  cancelled.current = false
+                  void run(() =>
+                    connectMachine(machine.id).catch((error: unknown) => {
+                      if (!cancelled.current) throw error
+                    }),
+                  )
+                }}
               >
                 Reconnect
               </Button>
-            )}
+            ) : null}
             {machine.sshUpdate && !updating && (
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setUpdating(true)}>
                 Update Ari there
@@ -651,8 +673,15 @@ function MachineCard({
           </NoticeRow>
         )}
 
-        {(failure ?? machine.error) && (
-          <p role="alert" className="px-4 py-3 text-[13px] text-danger">
+        {!machine.reaching && (failure ?? machine.error) && (
+          <p
+            role={failure ? 'alert' : undefined}
+            className={cx(
+              'px-4 py-3 text-[13px]',
+              // A computer that only went to sleep is nothing to worry about.
+              !failure && machine.status === 'offline' ? 'text-fg-muted' : 'text-danger',
+            )}
+          >
             {failure ??
               (typeof machine.error === 'string' ? machine.error : messageOf(machine.error))}
           </p>

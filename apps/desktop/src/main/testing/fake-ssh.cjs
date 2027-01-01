@@ -13,11 +13,11 @@ if (process.env.ARI_TEST_PAUSE) {
     while (existsSync(process.env.ARI_TEST_PAUSE)) Atomics.wait(still, 0, 0, 20)
   }, 10).unref()
 }
-if (mode === 'asleep') {
-  process.stderr.write('ssh: connect to host box port 22: Connection refused\n')
-  process.exitCode = 255
-} else if (mode === 'refused') {
+if (mode === 'refused') {
   process.stderr.write('dev@box: Permission denied (publickey). token=secret\n')
+  process.exitCode = 255
+} else if (mode === 'asleep') {
+  process.stderr.write('Connection closed by UNKNOWN port 65535\n')
   process.exitCode = 255
 } else if (mode === 'missing') process.exitCode = 127
 else if (mode === 'silent') setInterval(() => undefined, 1000)

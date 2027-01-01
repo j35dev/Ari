@@ -140,6 +140,8 @@ export interface SshSetupProgress {
   step: SshSetupStep
   /** Of the download only. */
   percent: number | null
+  /** It refused a first connection and may be waking up. Only then can a setup be cancelled. */
+  waking?: boolean
 }
 /** Named failures survive Electron IPC; unknown IPC failures remain uncertain. */
 export const machineFailureSchema = z
@@ -193,6 +195,8 @@ export const machinesRpcParams = {
       withoutSandbox: z.boolean(),
     })
     .strict(),
+  /** Ends a check, or a setup that still waits for the computer to wake up. */
+  'machines.sshCancel': z.object({ address: z.string().min(1).max(2048) }).strict(),
   'machines.sshProgress': z.object({ address: z.string().min(1).max(2048) }).strict(),
   'machines.pair': machineRef.extend({
     displayName: z.string().trim().min(1).max(80),
@@ -228,6 +232,8 @@ export interface MachinesRpcResults {
   'machines.sshHosts': string[]
   'machines.sshCheck': SshCheckResult
   'machines.sshSetup': SshSetupResult
+  /** False when there was nothing left to cancel. */
+  'machines.sshCancel': boolean
   'machines.sshProgress': SshSetupProgress | null
   'machines.pair': MachinePairingView
   'machines.pairStatus': MachinePairingView
