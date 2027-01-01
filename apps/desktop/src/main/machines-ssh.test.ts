@@ -489,7 +489,7 @@ describe('a computer that is asleep', () => {
     const modes: string[] = []
     const ssh = fakeSsh(() => ({ endpoint: box.endpoint, pause, mode: modes.shift() ?? 'run' }))
     const phases: (string | undefined)[] = []
-    const { machines } = client(
+    const { machines, dir } = client(
       { ...ssh.deps, heardMs: 0, ...tunnel },
       undefined,
       {
@@ -509,6 +509,10 @@ describe('a computer that is asleep', () => {
     box.remote.approve(pending.invitationId, pending.confirmationCode)
     await vi.waitFor(() => expect(machines.list()[0]?.versionReady).toBe(true))
     await machines.query(id, { op: 'project.list' })
+    // The key of the host is learned right after that, and a second address needs it.
+    await vi.waitFor(() =>
+      expect(new MachinesRegistry(join(dir, 'machines.json')).get(id).hostKey).not.toBeNull(),
+    )
     const tunnels = () => ssh.calls.filter((args) => args.at(-1)?.endsWith(' bridge')).length
     /** What a sandbox that paused itself a while ago looks like: SSH gave up on it. */
     const sleep = async () => {
