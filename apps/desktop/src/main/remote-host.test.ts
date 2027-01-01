@@ -952,6 +952,15 @@ describe('agent actions', () => {
     ])
   })
 
+  it('says plainly that a Stop came too late, and does not leave it open', async () => {
+    const reason = 'no active turn to interrupt'
+    const { host, engine } = await grantedHost()
+    engine.dispatch = async () => ({ accepted: false, reason })
+    expect(
+      await host.execute(CALLER, command('session.interrupt', { sessionId: 'sess_a' })),
+    ).toEqual({ ok: true, result: { accepted: false, reason } })
+  })
+
   it('maps each remote command onto the engine command it names', async () => {
     const { host, engine } = await grantedHost()
 

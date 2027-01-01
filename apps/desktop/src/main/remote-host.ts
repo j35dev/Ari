@@ -1909,6 +1909,11 @@ export function createRemoteHost(deps: RemoteHostDeps): RemoteHost {
         }
       }
     }
+    if (command.op === 'session.interrupt') {
+      const outcome = await engine.dispatch(commandToEngine(command))
+      // Too late is an answer: a conflict would leave the sender unsure, and its chat locked.
+      return { ok: true, result: { accepted: outcome.accepted, reason: outcome.reason } }
+    }
     return dispatch(commandToEngine(command))
   }
 
