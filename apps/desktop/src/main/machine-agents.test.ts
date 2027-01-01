@@ -1,6 +1,6 @@
 /* eslint-disable require-yield -- A fake agent may only work and answer, without a report in between. */
 // @vitest-environment node
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { OrchestrationTaskRecord } from '@ari/contracts/orchestration'
@@ -174,4 +174,15 @@ it('runs a task on the machine, whose checked result goes into the project', asy
   ).toMatchObject({ status: 'integrated' })
   expect(text(join(sides.pcRepo, 'task.txt'))).toBe('by a task\n')
   expect(await sides.host.store.listSessions()).toHaveLength(1)
+})
+
+it('leaves neither the agent switch nor remembered chats of a machine that was removed', async () => {
+  const sides = await pair()
+  const memory = join(sides.root, 'pc', 'ari', 'machines', 'memory')
+  await sides.service.query(sides.machineId, { op: 'session.list' })
+  await vi.waitFor(() => expect(readdirSync(memory)).toHaveLength(1))
+  expect(sides.saved.allows(sides.machineId)).toBe(true)
+  await sides.service.remove(sides.machineId)
+  await vi.waitFor(() => expect(sides.saved.allows(sides.machineId)).toBe(false))
+  expect(readdirSync(memory)).toEqual([])
 })

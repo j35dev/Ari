@@ -37,7 +37,12 @@ async function host(dir = tempDir('ari-ssh-host-')) {
     {
       engine: {} as Engine,
       store: {
-        load: async () => ({ session: null, messages: [], lastSeq: -1 }),
+        load: async (id: string) => ({
+          session: id === 'sess_1' ? { id, projectId: 'proj_1' } : null,
+          messages: [],
+          lastSeq: -1,
+        }),
+        readConversationSnapshot: async () => ({ messages: [], controls: [], lastSeq: -1 }),
         listSessions: async () => box.sessions(),
         subscribe: () => () => {},
       } as unknown as SessionStore,
@@ -786,6 +791,8 @@ describe('a computer that is asleep', () => {
     await machines.precheck()
     expect(machines.list()[0]?.status).toBe('connected')
     now += 601_000
+    // Nobody is there when Ari reads an open chat again for its memory.
+    await machines.query(id, { op: 'session.desktop.snapshot', sessionId: 'sess_1', limit: 40 })
     await machines.precheck()
     expect(machines.list()[0]).toMatchObject({ status: 'offline', error: null })
     await Promise.all(ssh.children.map(ended))
