@@ -69,10 +69,7 @@ export type RemoteChiefCommand = z.infer<typeof remoteChiefCommandSchema>
 /** One Chief as the phone's home shows it. */
 export interface RemoteChief
   extends
-    Pick<
-      Chief,
-      'id' | 'projectId' | 'name' | 'look' | 'driverKind' | 'modelId' | 'effort' | 'agents'
-    >,
+    Pick<Chief, 'id' | 'projectId' | 'name' | 'look' | 'driverKind' | 'modelId' | 'effort'>,
     Omit<ChiefView, 'chief'> {
   /** Its chat; null when that was deleted or archived, until `chiefs.open`. */
   sessionId: string | null

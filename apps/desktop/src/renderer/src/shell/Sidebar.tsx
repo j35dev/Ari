@@ -30,7 +30,7 @@ import { AriaMark } from '@ari/ui/aria-mark'
 import { visibleProjects, visibleSessions } from '../features/aria/visibility'
 import { transitions } from '@ari/ui/motion'
 import { projectLabel, type ProjectStatus } from '@ari/contracts/project'
-import type { ChiefView } from '@ari/contracts/chiefs'
+import type { ChiefMark, ChiefView } from '@ari/contracts/chiefs'
 import type { SessionSummary } from '@ari/contracts/rpc'
 import { SessionActivityMark, useTickingText } from '../features/moment'
 import {
@@ -76,6 +76,7 @@ import {
 import { resolveChord } from '../lib/chord'
 import { setBotsRoute } from '../features/bots/bots-store'
 import { ChiefsSection } from '../features/chiefs/ChiefsSection'
+import type { UnreadChief } from '../features/chiefs/chiefs-store'
 import {
   archiveTargetIds,
   childIndex,
@@ -1747,6 +1748,8 @@ function DraggableProjectGroup({
   )
 }
 
+const NO_CHATS: ReadonlyMap<string, ChiefMark> = new Map()
+
 type SessionsUnderProjectsProps = SessionRowHandlers &
   ProjectActions & {
     sessions: SessionSummary[]
@@ -1764,7 +1767,11 @@ type SessionsUnderProjectsProps = SessionRowHandlers &
     searchQuery?: string
     onSearchQueryChange?: (query: string) => void
     /** Opens a Chief's chat. Absent where Chiefs are not offered. */
-    onOpenChief?: (view: ChiefView) => void
+    onOpenChief?: (view: ChiefView | UnreadChief) => void
+    /** Whose chat each Chief's session is. Those sessions are left out of `sessions`. */
+    chiefChats?: ReadonlyMap<string, ChiefMark>
+    /** Chats of Chiefs the user turned off that wait for an answer; nothing else lists them. */
+    hiddenAsking?: readonly { id: string; name: string }[]
   }
 
 /**
@@ -1805,6 +1812,8 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
   searchQuery,
   onSearchQueryChange,
   onOpenChief,
+  chiefChats = NO_CHATS,
+  hiddenAsking = [],
   knownProjectNames,
   ...actions
 }: SessionsUnderProjectsProps) {
@@ -2343,7 +2352,30 @@ const SessionsUnderProjectsBody = memo(function SessionsUnderProjectsBody({
             </button>
           </div>
           {onOpenChief ? (
-            <ChiefsSection activeSessionId={activeSessionId} query={trimmed} onOpen={onOpenChief} />
+            <ChiefsSection
+              activeSessionId={activeSessionId}
+              query={trimmed}
+              chats={chiefChats}
+              onOpen={onOpenChief}
+            />
+          ) : null}
+          {hiddenAsking.length > 0 ? (
+            <div className="flex shrink-0 flex-col gap-px px-2.5 pt-3.5">
+              {hiddenAsking.map(({ id, name }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-current={id === activeSessionId ? 'page' : undefined}
+                  onClick={() => handlers.onSelect(id)}
+                  className={cx(NAV_ROW_SHAPE, id === activeSessionId ? rowSelected : NAV_ROW_IDLE)}
+                >
+                  <span className="grid size-4 shrink-0 place-items-center">
+                    <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{name} needs your answer</span>
+                </button>
+              ))}
+            </div>
           ) : null}
           {/* The list's shape and the one way to grow it. The switch steps aside
               while a search flattens the list; Bots has no project to add. */}

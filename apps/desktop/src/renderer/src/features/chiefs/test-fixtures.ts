@@ -9,7 +9,6 @@ export function chiefFixture(patch: Partial<Chief> = {}): Chief {
     driverKind: 'claude',
     modelId: 'opus',
     effort: null,
-    agents: null,
     permissionMode: 'full',
     instructions: '',
     maxAgents: 3,

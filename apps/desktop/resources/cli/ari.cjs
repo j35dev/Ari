@@ -69,9 +69,7 @@ const CHIEF_USAGE = [
   'Options for create and update:',
   '  --effort <level> --permission <mode> --instructions "<standing instructions>" --max-agents <1-16>',
   `  --shape pebble|round|block|dome|tri|hex|cloud|gem|pill|ghost --colour ${LOOK_COLOURS.join('|')}`,
-  '  --agents-agent <provider> --agents-model <model> [--agents-effort <level>]   What its agents run on; the Chief\u2019s own when unset.',
   '  create only: --adopt <sessionId>   Turn an existing project lead into the Chief, history included.',
-  '  update only: --agents-same           Put its agents back on the Chief\u2019s own provider and model.',
 ].join('\n')
 const failure = (code, message) => ({ ok: false, error: { code, message } })
 
@@ -93,7 +91,6 @@ function parse(argv) {
     'reset',
     'preview',
     'quiet',
-    'agents-same',
   ])
   for (let i = 0; i < argv.length; i++) {
     const item = argv[i]
@@ -126,9 +123,6 @@ function parse(argv) {
     'max-agents',
     'shape',
     'colour',
-    'agents-agent',
-    'agents-model',
-    'agents-effort',
     'adopt',
     'bot',
     'bots',
@@ -772,21 +766,12 @@ function parse(argv) {
     } else throw new Error(usage)
   } else if (group === 'chief') {
     const brain = ['agent', 'model', 'effort']
-    const agents = ['agents-agent', 'agents-model', 'agents-effort']
     const look = ['shape', 'colour']
-    const profile = [
-      'name',
-      ...brain,
-      'permission',
-      'instructions',
-      'max-agents',
-      ...look,
-      ...agents,
-    ]
+    const profile = ['name', ...brain, 'permission', 'instructions', 'max-agents', ...look]
     const options = {
       list: [],
       create: [...profile, 'project', 'adopt'],
-      update: [...profile, 'agents-same'],
+      update: [...profile],
       ask: ['wait'],
       remove: [],
     }
@@ -795,12 +780,6 @@ function parse(argv) {
       if (!['key', 'timeout', 'json', ...options[verb]].includes(name))
         throw new Error(`Unsupported chief ${verb} option --${name}`)
     const given = (names) => names.some((name) => flags[name] !== undefined)
-    if (given(agents) && !(flags['agents-agent'] && flags['agents-model']))
-      throw new Error(
-        'The agents\u2019 default needs --agents-agent and --agents-model together, plus optional --agents-effort.',
-      )
-    if (flags['agents-same'] && given(agents))
-      throw new Error('Use either --agents-same or --agents-agent with --agents-model')
     const maxAgents = flags['max-agents'] === undefined ? undefined : Number(flags['max-agents'])
     if (maxAgents !== undefined && !(Number.isInteger(maxAgents) && maxAgents > 0))
       throw new Error('--max-agents takes a whole number, such as 3')
@@ -819,16 +798,6 @@ function parse(argv) {
             look: {
               ...(flags.shape ? { shape: flags.shape } : {}),
               ...(colour === undefined ? {} : { colour }),
-            },
-          }
-        : {}),
-      ...(flags['agents-same'] ? { agents: null } : {}),
-      ...(given(agents)
-        ? {
-            agents: {
-              driverKind: flags['agents-agent'],
-              modelId: flags['agents-model'],
-              effort: flags['agents-effort'] || null,
             },
           }
         : {}),

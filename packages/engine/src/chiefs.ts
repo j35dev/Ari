@@ -143,7 +143,6 @@ export class ChiefStore {
         driverKind: input.driverKind,
         modelId: input.modelId,
         effort: input.effort ?? null,
-        agents: input.agents ?? null,
         permissionMode: input.permissionMode ?? 'full',
         instructions: input.instructions ?? '',
         maxAgents: input.maxAgents ?? CHIEF_AGENTS_DEFAULT,

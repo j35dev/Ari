@@ -81,22 +81,38 @@ export function HomeScreen({
     observer.observe(title.current)
     return () => observer.disconnect()
   }, [])
+  // With Chiefs turned off a chat of theirs is sent only while it asks something: that is a
+  // card, and the agents under it keep the rows they have without it.
+  const hidden = useMemo(
+    () =>
+      new Set(
+        app.chiefsOff ? app.sessions.filter(({ chief }) => chief).map(({ id }) => id) : undefined,
+      ),
+    [app.sessions, app.chiefsOff],
+  )
+  const sessions = useMemo(
+    () => (hidden.size === 0 ? app.sessions : app.sessions.filter(({ id }) => !hidden.has(id))),
+    [app.sessions, hidden],
+  )
   const everything = useMemo(
     () =>
-      shelve(app.sessions, attention.items, {
+      shelve(sessions, attention.items?.filter((item) => !hidden.has(item.sessionId)) ?? null, {
         projectId: null,
         query: '',
         projects,
         archived: false,
       }),
-    [app.sessions, projects, attention.items],
+    [sessions, hidden, projects, attention.items],
   )
   // A Chief's chat has its tile, so it takes no row, though its work still counts as work.
   const shelves = useMemo(() => {
     const chats = new Set(app.chiefs.map((chief) => chief.sessionId))
     return everything.map((shelf) => ({
       ...shelf,
-      rows: shelf.rows.filter((row) => !chats.has(row.session.id)),
+      // The list marks them itself, which a computer from before that leaves to `chiefs.list`.
+      rows: shelf.rows.filter(
+        ({ session }) => session.chief === undefined && !chats.has(session.id),
+      ),
     }))
   }, [everything, app.chiefs])
   const rowsOf = (id: Shelf['id']): ShelfRow[] =>
@@ -108,11 +124,11 @@ export function HomeScreen({
   // A chat with a card keeps its row too, so the list is whole while something waits.
   // Aria and the bots have a card but no row here.
   const asking = useMemo(() => {
-    const listed = new Set(app.sessions.map((session) => session.id))
+    const listed = new Set(sessions.map((session) => session.id))
     return (shelves.find((shelf) => shelf.id === 'needs-you')?.rows ?? NO_ROWS).filter(
       (row) => row.pending === undefined || listed.has(row.session.id),
     )
-  }, [shelves, app.sessions])
+  }, [shelves, sessions])
   // An older desktop says which sessions wait but not what for: those are read in the chat.
   const unread = asking.filter((row) => row.pending === undefined)
   const steps = useSteps(
@@ -336,7 +352,7 @@ export function HomeScreen({
             <Unreachable className="px-4 pt-3" />
           ))}
       </div>
-      {settingUp && (
+      {settingUp && !app.chiefsOff && (
         <Suspense fallback={null}>
           <ChiefSheet
             onClose={() => setSettingUp(false)}

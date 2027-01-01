@@ -415,6 +415,8 @@ export const settingsSchema = z.object({
   experimental: z
     .object({ ariaEnabled: z.boolean().default(false) })
     .default({ ariaEnabled: false }),
+  /** Off hides every Chief; their records, chats and agents stay as they are. */
+  chiefs: z.object({ enabled: z.boolean().default(true) }).default({ enabled: true }),
   ariaVoice: ariaVoiceSettingsSchema.default(() => ariaVoiceSettingsSchema.parse({})),
   speech: speechSettingsSchema.default(() => speechSettingsSchema.parse({})),
   onboarding: onboardingSchema.optional(),
@@ -571,6 +573,7 @@ export const settingsUpdateSchema = z.object({
   ariaVoice: z.object(ariaVoiceFields).partial().optional(),
   ariCore: ariCoreSettingsSchema.partial().optional(),
   experimental: z.object({ ariaEnabled: z.boolean() }).partial().optional(),
+  chiefs: z.object({ enabled: z.boolean() }).partial().optional(),
   speech: z
     .object({
       provider: z.enum(['local', 'groq']),
@@ -696,6 +699,7 @@ export const defaultSettings: Settings = {
   snapshots: snapshotsSettingsSchema.parse({}),
   ariaVoice: ariaVoiceSettingsSchema.parse({}),
   experimental: { ariaEnabled: false },
+  chiefs: { enabled: true },
   speech: speechSettingsSchema.parse({}),
   delegation: delegationSettingsSchema.parse({}),
   version: 1,

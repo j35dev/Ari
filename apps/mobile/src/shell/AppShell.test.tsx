@@ -8,11 +8,12 @@ import { AppShell } from './AppShell'
 const app = vi.hoisted(() => ({
   origin: 'https://phone.test',
   connection: 'connected',
-  sessions: [],
+  sessions: [] as object[],
   bots: [],
   botsOffered: true,
   chiefs: [],
   chiefsOffered: false,
+  chiefsOff: false,
   session: {
     deviceId: 'phone',
     usable: true,
@@ -104,6 +105,16 @@ describe('navigation', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Leave sess_9' }))
     await waitFor(() => expect(location.search).toBe(''))
     expect(screen.getByText('Desk')).toBeTruthy()
+  })
+
+  it('opens what a turned off Chief asks as a plain chat', async () => {
+    app.chiefsOff = true
+    app.sessions = [{ id: 'sess_9', chief: { id: 'chief_1', name: 'Atlas' } }]
+    history.replaceState(null, '', '/?session=sess_9')
+    render(<AppShell />)
+    expect(await screen.findByRole('button', { name: 'Leave sess_9' })).toBeTruthy()
+    app.chiefsOff = false
+    app.sessions = []
   })
 
   it('replaces the new chat with the session it creates, so back reaches the list', async () => {

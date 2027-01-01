@@ -76,6 +76,14 @@ describe('SettingsStore', () => {
     expect(on.speech).toEqual(saved.speech)
     expect(on.delegation).toEqual(saved.delegation)
   })
+  it('has Chiefs on for a settings file from before the choice, and keeps the choice', async () => {
+    await writeFile(join(dir, 'settings.json'), JSON.stringify({ version: 1 }))
+    const store = new SettingsStore({ dir })
+    expect((await store.load()).chiefs).toEqual({ enabled: true })
+    await store.update({ chiefs: { enabled: false } })
+    await store.update({ experimental: { ariaEnabled: true } })
+    expect((await new SettingsStore({ dir }).load()).chiefs).toEqual({ enabled: false })
+  })
   it('repairs legacy Aria action binding ctrl+k without discarding speech preferences', async () => {
     await writeFile(
       join(dir, 'settings.json'),

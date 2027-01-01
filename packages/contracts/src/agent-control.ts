@@ -15,7 +15,7 @@ import {
   teamIdSchema,
   teamSchema,
 } from './bots'
-import { chiefBrainSchema, chiefIdSchema, chiefLookSchema, chiefSchema } from './chiefs'
+import { chiefIdSchema, chiefLookSchema, chiefSchema } from './chiefs'
 import { delegationRoleSchema, type DelegationRole } from './session'
 import type { ProjectAgent, ResolvedProjectAgent } from './project'
 import type { HelmProjectContext } from './helm'
@@ -73,8 +73,6 @@ const chiefFields = {
   maxAgents: chiefSchema.shape.maxAgents.optional(),
   permissionMode: permissionModeSchema.optional(),
   effort: botEffort,
-  /** What the Chief's agents run on; null puts them back on the Chief's own. */
-  agents: chiefBrainSchema.extend({ modelId: botModelId, effort: botEffort }).nullish(),
 }
 
 /** Explicit navigation only; targets are exact existing identities. */

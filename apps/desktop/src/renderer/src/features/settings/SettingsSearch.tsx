@@ -37,6 +37,11 @@ export const SETTINGS_SEARCH_INDEX = [
     keywords: 'aria coordinator experimental enable disable projects chat voice speak aloud',
   },
   {
+    section: 'settings-chiefs',
+    label: 'Chiefs',
+    keywords: 'chief project lead turn on off enable disable hide show',
+  },
+  {
     section: 'settings-speech',
     label: 'Speech to text',
     keywords:
