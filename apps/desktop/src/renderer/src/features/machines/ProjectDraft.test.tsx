@@ -5,7 +5,7 @@ import type { ComponentProps } from 'react'
 import { ProjectDraft, type ProjectDraftClient } from './ProjectDraft'
 import { groupRepositories } from './repository-groups'
 import type { SelectionHost } from './machine-policy'
-import { catalogFixture } from './fixtures.test-support'
+import { catalogFixture, desktopMachineFixture } from './fixtures.test-support'
 import { remoteModelCatalogSchema } from '@ari/contracts/remote'
 import { dropDraftIntentMemory } from '../composer/draft-recovery-store'
 import { setOnboardingShown } from '../onboarding/onboarding-presence'
@@ -29,6 +29,7 @@ let client: ProjectDraftClient
 let props: ComponentProps<typeof ProjectDraft>
 beforeEach(() => {
   localStorage.clear(); dropDraftIntentMemory(); dropDraftTextMemory(); rpc.invoke.mockReset()
+  rpc.invoke.mockImplementation(async (method: string) => (method === 'machines.connect' ? desktopMachineFixture() : undefined))
   client = {
     catalog: vi.fn(async () => remoteModelCatalogSchema.parse(catalogFixture)),
     workspaces: vi.fn<ProjectDraftClient['workspaces']>(async (projectId) => ({ projectId, truncated: false, options: [

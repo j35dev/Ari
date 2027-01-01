@@ -44,6 +44,8 @@ export interface MachineSetupInput {
   groupId: string
   /** This PC's copy of the project, which knows where it can be cloned from. */
   localProjectId: string | null
+  /** The project on that machine, where it is known, so that connecting is enough. */
+  projectThere?: string | null
 }
 
 const setups = new Map<
@@ -126,11 +128,12 @@ export const useMachineSetup = (draftId: string): MachineSetup | null =>
   useSyncExternalStore(subscribe, () => setups.get(draftId)?.setup ?? null)
 
 async function run(
-  { hostId, hostName, groupId, localProjectId }: MachineSetupInput,
+  { hostId, hostName, groupId, localProjectId, projectThere }: MachineSetupInput,
   signal: AbortSignal,
   onChange: (next: Partial<MachineSetup>) => void,
 ): Promise<string> {
   const machine = await connectMachine(hostId, signal)
+  if (projectThere) return projectThere
   if (isLooseGroup(groupId)) {
     if (machine.identity?.looseChats !== true)
       throw new Error('Update Ari on this machine to start chats without a project there.')

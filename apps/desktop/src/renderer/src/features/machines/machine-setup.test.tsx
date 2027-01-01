@@ -21,13 +21,14 @@ import { machineChoice, type SelectionHost } from './machine-policy'
 import { PAUSES_MS } from './machine-projects'
 import { endMachineSetup, useMachineSetup } from './machine-setup'
 import { ProjectDraft, type ProjectDraftClient } from './ProjectDraft'
+import type * as Reaching from './reaching'
 import { groupRepositories } from './repository-groups'
 
 const rpc = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn(() => () => {}) }))
 vi.mock('../../lib/rpc', () => ({ rpc }))
 const wake = vi.hoisted(() => ({ phase: undefined as 'connecting' | 'waking' | undefined }))
 vi.mock('./reaching', async (original) => ({
-  ...(await original<typeof import('./reaching')>()),
+  ...(await original<typeof Reaching>()),
   useReaching: () => wake.phase,
 }))
 vi.mock('../speech/useSpeech', () => ({ useSpeech: () => ({ status: { ready: false } }) }))
@@ -447,6 +448,28 @@ describe('an offline machine', () => {
     answer(view())
     await waitFor(() => expect(client.prompt).toHaveBeenCalledOnce())
     expect(client.create).toHaveBeenCalledOnce()
+  })
+
+  it('keeps saying so while it wakes one whose connection died', async () => {
+    machine.projects = projectCatalogFixture('there').projects
+    hosts = [base, sandbox]
+    const shown = render(<Draft />)
+    await pickSandbox()
+    await screen.findByRole('button', { name: /^Model: / })
+    let answer: (machine: MachineView) => void = () => undefined
+    machine.connects = [new Promise((resolve) => (answer = resolve))]
+    await write('Hello')
+    expect(await screen.findByText('Connecting to Sandbox…')).toBeInTheDocument()
+    hosts = [base, { ...sandbox, connected: false, usableCatalog: false, connects: true }]
+    wake.phase = 'waking'
+    shown.rerender(<Draft />)
+    expect(screen.getByText('Waking up Sandbox…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
+    answer(view())
+    await waitFor(() => expect(client.prompt).toHaveBeenCalledOnce())
+    expect(vi.mocked(client.create).mock.calls).toEqual([
+      [expect.objectContaining({ projectId: 'there' })],
+    ])
   })
 
   it('stops waking it up when nobody waits for it any more', async () => {

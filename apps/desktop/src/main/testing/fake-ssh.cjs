@@ -1,4 +1,4 @@
-/* global process, require, setInterval, SharedArrayBuffer, Int32Array, Atomics */
+/* global process, require, setInterval */
 /* eslint-disable @typescript-eslint/no-require-imports */
 // Stands in for the OpenSSH client: runs the real host bridge or `pair` here.
 const [mode, endpoint, ...args] = process.argv.slice(2)

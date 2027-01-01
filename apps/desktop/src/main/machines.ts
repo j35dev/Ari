@@ -136,7 +136,7 @@ export class MachinesService {
   readonly #prechecks = new Map<string, Promise<MachineView>>()
   readonly #lastSwitch = new Map<string, number>()
   readonly #reaching = new Map<string, Reach>()
-  readonly #failures = new Map<string, unknown>()
+  readonly #failures = new Map<string, Error>()
   readonly #lastUse = new Map<string, number>()
   readonly #precheckTimer: ReturnType<typeof setInterval>
   #disposed = false
@@ -1578,7 +1578,7 @@ export class MachinesService {
             (error.code === 'access_revoked' || error.code === 'invalid_signature')
           ? 'revoked'
           : 'offline'
-    this.#failures.set(id, error)
+    this.#failures.set(id, error instanceof Error ? error : new Error(NO_ANSWER))
     this.#set(id, status, publicFailure(error))
   }
   #operationFailed(id: string, connection: Connection, error: unknown): void {

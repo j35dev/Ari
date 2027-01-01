@@ -617,12 +617,13 @@ export function ProjectDraft({
         'The creation result belongs to a different machine. Check the original submission.',
       )
   }
-  const setUpMachine = (hostId: string) =>
+  const setUpMachine = (hostId: string, projectThere: string | null = null) =>
     startMachineSetup(draftId, {
       hostId,
       hostName: hosts.find((host) => host.id === hostId)?.name ?? 'this machine',
       groupId: group.id,
       localProjectId: group.checkouts.find((checkout) => checkout.local)?.projectId ?? null,
+      projectThere,
     })
   /** What a message goes to that was sent before the machine had named its agents. */
   const agentOf = async (from: ProjectDraftClient, hostId: string, project: string) => {
@@ -681,17 +682,19 @@ export function ProjectDraft({
   const send = (text: string, files: File[]) => {
     if (pendingRef.current || handingOff || autoSampling || attemptRef.current || restored.error)
       return false
-    // A connection can be dead before Ari knows, so a message does not wait for the
-    // first look at a machine's agents. It makes sure of the machine instead.
-    const settingUp = preparing || (finding && selection.hostId !== 'local')
-    const reason = settingUp
+    // A connection can be dead before Ari knows, so a message makes sure of the machine
+    // first, and does not wait for the first look at its agents.
+    const settingUp =
+      preparing || (selection.mode === 'manual' && selection.hostId !== 'local')
+    const early = preparing || (finding && settingUp && (projectId !== null || choices.length < 2))
+    const reason = early
       ? // Nothing to say about an agent before the machine has named its own.
         catalog && pickReason
       : (validateSelection(selectedHost, false) ??
         pickReason ??
         (!projectId ? 'Choose the checkout on this machine.' : null))
     const hostId = selection.hostId
-    if (reason || !client || !hostId || (!settingUp && (!pick || !projectId))) {
+    if (reason || !client || !hostId || (!early && (!pick || !projectId))) {
       setFailure(reason)
       return false
     }
@@ -702,7 +705,8 @@ export function ProjectDraft({
     }
     const option = workspaces?.options.find((item) => item.token === workspaceToken)
     if (settingUp) {
-      if (!preparing || machine === null || machine.status === 'failed') setUpMachine(hostId)
+      if (!preparing) setUpMachine(hostId, projectId)
+      else if (machine === null || machine.status === 'failed') setUpMachine(hostId)
       holdMessage(draftId)
     }
     pendingRef.current = true
@@ -711,10 +715,9 @@ export function ProjectDraft({
     void (async () => {
       let refused: string | null = null
       try {
-        const found = settingUp ? await machineSetupDone(draftId) : projectId
+        const readyProject = settingUp ? await machineSetupDone(draftId) : projectId
         // The setup says by itself why it failed. The message stays where it was typed.
-        if (found === null) return
-        const readyProject = preparing ? found : (projectId ?? found)
+        if (readyProject === null) return
         const agent = chosen
           ? { pick: chosen, provider }
           : await agentOf(client, hostId, readyProject)
