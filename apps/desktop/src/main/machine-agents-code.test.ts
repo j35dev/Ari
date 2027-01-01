@@ -2,6 +2,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MachineAgentFollower } from './machine-agent-follow'
 import { pcAndMachine, type FakeAgent, type PcAndMachine } from './testing/machine-agents'
 import { useTempDirs } from './testing/temp-dirs'
 
@@ -12,6 +13,7 @@ let open: PcAndMachine | undefined
 afterEach(async () => {
   await open?.close()
   open = undefined
+  vi.restoreAllMocks()
 })
 
 /** An agent that works on `Long work` until the test lets it end, and asks about `Ask`. */
@@ -134,14 +136,14 @@ describe('the code of an agent that is at work', () => {
 
 describe('the code of an agent that has finished', () => {
   it.each([
-    ['right after a reconnect', 'first'],
-    ['right after a reconnect', 'second'],
-    ['while it is on its way', 'first'],
+    ['right after a reconnect', 'first', 'longer than'],
+    ['right after a reconnect', 'second', 'less than'],
+    ['while it is on its way', 'first', 'less than'],
   ])(
-    'comes %s, also when it takes longer than a look at the agent (%s turn)',
-    async (when, turn) => {
+    'comes %s, for the %s turn, when it takes %s a look at the agent',
+    async (when, turn, takes) => {
       const work = agent()
-      const { sides, seen, query, settled } = await pair(work.there, { catchUpMs: 200 })
+      const { sides, seen, query, settled } = await pair(work.there, { catchUpMs: 5_000 })
       const { child } = await sides.spawn(turn === 'first' ? { prompt: 'Long work' } : {})
       if (turn === 'second') {
         await settled(child.id)
@@ -154,12 +156,12 @@ describe('the code of an agent that has finished', () => {
       await vi.waitFor(async () =>
         expect((await sides.pc.store.load(child.id)).activeTurnId).not.toBeNull(),
       )
-      let until = Number.POSITIVE_INFINITY
+      let ready = false
       const collected = vi.fn()
       seen.mockImplementation(async (id, asking) => {
         if (asking.op !== 'agent.result') return query(id, asking)
         collected()
-        return Date.now() < until ? { state: 'working' } : query(id, asking)
+        return ready ? query(id, asking) : { state: 'working' }
       })
       if (when === 'right after a reconnect') await sides.cut()
       work.finish()
@@ -169,10 +171,17 @@ describe('the code of an agent that has finished', () => {
       if (when === 'right after a reconnect') sides.network.cut = false
       else await vi.waitFor(() => expect(collected).toHaveBeenCalled(), { timeout: 10_000 })
       expect((await sides.pc.store.load(child.id)).activeTurnId).not.toBeNull()
-      until = Date.now() + 2_000
-      expect(
-        await sides.pc.call('parent', 'session.diff', { targetSessionId: child.id, patch: true }),
-      ).toMatchObject({ patch: expect.stringContaining('+there') })
+      const looks = vi.spyOn(MachineAgentFollower.prototype, 'catchUp')
+      const taken = sides.pc.call('parent', 'session.diff', {
+        targetSessionId: child.id,
+        patch: true,
+      })
+      // A second look begins once the first had its time.
+      await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(takes === 'longer than' ? 2 : 1), {
+        timeout: 20_000,
+      })
+      ready = true
+      expect(await taken).toMatchObject({ patch: expect.stringContaining('+there') })
       const here = await sides.pc.store.load(child.id)
       expect(here.activeTurnId).toBeNull()
       expect(here.lastTurn).toMatchObject({
@@ -181,6 +190,89 @@ describe('the code of an agent that has finished', () => {
       })
     },
   )
+
+  it.each([
+    ['the line died, and the old request never ends', 'never'],
+    ['the line died just before the old request went out', 'before'],
+    ['the line died, and the old request is answered after the new one began', 'late'],
+    ['the first request on the new line gets no answer', 'first'],
+  ])('comes right after a reconnect when %s', async (_, what) => {
+    const work = agent()
+    const { sides, seen, query } = await pair(work.there)
+    let sent = 0
+    let onTheNewLine: (() => Promise<void>) | undefined
+    seen.mockImplementation(async (id, asking) => {
+      if (asking.op !== 'agent.events') return query(id, asking)
+      try {
+        const answer = query(id, asking)
+        answer.catch(() => undefined)
+        await onTheNewLine?.()
+        return await answer
+      } finally {
+        sent = 0
+      }
+    })
+    sides.network.onRequest = (_path, body) => {
+      if (body.includes('agent.events') && !body.includes('"waitMs":0')) sent = Date.now()
+    }
+    const { child } = await sides.spawn({ prompt: 'Long work' })
+    await vi.waitFor(async () =>
+      expect((await sides.pc.store.load(child.id)).activeTurnId).not.toBeNull(),
+    )
+    // This PC has everything there is, and its question for more is on its way.
+    await vi.waitFor(() => expect(sent && Date.now() - sent).toBeGreaterThan(300))
+    let answerLate!: () => void
+    const late = vi.fn((_body: string) => new Promise<void>((done) => (answerLate = done)))
+    if (what !== 'first') sides.network.late = late
+    if (what === 'before') {
+      // Each request asks first who is there, and that is what hears nothing any more.
+      await new Promise<void>((done) => {
+        sides.network.onRequest = (path) => {
+          if (path.includes('/query')) return
+          sides.network.onRequest = () => undefined
+          queueMicrotask(() => {
+            sides.network.cut = true
+            done()
+          })
+        }
+      })
+    }
+    await sides.cut()
+    work.finish()
+    await vi.waitFor(async () =>
+      expect((await sides.host.store.load(child.id)).activeTurnId).toBeNull(),
+    )
+    if (what !== 'first')
+      await vi.waitFor(() => {
+        expect(late).toHaveBeenCalled()
+        const question = late.mock.calls.some(([body]) => body.includes('agent.events'))
+        expect(question).toBe(what !== 'before')
+      })
+    sides.network.late = undefined
+    onTheNewLine = async () => {
+      onTheNewLine = undefined
+      if (what === 'late') answerLate()
+      if (what !== 'first') return
+      await new Promise((done) => setTimeout(done, 500))
+      throw new Error('No answer.')
+    }
+    sides.network.cut = false
+    expect(
+      await soon(
+        sides.pc.call('parent', 'session.diff', { targetSessionId: child.id, patch: true }),
+      ),
+    ).toMatchObject({ patch: expect.stringContaining('+there') })
+    expect(sides.reached).toHaveLength(1)
+
+    // Each entry is here once, and in the order of the machine.
+    await new Promise((done) => setTimeout(done, 300))
+    const copied: number[] = []
+    for await (const chunk of (await sides.pc.store.openJournal(child.id)).readByChunk())
+      for (const { kind, value } of chunk as { kind: string; value: { remoteSeq?: number } }[])
+        if (kind === 'value' && value.remoteSeq !== undefined) copied.push(value.remoteSeq)
+    expect(copied.length).toBeGreaterThan(3)
+    expect(copied).toEqual([...new Set(copied)].sort((a, b) => a - b))
+  })
 
   it('is taken from this PC without a word to its machine when it is here', async () => {
     const { sides, asked, settled } = await pair(agent().there)
